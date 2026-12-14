@@ -34,6 +34,10 @@ export default function SimPanel() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // Mirrors the CSS breakpoint that hides .login-brand on mobile (login.css,
+    // `@media (max-width: 900px)`). The panel is display:none there, but without
+    // this guard the WebGL sim would still spin up invisibly and burn battery/data.
+    if (!window.matchMedia('(min-width: 901px)').matches) return;
 
     let obs: ResizeObserver | undefined;
     let dead = false;

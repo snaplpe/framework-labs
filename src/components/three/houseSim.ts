@@ -39,6 +39,19 @@ function woodTexture() {
   });
 }
 
+/** Soft round sprite for particle systems (fire, smoke) — avoids the hard-edged
+ *  square look of an untextured THREE.PointsMaterial. */
+function dotSprite(inner: string, outer: string) {
+  return canvasTex(64, (ctx, s) => {
+    const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    g.addColorStop(0, inner);
+    g.addColorStop(0.5, outer);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+  });
+}
+
 function sidingTexture() {
   return canvasTex(256, (ctx, s) => {
     ctx.fillStyle = '#ece6d8';
@@ -78,25 +91,6 @@ function shingleTexture() {
   });
 }
 
-function grassTexture() {
-  return canvasTex(512, (ctx, s) => {
-    const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-    g.addColorStop(0, '#5f7a46');
-    g.addColorStop(1, '#425a30');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, s, s);
-    for (let i = 0; i < 9000; i++) {
-      const x = Math.random() * s, y = Math.random() * s;
-      const shade = 0.75 + Math.random() * 0.5;
-      ctx.strokeStyle = `rgba(${Math.round(90 * shade)},${Math.round(120 * shade)},${Math.round(60 * shade)},0.5)`;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + (Math.random() - 0.5) * 3, y - 3 - Math.random() * 3);
-      ctx.stroke();
-    }
-  });
-}
 
 function concreteTexture() {
   return canvasTex(256, (ctx, s) => {
@@ -154,6 +148,7 @@ export class HouseSim {
   private flames!: THREE.Points;
   private smoke!: THREE.Points;
   private glow!: THREE.PointLight;
+  private glowWash!: THREE.PointLight;
   private sun!: THREE.DirectionalLight;
   private sky!: THREE.Color;
   private label?: (phase: string, index: number, progress: number) => void;
@@ -210,13 +205,16 @@ export class HouseSim {
     fill.position.set(-6, 4, -5);
     this.scene.add(fill);
 
-    // ground: real grass texture instead of a flat color
+    // No visible ground/sky — the panel's own CSS background shows through
+    // (renderer is alpha:true, scene.background is never set). A shadow-only
+    // catcher keeps the house grounded (a soft contact shadow) without
+    // drawing any surface of its own.
     const ground = new THREE.Mesh(
-      new THREE.CylinderGeometry(9, 9, 0.5, 64),
-      new THREE.MeshStandardMaterial({ map: grassTexture(), roughness: 1, envMapIntensity: 0.3 })
+      new THREE.CircleGeometry(3.2, 48),
+      new THREE.ShadowMaterial({ opacity: 0.38 })
     );
-    (ground.material.map as THREE.Texture).repeat.set(5, 5);
-    ground.position.y = -0.25;
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.251;
     ground.receiveShadow = true;
     this.scene.add(ground);
 
@@ -327,20 +325,30 @@ export class HouseSim {
   }
 
   private buildFire() {
-    const n = 160;
-    const mk = (size: number, color: number, opacity: number) => {
+    const n = 220;
+    const flameSprite = dotSprite('rgba(255,241,189,1)', 'rgba(255,110,24,0.9)');
+    const smokeSprite = dotSprite('rgba(120,120,120,0.9)', 'rgba(60,60,60,0.35)');
+    const mk = (size: number, color: number, opacity: number, map: THREE.Texture) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-      return new THREE.Points(g, new THREE.PointsMaterial({ color, size, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }));
+      return new THREE.Points(
+        g,
+        new THREE.PointsMaterial({ color, size, map, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true })
+      );
     };
-    this.flames = mk(0.34, 0xff7a28, 0.95);
-    this.smoke = mk(0.6, 0x555555, 0.0);
+    this.flames = mk(0.42, 0xff9a3c, 0.0, flameSprite);
+    this.smoke = mk(0.95, 0x9a9a9a, 0.0, smokeSprite);
     (this.smoke.material as THREE.PointsMaterial).blending = THREE.NormalBlending;
     this.flames.visible = this.smoke.visible = false;
     this.scene.add(this.flames, this.smoke);
-    this.glow = new THREE.PointLight(0xff6a20, 0, 9, 2);
-    this.glow.position.set(0, 1.6, 0.6);
-    this.scene.add(this.glow);
+    // Core light (bright, short range — the visible "ember") plus a softer
+    // wash that spills warm light across the nearby walls/ground so the fire
+    // reads from a distance, not just as a point source in the doorway.
+    this.glow = new THREE.PointLight(0xff7a28, 0, 7, 2);
+    this.glow.position.set(0, 1.5, 0.55);
+    this.glowWash = new THREE.PointLight(0xff9a4a, 0, 5.5, 1.6);
+    this.glowWash.position.set(0, 0.9, 1.1);
+    this.scene.add(this.glow, this.glowWash);
   }
 
   // ---- simulation ---------------------------------------------------------
@@ -371,7 +379,7 @@ export class HouseSim {
     this.debris.forEach((d) => (d.visible = phase === 0));
     this.rain.visible = phase <= 1;
     this.flames.visible = this.smoke.visible = phase === 3;
-    this.glow.intensity = 0;
+    this.glow.intensity = this.glowWash.intensity = 0;
 
     // external force per part, then damped spring toward home pose
     for (const p of this.parts) {
@@ -436,7 +444,8 @@ export class HouseSim {
       (this.rain.material as THREE.LineBasicMaterial).opacity = phase === 1 ? 0.55 : 0.3;
     }
     if (phase === 3) {
-      this.glow.intensity = (2.2 + Math.sin(t * 19) * 0.7 + Math.sin(t * 7.3) * 0.4) * ramp;
+      this.glow.intensity = (3.4 + Math.sin(t * 19) * 1.1 + Math.sin(t * 7.3) * 0.6) * ramp;
+      this.glowWash.intensity = (1.6 + Math.sin(t * 11 + 2) * 0.5) * ramp;
       const fa = this.flames.geometry.attributes.position.array as Float32Array;
       const sa = this.smoke.geometry.attributes.position.array as Float32Array;
       const n = fa.length / 3;
@@ -454,8 +463,8 @@ export class HouseSim {
       }
       this.flames.geometry.attributes.position.needsUpdate = true;
       this.smoke.geometry.attributes.position.needsUpdate = true;
-      (this.flames.material as THREE.PointsMaterial).opacity = 0.95 * ramp;
-      (this.smoke.material as THREE.PointsMaterial).opacity = 0.4 * ramp;
+      (this.flames.material as THREE.PointsMaterial).opacity = Math.min(1, 0.6 + 0.5 * Math.sin(t * 23)) * ramp;
+      (this.smoke.material as THREE.PointsMaterial).opacity = 0.5 * ramp;
     }
 
     // slow orbit so the model reads as 3D
