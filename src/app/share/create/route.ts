@@ -8,7 +8,7 @@ const CreateShareLinkSchema = z.object({
   permission: z.enum(['view', 'comment', 'edit']),
   expiresAt: z.string().datetime().optional(),
   maxUses: z.number().int().positive().optional(),
-);
+});
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://framework-labs.vercel.app';
 

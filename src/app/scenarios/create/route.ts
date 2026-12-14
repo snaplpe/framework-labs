@@ -10,7 +10,7 @@ const CreateScenarioSchema = z.object({
   type: z.enum(['seismic', 'fire', 'flood', 'wind', 'blast', 'custom']),
   config: z.record(z.unknown()).default({}),
   isTemplate: z.boolean().optional(),
-);
+});
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://framework-labs.vercel.app';
 
