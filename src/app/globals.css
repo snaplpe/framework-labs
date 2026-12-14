@@ -96,6 +96,16 @@ body {
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* A switched CSS custom property swaps instantly, but a transition on the
+     property that actually reads it (background-color/color) still tweens
+     smoothly between the old and new resolved colors. */
+  transition: background-color 0.45s ease, color 0.45s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body {
+    transition: none;
+  }
 }
 
 button,

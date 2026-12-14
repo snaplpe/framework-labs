@@ -12,31 +12,42 @@
   flex-direction: column;
   padding: 40px 56px;
   color: #fff;
+  /* Resting layer: the light gradient. The dark gradient lives on ::before and
+     crossfades in on top via opacity, since background-image itself can't be
+     transitioned -- this is what makes the theme switch a fade instead of a snap. */
   background:
     radial-gradient(1100px 650px at 6% -10%, rgba(148, 217, 255, 0.28), transparent 60%),
     radial-gradient(900px 750px at 102% 112%, rgba(129, 95, 255, 0.22), transparent 58%),
     linear-gradient(155deg, #2186eb 0%, #2f66e6 26%, #3350d6 54%, #1c2f8f 80%, #141f63 100%);
 }
-.dark .login-brand,
-:root:not(.light) .login-brand {
+.login-brand::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 0.6s ease;
   background:
     radial-gradient(1100px 650px at 6% -10%, rgba(120, 170, 255, 0.2), transparent 60%),
     radial-gradient(900px 750px at 102% 112%, rgba(99, 70, 220, 0.18), transparent 58%),
     linear-gradient(160deg, #1b2a5e 0%, #121b3d 55%, #0b1128 100%);
 }
-:root.light .login-brand {
-  background:
-    radial-gradient(1100px 650px at 6% -10%, rgba(148, 217, 255, 0.28), transparent 60%),
-    radial-gradient(900px 750px at 102% 112%, rgba(129, 95, 255, 0.22), transparent 58%),
-    linear-gradient(155deg, #2186eb 0%, #2f66e6 26%, #3350d6 54%, #1c2f8f 80%, #141f63 100%);
+.dark .login-brand::before,
+:root:not(.light) .login-brand::before {
+  opacity: 1;
+}
+:root.light .login-brand::before {
+  opacity: 0;
 }
 @media (prefers-color-scheme: light) {
-  :root:not(.dark) .login-brand {
-    background:
-      radial-gradient(1100px 650px at 6% -10%, rgba(148, 217, 255, 0.28), transparent 60%),
-      radial-gradient(900px 750px at 102% 112%, rgba(129, 95, 255, 0.22), transparent 58%),
-      linear-gradient(155deg, #2186eb 0%, #2f66e6 26%, #3350d6 54%, #1c2f8f 80%, #141f63 100%);
+  :root:not(.dark) .login-brand::before {
+    opacity: 0;
   }
+}
+/* Everything else in the panel needs to sit above the crossfading ::before layer. */
+.login-brand > * {
+  position: relative;
+  z-index: 1;
 }
 
 .login-logo {
@@ -240,11 +251,42 @@
   background: hsl(var(--card));
   color: hsl(var(--muted-foreground));
   cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
+  transition: color 0.3s ease, border-color 0.3s ease, background-color 0.3s ease,
+    transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
 }
 .theme-toggle:hover {
   color: hsl(var(--foreground));
   border-color: hsl(var(--input));
+  box-shadow: 0 2px 10px hsl(var(--foreground) / 0.08);
+}
+.theme-toggle:active {
+  transform: scale(0.86);
+}
+/* Each click swaps the icon's key, so React remounts a fresh <svg> and this
+   animation replays: a quick pop-and-settle instead of a flat instant swap. */
+.theme-icon {
+  animation: theme-icon-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: center;
+}
+@keyframes theme-icon-pop {
+  0% {
+    transform: scale(0.3) rotate(-90deg);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.2) rotate(14deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-toggle,
+  .theme-icon {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 .theme-toggle:focus-visible,
 .login-card button:focus-visible,
@@ -271,6 +313,7 @@
   color: hsl(var(--muted-foreground));
   font-size: 15px;
   line-height: 1.5;
+  transition: color 0.3s ease;
 }
 
 .seg {
@@ -282,6 +325,7 @@
   border-radius: 12px;
   background: hsl(var(--secondary));
   border: 1px solid hsl(var(--border));
+  transition: background-color 0.3s ease, border-color 0.3s ease;
 }
 .seg button {
   border: 0;
@@ -292,6 +336,7 @@
   font-size: 14px;
   color: hsl(var(--muted-foreground));
   cursor: pointer;
+  transition: color 0.3s ease, background-color 0.2s ease;
 }
 .seg button[aria-selected='true'] {
   background: hsl(var(--card));
@@ -324,7 +369,7 @@
   border: 1px solid hsl(var(--input));
   background: hsl(var(--card));
   font-size: 15px;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.3s ease, color 0.3s ease;
 }
 .input-wrap input::placeholder {
   color: hsl(var(--muted-foreground) / 0.7);
