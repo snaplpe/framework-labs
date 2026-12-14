@@ -11,14 +11,15 @@ export function createClient() {
   );
 }
 
-export async function signUp(email: string, password: string, metadata?: Record<string, string>) {
+export async function signUp(email: string, password: string, username: string, metadata?: Record<string, string>) {
   const supabase = createClient();
+  const redirectTo = `${window.location.origin}/auth/callback`;
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
     options: {
-      data: metadata,
-      emailRedirectTo: `${window.location.origin}/auth/callback`,
+      data: { ...metadata, username },
+      emailRedirectTo: redirectTo,
     },
   });
   return { data, error };
@@ -52,8 +53,9 @@ export async function signOut() {
 
 export async function resetPassword(email: string) {
   const supabase = createClient();
+  const redirectTo = `${window.location.origin}/auth/reset-password`;
   const { data, error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${window.location.origin}/auth/reset-password`,
+    redirectTo,
   });
   return { data, error };
 }

@@ -15,6 +15,7 @@ const SignInSchema = z.object({
 const SignUpSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8).max(128),
+  username: z.string().min(3).max(30).regex(/^[a-zA-Z0-9_]+$/),
   fullName: z.string().min(1).max(100).optional(),
 });
 
@@ -36,6 +37,8 @@ const UpdatePasswordSchema = z.object({
   password: z.string().min(8).max(128),
 });
 
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://framework-labs.vercel.app';
+
 export async function signIn(formData: FormData) {
   const supabase = createClient();
   const admin = createAdminClient();
@@ -53,8 +56,7 @@ export async function signIn(formData: FormData) {
   const { email, password, rememberMe } = parsed.data;
 
   // Rate limit check
-  const ip = 'unknown'; // Will be set by middleware
-  const ratelimitKey = `auth:ip:${ip}`;
+  const ratelimitKey = `auth:ip:unknown`;
   const { data: rateLimit } = await admin.rpc('increment_rate_limit', {
     p_key: ratelimitKey,
     p_window_seconds: 60,
@@ -102,21 +104,20 @@ export async function signIn(formData: FormData) {
         failed_login_attempts: 0,
         locked_until: null,
         last_login_at: new Date().toISOString(),
-        last_login_ip: 'unknown', // Set by middleware
+        last_login_ip: 'unknown',
       })
       .eq('id', data.user.id);
 
     // Create session with device fingerprint
-    const deviceFingerprint = 'unknown'; // Set by client
     const expiresAt = new Date(Date.now() + (data.session?.expires_in || 3600) * 1000);
 
     await admin.from('user_sessions').insert({
       user_id: data.user.id,
-      device_fingerprint: 'unknown', // Set by client
+      device_fingerprint: 'unknown',
       device_name: 'unknown',
       ip: 'unknown',
       user_agent: 'unknown',
-      refresh_token_hash: 'hashed', // Hash the refresh token
+      refresh_token_hash: 'hashed',
       expires_at: expiresAt.toISOString(),
     });
 
@@ -138,6 +139,7 @@ export async function signUp(formData: FormData) {
   const parsed = SignUpSchema.safeParse({
     email: formData.get('email'),
     password: formData.get('password'),
+    username: formData.get('username'),
     fullName: formData.get('fullName'),
   });
 
@@ -145,11 +147,10 @@ export async function signUp(formData: FormData) {
     return { error: 'Invalid input' };
   }
 
-  const { email, password, fullName } = parsed.data;
+  const { email, password, username, fullName } = parsed.data;
 
   // Rate limit
-  const ip = 'unknown';
-  const ratelimitKey = `auth:ip:${ip}`;
+  const ratelimitKey = `auth:ip:unknown`;
   const { data: rateLimit } = await admin.rpc('increment_rate_limit', {
     p_key: ratelimitKey,
     p_window_seconds: 3600,
@@ -164,8 +165,8 @@ export async function signUp(formData: FormData) {
     email,
     password,
     options: {
-      data: { full_name: fullName },
-      emailRedirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/auth/callback`,
+      data: { full_name: fullName || username, username },
+      emailRedirectTo: `${APP_URL}/auth/callback`,
     },
   });
 
@@ -176,6 +177,7 @@ export async function signUp(formData: FormData) {
   if (data.user) {
     await logAudit('auth.signup', 'user', data.user.id, {
       email_verified: !!data.session,
+      username,
     });
   }
 
@@ -229,7 +231,7 @@ export async function resetPassword(formData: FormData) {
   }
 
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/auth/reset-password`,
+    redirectTo: `${APP_URL}/auth/reset-password`,
   });
 
   if (error) {
