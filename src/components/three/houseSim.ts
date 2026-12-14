@@ -11,6 +11,105 @@
 */
 import * as THREE from 'three';
 
+// ---- tiny procedural PBR textures (canvas-based, no network assets) -------
+function canvasTex(size: number, paint: (ctx: CanvasRenderingContext2D, s: number) => void) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  paint(ctx, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function woodTexture() {
+  return canvasTex(256, (ctx, s) => {
+    ctx.fillStyle = '#b07a46';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 26; i++) {
+      const y = (i / 26) * s + (Math.sin(i * 12.9) * 3);
+      ctx.strokeStyle = `rgba(70,42,20,${0.12 + 0.1 * Math.abs(Math.sin(i))})`;
+      ctx.lineWidth = 1 + Math.random() * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      for (let x = 0; x <= s; x += 16) ctx.lineTo(x, y + Math.sin(x * 0.05 + i) * 2.2);
+      ctx.stroke();
+    }
+  });
+}
+
+function sidingTexture() {
+  return canvasTex(256, (ctx, s) => {
+    ctx.fillStyle = '#ece6d8';
+    ctx.fillRect(0, 0, s, s);
+    const rows = 10;
+    for (let i = 0; i <= rows; i++) {
+      const y = (i / rows) * s;
+      ctx.fillStyle = 'rgba(0,0,0,0.065)';
+      ctx.fillRect(0, y - 1.5, s, 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.fillRect(0, y, s, 2);
+    }
+    for (let i = 0; i < 600; i++) {
+      ctx.fillStyle = `rgba(90,80,60,${Math.random() * 0.04})`;
+      ctx.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+    }
+  });
+}
+
+function shingleTexture() {
+  return canvasTex(256, (ctx, s) => {
+    ctx.fillStyle = '#7a3a2c';
+    ctx.fillRect(0, 0, s, s);
+    const rows = 12, cols = 10;
+    for (let r = 0; r < rows; r++) {
+      const y = (r / rows) * s;
+      const off = (r % 2) * (s / cols / 2);
+      for (let c = -1; c <= cols; c++) {
+        const x = off + (c / cols) * s;
+        const shade = 0.82 + Math.random() * 0.22;
+        ctx.fillStyle = `rgba(${Math.round(122 * shade)},${Math.round(58 * shade)},${Math.round(44 * shade)},1)`;
+        ctx.fillRect(x, y, s / cols - 2, s / rows - 2);
+      }
+      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
+    }
+  });
+}
+
+function grassTexture() {
+  return canvasTex(512, (ctx, s) => {
+    const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    g.addColorStop(0, '#5f7a46');
+    g.addColorStop(1, '#425a30');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 9000; i++) {
+      const x = Math.random() * s, y = Math.random() * s;
+      const shade = 0.75 + Math.random() * 0.5;
+      ctx.strokeStyle = `rgba(${Math.round(90 * shade)},${Math.round(120 * shade)},${Math.round(60 * shade)},0.5)`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (Math.random() - 0.5) * 3, y - 3 - Math.random() * 3);
+      ctx.stroke();
+    }
+  });
+}
+
+function concreteTexture() {
+  return canvasTex(256, (ctx, s) => {
+    ctx.fillStyle = '#9aa2ac';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 2200; i++) {
+      const v = Math.random() * 40 - 20;
+      ctx.fillStyle = `rgba(${150 + v},${156 + v},${166 + v},0.5)`;
+      ctx.fillRect(Math.random() * s, Math.random() * s, 1.4, 1.4);
+    }
+  });
+}
+
 export const PHASES = ['Flood', 'High winds', 'Earthquake', 'Fire'] as const;
 export const PHASE_LEN = 7; // seconds per hazard
 export const CYCLE = PHASE_LEN * PHASES.length;
@@ -25,13 +124,23 @@ type Part = {
   top: number; // height factor 0..1 (sway increases with height)
 };
 
-const MAT = {
-  concrete: new THREE.MeshStandardMaterial({ color: 0x9aa2ad, roughness: 0.95 }),
-  wood: new THREE.MeshStandardMaterial({ color: 0xb98a5a, roughness: 0.8 }),
-  wall: new THREE.MeshStandardMaterial({ color: 0xe8e2d6, roughness: 0.9 }),
-  roof: new THREE.MeshStandardMaterial({ color: 0x8a4a3a, roughness: 0.7 }),
-  glass: new THREE.MeshStandardMaterial({ color: 0x9ec8e8, roughness: 0.2, metalness: 0.1 }),
-};
+function buildMaterials() {
+  const wood = woodTexture(); wood.repeat.set(1, 3);
+  const siding = sidingTexture(); siding.repeat.set(2, 1);
+  const shingle = shingleTexture(); shingle.repeat.set(2, 1.4);
+  const concrete = concreteTexture(); concrete.repeat.set(2, 2);
+  return {
+    concrete: new THREE.MeshStandardMaterial({ map: concrete, color: 0xd7dade, roughness: 0.92, envMapIntensity: 0.6 }),
+    wood: new THREE.MeshStandardMaterial({ map: wood, color: 0xffffff, roughness: 0.75, envMapIntensity: 0.5 }),
+    wall: new THREE.MeshStandardMaterial({ map: siding, color: 0xffffff, roughness: 0.88, envMapIntensity: 0.5 }),
+    roof: new THREE.MeshStandardMaterial({ map: shingle, color: 0xffffff, roughness: 0.75, envMapIntensity: 0.6 }),
+    glass: new THREE.MeshPhysicalMaterial({
+      color: 0x7fa8c9, roughness: 0.05, metalness: 0, transmission: 0.55, thickness: 0.05,
+      envMapIntensity: 1.4, clearcoat: 0.6, clearcoatRoughness: 0.1,
+    }),
+  };
+}
+let MAT: ReturnType<typeof buildMaterials>;
 
 export class HouseSim {
   private renderer: THREE.WebGLRenderer;
@@ -47,40 +156,66 @@ export class HouseSim {
   private glow!: THREE.PointLight;
   private sun!: THREE.DirectionalLight;
   private sky!: THREE.Color;
-  private label?: (phase: string) => void;
+  private label?: (phase: string, index: number, progress: number) => void;
   private raf = 0;
   private t0 = performance.now();
   private last = 0;
+  private phaseLock: number | null = null;
+  private phaseLockStart = 0;
 
-  constructor(canvas: HTMLCanvasElement, onPhase?: (p: string) => void) {
+  constructor(canvas: HTMLCanvasElement, onPhase?: (phase: string, index: number, progress: number) => void) {
     this.label = onPhase;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    MAT = buildMaterials();
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Filmic response + correct color management, like a real render pipeline.
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+    this.camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
     this.camera.position.set(7.2, 4.6, 9.2);
     this.camera.lookAt(0, 1.4, 0);
 
     this.sky = new THREE.Color(0x0e1630);
-    this.scene.fog = new THREE.Fog(this.sky, 18, 34);
+    this.scene.fog = new THREE.Fog(this.sky, 16, 30);
+
+    // Baked equirectangular sky (Blender/Cycles, Hosek-Wilkie) drives both the
+    // environment reflections (glass, metal) and the ambient fill light.
+    new THREE.TextureLoader().load('/textures/sky.jpg', (tex) => {
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envRT = pmrem.fromEquirectangular(tex);
+      this.scene.environment = envRT.texture;
+      tex.dispose();
+      pmrem.dispose();
+    });
 
     // lighting: cool ambient + warm key, like the editor viewport
     this.scene.add(new THREE.HemisphereLight(0xbcd0ff, 0x30241c, 0.55));
-    this.sun = new THREE.DirectionalLight(0xffe8c8, 1.6);
+    this.sun = new THREE.DirectionalLight(0xffe8c8, 2.2);
     this.sun.position.set(6, 9, 4);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -8;
     this.sun.shadow.camera.right = this.sun.shadow.camera.top = 8;
+    this.sun.shadow.bias = -0.0025;
+    this.sun.shadow.radius = 3;
     this.scene.add(this.sun);
+    // soft rim/fill so the shaded side of the house doesn't go flat black
+    const fill = new THREE.DirectionalLight(0x9db8ff, 0.4);
+    fill.position.set(-6, 4, -5);
+    this.scene.add(fill);
 
-    // ground
+    // ground: real grass texture instead of a flat color
     const ground = new THREE.Mesh(
-      new THREE.CylinderGeometry(9, 9, 0.5, 48),
-      new THREE.MeshStandardMaterial({ color: 0x55684a, roughness: 1 })
+      new THREE.CylinderGeometry(9, 9, 0.5, 64),
+      new THREE.MeshStandardMaterial({ map: grassTexture(), roughness: 1, envMapIntensity: 0.3 })
     );
+    (ground.material.map as THREE.Texture).repeat.set(5, 5);
     ground.position.y = -0.25;
     ground.receiveShadow = true;
     this.scene.add(ground);
@@ -160,7 +295,10 @@ export class HouseSim {
   private buildWater() {
     this.water = new THREE.Mesh(
       new THREE.CylinderGeometry(8.9, 8.9, 0.1, 48),
-      new THREE.MeshStandardMaterial({ color: 0x2a6a9e, transparent: true, opacity: 0.78, roughness: 0.15 })
+      new THREE.MeshPhysicalMaterial({
+        color: 0x2a6a9e, transparent: true, opacity: 0.82, roughness: 0.4,
+        envMapIntensity: 0.8, clearcoat: 0.5, clearcoatRoughness: 0.35,
+      })
     );
     this.water.visible = false;
     this.scene.add(this.water);
@@ -220,7 +358,7 @@ export class HouseSim {
     const phase = Math.floor(ct / PHASE_LEN);
     const pt = ct - phase * PHASE_LEN; // 0..PHASE_LEN within phase
     const ramp = Math.min(pt / 1.2, 1) * Math.min((PHASE_LEN - pt) / 1.2, 1); // ease in/out
-    this.label?.(PHASES[phase]);
+    this.label?.(PHASES[phase], phase, pt / PHASE_LEN);
 
     // sky + sun per hazard
     const skies = [0x16233f, 0x1a2338, 0x241f33, 0x2a1512];
@@ -328,13 +466,35 @@ export class HouseSim {
   }
 
   private loop(now: number) {
-    const t = (now - this.t0) / 1000;
-    // cap updates at ~30 fps to stay light next to the form
-    if (t - this.last >= 1 / 30) {
+    const t =
+      this.phaseLock !== null
+        ? this.phaseLock * PHASE_LEN + (((now - this.phaseLockStart) / 1000) % PHASE_LEN)
+        : (now - this.t0) / 1000;
+    // cap updates at ~30 fps to stay light next to the form; this.last < 0 forces an
+    // immediate redraw right after a phase jump, even when t moves backwards.
+    if (this.last < 0 || t - this.last >= 1 / 30) {
       this.last = t;
       this.setTime(t);
     }
     this.raf = requestAnimationFrame(this.loop);
+  }
+
+  /** Jump to and hold on one hazard (carousel selection). Pass null to resume
+   *  the normal auto-advancing cycle, continuing seamlessly from here. */
+  setPhaseLock(index: number | null) {
+    const now = performance.now();
+    if (index === null) {
+      if (this.phaseLock !== null) {
+        const elapsed = (now - this.phaseLockStart) / 1000;
+        const resumeAt = this.phaseLock * PHASE_LEN + (elapsed % PHASE_LEN);
+        this.t0 = now - resumeAt * 1000;
+      }
+      this.phaseLock = null;
+    } else {
+      this.phaseLock = index;
+      this.phaseLockStart = now;
+    }
+    this.last = -1;
   }
 
   /** Stop the live loop (setTime still renders on demand). */

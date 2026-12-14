@@ -10,7 +10,6 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   padding: 40px 56px;
   color: #fff;
   background:
@@ -45,53 +44,125 @@
   letter-spacing: -0.01em;
 }
 
+/* Docked at the bottom-left of the brand panel, like a product screenshot
+   peeking up from the edge — same slot the static blueprint used to occupy.
+   Absolutely positioned so it never pushes the headline/list text around. */
 .sim-panel {
   position: relative;
-  margin: 24px 0 28px;
-  border-radius: 14px;
+  width: 100%;
+  height: min(260px, 32vh);
+  min-height: 190px;
+  flex: none;
+  border-radius: 18px;
   overflow: hidden;
+  touch-action: pan-y;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(0, 0, 0, 0.25);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  background: #0b1126;
+  box-shadow:
+    0 30px 60px -20px rgba(0, 0, 0, 0.6),
+    0 0 0 6px rgba(255, 255, 255, 0.03),
+    0 1px 0 rgba(255, 255, 255, 0.1) inset;
+  opacity: 0;
+  transform: translateY(10px) scale(0.99);
+  transition: opacity 0.55s ease, transform 0.55s ease;
+}
+.sim-panel.is-ready {
+  opacity: 1;
+  transform: translateY(0) scale(1);
 }
 .sim-canvas {
   display: block;
   width: 100%;
-  height: 300px;
+  height: 100%;
+}
+.sim-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.12) 0%, transparent 28%, transparent 68%, rgba(5, 8, 20, 0.75) 100%);
 }
 .sim-hud {
   position: absolute;
-  top: 10px;
-  left: 12px;
+  top: 14px;
+  left: 14px;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 10px;
+  padding: 5px 11px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.92);
-  background: rgba(0, 0, 0, 0.42);
+  color: rgba(255, 255, 255, 0.95);
+  background: rgba(10, 14, 26, 0.5);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(6px);
+}
+.sim-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  font-size: 11px;
+  line-height: 1;
+  color: #8fd3ff;
+}
+.sim-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.sim-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #4ade80, #8fd3ff);
+  transition: width 0.18s linear;
+}
+.sim-dots {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 14px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
 }
 .sim-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #4ade80;
-  animation: sim-pulse 1.6s ease-in-out infinite;
+  width: 20px;
+  height: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.32);
+  cursor: pointer;
+  transition: background 0.2s, width 0.2s;
 }
-@keyframes sim-pulse {
-  50% { opacity: 0.4; }
+.sim-dot:hover {
+  background: rgba(255, 255, 255, 0.52);
+}
+.sim-dot.is-active {
+  width: 26px;
+  background: linear-gradient(90deg, #4ade80, #8fd3ff);
 }
 
+/* Hero text and the demo panel flow together as one block, and that block is
+   vertically centered as a unit in the space between the logo and the footer —
+   so the panel always sits right after the list, never overlapping it, however
+   tall the viewport is. */
+.login-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 28px;
+  padding: 32px 0;
+}
 .login-hero {
   position: relative;
   max-width: 520px;
-  margin: auto 0;
-  padding: 48px 0;
 }
 .login-hero h1 {
   margin: 0 0 16px;
