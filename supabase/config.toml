@@ -1,0 +1,48 @@
+project_id = "your-project-id"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+max_rows = 1000
+extra_search_path = ["public", "extensions"]
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+additional_redirect_urls = [
+  "https://*.vercel.app/**",
+  "http://localhost:3000/**"
+]
+jwt_expiry = 3600
+refresh_token_reuse_interval = 10
+enable_signup = true
+enable_anonymous_sign_ins = false
+enable_email_confirmations = true
+enable_phone_confirmations = false
+enable_phone_signup = false
+rate_limit_email_sent = 60
+rate_limit_sms_sent = 60
+rate_limit_token_refresh = 60
+rate_limit_verify = 60
+sms_autoconfirm = false
+
+[db]
+major_version = 15
+minor_version = 4
+
+[edge_runtime]
+enabled = false
+
+[functions]
+enabled = true
+
+[realtime]
+enabled = true
+ip_version = "ipv4"
+port = 54321
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+upload_limit = "50MiB"
