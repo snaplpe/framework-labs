@@ -3,13 +3,30 @@
 import { useAuth } from '@/lib/auth/client';
 import { ProjectList, ProjectDetail, SimulationDetail } from '@/components/projects/ProjectDashboard';
 import { MFASection, SessionsSection, APIKeysSection, ProfileForm, TermsAcceptance } from '@/components/auth/AuthForm';
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+
+type Section = 'projects' | 'simulations' | 'profile' | 'mfa' | 'sessions' | 'api-keys' | 'terms';
+const SECTIONS: Section[] = ['projects', 'simulations', 'profile', 'mfa', 'sessions', 'api-keys', 'terms'];
 
 export default function Dashboard() {
+  // useSearchParams needs a Suspense boundary around it in the App Router.
+  return (
+    <Suspense fallback={null}>
+      <DashboardInner />
+    </Suspense>
+  );
+}
+
+function DashboardInner() {
   const { user, loading } = useAuth();
   const router = useRouter();
-  const [activeSection, setActiveSection] = useState<'projects' | 'simulations' | 'profile' | 'mfa' | 'sessions' | 'api-keys' | 'terms'>('projects');
+  const searchParams = useSearchParams();
+  // Lets links like /dashboard?section=profile (the homepage's "Settings"
+  // shortcut for a signed-in user) land directly on that tab.
+  const requested = searchParams.get('section') as Section | null;
+  const initialSection: Section = requested && SECTIONS.includes(requested) ? requested : 'projects';
+  const [activeSection, setActiveSection] = useState<Section>(initialSection);
 
   if (loading) {
     return (

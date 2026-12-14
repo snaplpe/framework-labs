@@ -34,6 +34,8 @@ function Icon({ name }: { name: 'learn' | 'create' | 'test' | 'debug' }) {
   );
 }
 
+type SessionUser = { name: string; email: string };
+
 export default function LoginScreen() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>('signin');
@@ -44,15 +46,24 @@ export default function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+  const [authUser, setAuthUser] = useState<SessionUser | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
 
-  // If someone is already signed in, send them on. Never block the screen on this.
+  // If someone is already signed in, stay right here -- just swap the sign-in
+  // card for shortcuts, instead of bouncing them straight to the dashboard.
+  // Never block the screen on this.
   useEffect(() => {
     let cancelled = false;
     try {
       createClient()
         .auth.getSession()
         .then(({ data }) => {
-          if (!cancelled && data.session) router.replace('/dashboard');
+          if (cancelled || !data.session) return;
+          const u = data.session.user;
+          setAuthUser({
+            name: (u.user_metadata?.full_name as string | undefined) || u.email || 'there',
+            email: u.email || '',
+          });
         })
         .catch(() => {});
     } catch {
@@ -61,7 +72,19 @@ export default function LoginScreen() {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, []);
+
+  const signOut = async () => {
+    setSigningOut(true);
+    try {
+      await createClient().auth.signOut();
+    } catch {
+      /* ignore */
+    } finally {
+      setAuthUser(null);
+      setSigningOut(false);
+    }
+  };
 
   const switchMode = (m: Mode) => {
     setMode(m);
@@ -197,7 +220,46 @@ export default function LoginScreen() {
             <span>Framework Labs</span>
           </div>
 
-          {mode === 'forgot' ? (
+          {authUser ? (
+            <div className="welcome-back">
+              <h2>Welcome back, {authUser.name}</h2>
+              <p className="sub">Pick up where you left off.</p>
+
+              <div className="quick-actions">
+                <button type="button" className="quick-action primary" onClick={() => router.push('/dashboard')}>
+                  <span className="badge">
+                    <Icon name="create" />
+                  </span>
+                  <div>
+                    <strong>Dashboard</strong>
+                    <span>Your projects, simulations and account, all in one place.</span>
+                  </div>
+                </button>
+                <button type="button" className="quick-action" onClick={() => router.push('/dashboard?section=projects')}>
+                  <span className="badge">
+                    <Icon name="test" />
+                  </span>
+                  <div>
+                    <strong>Recent project</strong>
+                    <span>Jump back into what you were building.</span>
+                  </div>
+                </button>
+                <button type="button" className="quick-action" onClick={() => router.push('/dashboard?section=profile')}>
+                  <span className="badge">
+                    <Icon name="debug" />
+                  </span>
+                  <div>
+                    <strong>Settings</strong>
+                    <span>Profile, security and API keys.</span>
+                  </div>
+                </button>
+              </div>
+
+              <button type="button" className="link-btn signout" onClick={signOut} disabled={signingOut}>
+                Not {authUser.name}? {signingOut ? 'Signing out…' : 'Sign out'}
+              </button>
+            </div>
+          ) : mode === 'forgot' ? (
             <button type="button" className="link-btn back" onClick={() => switchMode('signin')}>
               &larr; Back to sign in
             </button>
@@ -212,6 +274,8 @@ export default function LoginScreen() {
             </div>
           )}
 
+          {!authUser && (
+          <>
           <h2>{title}</h2>
           <p className="sub">{sub}</p>
 
@@ -278,6 +342,8 @@ export default function LoginScreen() {
           </form>
 
           {mode === 'signup' && <p className="fineprint">By creating an account you agree to the terms of use and privacy policy.</p>}
+          </>
+          )}
         </div>
       </main>
     </div>
