@@ -15,6 +15,7 @@ type Sim = {
   resize: () => void;
   dispose: () => void;
   setPhaseLock: (i: number | null) => void;
+  tryExplodeAt: (clientX: number, clientY: number) => void;
 };
 
 /** Live hazard demo for the login brand panel: a small house tested against
@@ -81,7 +82,8 @@ export default function SimPanel() {
       <canvas
         ref={canvasRef}
         className="sim-canvas"
-        aria-label="Live demo: a small house tested against flood, high winds, earthquake and fire. Use the dots below to pick one."
+        aria-label="Live demo: a small house tested against flood, high winds, earthquake and fire. Use the dots below to pick one. Click the house for a surprise."
+        onClick={(e) => simRef.current?.tryExplodeAt(e.clientX, e.clientY)}
         onTouchStart={(e) => (touchX.current = e.touches[0].clientX)}
         onTouchEnd={(e) => {
           if (touchX.current === null) return;

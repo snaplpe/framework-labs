@@ -181,6 +181,9 @@ export class HouseSim {
   private last = 0;
   private phaseLock: number | null = null;
   private phaseLockStart = 0;
+  // Easter egg: click the house to blow it apart, then it reassembles.
+  private exploding = false;
+  private explodeStart = 0;
 
   constructor(canvas: HTMLCanvasElement, onPhase?: (phase: string, index: number, progress: number) => void) {
     this.label = onPhase;
@@ -468,6 +471,34 @@ export class HouseSim {
     this.glow.intensity = this.glowWash.intensity = 0;
 
     // external force per part, then damped spring toward home pose
+    if (this.exploding) {
+      const et = (performance.now() - this.explodeStart) / 1000;
+      const OUT = 0.9, HOLD = 0.35, BACK = 0.55, TOTAL = OUT + HOLD + BACK;
+      const f = Math.min(et, OUT);
+      for (const p of this.parts) {
+        const scatter = new THREE.Vector3(
+          p.home.x + p.vel.x * f,
+          p.home.y + p.vel.y * f - 2.2 * f * f,
+          p.home.z + p.vel.z * f
+        );
+        if (et < OUT + HOLD) {
+          p.mesh.position.copy(scatter);
+          p.mesh.rotation.set(p.rot.x + p.avel.x * f, p.avel.y * f, p.rot.z + p.avel.z * f);
+        } else if (et < TOTAL) {
+          const ease = 1 - Math.pow(1 - (et - OUT - HOLD) / BACK, 3);
+          p.mesh.position.lerpVectors(scatter, p.home, ease);
+          p.mesh.rotation.set(
+            THREE.MathUtils.lerp(p.rot.x + p.avel.x * f, p.rot.x, ease),
+            THREE.MathUtils.lerp(p.avel.y * f, 0, ease),
+            THREE.MathUtils.lerp(p.rot.z + p.avel.z * f, p.rot.z, ease)
+          );
+        } else {
+          this.exploding = false;
+          p.mesh.position.copy(p.home);
+          p.mesh.rotation.copy(p.rot);
+        }
+      }
+    } else
     for (const p of this.parts) {
       let dx = 0, dy = 0, dz = 0, rx = 0, rz = 0;
       if (phase === 0) {
@@ -603,6 +634,31 @@ export class HouseSim {
       this.phaseLockStart = now;
     }
     this.last = -1;
+  }
+
+  /** Easter egg: call with a click's page coordinates. If it lands on the
+   *  house, blows the pieces apart and reassembles them a moment later. */
+  tryExplodeAt(clientX: number, clientY: number) {
+    if (this.exploding) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    if (ray.intersectObjects(this.house.children, true).length === 0) return;
+
+    this.exploding = true;
+    this.explodeStart = performance.now();
+    for (const p of this.parts) {
+      const dir = new THREE.Vector3(p.home.x, 0, p.home.z);
+      if (dir.lengthSq() < 1e-4) dir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+      dir.normalize();
+      const speed = 2.3 + Math.random() * 2.4;
+      p.vel.set(dir.x * speed, 2.1 + Math.random() * 2.3, dir.z * speed);
+      p.avel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+    }
   }
 
   /** Stop the live loop (setTime still renders on demand). */
