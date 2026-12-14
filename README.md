@@ -1,135 +1,172 @@
 # framework-labs
 
-Next.js 14 + Supabase starter with Auth, RLS, and CI/CD.
+Architecture Simulation Platform — Next.js 14 + Supabase + Vercel
 
-## Stack
+## Features
 
-- **Framework**: Next.js 14 (App Router, Server Actions)
-- **Database**: Supabase (PostgreSQL + Auth + Storage)
-- **Deployment**: Vercel
-- **CI/CD**: GitHub Actions
+### Core Platform
+- **Project Management**: Create, version, duplicate, export/import projects
+- **Simulation Engine**: Queue-based async simulations with cost tracking
+- **Scenario Builder**: Seismic, fire, flood, wind, blast, custom scenarios
+- **Results Visualization**: Stress heatmaps, displacement fields, pass/fail analysis
+- **Real-time Collaboration**: Yjs-based collaborative editing (planned)
+
+### Security & Auth
+- **MFA**: TOTP (Google Authenticator/Authy) + WebAuthn/passkeys
+- **Session Management**: Device tracking, revocation, concurrency limits
+- **API Keys**: Scoped, rotatable, with spend caps
+- **Audit Logging**: Immutable 7-year retention
+- **Rate Limiting**: Per-IP, per-user, per-endpoint
+- **Cookie Security**: HttpOnly, Secure, SameSite=Strict, rotating refresh tokens
+
+### Teams & Billing
+- **Team Workspaces**: Role-based access (Owner/Admin/Engineer/View)
+- **Invitations**: Expiring tokens, approval workflows
+- **Share Links**: Time-limited, permissioned, revocable
+- **Stripe Billing**: Tiered plans, metered usage, portal
+
+### Infrastructure
+- **Supabase**: Postgres + Auth + Storage + Realtime
+- **Vercel**: Edge deployment, preview deployments
+- **GitHub Actions**: CI/CD with preview/production
+- **Upstash Redis**: Rate limiting, queues, idempotency
+- **Modal**: GPU simulation workers (off Vercel)
 
 ## Quick Start
 
-### 1. Prerequisites
-
+### Prerequisites
 - Node.js 20+
 - GitHub account
 - Vercel account (connect via GitHub)
 - Supabase account (connect via GitHub)
 
-### 2. Local Setup
-
+### 1. Clone & Install
 ```bash
-# Clone and install
-git clone https://github.com/YOUR_USERNAME/framework-labs.git
+git clone https://github.com/VeryCoolChip/framework-labs.git
 cd framework-labs
 npm install
+```
 
-# Copy environment template
+### 2. Environment Setup
+```bash
 cp .env.example .env.local
 ```
 
-Edit `.env.local` with your Supabase credentials:
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-```
+Edit `.env.local` with your Supabase credentials from **Settings → API**:
+- `NEXT_PUBLIC_SUPABASE_URL` = Project URL
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` = anon public key
+- `SUPABASE_SERVICE_ROLE_KEY` = service_role secret (server only!)
 
 ### 3. Supabase Setup
+```bash
+# Link to your Supabase project
+npx supabase link --project-ref YOUR_PROJECT_REF
 
-1. Create a project at [supabase.com](https://supabase.com)
-2. Go to **Settings → API** and copy:
-   - Project URL → `NEXT_PUBLIC_SUPABASE_URL`
-   - anon/public key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-3. Go to **Settings → Database** and copy:
-   - Connection string (for migrations)
-4. Run migrations locally:
-   ```bash
-   npx supabase link --project-ref YOUR_PROJECT_REF
-   npx supabase db push
-   ```
+# Push migrations
+npx supabase db push
+```
 
-### 4. Vercel Deployment
+Or manually run migrations in Supabase Dashboard → SQL Editor:
+1. `supabase/migrations/20240101000000_initial_schema.sql`
+2. `supabase/migrations/20240101000001_security_foundation.sql`
+3. `supabase/migrations/20240101000002_profiles_security.sql`
 
-1. Import the repo in Vercel
-2. Add Environment Variables in Vercel dashboard:
+### 4. Storage Buckets
+Create in Supabase Dashboard → Storage:
+- `avatars` (public, 5MB, images)
+- `project-files` (private, 100MB, JSON/IFC/STEP)
+- `exports` (private, 50MB, PDF/CSV/ZIP)
+
+### 5. Vercel Deployment
+1. Import repo in Vercel → **Add New Project**
+2. Add Environment Variables in Vercel Dashboard:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - `SUPABASE_SERVICE_ROLE_KEY` (from Supabase Settings → API)
-3. Deploy
+   - `SUPABASE_SERVICE_ROLE_KEY`
+2. Deploy
 
 ### 5. GitHub Actions Secrets
+Add in GitHub → Settings → Secrets → Actions:
+| Secret | Value |
+|--------|-------|
+| `VERCEL_TOKEN` | Vercel Account → Tokens |
+| `VERCEL_ORG_ID` | `vercel inspect` output |
+| `VERCEL_PROJECT_ID` | `vercel inspect` output |
+| `NEXT_PUBLIC_SUPABASE_URL` | Same as Vercel |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Same as Vercel |
 
-Add these in GitHub repo → Settings → Secrets → Actions:
+### 6. Optional Services
+- **Upstash Redis**: For rate limiting (add `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`)
+- **Stripe**: For billing (add keys + webhook)
+- **Modal**: For GPU simulations (add token)
 
-| Secret | Source |
-|--------|--------|
-| `VERCEL_TOKEN` | Vercel Account Settings → Tokens |
-| `VERCEL_ORG_ID` | `vercel inspect` or project settings |
-| `VERCEL_PROJECT_ID` | `vercel inspect` or project settings |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase Settings → API |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase Settings → API |
+## Development
+
+```bash
+npm run dev          # Start dev server (localhost:3000)
+npm run build        # Production build
+npm run lint         # ESLint
+npm run typecheck    # TypeScript check
+npm run db:push      # Push migrations to Supabase
+npm run db:types     # Generate TypeScript types
+```
 
 ## Project Structure
 
 ```
 src/
 ├── app/                    # Next.js App Router
-│   ├── globals.css         # CSS variables + base styles
-│   ├── layout.tsx          # Root layout
-│   └── page.tsx            # Home page with auth UI
+│   ├── auth/               # Auth routes (login, signup, MFA, etc.)
+│   ├── dashboard/          # Protected dashboard
+│   ├── projects/           # Project CRUD
+│   ├── simulations/        # Simulation routes
+│   ├── teams/              # Team management
+│   ├── auth/               # Auth API routes
+│   └── api/                # Other API routes
+├── components/
+│   ├── auth/               # Auth components (forms, MFA, sessions)
+│   └── projects/           # Project components (dashboard, detail)
 ├── lib/
-│   └── supabase/
-│       ├── client.ts       # Browser client (SSR-compatible)
-│       ├── server.ts       # Server client (RSC + Server Actions)
-│       └── admin.ts        # Service role client (admin ops)
-├── middleware.ts           # Session refresh on every request
-└── types/                  # Generated Supabase types (run `npm run db:types`)
+│   ├── auth/               # Auth utilities (client, server, actions)
+│   ├── supabase/           # Supabase clients (client, server, admin)
+│   └── db/                 # Database utilities (audit, rate limit)
+└── middleware.ts           # Rate limiting, security headers
 
 supabase/
 ├── config.toml             # Local Supabase config
 └── migrations/             # SQL migrations
 ```
 
-## Auth Flow
+## Security Checklist (Launch)
 
-- **Middleware** refreshes session on every request
-- **Server Components** use `createClient()` from `server.ts`
-- **Client Components** use `createClient()` from `client.ts`
-- **Admin operations** use `createAdminClient()` from `admin.ts`
+- [ ] CSP tested with WASM/WebWorker
+- [ ] All auth cookies: `HttpOnly; Secure; SameSite=Strict`
+- [ ] Refresh token rotation + reuse detection
+- [ ] Rate limiting on `/auth/*`, `/api/simulations/*`
+- [ ] CSP `report-uri` to Sentry
+- [ ] HSTS preload submitted
+- [ ] `security.txt` + PGP key published
+- [ ] Cookie banner blocks non-necessary until consent
+- [ ] Terms/Privacy/Cookie pages accessible
+- [ ] DPA downloadable for B2B
+- [ ] Audit log covers all sensitive actions
+- [ ] RLS enabled on every table
+- [ ] Service role key only in Vercel env
+- [ ] Stripe webhook signature verification
+- [ ] Backup/restore tested (PITR)
+- [ ] Incident response runbook written
 
-## Database
+## Architecture Decisions
 
-### Profiles Table
-
-Extends `auth.users` with `full_name`, `avatar_url`. RLS policies ensure users only access their own data.
-
-### Storage
-
-`avatars` bucket with policies for user-scoped uploads.
-
-## Commands
-
-```bash
-npm run dev          # Start dev server
-npm run build        # Production build
-npm run lint         # ESLint
-npm run typecheck    # TypeScript check
-npm run db:push      # Push migrations to Supabase
-npm run db:pull      # Pull schema from Supabase
-npm run db:reset     # Reset local DB
-npm run db:types     # Generate TypeScript types
-```
-
-## Security Notes
-
-- **Never** commit `.env.local` or service role keys
-- Service role key only in Vercel Environment Variables
-- RLS enabled on all tables
-- Middleware validates session on every request
-- Server Actions validate auth before mutations
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| State sync | Supabase Realtime + Yjs | Built-in, scales |
+| Simulation compute | Modal GPU workers | Off Vercel, cost-effective |
+| Version control | Postgres temporal tables | Native, simple |
+| Encryption | Client-side (Web Crypto) for Pro+ | Zero-knowledge |
+| Monorepo | Single Next.js app | Simplicity |
+| Components | shadcn/ui + Radix | Accessible, customizable |
+| Forms | React Hook Form + Zod | Type-safe |
 
 ## License
 
