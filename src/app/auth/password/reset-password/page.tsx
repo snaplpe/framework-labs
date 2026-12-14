@@ -32,7 +32,7 @@ export default function ResetPasswordPage() {
     const result = await updatePassword(password);
 
     if (result.error) {
-      setError(result.error);
+      setError(result.error.message || 'Failed to update password');
     } else {
       setSuccess(true);
       setTimeout(() => router.push('/dashboard'), 2000);
