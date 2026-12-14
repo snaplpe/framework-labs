@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { logAudit } from '@/lib/db/audit';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -12,21 +11,29 @@ const CreateProjectSchema = z.object({
   isPublic: z.boolean().optional(),
 });
 
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://framework-labs.vercel.app';
+
+async function logAudit(action: string, resourceType: string | null, resourceId: string | null, metadata: Record<string, unknown>) {
+  try {
+    const admin = (await import('@/lib/supabase/admin')).createAdminClient();
+    await admin.from('audit_log').insert({
+      action,
+      resource_type: resourceType,
+      resource_id: resourceId,
+      metadata,
+    });
+  } catch (error) {
+    console.error('Audit log failed:', error);
+  }
+}
+
 export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const body = await request.json();
 
-  // Get user from auth header or session
-  const authHeader = request.headers.get('authorization');
-  if (!authHeader?.startsWith('Bearer ')) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
-  // In production, validate the JWT token here
-  // For now, we'll extract user from a custom header set by middleware
   const userId = request.headers.get('x-user-id');
   if (!userId) {
-    return NextResponse.json({ error: 'User not found' }, { status: 401 });
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   const parsed = CreateProjectSchema.safeParse(body);
@@ -37,7 +44,7 @@ export async function POST(request: NextRequest) {
   const { name, description, location, tags, isPublic } = parsed.data;
 
   const projectId = uuidv4();
-  const { data: project, error } = await createAdminClient()
+  const { data: project, error } = await admin
     .from('projects')
     .insert({
       id: projectId,
@@ -56,7 +63,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Add owner as project member
-  await createAdminClient()
+  await admin
     .from('project_members')
     .insert({
       project_id: projectId,
@@ -65,16 +72,7 @@ export async function POST(request: NextRequest) {
     });
 
   // Audit log
-  await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/audit/log`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action: 'project.create',
-      resource_type: 'project',
-      resource_id: projectId,
-      metadata: { name: project.name },
-    }),
-  });
+  await logAudit('project.create', 'project', projectId, { name: project.name });
 
   return NextResponse.json({ project });
 }

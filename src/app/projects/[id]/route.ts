@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { logAudit } from '@/lib/db/audit';
 import { z } from 'zod';
 
 const UpdateProjectSchema = z.object({
@@ -11,11 +10,27 @@ const UpdateProjectSchema = z.object({
   isPublic: z.boolean().optional(),
 });
 
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://framework-labs.vercel.app';
+
+async function logAudit(action: string, resourceType: string | null, resourceId: string | null, metadata: Record<string, unknown>) {
+  try {
+    const admin = (await import('@/lib/supabase/admin')).createAdminClient();
+    await admin.from('audit_log').insert({
+      action,
+      resource_type: resourceType,
+      resource_id: resourceId,
+      metadata,
+    });
+  } catch (error) {
+    console.error('Audit log failed:', error);
+  }
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const admin = createAdminClient();
+  const admin = (await import('@/lib/supabase/admin')).createAdminClient();
   const { id } = await params;
 
   const userId = request.headers.get('x-user-id');
@@ -24,7 +39,7 @@ export async function GET(
   }
 
   // Check access
-  const { data: member } = await createAdminClient()
+  const { data: member } = await admin
     .from('project_members')
     .select('role')
     .eq('project_id', id)
@@ -35,7 +50,7 @@ export async function GET(
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 
-  const { data: project, error } = await createAdminClient()
+  const { data: project, error } = await admin
     .from('projects')
     .select('*')
     .eq('id', id)
@@ -52,7 +67,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const admin = createAdminClient();
+  const admin = (await import('@/lib/supabase/admin')).createAdminClient();
   const { id } = await params;
 
   const userId = request.headers.get('x-user-id');
@@ -61,7 +76,7 @@ export async function PATCH(
   }
 
   // Check admin/owner access
-  const { data: member } = await createAdminClient()
+  const { data: member } = await admin
     .from('project_members')
     .select('role')
     .eq('project_id', id)
@@ -85,7 +100,7 @@ export async function PATCH(
     return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
   }
 
-  const { data: project, error } = await createAdminClient()
+  const { data: project, error } = await admin
     .from('projects')
     .update(parsed.data)
     .eq('id', id)
@@ -97,16 +112,7 @@ export async function PATCH(
   }
 
   // Audit log
-  await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/audit/log`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action: 'project.update',
-      resource_type: 'project',
-      resource_id: id,
-      metadata: parsed.data,
-    }),
-  );
+  await logAudit('project.update', 'project', id, parsed.data);
 
   return NextResponse.json({ project });
 }
@@ -115,7 +121,7 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const admin = createAdminClient();
+  const admin = (await import('@/lib/supabase/admin')).createAdminClient();
   const { id } = await params;
 
   const userId = request.headers.get('x-user-id');
@@ -124,7 +130,7 @@ export async function DELETE(
   }
 
   // Check owner access
-  const { data: member } = await createAdminClient()
+  const { data: member } = await admin
     .from('project_members')
     .select('role')
     .eq('project_id', id)
@@ -135,7 +141,7 @@ export async function DELETE(
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const { error } = await createAdminClient()
+  const { error } = await admin
     .from('projects')
     .delete()
     .eq('id', id);
@@ -145,15 +151,7 @@ export async function DELETE(
   }
 
   // Audit log
-  await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/audit/log`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action: 'project.delete',
-      resource_type: 'project',
-      resource_id: id,
-    }),
-  });
+  await logAudit('project.delete', 'project', id, {});
 
   return NextResponse.json({ success: true });
 }

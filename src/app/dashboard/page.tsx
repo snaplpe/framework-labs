@@ -24,9 +24,6 @@ export default function Dashboard() {
     return null;
   }
 
-  // Check if terms need to be accepted
-  // In a real app, this would come from the user profile
-
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Sidebar */}
@@ -80,6 +77,11 @@ export default function Dashboard() {
   );
 }
 
+async function signOut() {
+  const supabase = (await import('@/lib/auth/client')).createClient();
+  await supabase.auth.signOut();
+}
+
 // Placeholder components for sections not fully implemented yet
 function SimulationList() {
   return (
@@ -87,7 +89,7 @@ function SimulationList() {
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold">Simulations</h1>
         <button className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">New Simulation</button>
-      </h1>
+      </div>
       <p className="text-gray-500">Simulation history and management coming soon...</p>
     </div>
   );

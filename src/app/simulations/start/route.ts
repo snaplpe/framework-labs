@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { logAudit } from '@/lib/db/audit';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -11,6 +10,22 @@ const StartSimulationSchema = z.object({
   parameters: z.record(z.unknown()).optional(),
 });
 
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://framework-labs.vercel.app';
+
+async function logAudit(action: string, resourceType: string | null, resourceId: string | null, metadata: Record<string, unknown>) {
+  try {
+    const admin = (await import('@/lib/supabase/admin')).createAdminClient();
+    await admin.from('audit_log').insert({
+      action,
+      resource_type: resourceType,
+      resource_id: resourceId,
+      metadata,
+    });
+  } catch (error) {
+    console.error('Audit log failed:', error);
+  }
+}
+
 export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const body = await request.json();
@@ -20,13 +35,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const parsed = z.object({
-    projectId: z.string().uuid(),
-    scenarioId: z.string().uuid(),
-    idempotencyKey: z.string().uuid(),
-    parameters: z.record(z.unknown()).optional(),
-  }).safeParse(body);
-
+  const parsed = StartSimulationSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
   }
@@ -34,7 +43,7 @@ export async function POST(request: NextRequest) {
   const { projectId, scenarioId, idempotencyKey, parameters } = parsed.data;
 
   // Idempotency check
-  const { data: existing } = await createAdminClient()
+  const { data: existing } = await admin
     .from('idempotency_keys')
     .select('response')
     .eq('key', idempotencyKey)
@@ -46,7 +55,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Authorization: user must have Engineer+ access to project
-  const { data: member } = await createAdminClient()
+  const { data: member } = await admin
     .from('project_members')
     .select('role')
     .eq('project_id', projectId)
@@ -57,11 +66,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Insufficient permissions' }, { status: 403 });
   }
 
-  // Rate limit per user
-  // (Rate limiting is handled by middleware)
-
   // Validate scenario exists and belongs to project
-  const { data: scenario } = await createAdminClient()
+  const { data: scenario } = await admin
     .from('scenarios')
     .select('id, project_id, config')
     .eq('id', scenarioId)
@@ -82,9 +88,9 @@ export async function POST(request: NextRequest) {
   }
 
   // Create job record
-  const jobId = crypto.randomUUID();
-  const { error: jobError } = await createAdminClient().from('simulation_jobs').insert({
-    id: crypto.randomUUID(),
+  const jobId = uuidv4();
+  const { error: jobError } = await admin.from('simulation_jobs').insert({
+    id: jobId,
     project_id: projectId,
     user_id: userId,
     scenario_id: scenarioId,
@@ -97,13 +103,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Failed to queue simulation' }, { status: 400 });
   }
 
-  // Queue to Redis (Modal worker picks up)
-  // This would integrate with your queue system
-  // await queue.add('run', { jobId });
-
   // Cache idempotency response
   const response = { jobId, status: 'queued' };
-  await createAdminClient().from('idempotency_keys').insert({
+  await admin.from('idempotency_keys').insert({
     key: idempotencyKey,
     user_id: userId,
     response,
@@ -111,16 +113,7 @@ export async function POST(request: NextRequest) {
   });
 
   // Audit log
-  await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/audit/log`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action: 'simulation.start',
-      resource_type: 'simulation',
-      resource_id: jobId,
-      metadata: { projectId, scenarioId },
-    }),
-  );
+  await logAudit('simulation.start', 'simulation', jobId, { projectId, scenarioId });
 
   return NextResponse.json({ jobId, status: 'queued' });
 }

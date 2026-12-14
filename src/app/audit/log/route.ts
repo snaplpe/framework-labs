@@ -5,20 +5,17 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const body = await request.json();
 
-  // This endpoint is called by other API routes to log audit entries
-  // In production, validate the request comes from internal services
   const { action, resourceType, resourceId, metadata } = body;
 
   if (!action) {
     return NextResponse.json({ error: 'Action required' }, { status: 400 });
   }
 
-  const { error } = await createAdminClient().from('audit_log').insert({
+  const { error } = await admin.from('audit_log').insert({
     action,
     resource_type: resourceType,
     resource_id: resourceId,
     metadata: metadata || {},
-    // IP and user_agent set by middleware
   });
 
   if (error) {

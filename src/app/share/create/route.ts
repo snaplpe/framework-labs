@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { logAudit } from '@/lib/db/audit';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -9,7 +8,23 @@ const CreateShareLinkSchema = z.object({
   permission: z.enum(['view', 'comment', 'edit']),
   expiresAt: z.string().datetime().optional(),
   maxUses: z.number().int().positive().optional(),
-});
+);
+
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://framework-labs.vercel.app';
+
+async function logAudit(action: string, resourceType: string | null, resourceId: string | null, metadata: Record<string, unknown>) {
+  try {
+    const admin = (await import('@/lib/supabase/admin')).createAdminClient();
+    await admin.from('audit_log').insert({
+      action,
+      resource_type: resourceType,
+      resource_id: resourceId,
+      metadata,
+    });
+  } catch (error) {
+    console.error('Audit log failed:', error);
+  }
+}
 
 export async function POST(request: NextRequest) {
   const admin = createAdminClient();
@@ -55,18 +70,9 @@ export async function POST(request: NextRequest) {
   }
 
   // Audit log
-  await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/audit/log`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action: 'share.create',
-      resource_type: 'share_link',
-      resource_id: link.id,
-      metadata: { project_id: projectId, permission },
-    }),
-  });
+  await logAudit('share.create', 'share_link', link.id, { project_id: projectId, permission });
 
-  const shareUrl = `${process.env.NEXT_PUBLIC_APP_URL}/shared/${token}`;
+  const shareUrl = `${APP_URL}/shared/${token}`;
 
   return NextResponse.json({ link: { ...link, shareUrl } });
 }

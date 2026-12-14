@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { logAudit } from '@/lib/db/audit';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -11,7 +10,23 @@ const CreateScenarioSchema = z.object({
   type: z.enum(['seismic', 'fire', 'flood', 'wind', 'blast', 'custom']),
   config: z.record(z.unknown()).default({}),
   isTemplate: z.boolean().optional(),
-});
+);
+
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://framework-labs.vercel.app';
+
+async function logAudit(action: string, resourceType: string | null, resourceId: string | null, metadata: Record<string, unknown>) {
+  try {
+    const admin = (await import('@/lib/supabase/admin')).createAdminClient();
+    await admin.from('audit_log').insert({
+      action,
+      resource_type: resourceType,
+      resource_id: resourceId,
+      metadata,
+    });
+  } catch (error) {
+    console.error('Audit log failed:', error);
+  }
+}
 
 export async function POST(request: NextRequest) {
   const admin = createAdminClient();
@@ -56,16 +71,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Audit log
-  await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/audit/log`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action: 'scenario.create',
-      resource_type: 'scenario',
-      resource_id: scenario.id,
-      metadata: { project_id: projectId, type },
-    }),
-  });
+  await logAudit('scenario.create', 'scenario', scenario.id, { project_id: projectId, type });
 
   return NextResponse.json({ scenario });
 }
