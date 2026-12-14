@@ -22,13 +22,14 @@ function Logo({ size = 24 }: { size?: number }) {
   );
 }
 
-function Icon({ name }: { name: 'learn' | 'create' | 'test' }) {
+function Icon({ name }: { name: 'learn' | 'create' | 'test' | 'debug' }) {
   const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
       {name === 'learn' && <path {...p} d="M3 8.5 12 4l9 4.5-9 4.5zM7 11v4.5c0 1 2.2 2.5 5 2.5s5-1.5 5-2.5V11" />}
       {name === 'create' && <path {...p} d="M12 3 3 8v8l9 5 9-5V8zM12 12 3 8M12 12l9-4M12 12v9" />}
       {name === 'test' && <path {...p} d="M4 20h16M6 20V10M12 20V4M18 20v-7" />}
+      {name === 'debug' && <path {...p} d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3M8 11l2 2 4-4" />}
     </svg>
   );
 }
@@ -166,7 +167,16 @@ export default function LoginScreen() {
                 </span>
                 <div>
                   <strong>Test</strong>
-                  <span>Check a design and see what to improve.</span>
+                  <span>Test designs against realistic simulations.</span>
+                </div>
+              </li>
+              <li>
+                <span className="badge">
+                  <Icon name="debug" />
+                </span>
+                <div>
+                  <strong>Debug</strong>
+                  <span>Find and fix structural mistakes.</span>
                 </div>
               </li>
             </ul>

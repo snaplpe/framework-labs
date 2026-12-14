@@ -13,25 +13,29 @@
   padding: 40px 56px;
   color: #fff;
   background:
-    radial-gradient(1200px 600px at 10% -10%, rgba(255, 255, 255, 0.14), transparent 60%),
-    linear-gradient(160deg, #2563eb 0%, #1d4ed8 45%, #172e8f 100%);
+    radial-gradient(1100px 650px at 6% -10%, rgba(148, 217, 255, 0.28), transparent 60%),
+    radial-gradient(900px 750px at 102% 112%, rgba(129, 95, 255, 0.22), transparent 58%),
+    linear-gradient(155deg, #2186eb 0%, #2f66e6 26%, #3350d6 54%, #1c2f8f 80%, #141f63 100%);
 }
 .dark .login-brand,
 :root:not(.light) .login-brand {
   background:
-    radial-gradient(1200px 600px at 10% -10%, rgba(120, 160, 255, 0.18), transparent 60%),
+    radial-gradient(1100px 650px at 6% -10%, rgba(120, 170, 255, 0.2), transparent 60%),
+    radial-gradient(900px 750px at 102% 112%, rgba(99, 70, 220, 0.18), transparent 58%),
     linear-gradient(160deg, #1b2a5e 0%, #121b3d 55%, #0b1128 100%);
 }
 :root.light .login-brand {
   background:
-    radial-gradient(1200px 600px at 10% -10%, rgba(255, 255, 255, 0.14), transparent 60%),
-    linear-gradient(160deg, #2563eb 0%, #1d4ed8 45%, #172e8f 100%);
+    radial-gradient(1100px 650px at 6% -10%, rgba(148, 217, 255, 0.28), transparent 60%),
+    radial-gradient(900px 750px at 102% 112%, rgba(129, 95, 255, 0.22), transparent 58%),
+    linear-gradient(155deg, #2186eb 0%, #2f66e6 26%, #3350d6 54%, #1c2f8f 80%, #141f63 100%);
 }
 @media (prefers-color-scheme: light) {
   :root:not(.dark) .login-brand {
     background:
-      radial-gradient(1200px 600px at 10% -10%, rgba(255, 255, 255, 0.14), transparent 60%),
-      linear-gradient(160deg, #2563eb 0%, #1d4ed8 45%, #172e8f 100%);
+      radial-gradient(1100px 650px at 6% -10%, rgba(148, 217, 255, 0.28), transparent 60%),
+      radial-gradient(900px 750px at 102% 112%, rgba(129, 95, 255, 0.22), transparent 58%),
+      linear-gradient(155deg, #2186eb 0%, #2f66e6 26%, #3350d6 54%, #1c2f8f 80%, #141f63 100%);
   }
 }
 
@@ -110,27 +114,39 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 14px;
+  bottom: 16px;
   display: flex;
   justify-content: center;
-  gap: 8px;
+  align-items: center;
+  gap: 11px;
+  z-index: 2;
 }
 .sim-dot {
-  width: 20px;
-  height: 5px;
+  position: relative;
+  width: 8px;
+  height: 8px;
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.4);
+  box-shadow: 0 1px 4px rgba(5, 10, 30, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.1) inset;
   cursor: pointer;
-  transition: background 0.2s, width 0.2s;
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.25s, box-shadow 0.25s, width 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.sim-dot::before {
+  /* larger invisible hit target so the dot itself can stay small */
+  content: '';
+  position: absolute;
+  inset: -9px;
 }
 .sim-dot:hover {
-  background: rgba(255, 255, 255, 0.52);
+  background: rgba(255, 255, 255, 0.75);
+  transform: scale(1.2);
 }
 .sim-dot.is-active {
-  width: 26px;
+  width: 24px;
   background: linear-gradient(90deg, #4ade80, #8fd3ff);
+  box-shadow: 0 2px 10px rgba(79, 209, 197, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.2) inset;
 }
 
 /* Hero text and the demo panel flow together as one block, and that block is

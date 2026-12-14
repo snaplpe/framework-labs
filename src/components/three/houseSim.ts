@@ -118,16 +118,41 @@ type Part = {
   top: number; // height factor 0..1 (sway increases with height)
 };
 
+// Real tangent-space normal maps, baked in Blender/Cycles from procedural
+// bump sources (brick-row lap siding, voronoi+noise shingle scales, wave-
+// distorted wood grain) rather than drawn — so grazing light actually
+// catches board seams, shingle edges and grain instead of the surface
+// reading flat under anything but head-on light.
+function loadNormal(path: string, repeat: [number, number]) {
+  const loader = new THREE.TextureLoader();
+  const tex = loader.load(path);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(...repeat);
+  return tex;
+}
+
 function buildMaterials() {
   const wood = woodTexture(); wood.repeat.set(1, 3);
   const siding = sidingTexture(); siding.repeat.set(2, 1);
   const shingle = shingleTexture(); shingle.repeat.set(2, 1.4);
   const concrete = concreteTexture(); concrete.repeat.set(2, 2);
+  const woodN = loadNormal('/textures/wood_normal.png', [1, 3]);
+  const sidingN = loadNormal('/textures/siding_normal.png', [2, 1]);
+  const shingleN = loadNormal('/textures/shingle_normal.png', [2, 1.4]);
   return {
     concrete: new THREE.MeshStandardMaterial({ map: concrete, color: 0xd7dade, roughness: 0.92, envMapIntensity: 0.6 }),
-    wood: new THREE.MeshStandardMaterial({ map: wood, color: 0xffffff, roughness: 0.75, envMapIntensity: 0.5 }),
-    wall: new THREE.MeshStandardMaterial({ map: siding, color: 0xffffff, roughness: 0.88, envMapIntensity: 0.5 }),
-    roof: new THREE.MeshStandardMaterial({ map: shingle, color: 0xffffff, roughness: 0.75, envMapIntensity: 0.6 }),
+    wood: new THREE.MeshStandardMaterial({
+      map: wood, color: 0xffffff, roughness: 0.75, envMapIntensity: 0.5,
+      normalMap: woodN, normalScale: new THREE.Vector2(0.6, 0.6),
+    }),
+    wall: new THREE.MeshStandardMaterial({
+      map: siding, color: 0xffffff, roughness: 0.88, envMapIntensity: 0.5,
+      normalMap: sidingN, normalScale: new THREE.Vector2(0.9, 0.9),
+    }),
+    roof: new THREE.MeshStandardMaterial({
+      map: shingle, color: 0xffffff, roughness: 0.75, envMapIntensity: 0.6,
+      normalMap: shingleN, normalScale: new THREE.Vector2(1.1, 1.1),
+    }),
     glass: new THREE.MeshPhysicalMaterial({
       color: 0x7fa8c9, roughness: 0.05, metalness: 0, transmission: 0.55, thickness: 0.05,
       envMapIntensity: 1.4, clearcoat: 0.6, clearcoatRoughness: 0.1,
@@ -150,7 +175,6 @@ export class HouseSim {
   private glow!: THREE.PointLight;
   private glowWash!: THREE.PointLight;
   private sun!: THREE.DirectionalLight;
-  private sky!: THREE.Color;
   private label?: (phase: string, index: number, progress: number) => void;
   private raf = 0;
   private t0 = performance.now();
@@ -174,8 +198,11 @@ export class HouseSim {
     this.camera.position.set(7.2, 4.6, 9.2);
     this.camera.lookAt(0, 1.4, 0);
 
-    this.sky = new THREE.Color(0x0e1630);
-    this.scene.fog = new THREE.Fog(this.sky, 16, 30);
+    // No scene fog: fog was there to fade geometry into a sky dome that no
+    // longer exists (the panel's own CSS background shows through instead),
+    // and at this camera angle its near/far planes created their own false
+    // "horizon" line on the large water sheet — the same problem removing
+    // the ground was meant to fix, just moved one step later.
 
     // Baked equirectangular sky (Blender/Cycles, Hosek-Wilkie) drives both the
     // environment reflections (glass, metal) and the ambient fill light.
@@ -424,10 +451,7 @@ export class HouseSim {
     const ramp = Math.min(pt / 1.2, 1) * Math.min((PHASE_LEN - pt) / 1.2, 1); // ease in/out
     this.label?.(PHASES[phase], phase, pt / PHASE_LEN);
 
-    // sky + sun per hazard
-    const skies = [0x16233f, 0x1a2338, 0x241f33, 0x2a1512];
-    this.sky.setHex(skies[phase]);
-    (this.scene.fog as THREE.Fog).color.copy(this.sky);
+    // sun per hazard (dimmer during the fire phase so the glow reads)
     this.sun.intensity = phase === 3 ? 0.7 : 1.4;
 
     // reset hazard visuals
