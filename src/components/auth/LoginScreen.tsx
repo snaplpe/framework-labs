@@ -22,7 +22,7 @@ function Logo({ size = 24 }: { size?: number }) {
   );
 }
 
-function Icon({ name }: { name: 'learn' | 'create' | 'test' | 'debug' | 'globe' | 'plus' }) {
+function Icon({ name }: { name: 'learn' | 'create' | 'test' | 'debug' | 'globe' | 'plus' | 'chart' }) {
   const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
@@ -32,6 +32,7 @@ function Icon({ name }: { name: 'learn' | 'create' | 'test' | 'debug' | 'globe' 
       {name === 'debug' && <path {...p} d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3M8 11l2 2 4-4" />}
       {name === 'globe' && <path {...p} d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.5 3.8 5.7 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3Z" />}
       {name === 'plus' && <path {...p} d="M12 5v14M5 12h14" />}
+      {name === 'chart' && <path {...p} d="M4 19h16M7 19V12l3 2 3-5 3 3v7" />}
     </svg>
   );
 }
@@ -118,6 +119,7 @@ export default function LoginScreen() {
   const [collapsed, setCollapsed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [activeModal, setActiveModal] = useState<'online' | 'tutorial' | null>(null);
+  const [isAdminView, setIsAdminView] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const explodingRef = useRef(false);
 
@@ -129,14 +131,37 @@ export default function LoginScreen() {
     try {
       createClient()
         .auth.getSession()
-        .then(({ data }) => {
-          if (cancelled || !data.session) return;
+        .then(async ({ data }) => {
+          if (cancelled || !data.session) {
+            // Local-dev-only shortcut: never true on the deployed site, since
+            // Next always builds and runs Vercel production with
+            // NODE_ENV=production -- this branch is structurally impossible
+            // to hit there, regardless of who or what is asking.
+            if (!cancelled && process.env.NODE_ENV !== 'production') {
+              setAuthUser({ name: 'Dev', email: 'dev@local', lastSignIn: null });
+              setIsAdminView(true);
+              setTimeout(() => {
+                if (!cancelled) setCollapsed(true);
+              }, 650);
+            }
+            return;
+          }
           const u = data.session.user;
           setAuthUser({
             name: (u.user_metadata?.full_name as string | undefined) || u.email || 'there',
             email: u.email || '',
             lastSignIn: u.last_sign_in_at ?? null,
           });
+          // Real admin check: your own account's profile row, same RLS a
+          // user already has to read their own profile. The page this gates
+          // (/dev/stats) re-checks this server-side regardless -- this is
+          // only used to decide whether to show the tile.
+          try {
+            const { data: profile } = await createClient().from('profiles').select('is_admin').eq('id', u.id).single();
+            if (!cancelled && profile?.is_admin) setIsAdminView(true);
+          } catch {
+            /* not fatal: the tile just won't show, server check still stands */
+          }
           // Let them see the familiar split screen for a beat, like the demo
           // just finished loading for them, then slide it away so the
           // welcome-back panel has the whole screen to itself.
@@ -163,6 +188,7 @@ export default function LoginScreen() {
       setAuthUser(null);
       setCollapsed(false);
       setSigningOut(false);
+      setIsAdminView(false);
     }
   };
 
@@ -504,6 +530,18 @@ export default function LoginScreen() {
                   </div>
                   <ArrowIcon />
                 </button>
+                {isAdminView && (
+                  <button type="button" style={{ ['--i' as string]: 6 }} className="quick-action" onClick={() => router.push('/dev/stats')}>
+                    <span className="badge">
+                      <Icon name="chart" />
+                    </span>
+                    <div>
+                      <strong>Stats</strong>
+                      <span>Views, signups, projects -- admin only.</span>
+                    </div>
+                    <ArrowIcon />
+                  </button>
+                )}
               </div>
 
               <button type="button" className="link-btn signout" onClick={signOut} disabled={signingOut}>
