@@ -5,6 +5,20 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/db/audit';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
+import { headers } from 'next/headers';
+
+// The sign-in/sign-up rate limits below used to key on the literal string
+// "unknown" instead of an actual IP, which meant every visitor to the site
+// shared one global bucket (3 signups/hour, 5 sign-ins/min, for everyone,
+// combined) -- a few people testing the form could lock out real users. This
+// reads Vercel's x-forwarded-for header so each limit is scoped per-IP, as
+// the key name always implied it should be.
+function getClientIp(): string {
+  const h = headers();
+  const fwd = h.get('x-forwarded-for');
+  if (fwd) return fwd.split(',')[0].trim();
+  return h.get('x-real-ip') || 'unknown';
+}
 
 const SignInSchema = z.object({
   email: z.string().email(),
@@ -56,7 +70,7 @@ export async function signIn(formData: FormData) {
   const { email, password, rememberMe } = parsed.data;
 
   // Rate limit check
-  const ratelimitKey = `auth:ip:unknown`;
+  const ratelimitKey = `auth:ip:${getClientIp()}`;
   const { data: rateLimit } = await admin.rpc('increment_rate_limit', {
     p_key: ratelimitKey,
     p_window_seconds: 60,
@@ -150,7 +164,7 @@ export async function signUp(formData: FormData) {
   const { email, password, username, fullName } = parsed.data;
 
   // Rate limit
-  const ratelimitKey = `auth:ip:unknown`;
+  const ratelimitKey = `auth:ip:${getClientIp()}`;
   const { data: rateLimit } = await admin.rpc('increment_rate_limit', {
     p_key: ratelimitKey,
     p_window_seconds: 3600,
