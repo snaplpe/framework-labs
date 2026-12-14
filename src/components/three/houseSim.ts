@@ -184,6 +184,18 @@ export class HouseSim {
   // Easter egg: click the house to blow it apart, then it reassembles.
   private exploding = false;
   private explodeStart = 0;
+  // Lightweight accumulation motion blur: render the scene to a texture, then
+  // blend it over last frame's result (itself faded), both to the screen and
+  // to a buffer that becomes "last frame" next time. Alpha fades along with
+  // color so the trail dissolves back to full transparency in a few frames
+  // instead of permanently darkening the panel's see-through background.
+  private rtScene!: THREE.WebGLRenderTarget;
+  private rtAccum: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
+  private accumIndex = 0;
+  private blurScene = new THREE.Scene();
+  private blurCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private blurMat!: THREE.ShaderMaterial;
+  private motionBlurOK = true;
 
   constructor(canvas: HTMLCanvasElement, onPhase?: (phase: string, index: number, progress: number) => void) {
     this.label = onPhase;
@@ -196,6 +208,7 @@ export class HouseSim {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.setupMotionBlur();
 
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
     this.camera.position.set(7.2, 4.6, 9.2);
@@ -437,11 +450,57 @@ export class HouseSim {
     this.scene.add(this.glow, this.glowWash);
   }
 
+  private setupMotionBlur() {
+    try {
+      const opts: THREE.RenderTargetOptions = { colorSpace: THREE.SRGBColorSpace };
+      this.rtScene = new THREE.WebGLRenderTarget(2, 2, opts);
+      this.rtAccum = [new THREE.WebGLRenderTarget(2, 2, opts), new THREE.WebGLRenderTarget(2, 2, opts)];
+      this.blurMat = new THREE.ShaderMaterial({
+        uniforms: { uCurrent: { value: null }, uPrev: { value: null }, uDecay: { value: 0.42 } },
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        vertexShader: `
+          varying vec2 vUv;
+          void main() { vUv = uv; gl_Position = vec4(position, 1.0); }
+        `,
+        fragmentShader: `
+          varying vec2 vUv;
+          uniform sampler2D uCurrent;
+          uniform sampler2D uPrev;
+          uniform float uDecay;
+          void main() {
+            vec4 cur = texture2D(uCurrent, vUv);
+            vec4 prev = texture2D(uPrev, vUv);
+            // Fade last frame's ghost before compositing this frame over it,
+            // "over"-style, so untouched pixels dissolve back to transparent
+            // in a few frames instead of darkening permanently.
+            float prevA = prev.a * uDecay;
+            float outA = cur.a + prevA * (1.0 - cur.a);
+            vec3 outRGB = (cur.rgb * cur.a + prev.rgb * prevA * (1.0 - cur.a)) / max(outA, 0.0001);
+            gl_FragColor = vec4(outRGB, outA);
+          }
+        `,
+      });
+      this.blurScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.blurMat));
+    } catch {
+      // Older/weaker GPUs: skip the effect and render straight to the canvas.
+      this.motionBlurOK = false;
+    }
+  }
+
   // ---- simulation ---------------------------------------------------------
   resize() {
     const c = this.renderer.domElement;
     const w = c.clientWidth || 480, h = c.clientHeight || 420;
     this.renderer.setSize(w, h, false);
+    if (this.motionBlurOK && this.rtAccum) {
+      const pr = this.renderer.getPixelRatio();
+      const pw = Math.max(2, Math.round(w * pr)), ph = Math.max(2, Math.round(h * pr));
+      this.rtScene.setSize(pw, ph);
+      this.rtAccum[0].setSize(pw, ph);
+      this.rtAccum[1].setSize(pw, ph);
+    }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -601,7 +660,32 @@ export class HouseSim {
     const a = t * 0.1;
     this.camera.position.set(Math.sin(a) * 2 + 7.0, 4.6, Math.cos(a) * 2 + 8.6);
     this.camera.lookAt(0, 1.4, 0);
-    this.renderer.render(this.scene, this.camera);
+
+    if (this.motionBlurOK && this.rtAccum) {
+      // 1) scene -> offscreen texture. 2) blend it over the faded previous
+      // accum buffer, writing both to a fresh accum buffer (next frame's
+      // "previous") and straight to the canvas (this frame's picture).
+      this.renderer.setRenderTarget(this.rtScene);
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.camera);
+
+      const prev = this.rtAccum[this.accumIndex];
+      const next = this.rtAccum[1 - this.accumIndex];
+      this.blurMat.uniforms.uCurrent.value = this.rtScene.texture;
+      this.blurMat.uniforms.uPrev.value = prev.texture;
+
+      this.renderer.setRenderTarget(next);
+      this.renderer.clear();
+      this.renderer.render(this.blurScene, this.blurCamera);
+
+      this.renderer.setRenderTarget(null);
+      this.renderer.clear();
+      this.renderer.render(this.blurScene, this.blurCamera);
+
+      this.accumIndex = 1 - this.accumIndex;
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private loop(now: number) {
@@ -668,6 +752,9 @@ export class HouseSim {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.rtScene?.dispose();
+    this.rtAccum?.forEach((rt) => rt.dispose());
+    this.blurMat?.dispose();
     this.renderer.dispose();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;

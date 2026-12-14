@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { createClient } from '@/lib/supabase/client';
@@ -22,7 +22,7 @@ function Logo({ size = 24 }: { size?: number }) {
   );
 }
 
-function Icon({ name }: { name: 'learn' | 'create' | 'test' | 'debug' }) {
+function Icon({ name }: { name: 'learn' | 'create' | 'test' | 'debug' | 'globe' | 'plus' }) {
   const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
@@ -30,7 +30,44 @@ function Icon({ name }: { name: 'learn' | 'create' | 'test' | 'debug' }) {
       {name === 'create' && <path {...p} d="M12 3 3 8v8l9 5 9-5V8zM12 12 3 8M12 12l9-4M12 12v9" />}
       {name === 'test' && <path {...p} d="M4 20h16M6 20V10M12 20V4M18 20v-7" />}
       {name === 'debug' && <path {...p} d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3M8 11l2 2 4-4" />}
+      {name === 'globe' && <path {...p} d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.5 3.8 5.7 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3Z" />}
+      {name === 'plus' && <path {...p} d="M12 5v14M5 12h14" />}
     </svg>
+  );
+}
+
+function ArrowIcon() {
+  return (
+    <svg className="quick-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </svg>
+  );
+}
+
+/** A small, self-dismissing panel for content that doesn't have a real page
+ *  yet (Online / Tutorial). Closes on backdrop click, the close button, or Escape. */
+function Modal({ title, eyebrow, onClose, children }: { title: string; eyebrow: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div className="wb-modal-backdrop" onClick={onClose}>
+      <div className="wb-modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="wb-modal-close" onClick={onClose} aria-label="Close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+            <path d="M5 5l14 14M19 5 5 19" />
+          </svg>
+        </button>
+        <p className="wb-modal-eyebrow">{eyebrow}</p>
+        <h3>{title}</h3>
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -80,6 +117,9 @@ export default function LoginScreen() {
   const [authUser, setAuthUser] = useState<SessionUser | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [activeModal, setActiveModal] = useState<'online' | 'tutorial' | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const explodingRef = useRef(false);
 
   // If someone is already signed in, stay right here -- just swap the sign-in
   // card for shortcuts, instead of bouncing them straight to the dashboard.
@@ -125,6 +165,120 @@ export default function LoginScreen() {
       setSigningOut(false);
     }
   };
+
+  // Easter egg: type "explode" anywhere (outside the form fields) and the
+  // whole page shatters into tiles, flies apart, then reassembles -- landing
+  // on the welcome-back page even for a visitor who was never signed in.
+  const explode = useCallback(() => {
+    if (explodingRef.current) return;
+    const root = rootRef.current;
+    if (!root) return;
+    explodingRef.current = true;
+
+    const rect = root.getBoundingClientRect();
+    const clone = root.cloneNode(true) as HTMLElement;
+    // Canvases don't survive cloneNode with their pixels intact, so freeze
+    // the live 3D demo as an image first -- otherwise its shards would just
+    // be blank.
+    const liveCanvases = root.querySelectorAll('canvas');
+    const cloneCanvases = clone.querySelectorAll('canvas');
+    liveCanvases.forEach((liveCanvas, i) => {
+      const cloneCanvas = cloneCanvases[i];
+      if (!cloneCanvas) return;
+      try {
+        const img = document.createElement('img');
+        img.src = liveCanvas.toDataURL('image/png');
+        img.setAttribute('style', cloneCanvas.getAttribute('style') || '');
+        img.className = cloneCanvas.className;
+        cloneCanvas.replaceWith(img);
+      } catch {
+        /* unreadable canvas: leave it blank rather than failing the whole effect */
+      }
+    });
+
+    const overlay = document.createElement('div');
+    overlay.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;z-index:9999;pointer-events:none;`;
+    document.body.appendChild(overlay);
+
+    const cols = 5, rows = 4;
+    const cw = rect.width / cols, ch = rect.height / rows;
+    const shards: HTMLElement[] = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const shard = clone.cloneNode(true) as HTMLElement;
+        shard.style.cssText = `position:absolute;left:0;top:0;width:${rect.width}px;height:${rect.height}px;clip-path:inset(${r * ch}px ${rect.width - (c + 1) * cw}px ${rect.height - (r + 1) * ch}px ${c * cw}px);will-change:transform,opacity,filter;`;
+        overlay.appendChild(shard);
+        shards.push(shard);
+      }
+    }
+
+    root.style.visibility = 'hidden';
+    document.body.classList.add('is-shaking');
+
+    // The real page updates underneath while it's hidden, so it's already
+    // showing the welcome-back view by the time the shards fly back in.
+    setAuthUser((u) => u ?? { name: 'Builder', email: '', lastSignIn: null });
+    setCollapsed(true);
+
+    requestAnimationFrame(() => {
+      shards.forEach((shard, i) => {
+        shard.style.transition = 'transform 0.9s cubic-bezier(.2,.8,.2,1), opacity 0.9s ease, filter 0.9s ease';
+        const r = Math.floor(i / cols), c = i % cols;
+        const dx = (c - (cols - 1) / 2) * (50 + Math.random() * 100);
+        const dy = (r - (rows - 1) / 2) * (50 + Math.random() * 100) - 40;
+        const rot = (Math.random() - 0.5) * 80;
+        shard.style.transform = `translate3d(${dx}px, ${dy}px, 0) rotate(${rot}deg) scale(0.9)`;
+        shard.style.opacity = '0';
+        shard.style.filter = 'blur(7px)';
+      });
+    });
+
+    setTimeout(() => document.body.classList.remove('is-shaking'), 400);
+
+    setTimeout(() => {
+      shards.forEach((shard) => {
+        shard.style.transition = 'none';
+      });
+      void overlay.offsetHeight; // force reflow so the next change starts a fresh transition
+      requestAnimationFrame(() => {
+        shards.forEach((shard) => {
+          shard.style.transition = 'transform 0.7s cubic-bezier(.16,1,.3,1), opacity 0.6s ease, filter 0.6s ease';
+          shard.style.transform = 'translate3d(0,0,0) rotate(0deg) scale(1)';
+          shard.style.opacity = '1';
+          shard.style.filter = 'blur(0px)';
+        });
+      });
+      setTimeout(() => {
+        overlay.remove();
+        root.style.visibility = '';
+        explodingRef.current = false;
+      }, 740);
+    }, 950);
+  }, []);
+
+  useEffect(() => {
+    let buffer = '';
+    let resetTimer: ReturnType<typeof setTimeout> | null = null;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if (typing || e.key.length !== 1) return;
+      buffer = (buffer + e.key.toLowerCase()).slice(-7);
+      if (resetTimer) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        buffer = '';
+      }, 1500);
+      if (buffer === 'explode') {
+        buffer = '';
+        explode();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (resetTimer) clearTimeout(resetTimer);
+    };
+  }, [explode]);
 
   const switchMode = (m: Mode) => {
     setMode(m);
@@ -195,7 +349,7 @@ export default function LoginScreen() {
   const cta = mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Create account' : 'Send reset link';
 
   return (
-    <div className={`login ${authUser ? 'is-authed' : ''} ${collapsed ? 'is-collapsed' : ''}`}>
+    <div ref={rootRef} className={`login ${authUser ? 'is-authed' : ''} ${collapsed ? 'is-collapsed' : ''}`}>
       <aside className="login-brand">
         <div className="login-logo">
           <Logo size={26} />
@@ -270,6 +424,7 @@ export default function LoginScreen() {
           </div>
 
           {authUser ? (
+            <>
             <div className="welcome-back">
               <div className="wb-head">
                 <div className="wb-avatar" aria-hidden>
@@ -297,11 +452,19 @@ export default function LoginScreen() {
                     <strong>Dashboard</strong>
                     <span>Your projects, simulations and account, all in one place.</span>
                   </div>
-                  <svg className="quick-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d="M5 12h14M13 6l6 6-6 6" />
-                  </svg>
+                  <ArrowIcon />
                 </button>
                 <button type="button" style={{ ['--i' as string]: 1 }} className="quick-action" onClick={() => router.push('/dashboard?section=projects')}>
+                  <span className="badge">
+                    <Icon name="plus" />
+                  </span>
+                  <div>
+                    <strong>New project</strong>
+                    <span>Create a new project.</span>
+                  </div>
+                  <ArrowIcon />
+                </button>
+                <button type="button" style={{ ['--i' as string]: 2 }} className="quick-action" onClick={() => router.push('/dashboard?section=projects')}>
                   <span className="badge">
                     <Icon name="test" />
                   </span>
@@ -309,11 +472,29 @@ export default function LoginScreen() {
                     <strong>Recent project</strong>
                     <span>Jump back into what you were building.</span>
                   </div>
-                  <svg className="quick-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d="M5 12h14M13 6l6 6-6 6" />
-                  </svg>
+                  <ArrowIcon />
                 </button>
-                <button type="button" style={{ ['--i' as string]: 2 }} className="quick-action" onClick={() => router.push('/dashboard?section=profile')}>
+                <button type="button" style={{ ['--i' as string]: 3 }} className="quick-action" onClick={() => setActiveModal('online')}>
+                  <span className="badge">
+                    <Icon name="globe" />
+                  </span>
+                  <div>
+                    <strong>Online</strong>
+                    <span>View and share ideas with the world.</span>
+                  </div>
+                  <ArrowIcon />
+                </button>
+                <button type="button" style={{ ['--i' as string]: 4 }} className="quick-action" onClick={() => setActiveModal('tutorial')}>
+                  <span className="badge">
+                    <Icon name="learn" />
+                  </span>
+                  <div>
+                    <strong>Tutorial</strong>
+                    <span>Learn the framework of Framework Labs.</span>
+                  </div>
+                  <ArrowIcon />
+                </button>
+                <button type="button" style={{ ['--i' as string]: 5 }} className="quick-action" onClick={() => router.push('/dashboard?section=profile')}>
                   <span className="badge">
                     <Icon name="debug" />
                   </span>
@@ -321,9 +502,7 @@ export default function LoginScreen() {
                     <strong>Settings</strong>
                     <span>Profile, security and API keys.</span>
                   </div>
-                  <svg className="quick-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d="M5 12h14M13 6l6 6-6 6" />
-                  </svg>
+                  <ArrowIcon />
                 </button>
               </div>
 
@@ -331,6 +510,36 @@ export default function LoginScreen() {
                 Not {authUser.name.split(' ')[0]}? {signingOut ? 'Signing out…' : 'Sign out'}
               </button>
             </div>
+
+            {activeModal === 'online' && (
+              <Modal title="Online" eyebrow="Community" onClose={() => setActiveModal(null)}>
+                <p>Share a design, see what other builders are stress-testing, and borrow ideas straight into your own project.</p>
+                <ul className="wb-modal-list">
+                  <li><span className="wb-modal-dot" style={{ background: '#4ade80' }} /> A two-story coastal cottage, built to survive a flood surge -- shared 2h ago</li>
+                  <li><span className="wb-modal-dot" style={{ background: '#8fd3ff' }} /> A wind-braced pavilion roof, shared by a student in Osaka</li>
+                  <li><span className="wb-modal-dot" style={{ background: '#f59e0b' }} /> A seismic retrofit for a 1920s rowhouse, 340 views</li>
+                </ul>
+                <p className="wb-modal-note">The community feed is coming together -- for now this is a preview of what sharing a project will look like.</p>
+              </Modal>
+            )}
+
+            {activeModal === 'tutorial' && (
+              <Modal title="Tutorial" eyebrow="Get started" onClose={() => setActiveModal(null)}>
+                <p>Learn the framework of Framework Labs in four short steps, the same ones the demo on the left just walked through.</p>
+                <ol className="wb-modal-steps">
+                  <li><strong>Learn</strong> the basics of how loads move through a structure.</li>
+                  <li><strong>Create</strong> a building from foundation to roof, kit-part by kit-part.</li>
+                  <li><strong>Test</strong> it against flood, wind, earthquake and fire.</li>
+                  <li><strong>Debug</strong> whatever breaks, then try again.</li>
+                </ol>
+                <button type="button" className="quick-action primary wb-modal-cta" onClick={() => { setActiveModal(null); router.push('/dashboard?section=projects'); }}>
+                  <span className="badge"><Icon name="plus" /></span>
+                  <div><strong>Start your first project</strong><span>Jump straight into the dashboard.</span></div>
+                  <ArrowIcon />
+                </button>
+              </Modal>
+            )}
+            </>
           ) : mode === 'forgot' ? (
             <button type="button" className="link-btn back" onClick={() => switchMode('signin')}>
               &larr; Back to sign in

@@ -92,6 +92,7 @@ export default function SimPanel() {
           if (Math.abs(dx) > 36) select(index + (dx < 0 ? 1 : -1));
         }}
       />
+      <div className="sim-vignette" aria-hidden />
       {phase && (
         <>
           <div className="sim-hud">
