@@ -34,7 +34,38 @@ function Icon({ name }: { name: 'learn' | 'create' | 'test' | 'debug' }) {
   );
 }
 
-type SessionUser = { name: string; email: string };
+type SessionUser = { name: string; email: string; lastSignIn: string | null };
+
+function greetingFor(d: Date) {
+  const h = d.getHours();
+  if (h < 5) return 'Still up';
+  if (h < 12) return 'Good morning';
+  if (h < 17) return 'Good afternoon';
+  if (h < 21) return 'Good evening';
+  return 'Good night';
+}
+
+function timeAgo(iso: string | null) {
+  if (!iso) return '';
+  const ms = Date.now() - new Date(iso).getTime();
+  const min = Math.floor(ms / 60000);
+  if (min < 2) return 'just now';
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const day = Math.floor(hr / 24);
+  if (day < 7) return `${day}d ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function initialsFor(name: string) {
+  const letters = name
+    .trim()
+    .split(/\s+/)
+    .map((w) => w[0])
+    .filter(Boolean);
+  return (letters[0] || '?').toUpperCase() + (letters.length > 1 ? letters[letters.length - 1].toUpperCase() : '');
+}
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -47,6 +78,7 @@ export default function LoginScreen() {
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [authUser, setAuthUser] = useState<SessionUser | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   // If someone is already signed in, stay right here -- just swap the sign-in
@@ -63,7 +95,14 @@ export default function LoginScreen() {
           setAuthUser({
             name: (u.user_metadata?.full_name as string | undefined) || u.email || 'there',
             email: u.email || '',
+            lastSignIn: u.last_sign_in_at ?? null,
           });
+          // Let them see the familiar split screen for a beat, like the demo
+          // just finished loading for them, then slide it away so the
+          // welcome-back panel has the whole screen to itself.
+          setTimeout(() => {
+            if (!cancelled) setCollapsed(true);
+          }, 650);
         })
         .catch(() => {});
     } catch {
@@ -82,6 +121,7 @@ export default function LoginScreen() {
       /* ignore */
     } finally {
       setAuthUser(null);
+      setCollapsed(false);
       setSigningOut(false);
     }
   };
@@ -155,7 +195,7 @@ export default function LoginScreen() {
   const cta = mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Create account' : 'Send reset link';
 
   return (
-    <div className="login">
+    <div className={`login ${authUser ? 'is-authed' : ''} ${collapsed ? 'is-collapsed' : ''}`}>
       <aside className="login-brand">
         <div className="login-logo">
           <Logo size={26} />
@@ -210,6 +250,15 @@ export default function LoginScreen() {
       </aside>
 
       <main className="login-panel">
+        {authUser && (
+          <div className="blueprint-grid" aria-hidden>
+            <span className="corner tl" />
+            <span className="corner tr" />
+            <span className="corner bl" />
+            <span className="corner br" />
+          </div>
+        )}
+
         <div className="login-top">
           <ThemeToggle />
         </div>
@@ -222,11 +271,25 @@ export default function LoginScreen() {
 
           {authUser ? (
             <div className="welcome-back">
-              <h2>Welcome back, {authUser.name}</h2>
+              <div className="wb-head">
+                <div className="wb-avatar" aria-hidden>
+                  <svg className="wb-ring" viewBox="0 0 64 64">
+                    <circle cx="32" cy="32" r="29" />
+                  </svg>
+                  <span>{initialsFor(authUser.name)}</span>
+                </div>
+                <div>
+                  <p className="wb-eyebrow">
+                    {greetingFor(new Date())}
+                    {authUser.lastSignIn && <> · last signed in {timeAgo(authUser.lastSignIn)}</>}
+                  </p>
+                  <h2>Welcome back, {authUser.name.split(' ')[0]}</h2>
+                </div>
+              </div>
               <p className="sub">Pick up where you left off.</p>
 
               <div className="quick-actions">
-                <button type="button" className="quick-action primary" onClick={() => router.push('/dashboard')}>
+                <button type="button" style={{ ['--i' as string]: 0 }} className="quick-action primary" onClick={() => router.push('/dashboard')}>
                   <span className="badge">
                     <Icon name="create" />
                   </span>
@@ -234,8 +297,11 @@ export default function LoginScreen() {
                     <strong>Dashboard</strong>
                     <span>Your projects, simulations and account, all in one place.</span>
                   </div>
+                  <svg className="quick-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
                 </button>
-                <button type="button" className="quick-action" onClick={() => router.push('/dashboard?section=projects')}>
+                <button type="button" style={{ ['--i' as string]: 1 }} className="quick-action" onClick={() => router.push('/dashboard?section=projects')}>
                   <span className="badge">
                     <Icon name="test" />
                   </span>
@@ -243,8 +309,11 @@ export default function LoginScreen() {
                     <strong>Recent project</strong>
                     <span>Jump back into what you were building.</span>
                   </div>
+                  <svg className="quick-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
                 </button>
-                <button type="button" className="quick-action" onClick={() => router.push('/dashboard?section=profile')}>
+                <button type="button" style={{ ['--i' as string]: 2 }} className="quick-action" onClick={() => router.push('/dashboard?section=profile')}>
                   <span className="badge">
                     <Icon name="debug" />
                   </span>
@@ -252,11 +321,14 @@ export default function LoginScreen() {
                     <strong>Settings</strong>
                     <span>Profile, security and API keys.</span>
                   </div>
+                  <svg className="quick-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
                 </button>
               </div>
 
               <button type="button" className="link-btn signout" onClick={signOut} disabled={signingOut}>
-                Not {authUser.name}? {signingOut ? 'Signing out…' : 'Sign out'}
+                Not {authUser.name.split(' ')[0]}? {signingOut ? 'Signing out…' : 'Sign out'}
               </button>
             </div>
           ) : mode === 'forgot' ? (
