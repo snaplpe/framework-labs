@@ -291,17 +291,36 @@ export class HouseSim {
   }
 
   private buildWater() {
+    // Radial alpha falloff so the water sheet dissolves into the panel's own
+    // background instead of ending in a hard "horizon" edge. A gradual UV
+    // gradient alone isn't enough here: at this grazing camera angle,
+    // perspective foreshortening squeezes any finite-radius rim into just a
+    // few screen pixels near the horizon, so even a soft fade still reads as
+    // a hard line. Instead the disc is made large enough (60 units, vs. a
+    // ~2-unit house) that its rim — and the fade zone leading up to it — sits
+    // well outside the camera's frustum; only the uniform opaque core is
+    // ever actually on screen, so no edge is visible at all.
+    const fade = canvasTex(256, (ctx, s) => {
+      const g = ctx.createRadialGradient(s / 2, s / 2, s * 0.02, s / 2, s / 2, s / 2);
+      g.addColorStop(0, '#fff');
+      g.addColorStop(0.22, '#fff');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, s, s);
+    });
+    fade.wrapS = fade.wrapT = THREE.ClampToEdgeWrapping;
     this.water = new THREE.Mesh(
-      new THREE.CylinderGeometry(8.9, 8.9, 0.1, 48),
+      new THREE.CylinderGeometry(60, 60, 0.1, 64),
       new THREE.MeshPhysicalMaterial({
         color: 0x2a6a9e, transparent: true, opacity: 0.82, roughness: 0.4,
         envMapIntensity: 0.8, clearcoat: 0.5, clearcoatRoughness: 0.35,
+        alphaMap: fade,
       })
     );
     this.water.visible = false;
     this.scene.add(this.water);
     const dGeo: THREE.BufferGeometry = new THREE.BoxGeometry(0.5, 0.12, 0.3);
-    const dMat = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.9 });
+    const dMat = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.9, transparent: true, opacity: 0 });
     for (let i = 0; i < 7; i++) {
       const d = new THREE.Mesh(dGeo, dMat);
       d.visible = false;
@@ -328,17 +347,54 @@ export class HouseSim {
     const n = 220;
     const flameSprite = dotSprite('rgba(255,241,189,1)', 'rgba(255,110,24,0.9)');
     const smokeSprite = dotSprite('rgba(120,120,120,0.9)', 'rgba(60,60,60,0.35)');
-    const mk = (size: number, color: number, opacity: number, map: THREE.Texture) => {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-      return new THREE.Points(
-        g,
-        new THREE.PointsMaterial({ color, size, map, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true })
-      );
-    };
-    this.flames = mk(0.42, 0xff9a3c, 0.0, flameSprite);
-    this.smoke = mk(0.95, 0x9a9a9a, 0.0, smokeSprite);
-    (this.smoke.material as THREE.PointsMaterial).blending = THREE.NormalBlending;
+    const flameGeo = new THREE.BufferGeometry();
+    flameGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    this.flames = new THREE.Points(
+      flameGeo,
+      new THREE.PointsMaterial({
+        color: 0xff9a3c, size: 0.42, map: flameSprite, transparent: true, opacity: 0,
+        depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true,
+      })
+    );
+
+    // Smoke gets its own tiny shader so every puff can fade in as it's born
+    // and fade out again before it recycles, instead of the whole system
+    // jumping to one flat opacity — that hard pop-in/out is what was reading
+    // as a break in continuity.
+    const smokeGeo = new THREE.BufferGeometry();
+    smokeGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    smokeGeo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(n), 1));
+    this.smoke = new THREE.Points(
+      smokeGeo,
+      new THREE.ShaderMaterial({
+        uniforms: { uMap: { value: smokeSprite }, uOpacity: { value: 0 }, uSize: { value: 150 } },
+        vertexShader: `
+          attribute float aAlpha;
+          varying float vAlpha;
+          uniform float uSize;
+          void main() {
+            vAlpha = aAlpha;
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = uSize / -mv.z;
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uMap;
+          uniform float uOpacity;
+          varying float vAlpha;
+          void main() {
+            vec4 tex = texture2D(uMap, gl_PointCoord);
+            float a = tex.a * vAlpha * uOpacity;
+            if (a < 0.01) discard;
+            gl_FragColor = vec4(tex.rgb, a);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+      })
+    );
     this.flames.visible = this.smoke.visible = false;
     this.scene.add(this.flames, this.smoke);
     // Core light (bright, short range — the visible "ember") plus a softer
@@ -377,7 +433,13 @@ export class HouseSim {
     // reset hazard visuals
     this.water.visible = phase === 0;
     this.debris.forEach((d) => (d.visible = phase === 0));
-    this.rain.visible = phase <= 1;
+    // Rain spans both flood and wind as one continuous shower, so it gets its
+    // own envelope (ease in once at the very start, ease out once at the very
+    // end) rather than the per-phase `ramp`, which would wrongly dip it down
+    // again at the flood->wind seam in the middle.
+    const rainSpan = PHASE_LEN * 2;
+    const rainEnv = ct < rainSpan ? Math.min(ct / 1.2, 1) * Math.min((rainSpan - ct) / 1.2, 1) : 0;
+    this.rain.visible = rainEnv > 0.002;
     this.flames.visible = this.smoke.visible = phase === 3;
     this.glow.intensity = this.glowWash.intensity = 0;
 
@@ -385,9 +447,12 @@ export class HouseSim {
     for (const p of this.parts) {
       let dx = 0, dy = 0, dz = 0, rx = 0, rz = 0;
       if (phase === 0) {
-        // flood: water level + buoyant bob on light parts near the waterline
+        // flood: water level + buoyant bob on light parts near the waterline.
+        // Opacity rides the same ease-in/out "ramp" as the motion, so the
+        // sheet dissolves in and out instead of popping at full strength.
         const level = 0.25 + ramp * 0.85;
         this.water.position.y = level + Math.sin(t * 1.7) * 0.04;
+        (this.water.material as THREE.MeshPhysicalMaterial).opacity = 0.82 * ramp;
         const sub = THREE.MathUtils.clamp(level - p.home.y, 0, 1);
         dy = (sub * 0.1 * ramp) / p.mass;
         rz = Math.sin(t * 1.9 + p.home.x) * 0.012 * sub;
@@ -423,6 +488,8 @@ export class HouseSim {
     // hazard particles
     if (phase === 0) {
       const level = this.water.position.y;
+      // All debris share one material instance, so this fades every block at once.
+      (this.debris[0].material as THREE.MeshStandardMaterial).opacity = ramp;
       this.debris.forEach((d, i) => {
         const a = t * 0.25 + i * 0.9;
         d.position.set(Math.cos(a) * (3.4 + (i % 3)), level + 0.06, Math.sin(a) * (3.0 + ((i + 1) % 3)));
@@ -441,13 +508,14 @@ export class HouseSim {
         arr[i + 3] = arr[i] + windX * 0.25;
       }
       this.rain.geometry.attributes.position.needsUpdate = true;
-      (this.rain.material as THREE.LineBasicMaterial).opacity = phase === 1 ? 0.55 : 0.3;
+      (this.rain.material as THREE.LineBasicMaterial).opacity = (phase === 1 ? 0.55 : 0.3) * rainEnv;
     }
     if (phase === 3) {
       this.glow.intensity = (3.4 + Math.sin(t * 19) * 1.1 + Math.sin(t * 7.3) * 0.6) * ramp;
       this.glowWash.intensity = (1.6 + Math.sin(t * 11 + 2) * 0.5) * ramp;
       const fa = this.flames.geometry.attributes.position.array as Float32Array;
       const sa = this.smoke.geometry.attributes.position.array as Float32Array;
+      const sAlpha = this.smoke.geometry.attributes.aAlpha.array as Float32Array;
       const n = fa.length / 3;
       for (let i = 0; i < n; i++) {
         const seed = i * 12.9898;
@@ -460,11 +528,18 @@ export class HouseSim {
         sa[i * 3] = srcX * 1.2 + Math.sin(t + i) * 0.3 * sl;
         sa[i * 3 + 1] = 2.2 + sl * 4.5;
         sa[i * 3 + 2] = srcZ * 1.2;
+        // Each puff eases in from nothing, holds, then dissolves back to
+        // nothing well before it recycles — no particle ever just appears
+        // or vanishes mid-frame.
+        const fadeIn = Math.min(sl / 0.18, 1);
+        const fadeOut = Math.min((1 - sl) / 0.4, 1);
+        sAlpha[i] = fadeIn * fadeOut;
       }
       this.flames.geometry.attributes.position.needsUpdate = true;
       this.smoke.geometry.attributes.position.needsUpdate = true;
+      this.smoke.geometry.attributes.aAlpha.needsUpdate = true;
       (this.flames.material as THREE.PointsMaterial).opacity = Math.min(1, 0.6 + 0.5 * Math.sin(t * 23)) * ramp;
-      (this.smoke.material as THREE.PointsMaterial).opacity = 0.5 * ramp;
+      (this.smoke.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.55 * ramp;
     }
 
     // slow orbit so the model reads as 3D
