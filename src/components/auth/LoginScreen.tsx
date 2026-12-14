@@ -2,9 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import { createClient } from '@/lib/supabase/client';
 import ThemeToggle from '@/components/theme/ThemeToggle';
 import './login.css';
+
+const SimPanel = dynamic(() => import('@/components/three/SimPanel'), { ssr: false });
 
 type Mode = 'signin' | 'signup' | 'forgot';
 
@@ -26,21 +29,6 @@ function Icon({ name }: { name: 'learn' | 'create' | 'test' }) {
       {name === 'learn' && <path {...p} d="M3 8.5 12 4l9 4.5-9 4.5zM7 11v4.5c0 1 2.2 2.5 5 2.5s5-1.5 5-2.5V11" />}
       {name === 'create' && <path {...p} d="M12 3 3 8v8l9 5 9-5V8zM12 12 3 8M12 12l9-4M12 12v9" />}
       {name === 'test' && <path {...p} d="M4 20h16M6 20V10M12 20V4M18 20v-7" />}
-    </svg>
-  );
-}
-
-function Blueprint() {
-  // A simple frame: foundation, two columns, a beam, and an arrow for the load.
-  const s = { fill: 'none', stroke: '#fff', strokeWidth: 3, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
-  return (
-    <svg className="login-blueprint" viewBox="0 0 620 420" aria-hidden>
-      <g {...s}>
-        <path d="M40 380h540M70 380V340h480v40" />
-        <path d="M170 340V120M450 340V120M130 120h360v26H130z" />
-        <path d="M310 40v50M290 70l20 22 20-22" />
-        <path d="M170 340 450 146M450 340 170 146" opacity="0.5" strokeDasharray="8 10" />
-      </g>
     </svg>
   );
 }
@@ -149,10 +137,10 @@ export default function LoginScreen() {
           <Logo size={26} />
           Framework Labs
         </div>
-        <Blueprint />
         <div className="login-hero">
           <h1>Learn architecture by building it.</h1>
           <p>Start with simple structures, see how weight finds its way to the ground, then build whatever you can imagine.</p>
+          <SimPanel />
           <ul className="login-points">
             <li>
               <span className="badge">
