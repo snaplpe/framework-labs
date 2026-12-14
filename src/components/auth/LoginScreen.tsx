@@ -137,39 +137,41 @@ export default function LoginScreen() {
           <Logo size={26} />
           Framework Labs
         </div>
-        <div className="login-hero">
-          <h1>Learn architecture by building it.</h1>
-          <p>Start with simple structures, see how weight finds its way to the ground, then build whatever you can imagine.</p>
+        <div className="login-main">
+          <div className="login-hero">
+            <h1>Learn architecture by building it.</h1>
+            <p>Start with simple structures, see how weight finds its way to the ground, then build whatever you can imagine.</p>
+            <ul className="login-points">
+              <li>
+                <span className="badge">
+                  <Icon name="learn" />
+                </span>
+                <div>
+                  <strong>Learn</strong>
+                  <span>Guided lessons that explain why structures stand.</span>
+                </div>
+              </li>
+              <li>
+                <span className="badge">
+                  <Icon name="create" />
+                </span>
+                <div>
+                  <strong>Create</strong>
+                  <span>A free 3D sandbox for towers, bridges and whole cities.</span>
+                </div>
+              </li>
+              <li>
+                <span className="badge">
+                  <Icon name="test" />
+                </span>
+                <div>
+                  <strong>Test</strong>
+                  <span>Check a design and see what to improve.</span>
+                </div>
+              </li>
+            </ul>
+          </div>
           <SimPanel />
-          <ul className="login-points">
-            <li>
-              <span className="badge">
-                <Icon name="learn" />
-              </span>
-              <div>
-                <strong>Learn</strong>
-                <span>Guided lessons that explain why structures stand.</span>
-              </div>
-            </li>
-            <li>
-              <span className="badge">
-                <Icon name="create" />
-              </span>
-              <div>
-                <strong>Create</strong>
-                <span>A free 3D sandbox for towers, bridges and whole cities.</span>
-              </div>
-            </li>
-            <li>
-              <span className="badge">
-                <Icon name="test" />
-              </span>
-              <div>
-                <strong>Test</strong>
-                <span>Check a design and see what to improve.</span>
-              </div>
-            </li>
-          </ul>
         </div>
         <div className="login-foot">&copy; {new Date().getFullYear()} Framework Labs</div>
       </aside>
