@@ -2,12 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import dynamic from 'next/dynamic';
 import { createClient } from '@/lib/supabase/client';
 import ThemeToggle from '@/components/theme/ThemeToggle';
 import './login.css';
-
-const SimPanel = dynamic(() => import('@/components/three/SimPanel'), { ssr: false });
 
 type Mode = 'signin' | 'signup' | 'forgot';
 
@@ -162,9 +159,8 @@ export default function LoginScreen() {
           } catch {
             /* not fatal: the tile just won't show, server check still stands */
           }
-          // Let them see the familiar split screen for a beat, like the demo
-          // just finished loading for them, then slide it away so the
-          // welcome-back panel has the whole screen to itself.
+          // Let them see the familiar split screen for a beat, then slide it
+          // away so the welcome-back panel has the whole screen to itself.
           setTimeout(() => {
             if (!cancelled) setCollapsed(true);
           }, 650);
@@ -204,8 +200,7 @@ export default function LoginScreen() {
     const rect = root.getBoundingClientRect();
     const clone = root.cloneNode(true) as HTMLElement;
     // Canvases don't survive cloneNode with their pixels intact, so freeze
-    // the live 3D demo as an image first -- otherwise its shards would just
-    // be blank.
+    // any as an image first -- otherwise their shards would just be blank.
     const liveCanvases = root.querySelectorAll('canvas');
     const cloneCanvases = clone.querySelectorAll('canvas');
     liveCanvases.forEach((liveCanvas, i) => {
@@ -424,7 +419,6 @@ export default function LoginScreen() {
               </li>
             </ul>
           </div>
-          <SimPanel />
         </div>
         <div className="login-foot">&copy; {new Date().getFullYear()} Framework Labs</div>
       </aside>
@@ -563,7 +557,7 @@ export default function LoginScreen() {
 
             {activeModal === 'tutorial' && (
               <Modal title="Tutorial" eyebrow="Get started" onClose={() => setActiveModal(null)}>
-                <p>Learn the framework of Framework Labs in four short steps, the same ones the demo on the left just walked through.</p>
+                <p>Learn the framework of Framework Labs in four short steps.</p>
                 <ol className="wb-modal-steps">
                   <li><strong>Learn</strong> the basics of how loads move through a structure.</li>
                   <li><strong>Create</strong> a building from foundation to roof, kit-part by kit-part.</li>
