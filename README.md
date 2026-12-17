@@ -109,7 +109,21 @@ npm run lint         # ESLint
 npm run typecheck    # TypeScript check
 npm run db:push      # Push migrations to Supabase
 npm run db:types     # Generate TypeScript types
+npm run test:lab     # Physics and stress checks for the 3D Lab (Node 22.18+)
 ```
+
+## 3D Lab (Create)
+
+`/create` is the 3D Lab: drag real building parts onto a platform, with live rigid-body physics
+(Rapier) and a beam-theory solver that shows bending, shear and tension, deflection, yielding and
+fracture. It runs entirely in the browser and is open without signing in while it is being built;
+the start page has a "Testing" shortcut to it.
+
+- `src/components/lab/engine/sim.ts`: physics and stress. No DOM, runs headless under Node.
+- `src/components/lab/engine/view.ts`: renderer, part meshes, dragging and rotating.
+- `src/components/lab/Lab.tsx`, `lab.css`: the panels around the scene.
+- `public/textures/lab/`: material maps.
+- `tools/lab/`: how the assets and numbers were made. See `tools/lab/README.md`.
 
 ## Project Structure
 
@@ -117,6 +131,7 @@ npm run db:types     # Generate TypeScript types
 src/
 ├── app/                    # Next.js App Router
 │   ├── auth/               # Auth routes (login, signup, MFA, etc.)
+│   ├── create/             # 3D Lab (public while in testing)
 │   ├── dashboard/          # Protected dashboard
 │   ├── projects/           # Project CRUD
 │   ├── simulations/        # Simulation routes
@@ -125,6 +140,7 @@ src/
 │   └── api/                # Other API routes
 ├── components/
 │   ├── auth/               # Auth components (forms, MFA, sessions)
+│   ├── lab/                # 3D Lab: physics engine, renderer, UI
 │   └── projects/           # Project components (dashboard, detail)
 ├── lib/
 │   ├── auth/               # Auth utilities (client, server, actions)

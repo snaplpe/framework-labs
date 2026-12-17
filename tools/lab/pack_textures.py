@@ -1,0 +1,79 @@
+"""Turn the raw Blender bakes into the texture files the site loads.
+
+For every material: base colour (sRGB), a tangent-space normal map derived from
+the baked height at its real depth, and a packed map with ambient occlusion in
+red, roughness in green and metalness in blue. Saved as WebP.
+
+Run:  python3 tools/lab/pack_textures.py      (needs numpy and Pillow)
+Out:  public/textures/lab/<name>_color.webp, _normal.webp, _orm.webp
+      tools/lab/out/sheet_<name>.png           (preview: colour next to a raking-light render)
+"""
+import os, sys
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RAW = os.path.join(HERE, 'out', 'raw')
+DEST = os.path.join(HERE, '..', '..', 'public', 'textures', 'lab')
+
+# name: (metres wide, metres high, relief depth in metres, metalness, occlusion strength)
+MAPS = {
+    'steel': (3.0, 0.6, 0.00030, 0.88, 0.5),
+    'aluminium': (3.0, 0.3, 0.00007, 1.0, 0.15),
+    'timber': (3.0, 0.7, 0.00032, 0.0, 0.5),
+    'timber_end': (0.30, 0.05, 0.00030, 0.0, 0.6),
+    'plywood': (2.4, 1.2, 0.00022, 0.0, 0.4),
+    'plywood_edge': (2.4, 0.018, 0.00014, 0.0, 0.6),
+    'drywall': (2.4, 2.4, 0.00028, 0.0, 0.2),
+    'drywall_core': (1.2, 0.0125, 0.00020, 0.0, 0.5),
+    'concrete': (1.0, 1.0, 0.0012, 0.0, 0.9),
+}
+
+def to_srgb(x):
+    x = np.clip(x, 0, 1)
+    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+
+def u8(x):
+    return (np.clip(x, 0, 1) * 255 + 0.5).astype(np.uint8)
+
+def box_blur(a, r):
+    """Three box passes (close to a Gaussian), edges clamped."""
+    for axis in (0, 1):
+        k = max(1, min(int(r), a.shape[axis] // 2))
+        for _ in range(3):
+            p = np.concatenate([np.repeat(np.take(a, [0], axis), k, axis), a, np.repeat(np.take(a, [-1], axis), k, axis)], axis)
+            c = np.cumsum(np.insert(p, 0, 0, axis=axis), axis=axis)
+            n = a.shape[axis]
+            a = (np.take(c, range(2 * k + 1, 2 * k + 1 + n), axis) - np.take(c, range(0, n), axis)) / (2 * k + 1)
+    return a
+
+def pack(name):
+    w_m, h_m, depth, metal, occ = MAPS[name]
+    col = np.load(os.path.join(RAW, f'{name}_col.npy')); dat = np.load(os.path.join(RAW, f'{name}_dat.npy'))
+    h, w = col.shape[:2]
+    height, rough = dat[:, :, 0].astype(np.float64), dat[:, :, 1]
+    dy, dx = np.gradient(height * depth, h_m / h, w_m / w)          # row 0 is the bottom of the image, so +row is +v
+    n = np.stack([-dx, -dy, np.ones_like(dx)], axis=2); n /= np.linalg.norm(n, axis=2, keepdims=True)
+    blur = box_blur(height, max(2, min(w, h) // 120))
+    ao = np.clip(1 - occ * np.clip(blur - height, 0, 1) * 4, 0.45, 1)
+    orm = np.stack([ao, rough, np.full_like(rough, metal)], axis=2)
+    os.makedirs(DEST, exist_ok=True)
+    flip = lambda a: a[::-1]
+    Image.fromarray(flip(u8(to_srgb(col)))).save(os.path.join(DEST, f'{name}_color.webp'), quality=90, method=6)
+    Image.fromarray(flip(u8(n * 0.5 + 0.5))).save(os.path.join(DEST, f'{name}_normal.webp'), quality=92, method=6)
+    Image.fromarray(flip(u8(orm))).save(os.path.join(DEST, f'{name}_orm.webp'), quality=88, method=6)
+    # preview sheet: flat colour on top, the same surface under a low raking light below
+    L = np.array([-0.55, 0.45, 0.70]); L /= np.linalg.norm(L)
+    slope = np.stack([-dx * 6, -dy * 6, np.ones_like(dx)], axis=2); slope /= np.linalg.norm(slope, axis=2, keepdims=True)   # relief exaggerated 6x so it can be judged
+    lit = to_srgb(col * (0.25 + 0.95 * np.clip(slope @ L, 0, 1) / L[2])[:, :, None] * ao[:, :, None])
+    sheet = np.concatenate([flip(u8(to_srgb(col))), flip(u8(lit))], axis=0)
+    im = Image.fromarray(sheet)
+    if im.height < 160: im = im.resize((im.width, im.height * 6), Image.NEAREST)
+    im.save(os.path.join(HERE, 'out', f'sheet_{name}.png'))
+    sizes = [os.path.getsize(os.path.join(DEST, f'{name}_{k}.webp')) // 1024 for k in ('color', 'normal', 'orm')]
+    print(f'{name:13s} {w}x{h}  colour {sizes[0]} KB  normal {sizes[1]} KB  orm {sizes[2]} KB  rough {rough.min():.2f}-{rough.max():.2f}  slope max {np.abs(np.stack([dx, dy])).max():.2f}')
+    return sum(sizes)
+
+if __name__ == '__main__':
+    total = sum(pack(n) for n in (sys.argv[1:] or list(MAPS)))
+    print('total', total, 'KB')

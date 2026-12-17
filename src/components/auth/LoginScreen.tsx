@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import ThemeToggle from '@/components/theme/ThemeToggle';
 import './login.css';
@@ -474,6 +475,16 @@ export default function LoginScreen() {
                   </div>
                   <ArrowIcon />
                 </button>
+                <button type="button" style={{ ['--i' as string]: 1 }} className="quick-action" onClick={() => router.push('/create')}>
+                  <span className="badge">
+                    <Icon name="create" />
+                  </span>
+                  <div>
+                    <strong>3D Lab</strong>
+                    <span>Build with real parts and watch the stress live.</span>
+                  </div>
+                  <ArrowIcon />
+                </button>
                 <button type="button" style={{ ['--i' as string]: 1 }} className="quick-action" onClick={() => router.push('/dashboard?section=projects')}>
                   <span className="badge">
                     <Icon name="plus" />
@@ -653,6 +664,20 @@ export default function LoginScreen() {
               {busy ? 'One moment…' : cta}
             </button>
           </form>
+
+          {/* Testing shortcut: the 3D Lab runs entirely in the browser and touches no account data, so it is
+              open without signing in while it is being built. */}
+          <div className="test-divider"><span>Testing</span></div>
+          <Link href="/create" className="test-shortcut">
+            <span className="badge">
+              <Icon name="create" />
+            </span>
+            <div>
+              <strong>Open the 3D Lab</strong>
+              <span>Straight into Create, no sign-in needed.</span>
+            </div>
+            <ArrowIcon />
+          </Link>
 
           {mode === 'signup' && <p className="fineprint">By creating an account you agree to the terms of use and privacy policy.</p>}
           </>

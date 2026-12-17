@@ -385,6 +385,69 @@
   border-color: hsl(var(--success) / 0.35);
 }
 
+/* Testing shortcut under the sign-in form: straight into the 3D Lab without an account. */
+.test-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 22px 0 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: hsl(var(--muted-foreground));
+}
+.test-divider::before,
+.test-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: hsl(var(--border));
+}
+.test-shortcut {
+  display: grid;
+  grid-template-columns: 40px 1fr 16px;
+  gap: 14px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed hsl(var(--input));
+  background: hsl(var(--card));
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.test-shortcut:hover {
+  border-color: hsl(var(--ring) / 0.6);
+  background: hsl(var(--accent) / 0.4);
+  transform: translateX(2px);
+}
+.test-shortcut:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+.test-shortcut .badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: hsl(var(--accent-foreground));
+  background: hsl(var(--accent));
+}
+.test-shortcut strong {
+  display: block;
+  font-size: 14.5px;
+}
+.test-shortcut span:not(.badge) {
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+}
+.test-shortcut .quick-arrow {
+  opacity: 1;
+  transform: none;
+}
+
 .fineprint {
   margin: 20px 0 0;
   font-size: 12px;

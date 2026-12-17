@@ -50,6 +50,13 @@ function DashboardInner() {
             <h1 className="text-xl font-bold text-blue-600">framework-labs</h1>
           </div>
           <nav className="p-4 space-y-1">
+            <button
+              onClick={() => router.push('/create')}
+              className="w-full text-left px-4 py-2 rounded-lg transition-colors flex items-center gap-3 text-gray-600 hover:bg-gray-50"
+            >
+              <span>🧱</span>
+              <span>3D Lab</span>
+            </button>
             {[
               { id: 'projects', label: 'Projects', icon: '📁' },
               { id: 'simulations', label: 'Simulations', icon: '🔬' },
