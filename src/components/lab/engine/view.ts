@@ -617,12 +617,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
     e.stopImmediatePropagation();
-    sim.grab(hit.obj, hit.point); selected = hit.obj; picked = true; dragging = true; controls.enabled = false; leftPanel = true;
+    // A press selects. The part is only picked up once the pointer has moved: a click on a wall of a house must not lift the house.
+    selected = hit.obj; picked = true; controls.enabled = false;
     const t = hit.obj.body.translation(), a = aim(e);
-    off = a ? [t.x - a.x, t.z - a.z] : [0, 0];
-    canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing';
-    steer(e);
+    pending = { obj: hit.obj, point: hit.point, x: e.clientX, y: e.clientY, off: a ? [t.x - a.x, t.z - a.z] : [0, 0] };
+    canvas.setPointerCapture(e.pointerId);
   };
+  let pending: { obj: Part; point: Vec3; x: number; y: number; off: [number, number] } | null = null;
   // these two must be registered before OrbitControls adds its own listeners, so a grab never also orbits the camera
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('pointerdown', onDown);
@@ -631,12 +632,19 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1.2; controls.maxDistance = 40; controls.update();
 
   const onMove = (e: PointerEvent) => {
+    if (pending && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 5) {
+      const p = pending; pending = null;
+      if (sim.objects.includes(p.obj) && !p.obj.held) { sim.grab(p.obj, p.point); dragging = true; leftPanel = true; off = p.off; canvas.style.cursor = 'grabbing'; }
+      else controls.enabled = true;
+    }
+    if (pending) return;
     if (dragging) { steer(e); const over = overPalette(e); if (!over) leftPanel = true; paletteState(over && leftPanel); return; }
     if (e.target !== canvas) { hovered = null; return; }
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     hovered = hit ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : '';
   };
   const endDrag = (e: PointerEvent | null) => {
+    if (pending) { pending = null; controls.enabled = true; }
     if (!dragging) return;
     dragging = false; controls.enabled = true; canvas.style.cursor = ''; paletteState(false);
     if (sim.held && e && overPalette(e)) sim.remove(sim.held); else sim.release();
