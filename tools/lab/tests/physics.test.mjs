@@ -292,13 +292,13 @@ for (const [kind, holds] of [['weight50', true], ['steel_tonne', false]]) {
 }
 // 18. the house: built only from catalogue parts and fixed together with Attach, it has to stand, with nothing overloaded
 {
-  const sim = fresh(), list = house([0, 0, 0]), made = [];
+  const sim = fresh(), G0 = [-10.6, -0.3, -0.6], list = house(G0), made = [];      // on the lab floor beside the platform, where the lab puts it
   for (const p of list) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
   yes('every piece of the house is a catalogue part', list.every((p) => p.kind in MEMBERS || p.kind in SOLIDS), `${list.length} parts of ${new Set(list.map((p) => p.kind)).size} kinds`);
   sim.step(1 / 60);
   for (const o of made) sim.attach(o, false, 0.004);
   const start = made.map((o) => { const t = o.body.translation(); return [t.x, t.y, t.z]; });
-  yes('fixed together it is one assembly', sim.groupOf(made[0]).length === made.length, `${sim.groupOf(made[0]).length} of ${made.length} parts, ${sim.links.length} fixings`);
+  yes('fixed together it is one assembly (all but the loose doorstep)', sim.groupOf(made[0]).length === made.length - 1, `${sim.groupOf(made[0]).length} of ${made.length} parts, ${sim.links.length} fixings`);
   run(sim, 20);
   let drift = 0, worst = '';
   made.forEach((o, i) => { if (!sim.objects.includes(o)) { drift = 9; worst = o.label + ' broke'; return; } const t = o.body.translation(), d = Math.hypot(t.x - start[i][0], t.y - start[i][1], t.z - start[i][2]); if (d > drift) { drift = d; worst = o.label; } });
@@ -306,8 +306,8 @@ for (const [kind, holds] of [['weight50', true], ['steel_tonne', false]]) {
   yes('it stands: nothing has moved, broken or come loose after 20 seconds', drift < 0.01 && !sim.events.length, `largest movement ${(drift * 1000).toFixed(1)} mm (${worst}); events ${sim.events.map((e) => e.type).join(' ')}`);
   yes('no part and no fixing is working hard', used < 0.5 && fix < 0.5, `hardest-working part ${(used * 100).toFixed(0)}%, fixing ${(fix * 100).toFixed(0)}%`);
   // load the roof: a tonne of sand in the middle of it
-  const roofTop = 0.2 + 2.4 + 0.16;
-  sim.addBlock([0, roofTop + 0.46, 0], undefined, 'bulk_bag'); run(sim, 6);
+  const roofTop = G0[1] + 0.2 + 2.4 + 0.16;
+  sim.addBlock([G0[0], roofTop + 0.46, G0[2]], undefined, 'bulk_bag'); run(sim, 6);
   const roof = made.filter((o) => o.kind === 'roof_panel'), sag = Math.max(...roof.map((o) => o.defl)), ru = Math.max(...roof.map((o) => o.maxUtil));
   yes('a tonne of sand on the roof is carried: the roof panels bend, nothing breaks, nothing passes through', !sim.events.length && sim.objects.at(-1).body.translation().y > roofTop + 0.4 && ru > 0.01 && ru < 0.9,
     `roof panel ${(ru * 100).toFixed(0)}% used, sag ${(sag * 1000).toFixed(1)} mm, hardest fixing ${(Math.max(...sim.links.map((l) => l.util)) * 100).toFixed(0)}%`);
