@@ -1049,6 +1049,74 @@ def foam(g):
     height = g.sat(g.add(g.add(0.5, g.lin(lines, 0.3, -0.15)), g.lin(cells, 0.2, -0.08)))
     return col, height, rough
 
+# ---------------------------------------------------------------- building finishes
+# Wall maps are drawn for a panel stood on end: x runs up the wall, y along it.
+
+def render(g):
+    """Smooth white silicone render: a fine sandy float finish, the faintest clouding from the trowel."""
+    sand = g.noise(g.at(700, 700, 0.0), 1)
+    float_ = g.noise(g.at(40, 40, 2.0), 3, 0.6, 1.5)
+    cloud = g.noise(g.at(1.8, 1.8, 4.0), 4, 0.6)
+    pit = g.step(g.noise(g.at(260, 260, 6.0), 1), 0.72, 0.80)
+    col = g.tint(g.rgb(*srgb(240, 238, 232)), g.add(g.add(g.lin(cloud, 0.05, 0.975), g.lin(float_, 0.03, -0.015)), g.add(g.lin(sand, 0.04, -0.02), g.lin(pit, -0.03))))
+    rough = g.sat(g.add(0.88, g.lin(sand, 0.08)))
+    height = g.sat(g.add(g.add(0.5, g.lin(sand, 0.35, -0.175)), g.add(g.lin(float_, 0.2, -0.1), g.lin(pit, -0.2))))
+    return col, height, rough
+
+
+def cladding(g):
+    """Vertical timber cladding, stained near-black: 120 mm boards with an open shadow gap between them, grain showing through the stain."""
+    f = g.div(g.y, 0.120)
+    b, t = g.floor(f), g.fract(f)
+    gap = g.step(g.min(t, g.sub(1.0, t)), 0.040, 0.028)
+    bevel = g.step(g.min(t, g.sub(1.0, t)), 0.090, 0.040)
+    late, fibre, tone = _softwood(g, g.mul(g.y, 0.8), b, 0.0050, 1.6)
+    shade = g.lin(g.noise(g.vec(g.mul(b, 3.7), 1.0, 2.0), 0), 0.30, -0.15)
+    kr, _, kd = g.cellrand(g.vec(g.mul(g.add(g.x, g.mul(b, 1.7)), 1.6), g.mul(g.y, 9), 3.0))
+    knot = g.mul(g.step(kd, 0.07, 0.05), g.gt(kr, 0.7))
+    col = g.mix(g.mul(late, 0.7), srgb(62, 52, 46), srgb(34, 29, 27))
+    col = g.tint(col, g.add(g.add(1.0, shade), g.add(g.lin(tone, 0.2, -0.1), g.lin(fibre, 0.16, -0.08))))
+    col = g.mix(knot, col, srgb(22, 18, 16))
+    col = g.mix(gap, col, srgb(8, 8, 8))
+    rough = g.sat(g.add(g.add(0.74, g.lin(late, -0.10)), g.lin(fibre, 0.10)))
+    height = g.sat(g.add(g.add(0.70, g.lin(gap, -0.65)), g.add(g.add(g.lin(bevel, -0.08), g.lin(late, 0.05)), g.lin(fibre, 0.04, -0.02))))
+    return col, height, rough
+
+
+def brickwork(g):
+    """Facing brickwork in stretcher bond: 75 mm courses, 240 mm bricks, pale recessed mortar, each brick its own shade of red-brown."""
+    course = g.div(g.x, 0.075)
+    odd = g.mul(g.fract(g.mul(g.floor(course), 0.5)), 2.0)
+    along = g.add(g.div(g.y, 0.240), g.mul(odd, 0.5))
+    bu, bv = g.fract(along), g.fract(course)
+    joint = g.max(g.step(g.min(bu, g.sub(1.0, bu)), 0.024, 0.016), g.step(g.min(bv, g.sub(1.0, bv)), 0.075, 0.050))
+    cell = g.add(g.mul(g.floor(along), 7.0), g.mul(g.floor(course), 13.0))
+    shade = g.noise(g.vec(g.mul(cell, 0.37), 1.0, 0.0), 0)
+    fired = g.step(g.noise(g.vec(g.mul(cell, 0.71), 4.0, 2.0), 0), 0.62, 0.70)
+    sandy = g.noise(g.at(900, 900, 2.0), 1)
+    drag = g.noise(g.at(600, 40, 4.0), 2)
+    col = g.mix(g.sat(g.lin(shade, 1.8, -0.4)), srgb(168, 92, 66), srgb(128, 68, 52))
+    col = g.mix(g.mul(fired, 0.55), col, srgb(92, 62, 58))
+    col = g.tint(col, g.add(g.lin(sandy, 0.16, 0.92), g.lin(drag, 0.12, -0.06)))
+    mortar = g.tint(g.rgb(*srgb(196, 192, 182)), g.lin(sandy, 0.14, 0.93))
+    col = g.mix(joint, col, mortar)
+    rough = g.sat(g.add(0.86, g.lin(sandy, 0.08)))
+    height = g.sat(g.add(g.add(0.65, g.lin(joint, -0.45)), g.add(g.lin(drag, 0.08, -0.04), g.lin(sandy, 0.06, -0.03))))
+    return col, height, rough
+
+
+def membrane(g):
+    """Single-ply flat-roof membrane: matt dark grey sheet, a welded lap every 1.2 m, slight ripples where it was rolled out."""
+    seam = g.step(g.abs(g.sub(g.fract(g.div(g.add(g.y, 0.3), 1.2)), 0.5)), 0.012, 0.008)
+    lap = g.step(g.sub(g.fract(g.div(g.add(g.y, 0.3), 1.2)), 0.5), 0.0, 0.004)
+    ripple = g.noise(g.at(1.5, 9, 0.0), 3)
+    grain = g.noise(g.at(500, 500, 2.0), 1)
+    cloud = g.noise(g.at(1.2, 1.2, 4.0), 3)
+    col = g.tint(g.rgb(*srgb(78, 82, 88)), g.add(g.add(g.lin(cloud, 0.14, 0.93), g.lin(grain, 0.08, -0.04)), g.add(g.lin(ripple, 0.06, -0.03), g.lin(seam, 0.10))))
+    rough = g.sat(g.add(g.add(0.72, g.lin(grain, 0.10)), g.lin(seam, -0.15)))
+    height = g.sat(g.add(g.add(0.45, g.lin(lap, 0.25)), g.add(g.lin(ripple, 0.12, -0.06), g.lin(grain, 0.04, -0.02))))
+    return col, height, rough
+
 
 # name: (graph, metres wide, metres high, pixels wide, pixels high)
 TEXTURES = {
@@ -1104,6 +1172,10 @@ TEXTURES = {
     'chipboard': (chipboard, 1.2, 1.2, 1536, 1536),
     'fibrecement': (fibrecement, 1.2, 1.2, 1024, 1024),
     'foam': (foam, 1.2, 1.2, 1024, 1024),
+    'render': (render, 2.4, 1.2, 1536, 768),
+    'cladding': (cladding, 2.4, 1.2, 2048, 1024),
+    'brickwork': (brickwork, 2.4, 1.2, 2048, 1024),
+    'membrane': (membrane, 2.4, 1.2, 1024, 512),
 }
 
 

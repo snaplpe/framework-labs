@@ -41,6 +41,8 @@ const DT = 1 / 120;                   // fixed physics step
 const TAU = 0.09;                     // smoothing time for the force diagrams, seconds
 const PLASTIC_RATE = 0.8;             // hinge rotation speed: curvature per second per unit of overload
 const MAX_SET = 0.3;                  // a hinge stops folding once the member has sagged this far, metres
+const GRIP = 0.4;                     // friction between two parts pressed together at a fixing
+const LINK_SLIP = 0.012;              // fasteners that have been dragged this far out of line have failed, whatever the sums say, metres
 const LINK_HOLD = 0.2;                // and a connection this long over its capacity before it lets go, seconds
 const BUCKLE_HOLD = 0.25;             // a strut has to stay over its buckling load this long before it gives way, seconds
 
@@ -112,6 +114,7 @@ export interface Contact { p: Vec3; f: Vec3; F: number; other: number }
 export interface Link {
   id: number; a: Part; b: Part | null; joint: RAPIER.ImpulseJoint;
   pa: Vec3; na: Vec3;                 // where it is and which way it faces (from a towards b), in a's own frame
+  pb: Vec3;                           // the same point in b's frame (the world's, for the platform): the two drift apart as the fixing gives
   len: number;                        // how long the two parts touch, m
   fixing: Fixing; count: number;      // what it is fixed with, and how many
   Tcap: number; Vcap: number; Mcap: number;
@@ -131,7 +134,7 @@ export interface Sim {
   addBlock(pos: Vec3, quat?: Quat, kind?: SolidKind, scale?: Vec3): Block;
   addMember(kind: MemberKind, pos: Vec3, quat?: Quat, L?: number, vel?: { lin: Vec3; ang: Vec3 } | null, uo?: number, scale?: [number, number], fullL?: number): Member;
   remove(obj: Part): void;
-  attach(obj: Part, toPlatform?: boolean): Link[];       // fix it to every part it touches (or, touching none, to the platform)
+  attach(obj: Part, toPlatform?: boolean, reach?: number): Link[];   // fix it to every part it touches or is within `reach` of (or, touching none, to the platform)
   detach(obj: Part): number;
   linkPoint(l: Link): Vec3;
   groupOf(obj: Part): Part[];                             // it and everything fixed to it, directly or through other parts
@@ -153,7 +156,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const { MEMBERS, SOLIDS, MATERIALS } = cat;
   const world = new R.World({ x: 0, y: -G, z: 0 });
   world.timestep = DT;
-  world.numSolverIterations = 10;
+  world.numSolverIterations = 14;
 
   const ground = world.createRigidBody(R.RigidBodyDesc.fixed());
   world.createCollider(R.ColliderDesc.cuboid(PLATFORM.x / 2, PLATFORM.thick / 2, PLATFORM.z / 2)
@@ -196,7 +199,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const body = world.createRigidBody(bodyDesc(pos, quat));
     const shape = K.shape === 'cyl' ? R.ColliderDesc.cylinder(d[1] / 2, d[0] / 2) : R.ColliderDesc.cuboid(d[0] / 2, d[1] / 2, d[2] / 2);
     world.createCollider(shape.setDensity(K.density).setFriction(K.friction ?? mat.friction).setRestitution(0.03), body);
-    return register({ ...carried(), id: nextId++, kind, shape: K.shape, dims: d, checked: !!K.material, label: K.label, mat, body, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0],
+    return register({ ...carried(), id: nextId++, kind, shape: K.shape, dims: d, checked: !!K.material && !K.model, label: K.label, mat, body, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0],
       mass: body.mass(), load: 0, sigma: 0, maxUtil: 0 });
   }
   function addMember(kind: MemberKind, pos: Vec3, quat: Quat = QI, L: number = MEMBERS[kind].L, vel: { lin: Vec3; ang: Vec3 } | null = null, uo = 0,
@@ -207,7 +210,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     // Collision shape: a chain of short links that will follow the bent shape. Each link is the section's own pieces
     // (flanges and web, the legs of an angle, a round bar, a convex outline), or its bounding box.
     const segs: Seg[] = [];
-    const nc = Math.max(2, Math.round(L / 0.25)), h = L / nc, mass = sec.A * h * mat.density;
+    const nc = clamp(Math.round(L / 0.25), 2, 12), h = L / nc, mass = sec.A * h * mat.density;
     const pieces = sec.pieces.length ? sec.pieces : [['box', ...sec.box] as ['box', number, number, number, number]];
     const areas = pieces.map((p) => {
       if (p[0] === 'box') return 4 * p[3] * p[4];
@@ -255,8 +258,10 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
   // ---- picking and dragging ----
   function raycast(o: Vec3, d: Vec3, exclude: Part | null = null) {
+    // a carried part, and everything fixed to it and carried with it, is not in the way of the cursor
+    const skip = exclude ? new Set((sim.held === exclude ? carry : [exclude]).map((p) => p.body.handle)) : null;
     const hit = world.castRayAndGetNormal(new R.Ray({ x: o[0], y: o[1], z: o[2] }, { x: d[0], y: d[1], z: d[2] }), 200, true,
-      undefined, undefined, undefined, exclude ? exclude.body : undefined);
+      undefined, undefined, undefined, undefined, skip ? (c) => { const p = c.parent(); return !p || !skip.has(p.handle); } : undefined);
     if (!hit) return null;
     const t = hit.timeOfImpact, parent = hit.collider.parent();
     return { obj: (parent && byBody.get(parent.handle)) || null, point: [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t] as Vec3, normal: hit.normal };
@@ -366,7 +371,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // every part (or the platform, handle = the ground's) that `obj` is touching or within a finger's width of:
   // the closest points between them, and the way from obj to it
   const REACH = 0.02;
-  function touching(obj: Part) {
+  function touching(obj: Part, REACH: number) {
     const out = new Map<number, { pts: Vec3[]; n: Vec3 }>(), near: RAPIER.Collider[] = [];
     const h = obj.half, q = obj.body.rotation(), t = obj.body.translation(), o = qrot(q, obj.off);
     world.intersectionsWithShape({ x: t.x + o[0], y: t.y + o[1], z: t.z + o[2] }, q, new R.Cuboid(h[0] + REACH, h[1] + REACH, h[2] + REACH), (c) => { near.push(c); return true; },
@@ -390,15 +395,27 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     joint.setContactsEnabled(false);                    // the fixing carries everything between the two, pushing as well as pulling
     const fixing = cat.fixingFor(a.mat, b ? b.mat : null), count = clamp(1 + Math.floor(len / fixing.spacing), 2, fixing.max);
     const nl = Math.hypot(n[0], n[1], n[2]) || 1, Tcap = count * fixing.tension;
-    const l: Link = { id: nextId++, a, b, joint, pa, na: qrot(qinv(qa), [n[0] / nl, n[1] / nl, n[2] / nl]), len, fixing, count, Tcap, Vcap: count * fixing.shear, Mcap: Tcap * Math.max(len / 3, 0.04),
+    const l: Link = { id: nextId++, a, b, joint, pa, pb, na: qrot(qinv(qa), [n[0] / nl, n[1] / nl, n[2] / nl]), len, fixing, count, Tcap, Vcap: count * fixing.shear, Mcap: Tcap * Math.max(len / 3, 0.04),
       F: [0, 0, 0], M: [0, 0, 0], Fi: [0, 0, 0], Mi: [0, 0, 0], tension: 0, shear: 0, moment: 0, util: 0, overT: 0 };
     links.push(l);
     return l;
   }
+  // the bodies a part is fixed to: whatever passes between two fixed parts is counted once, as the fixing
+  function partners(obj: Part) { const out = new Set<number>(); for (const l of linksOf(obj)) out.add(l.a === obj ? (l.b ? l.b.body.handle : ground.handle) : l.a.body.handle); return out; }
+  // the fixings on each part, looked up once per frame
+  let byPart = new Map<Part, Link[]>(), byPartAt = -1, byPartN = -1;
+  function linksOf(obj: Part): Link[] {
+    if (byPartAt !== sim.time || byPartN !== links.length) {
+      byPart = new Map(); byPartAt = sim.time; byPartN = links.length;
+      for (const l of links) for (const o of [l.a, l.b]) if (o) { const e = byPart.get(o); if (e) e.push(l); else byPart.set(o, [l]); }
+    }
+    return byPart.get(obj) ?? NONE;
+  }
+  const NONE: Link[] = [];
   function unlink(l: Link) { const i = links.indexOf(l); if (i < 0) return; links.splice(i, 1); world.removeImpulseJoint(l.joint, true); }
   function linkPoint(l: Link): Vec3 { const t = l.a.body.translation(), p = qrot(l.a.body.rotation(), l.pa); return [t.x + p[0], t.y + p[1], t.z + p[2]]; }
-  function attach(obj: Part, toPlatform = true): Link[] {
-    const made: Link[] = [], near = touching(obj);
+  function attach(obj: Part, toPlatform = true, reach = REACH): Link[] {
+    const made: Link[] = [], near = touching(obj, reach);
     const add = (b: Part | null, e: { pts: Vec3[]; n: Vec3 }) => {
       if (links.some((l) => (l.a === obj && l.b === b) || (l.a === b && l.b === obj))) return;
       const P: Vec3 = [0, 0, 0]; let len = 0;
@@ -420,15 +437,22 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function solveLinks(cs: Map<Part, Contact[]>, alpha: number, dt: number) {
     const bodies: Part[] = [];
     for (const l of links) { if (!bodies.includes(l.a)) bodies.push(l.a); if (l.b && !bodies.includes(l.b)) bodies.push(l.b); }
-    const nb = bodies.length, nl = links.length, rhs = new Float64Array(6 * nb), com: Vec3[] = [];
+    const nb = bodies.length, nl = links.length, rhs = new Float64Array(6 * nb), com: Vec3[] = [], wt = new Float64Array(nb);
     bodies.forEach((o, i) => {
       const t = o.body.translation(), v = o.body.linvel(), c: Vec3 = [t.x, t.y, t.z];
       com.push(c);
       rhs[6 * i] = o.mass * (v.x - o.pv[0]) / dt; rhs[6 * i + 1] = o.mass * ((v.y - o.pv[1]) / dt + G); rhs[6 * i + 2] = o.mass * (v.z - o.pv[2]) / dt;
+      const fixedTo = partners(o);
       for (const k of cs.get(o) ?? []) {
+        if (fixedTo.has(k.other)) continue;
         const r: Vec3 = [k.p[0] - c[0], k.p[1] - c[1], k.p[2] - c[2]], m = cross(r, k.f);
         for (let a = 0; a < 3; a++) { rhs[6 * i + a] -= k.f[a]; rhs[6 * i + 3 + a] -= m[a]; }
+        wt[i] += k.F;
       }
+      // Each part's balance is trusted in proportion to how small the forces on it are: a ten-tonne slab's contact forces are only
+      // known to a few hundred newtons, and that doubt must not be pushed into the fixings of a five-kilo board that touches it.
+      wt[i] = 1 / (o.mass * G + wt[i]);
+      for (let a = 0; a < 6; a++) rhs[6 * i + a] *= wt[i];
     });
     const P = links.map(linkPoint), ia = links.map((l) => bodies.indexOf(l.a)), ib = links.map((l) => (l.b ? bodies.indexOf(l.b) : -1));
     const A = (x: Float64Array, y: Float64Array) => {
@@ -436,7 +460,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       for (let j = 0; j < nl; j++) for (const [i, sg] of [[ia[j], 1], [ib[j], -1]]) {
         if (i < 0) continue;
         const F: Vec3 = [x[6 * j], x[6 * j + 1], x[6 * j + 2]], m = cross([P[j][0] - com[i][0], P[j][1] - com[i][1], P[j][2] - com[i][2]], F);
-        for (let a = 0; a < 3; a++) { y[6 * i + a] += sg * F[a]; y[6 * i + 3 + a] += sg * (m[a] + x[6 * j + 3 + a]); }
+        for (let a = 0; a < 3; a++) { y[6 * i + a] += wt[i] * sg * F[a]; y[6 * i + 3 + a] += wt[i] * sg * (m[a] + x[6 * j + 3 + a]); }
       }
     };
     const At = (y: Float64Array, x: Float64Array) => {
@@ -444,15 +468,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       for (let j = 0; j < nl; j++) for (const [i, sg] of [[ia[j], 1], [ib[j], -1]]) {
         if (i < 0) continue;
         const yt: Vec3 = [y[6 * i + 3], y[6 * i + 4], y[6 * i + 5]], m = cross(yt, [P[j][0] - com[i][0], P[j][1] - com[i][1], P[j][2] - com[i][2]]);
-        for (let a = 0; a < 3; a++) { x[6 * j + a] += sg * (y[6 * i + a] + m[a]); x[6 * j + 3 + a] += sg * yt[a]; }
+        for (let a = 0; a < 3; a++) { x[6 * j + a] += wt[i] * sg * (y[6 * i + a] + m[a]); x[6 * j + 3 + a] += wt[i] * sg * yt[a]; }
       }
     };
     // conjugate gradients on the least-squares problem, from zero (so a ring of fixings gets the smallest set of forces that balances)
     const x = new Float64Array(6 * nl), r = rhs.slice(), sv = new Float64Array(6 * nl), pv = new Float64Array(6 * nl), q = new Float64Array(6 * nb);
     At(r, sv); pv.set(sv);
     let gamma = sv.reduce((a, v) => a + v * v, 0);
-    const tiny = 1e-10 * (gamma + 1e-9);
-    for (let it = 0; it < 60 && gamma > tiny; it++) {
+    const tiny = 1e-7 * (gamma + 1e-12);
+    for (let it = 0; it < 48 && gamma > tiny; it++) {
       A(pv, q);
       const qq = q.reduce((a, v) => a + v * v, 0); if (!(qq > 0)) break;
       const al = gamma / qq;
@@ -471,12 +495,18 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         l.F[a] += alpha * (l.Fi[a] - l.F[a]); l.M[a] += alpha * (l.Mi[a] - l.M[a]);
       }
       const n = qrot(l.a.body.rotation(), l.na), fn = dot(l.F, n);
-      l.tension = Math.max(0, fn);                          // pulling the two apart; pushing them together is carried by bearing, not by the fasteners
-      l.shear = Math.hypot(l.F[0] - fn * n[0], l.F[1] - fn * n[1], l.F[2] - fn * n[2]);
-      l.moment = Math.hypot(l.M[0], l.M[1], l.M[2]);
+      // Pushing the two together is carried by bearing, not by the fasteners, and it helps them: the parts grip each other
+      // (friction takes shear first) and the pressure can shift towards one edge to resist a moment before any fastener is pulled.
+      const press = Math.max(0, -fn);
+      l.tension = Math.max(0, fn);
+      l.shear = Math.max(0, Math.hypot(l.F[0] - fn * n[0], l.F[1] - fn * n[1], l.F[2] - fn * n[2]) - GRIP * press);
+      l.moment = Math.max(0, Math.hypot(l.M[0], l.M[1], l.M[2]) - press * 0.4 * l.len);
       l.util = Math.hypot(l.tension / l.Tcap, l.shear / l.Vcap) + l.moment / l.Mcap;
       l.overT = l.util >= 1 && !carried && !fresh ? l.overT + dt : 0;
-      if (l.overT > LINK_HOLD) failed.push(l);
+      // how far the two parts have been dragged out of line at the fixing
+      const ob = l.b ? l.b.body : ground, tb = ob.translation(), wb = qrot(ob.rotation(), l.pb), Pa = P[j];
+      const slip = Math.hypot(tb.x + wb[0] - Pa[0], tb.y + wb[1] - Pa[1], tb.z + wb[2] - Pa[2]);
+      if (l.overT > LINK_HOLD || (slip > LINK_SLIP && !carried && !fresh)) failed.push(l);
     });
     for (const l of failed) {
       const mt = l.moment / l.Mcap, tt = l.tension / l.Tcap, st = l.shear / l.Vcap;
@@ -527,7 +557,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return hi > lo ? [(lo + hi) / 2, hi - lo] : [clamp((lo + hi) / 2, -m.L / 2, m.L / 2), 0];
   }
   function solveMember(obj: Member, cs: Contact[], alpha: number, dt: number) {
-    const mine = links.filter((l) => l.a === obj || l.b === obj);
+    const mine = linksOf(obj);
+    if (mine.length) { const fixedTo = partners(obj); cs = cs.filter((c) => !fixedTo.has(c.other)); }
     const { L, xs, sec, mat } = obj, t = obj.body.translation(), q = obj.body.rotation();
     const ex = qrot(q, [1, 0, 0]), ey = qrot(q, [0, 1, 0]), ez = qrot(q, [0, 0, 1]);
     const pts: Pt[] = [];

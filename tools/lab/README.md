@@ -36,7 +36,9 @@ Parts resized from the gear button have their profile stretched in height and wi
 
 Fixings (Attach): two touching parts are joined rigidly, with fasteners chosen by the weaker material (`fixingFor` in `parts.ts`) and counted from how long the parts touch. Each frame the force and moment through every fixing are found from the balance of each part (weight, contact forces, acceleration), solved together by least squares; a fixing lets go when tension and shear against its fasteners, plus its moment, pass capacity. Fixing forces feed the member stress solver, so a plank fixed at one end is a cantilever. Checked in `npm run test:lab` against a cantilever and a hanging weight. Fastener strengths are typical working values, not design values for a particular product.
 
-The cabin in the starter scene (`engine/prebuilt.ts`) is a list of catalogue parts, fixed together with Attach.
+Where two fixed parts press together, friction takes shear and the bearing pressure resists moment before any fastener is loaded. A fixing also lets go once the parts have been dragged 12 mm out of line. Each part's balance is weighted by the size of the forces on it, so the uncertainty in a ten-tonne slab's contact forces does not end up in the fixings of a light board.
+
+The house in the starter scene (`engine/prebuilt.ts`) is a list of 50 catalogue parts, fixed together with Attach. Windows and doors are rigid units drawn from their real pieces (`unitModel` in `view.ts`).
 
 Not modelled: torsion, local buckling of thin walls (purlins, decking, tubes), lateral-torsional buckling, creep. Reinforced and prestressed concrete parts are treated as one material with an equivalent bending strength. Strengths are typical published values for the named grade, not design values.
 

@@ -4,7 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember } from '../../../src/components/lab/engine/sim.ts';
 import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '../../../src/components/lab/engine/parts.ts';
 const KINDS = MEMBERS;
-import { cabin } from '../../../src/components/lab/engine/prebuilt.ts';
+import { house } from '../../../src/components/lab/engine/prebuilt.ts';
 
 await RAPIER.init();
 let failed = 0;
@@ -253,22 +253,6 @@ const strut = (kind) => {
   check('resized round tube: second moment vs pi (R^4 - r^4) / 4, cm4', tube.Izz * 1e8, Math.PI * (r ** 4 - ri ** 4) / 4 * 1e8, 0.01 * tube.Izz * 1e8);
 }
 
-// 15. the cabin: built only from catalogue parts, with nothing holding it together but weight and friction, it has to stand
-{
-  const sim = fresh(), made = [];
-  for (const p of cabin([0, 0, 0])) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
-  yes('every piece of the cabin is a catalogue part', made.length === 13 && cabin([0, 0, 0]).every((p) => p.kind in MEMBERS || p.kind in SOLIDS));
-  run(sim, 4);
-  const start = made.map((o) => { const t = o.body.translation(); return [t.x, t.y, t.z]; });
-  run(sim, 40);
-  let drift = 0, worst = '', used = 0;
-  made.forEach((o, i) => { const t = o.body.translation(), d = Math.hypot(t.x - start[i][0], t.y - start[i][1], t.z - start[i][2]); if (d > drift) { drift = d; worst = o.label; } used = Math.max(used, o.maxUtil); });
-  const roof = made.filter((o) => o.kind === 'osb22' || o.kind === 'corrugated');
-  yes('it stands: nothing has moved after 40 seconds', drift < 0.01 && made.every((o) => sim.objects.includes(o)) && !sim.events.length, `largest movement ${(drift * 1000).toFixed(1)} mm (${worst}), events ${sim.events.map((e) => e.type)}`);
-  yes('the roof is still up on the walls', roof.every((o) => o.body.translation().y > 1.5), roof.map((o) => o.body.translation().y.toFixed(2)).join(' '));
-  yes('no piece is working hard', used < 0.5, `most loaded piece at ${(used * 100).toFixed(0)}%`);
-}
-
 // 16. fixing parts together. A plank screwed down to one block and left overhanging is a cantilever.
 {
   const sim = fresh();
@@ -306,20 +290,27 @@ for (const [kind, holds] of [['weight50', true], ['steel_tonne', false]]) {
     yes(`${SOLIDS[kind].label} is too much for the same fixing: it tears off and falls`, !!ev && !sim.links.length && wgt.body.translation().y < 0.3, ev ? `${ev.count} ${ev.fixing.name} ${ev.how}` : `still on, ${l ? (l.util * 100).toFixed(0) + '%' : ''}`);
   }
 }
-// 18. the cabin with every joint fixed: one assembly, still standing, no fixing overloaded
+// 18. the house: built only from catalogue parts and fixed together with Attach, it has to stand, with nothing overloaded
 {
-  const sim = fresh(), made = [];
-  for (const p of cabin([0, 0, 0])) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
-  run(sim, 2);
-  for (const o of made) sim.attach(o, false);
-  const grp = sim.groupOf(made[0]);
-  run(sim, 15);
-  const worst = Math.max(...sim.links.map((l) => l.util));
-  yes('the fixed cabin is one assembly of twelve parts', grp.length === 12, `${grp.length} parts, ${sim.links.length} joints`);
-  yes('no fixing in it is overloaded, and nothing lets go', worst < 0.6 && !sim.events.length && made.every((o) => o.maxUtil < 0.5), `hardest-working joint ${(worst * 100).toFixed(0)}%`);
-  const y0 = made[7].body.translation().y; sim.grab(made[0]);
-  for (let i = 0; i < 90; i++) { sim.moveHeld([2, 1.2, -0.925]); sim.step(1 / 60); }
-  yes('and it can be carried as one', Math.abs(made[0].body.translation().x - 2) < 0.05 && Math.abs(made[7].body.translation().x - 2 - cabin([0, 0, 0])[7].pos[0]) < 0.05 && made[7].body.translation().y > y0, `wall at x ${made[0].body.translation().x.toFixed(2)}`);
+  const sim = fresh(), list = house([0, 0, 0]), made = [];
+  for (const p of list) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
+  yes('every piece of the house is a catalogue part', list.every((p) => p.kind in MEMBERS || p.kind in SOLIDS), `${list.length} parts of ${new Set(list.map((p) => p.kind)).size} kinds`);
+  sim.step(1 / 60);
+  for (const o of made) sim.attach(o, false, 0.004);
+  const start = made.map((o) => { const t = o.body.translation(); return [t.x, t.y, t.z]; });
+  yes('fixed together it is one assembly', sim.groupOf(made[0]).length === made.length, `${sim.groupOf(made[0]).length} of ${made.length} parts, ${sim.links.length} fixings`);
+  run(sim, 20);
+  let drift = 0, worst = '';
+  made.forEach((o, i) => { if (!sim.objects.includes(o)) { drift = 9; worst = o.label + ' broke'; return; } const t = o.body.translation(), d = Math.hypot(t.x - start[i][0], t.y - start[i][1], t.z - start[i][2]); if (d > drift) { drift = d; worst = o.label; } });
+  const used = Math.max(...made.map((o) => o.maxUtil)), fix = Math.max(...sim.links.map((l) => l.util));
+  yes('it stands: nothing has moved, broken or come loose after 20 seconds', drift < 0.01 && !sim.events.length, `largest movement ${(drift * 1000).toFixed(1)} mm (${worst}); events ${sim.events.map((e) => e.type).join(' ')}`);
+  yes('no part and no fixing is working hard', used < 0.5 && fix < 0.5, `hardest-working part ${(used * 100).toFixed(0)}%, fixing ${(fix * 100).toFixed(0)}%`);
+  // load the roof: a tonne of sand in the middle of it
+  const roofTop = 0.2 + 2.4 + 0.16;
+  sim.addBlock([0, roofTop + 0.46, 0], undefined, 'bulk_bag'); run(sim, 6);
+  const roof = made.filter((o) => o.kind === 'roof_panel'), sag = Math.max(...roof.map((o) => o.defl)), ru = Math.max(...roof.map((o) => o.maxUtil));
+  yes('a tonne of sand on the roof is carried: the roof panels bend, nothing breaks, nothing passes through', !sim.events.length && sim.objects.at(-1).body.translation().y > roofTop + 0.4 && ru > 0.01 && ru < 0.9,
+    `roof panel ${(ru * 100).toFixed(0)}% used, sag ${(sag * 1000).toFixed(1)} mm, hardest fixing ${(Math.max(...sim.links.map((l) => l.util)) * 100).toFixed(0)}%`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

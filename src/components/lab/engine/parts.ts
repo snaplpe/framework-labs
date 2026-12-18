@@ -523,6 +523,30 @@ export const SECTIONS: Record<string, Section> = {
     pieces: [],
     outer: [[0.025,-0.6],[0.025,0.6],[-0.025,0.6],[-0.025,-0.6]],
     holes: [] },
+  // 140 mm wall panel, 1200 wide
+  wall: { A: 0.168, Izz: 0.0002744, Iyy: 0.02016, Iyz: 0, Imin: 0.0002744, Sz: 0.00392, Sy: 0.0336, Zz: 0.00588, Zy: 0.0504, Avy: 0.112, Avz: 0.112, hy: 0.07, hz: 0.6, box: [0.0,0.0,0.07,0.6], bd: [1.0,0.0],
+    hull: [[-0.07,-0.6],[0.07,-0.6],[0.07,0.6],[-0.07,0.6]],
+    pieces: [],
+    outer: [[0.07,-0.6],[0.07,0.6],[-0.07,0.6],[-0.07,-0.6]],
+    holes: [] },
+  // 160 mm flat roof panel, 1200 wide
+  roof_panel: { A: 0.192, Izz: 0.0004096, Iyy: 0.02304, Iyz: 0, Imin: 0.0004096, Sz: 0.00512, Sy: 0.0384, Zz: 0.00768, Zy: 0.0576, Avy: 0.128, Avz: 0.128, hy: 0.08, hz: 0.6, box: [0.0,1.11022e-16,0.08,0.6], bd: [1.0,0.0],
+    hull: [[-0.08,-0.6],[0.08,-0.6],[0.08,0.6],[-0.08,0.6]],
+    pieces: [],
+    outer: [[0.08,-0.6],[0.08,0.6],[-0.08,0.6],[-0.08,-0.6]],
+    holes: [] },
+  // roof-edge fascia, 220 deep, 3 mm aluminium, 50 mm top return
+  fascia: { A: 0.00087, Izz: 5.09199e-06, Iyy: 1.11812e-07, Iyz: -2.97077e-07, Imin: 9.41539e-08, Sz: 4.14389e-05, Sy: 2.48429e-06, Zz: 5.87317e-05, Zy: 4.79971e-06, Avy: 0.00066, Avz: 0.00014, hy: 0.122879, hz: 0.0450078, box: [-0.0113793,-0.0192578,0.1115,0.02575], bd: [-0.0593364,-0.998238],
+    hull: [[-0.122879,-0.015008],[0.097121,-0.045008],[0.100121,-0.045008],[0.100121,0.006492],[-0.122879,0.006492]],
+    pieces: [],
+    outer: [[0.100121,-0.045008],[0.100121,0.006492],[-0.122879,0.006492],[-0.122879,-0.015008],[-0.119879,-0.015008],[-0.119879,0.003492],[0.097121,0.003492],[0.097121,-0.045008]],
+    holes: [] },
+  // rainwater downpipe 68 x 2
+  downpipe: { A: 0.00041469, Izz: 2.26012e-07, Iyy: 2.26012e-07, Iyz: 0, Imin: 2.26012e-07, Sz: 6.60947e-06, Sy: 6.60947e-06, Zz: 8.71458e-06, Zy: 8.71458e-06, Avy: 0.000207345, Avz: 0.000207345, hy: 0.0341952, hz: 0.0341952, box: [0.0,6.93889e-18,0.0341952,0.0341952], bd: [0.0,1.0],
+    hull: [[-0.034195,0.0],[-0.03303,-0.00885],[-0.029614,-0.017098],[-0.02418,-0.02418],[-0.017098,-0.029614],[-0.00885,-0.03303],[-0.0,-0.034195],[0.00885,-0.03303],[0.017098,-0.029614],[0.02418,-0.02418],[0.029614,-0.017098],[0.03303,-0.00885],[0.034195,0.0],[0.03303,0.00885],[0.029614,0.017098],[0.02418,0.02418],[0.017098,0.029614],[0.00885,0.03303],[0.0,0.034195],[-0.00885,0.03303],[-0.017098,0.029614],[-0.02418,0.02418],[-0.029614,0.017098],[-0.03303,0.00885]],
+    pieces: [["round",0.034]],
+    outer: [[0.034195,0.0],[0.03303,0.00885],[0.029614,0.017098],[0.02418,0.02418],[0.017098,0.029614],[0.00885,0.03303],[0.0,0.034195],[-0.00885,0.03303],[-0.017098,0.029614],[-0.02418,0.02418],[-0.029614,0.017098],[-0.03303,0.00885],[-0.034195,0.0],[-0.03303,-0.00885],[-0.029614,-0.017098],[-0.02418,-0.02418],[-0.017098,-0.029614],[-0.00885,-0.03303],[-0.0,-0.034195],[0.00885,-0.03303],[0.017098,-0.029614],[0.02418,-0.02418],[0.029614,-0.017098],[0.03303,-0.00885]],
+    holes: [[[0.031087,-0.00833],[0.027872,-0.016092],[0.022757,-0.022757],[0.016092,-0.027872],[0.00833,-0.031087],[-0.0,-0.032184],[-0.00833,-0.031087],[-0.016092,-0.027872],[-0.022757,-0.022757],[-0.027872,-0.016092],[-0.031087,-0.00833],[-0.032184,0.0],[-0.031087,0.00833],[-0.027872,0.016092],[-0.022757,0.022757],[-0.016092,0.027872],[-0.00833,0.031087],[0.0,0.032184],[0.00833,0.031087],[0.016092,0.027872],[0.022757,0.022757],[0.027872,0.016092],[0.031087,0.00833],[0.032184,0.0]]] },
   // flat-bottom rail, 54 kg/m class (54E1 size): 159 high, 140 foot, 69 head
   rail: { A: 0.0069775, Izz: 2.33644e-05, Iyy: 4.18836e-06, Iyz: 0, Imin: 4.18836e-06, Sz: 0.000274012, Sy: 5.98338e-05, Zz: 0.000379932, Zy: 0.000127722, Avy: 0.002544, Avz: 0.00149333, hy: 0.0852678, hz: 0.07, box: [0.00576779,0.0,0.0795,0.07], bd: [0.0,1.0],
     hull: [[-0.073732,-0.07],[-0.063732,-0.07],[0.075268,-0.0345],[0.079268,-0.0315],[0.083768,-0.022],[0.085268,-0.009],[0.085268,0.009],[0.083768,0.022],[0.079268,0.0315],[0.075268,0.0345],[-0.063732,0.07],[-0.073732,0.07]],
@@ -654,6 +678,14 @@ export const MEMBERS = {
   alu_sheet:     { label: 'Aluminium sheet',          size: '3 mm',    material: 'aluminium', L: 2.4, section: S.alu_sheet,     skin: { face: 'aluminium', panel: { edge: 'aluminium' }, cap: BARE_ALU, relief: 1.2, shine: 1.25 } },
   xps:           { label: 'Insulation board (XPS)',   size: '50 mm',   material: 'xps',       L: 2.4, section: S.xps,           skin: { face: 'foam', panel: { edge: 'foam' }, cap: 'foam', tint: 0x9cc7e6 } },
 
+  // ---- building: wall and roof panels are cross-laminated timber with the finish on the outside face and bare timber inside
+  wall_render: { label: 'Wall panel, white render',  size: '140 mm', material: 'clt', L: 2.4, section: S.wall, skin: { face: 'render', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  wall_clad:   { label: 'Wall panel, timber-clad',   size: '140 mm', material: 'clt', L: 2.4, section: S.wall, skin: { face: 'cladding', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  wall_brick:  { label: 'Wall panel, brick-faced',   size: '140 mm', material: 'clt', L: 2.4, section: S.wall, skin: { face: 'brickwork', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  roof_panel:  { label: 'Flat roof panel',           size: '160 mm', material: 'clt', L: 4.8, section: S.roof_panel, skin: { face: 'membrane', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  fascia:      { label: 'Roof-edge fascia',          size: '220 deep', material: 'alu6063', L: 3.0, section: S.fascia, skin: { face: '#2c3035', cap: 0x2c3035 } },
+  downpipe:    { label: 'Rainwater downpipe',        size: 'Ø68',    material: 'pvc', L: 2.4, section: S.downpipe, skin: { face: '#26282b', cap: 0x26282b } },
+
   // ---- rail, piling and kerbs
   rail:       { label: 'Railway rail',     size: '54 kg/m',      material: 'railsteel', L: 3.0,   section: S.rail,       skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   sheet_pile: { label: 'Steel sheet pile', size: 'U 600 × 9.5',  material: 's355',      L: 3.0,   section: S.sheet_pile, skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
@@ -671,6 +703,7 @@ export interface SolidSpec {
   material?: MaterialKey;          // what it is made of, when it is one solid material (then its crushing stress is checked)
   made?: string;                   // otherwise, what it is
   friction?: number; round?: number;
+  model?: 'window' | 'door' | 'slider';   // a made-up unit (frame, glass, leaf) drawn in detail; it behaves as one rigid piece
   skin: { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
 }
 export const SOLIDS = {
@@ -700,6 +733,10 @@ export const SOLIDS = {
   water_tank:   { label: 'Water tank (IBC), full', shape: 'box', dims: [1.2, 1.16, 1.0],      density: 761, made: '1000 litre tank of water in a steel cage', round: 0.02, skin: { top: '#e3e8e8', side: 'ibc!', end: 'ibc!' } },
   timber_pack:  { label: 'Pack of timber',         shape: 'box', dims: [2.4, 0.75, 1.2],      density: 450, made: 'Banded pack of softwood', friction: 0.5, round: 0.003, skin: { top: 'clt', side: 'clt', end: 'packend!' } },
   ply_pack:     { label: 'Stack of plywood',       shape: 'box', dims: [2.4, 0.3, 1.2],       density: 680, made: 'Stack of 18 mm birch plywood', friction: 0.5, round: 0.002, skin: { top: 'plywood', side: 'plywood_edge', end: 'plywood_edge' } },
+  floor_slab:   { label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
+  window:       { label: 'Window',                 shape: 'box', dims: [1.2, 1.2, 0.12],      density: 260, material: 'alu6063', model: 'window', skin: { top: '#2c3035' } },
+  door:         { label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 230, material: 'alu6063', model: 'door', skin: { top: '#2c3035' } },
+  slider:       { label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 270, material: 'alu6063', model: 'slider', skin: { top: '#2c3035' } },
 } satisfies Record<string, SolidSpec>;
 export type SolidKind = keyof typeof SOLIDS;
 export type PartKind = MemberKind | SolidKind;
@@ -751,6 +788,11 @@ export function fixingFor(a: Material, b: Material | null): Fixing {
 
 // The parts panel: tabs, and within a tab the parts grouped by what they are for.
 export const CATALOGUE: { tab: string; note: string; groups: { name: string; kinds: PartKind[] }[] }[] = [
+  { tab: 'Building', note: 'what a house is made of', groups: [
+    { name: 'Walls', kinds: ['wall_render', 'wall_clad', 'wall_brick'] },
+    { name: 'Windows and doors', kinds: ['window', 'door', 'slider'] },
+    { name: 'Floors and roofs', kinds: ['floor_slab', 'roof_panel', 'fascia', 'downpipe'] },
+  ] },
   { tab: 'Structure', note: 'carries load', groups: [
     { name: 'Starter set', kinds: ['beam', 'tube', 'plank'] },
     { name: 'Beams and girders', kinds: ['ipe200', 'channel', 'tee', 'gfrp_i', 'glulam', 'lvl', 'oak_beam', 't_beam', 'stone_lintel', 'rc_lintel'] },

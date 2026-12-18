@@ -46,7 +46,7 @@ function facts(kind: PartKind, c: Custom | undefined) {
     const K = solid(kind), d = K.dims.map((v, i) => v * sc[i]), m: Material | null = K.material ? MATERIALS[K.material] : null;
     const vol = K.shape === 'cyl' ? Math.PI * d[0] * d[0] / 4 * d[1] : d[0] * d[1] * d[2];
     return { label: K.label, material: m ? m.name : K.made ?? '', size: K.shape === 'cyl' ? `Ø${mm(d[0])} × ${mm(d[1])} mm` : `${mm(d[0])} × ${mm(d[1])} × ${mm(d[2])} mm`,
-      mass: vol * K.density, limit: m ? `crushes ${(m.comp ?? m.strength) / 1e6} MPa` : '', tint: K.skin.tint ? hex(K.skin.tint) : tintOf(K.skin.side ?? K.skin.top), icon: solidIcon(K.shape, d), changed };
+      mass: vol * K.density, limit: m && !K.model ? `crushes ${(m.comp ?? m.strength) / 1e6} MPa` : '', tint: K.skin.tint ? hex(K.skin.tint) : tintOf(K.skin.side ?? K.skin.top), icon: solidIcon(K.shape, d), changed };
   }
   const K = KINDS[kind], m: Material = MATERIALS[K.material], s = K.section, L = c?.L ?? K.L, w = s.box[3] * 2 * sc[2], h = s.box[2] * 2 * sc[1], wide = w >= 0.6;
   return { label: K.label, material: m.name, size: changed ? `${mm(w)} × ${mm(h)} mm · ${trim(L)} m` : `${K.size} · ${wide ? `${trim(w)} × ` : ''}${K.L} m`, mass: s.A * sc[1] * sc[2] * L * m.density,

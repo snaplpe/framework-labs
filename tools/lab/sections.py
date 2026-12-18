@@ -415,6 +415,12 @@ PARTS = {
     'alu_sheet':   dict(rect_part(0.003, 1.200, 0, '3 mm aluminium sheet, 1200 wide'), size=0.0015),
     'xps':         dict(rect_part(0.050, 1.200, 0, '50 mm extruded polystyrene board, 1200 wide'), size=0.008),
 
+    # ---- building
+    'wall':        dict(rect_part(0.140, 1.200, 0, '140 mm wall panel, 1200 wide'), size=0.012),
+    'roof_panel':  dict(rect_part(0.160, 1.200, 0, '160 mm flat roof panel, 1200 wide'), size=0.012),
+    'fascia':      dict(outer=strip([[0.110, -0.050], [0.110, 0], [-0.110, 0], [-0.110, -0.020]], 0.003), holes=[], size=0.0012, shear=(0.22 * 0.003, 0.07 * 0.003 / 1.5), note='roof-edge fascia, 220 deep, 3 mm aluminium, 50 mm top return'),
+    'downpipe':    ring_part(0.068, 0.002, 'rainwater downpipe 68 x 2', 24),
+
     # ---- rail, piling and kerbs
     'rail':      dict(outer=rail(), holes=[], size=0.003, shear=(0.159 * 0.016, 0.140 * 0.016 / 1.5),
                       pieces=[('box', 0, 0.018, -0.070, 0.070), ('box', 0.018, 0.118, -0.008, 0.008), ('box', 0.118, 0.159, -0.0345, 0.0345)], note='flat-bottom rail, 54 kg/m class (54E1 size): 159 high, 140 foot, 69 head'),

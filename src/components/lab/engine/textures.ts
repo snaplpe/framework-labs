@@ -52,4 +52,8 @@ export const TEXTURES: Record<string, { w: number; h: number; tint: number }> = 
   chipboard: { w: 1.2, h: 1.2, tint: 0xcaa973 },
   fibrecement: { w: 1.2, h: 1.2, tint: 0xbabcb8 },
   foam: { w: 1.2, h: 1.2, tint: 0xf5f5f5 },
+  render: { w: 2.4, h: 1.2, tint: 0xf0efe8 },
+  cladding: { w: 2.4, h: 1.2, tint: 0x382f2a },
+  brickwork: { w: 2.4, h: 1.2, tint: 0x9d6d5e },
+  membrane: { w: 2.4, h: 1.2, tint: 0x4e5258 },
 };

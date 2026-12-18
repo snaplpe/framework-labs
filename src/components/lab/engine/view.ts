@@ -15,7 +15,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
-import { cabin } from './prebuilt';
+import { house } from './prebuilt';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export type ViewMode = 'material' | 'util' | 'tension';
 export type Tone = 'ok' | 'warn' | 'bad';
@@ -68,7 +69,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   renderer.toneMappingExposure = 0.8;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 200);
-  camera.position.set(6.4, 5.4, 10.8);
+  camera.position.set(4.4, 9.0, 21.5);
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.5;
@@ -76,8 +77,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const sun = new THREE.DirectionalLight(0xfff3e2, 3.0);
   sun.position.set(5.5, 10, 4.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 34 });
+  sun.shadow.mapSize.set(4096, 4096);
+  Object.assign(sun.shadow.camera, { left: -19, right: 9, top: 12, bottom: -10, near: 1, far: 44 });      // wide enough for the house beside the platform
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4;
   scene.add(sun);
 
@@ -178,8 +179,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     return new THREE.CanvasTexture(c);
   })();
   const floorMat = new THREE.MeshStandardMaterial({ roughness: 0.96, transparent: true, alphaMap: fade });
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(19, 64), floorMat);
-  floor.rotation.x = -Math.PI / 2; floor.position.y = -PLATFORM.thick; floor.receiveShadow = true;
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 64), floorMat);
+  floor.rotation.x = -Math.PI / 2; floor.position.set(-5, -PLATFORM.thick, 0); floor.receiveShadow = true;
   scene.add(floor);
 
   // The scene sits on the page's own background colour and follows the light / dark theme.
@@ -215,12 +216,61 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // ---------- part meshes ----------
   // Loads: a box with eased edges or a cylinder, each face carrying its map at true scale (or stretched to fit, for maps drawn for one face).
   const solidGeo = new Map<string, THREE.BufferGeometry>();
+  // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
+  // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
+  function unitModel(model: 'window' | 'door' | 'slider', [W, H, D]: Vec3) {
+    const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
+    const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
+    const rod = (x: number, y: number, z: number, r: number, len: number, m: number) => { const g = new THREE.CylinderGeometry(r, r, len, 12); g.translate(x, y, z); geos.push(g); mi.push(m); };
+    // a rectangular frame of four members round an opening centred at (cx, cy)
+    const frame = (cx: number, cy: number, w: number, h: number, f: number, depth: number, z: number, m: number) => {
+      box(cx, cy + h / 2 - f / 2, z, w, f, depth, m); box(cx, cy - h / 2 + f / 2, z, w, f, depth, m);
+      box(cx - w / 2 + f / 2, cy, z, f, h - 2 * f, depth, m); box(cx + w / 2 - f / 2, cy, z, f, h - 2 * f, depth, m);
+    };
+    // a glazed light: a slim sash, a gasket line and the double-glazed unit
+    const light = (cx: number, cy: number, w: number, h: number, z: number, sash: number) => {
+      if (sash) frame(cx, cy, w, h, sash, 0.05, z, 0);
+      frame(cx, cy, w - 2 * sash, h - 2 * sash, 0.008, 0.03, z, 4);
+      box(cx, cy, z, w - 2 * sash - 0.012, h - 2 * sash - 0.012, 0.024, 1);
+    };
+    const F = model === 'slider' ? 0.07 : 0.06;
+    frame(0, 0, W, H, F, D, 0, 0);
+    if (model === 'window') {
+      const two = W >= 0.9, iw = (W - 2 * F - (two ? F : 0)) / (two ? 2 : 1), ih = H - 2 * F;
+      if (two) { box(0, 0, 0, F, ih, D * 0.8, 0); light(-(iw + F) / 2, 0, iw, ih, -0.01, 0); }                      // fixed light
+      const cx = two ? (iw + F) / 2 : 0;
+      light(cx, 0, iw, ih, 0.012, 0.045);                                                                        // opening casement
+      box(cx - iw / 2 + 0.022, 0, -D / 2 + 0.022, 0.014, 0.11, 0.012, 3); box(cx - iw / 2 + 0.022, -0.03, -D / 2 + 0.006, 0.02, 0.03, 0.03, 3);   // handle, inside
+      box(0, -H / 2 + 0.012, D / 2 + 0.03, W + 0.06, 0.024, 0.09, 0);                                             // projecting sill
+    } else if (model === 'slider') {
+      const iw = W - 2 * F, ih = H - 2 * F, pw = iw / 2 + 0.03;
+      light(-iw / 2 + pw / 2, 0, pw, ih, 0.025, 0.045); light(iw / 2 - pw / 2, 0, pw, ih, -0.025, 0.045);          // two panels on separate tracks
+      box(0, -H / 2 + F / 2, 0, iw, 0.012, D, 3);                                                                 // track
+      rod(-0.045, 0, 0.065, 0.011, 0.5, 3); box(-0.045, 0.2, 0.05, 0.02, 0.02, 0.03, 3); box(-0.045, -0.2, 0.05, 0.02, 0.02, 0.03, 3);   // pull handle
+    } else {
+      const side = W > 1.05 ? Math.min(0.3, W - 0.9) : 0, lw = W - 2 * F - (side ? side + F : 0), ih = H - 2 * F, lx = -W / 2 + F + lw / 2;
+      box(lx, 0, 0, lw - 0.008, ih - 0.008, 0.05, 2);                                                             // the leaf
+      for (const y of [-0.55, -0.18, 0.18, 0.55]) box(lx, y * ih / 2 * 1.6, 0.026, lw - 0.008, 0.008, 0.004, 0);   // inlaid lines across it
+      rod(lx + lw / 2 - 0.1, 0, 0.075, 0.014, Math.min(1.2, ih * 0.6), 3);                                        // full-height bar handle
+      for (const y of [-0.3, 0.3]) box(lx + lw / 2 - 0.1, y * Math.min(1.2, ih * 0.6), 0.05, 0.022, 0.022, 0.05, 3);
+      box(lx + lw / 2 - 0.1, 0, -0.045, 0.02, 0.13, 0.03, 3);                                                      // lever, inside
+      if (side) { const sx = W / 2 - F - side / 2; box(sx - side / 2 - F / 2, 0, 0, F, ih, D * 0.8, 0); light(sx, 0, side, ih, 0, 0); }
+      box(0, -H / 2 + 0.01, 0, W - 2 * F, 0.02, D, 3);                                                             // threshold
+    }
+    const geo = mergeGeometries(geos, true);
+    geo.groups.forEach((g, i) => { g.materialIndex = mi[i]; });
+    return geo;
+  }
+  const unitMats = (ghost: boolean): THREE.Material[] => [plain(0x2c3035, ghost, false), glassMat(ghost, false, 0x9cc3d4), pbr('oak', { relief: 1.3, tint: 0x6f5442, ghost }), plain(0xc9ccd0, ghost, true), plain(0x101112, ghost, false)];
+
   function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean) {
     const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
-    const names = K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
+    const names = (K as { model?: string }).model ? [] : K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
     const mats = names.map((n) => pbr(n.replace('!', ''), { relief: sk.relief, shine: sk.shine, tint: sk.tint, ghost }));
     const key = `${kind}|${dims.join('|')}`;
     let geo = solidGeo.get(key);
+    const model = (K as { model?: 'window' | 'door' | 'slider' }).model;
+    if (model) { if (!geo) solidGeo.set(key, (geo = unitModel(model, dims))); return { geo, mats: unitMats(ghost) }; }
     if (!geo) {
       const size = (n: string) => TEXTURES[n.replace('!', '')] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!');
       if (K.shape === 'cyl') {
@@ -401,8 +451,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const IDLE = new THREE.Color('#2563eb');
   function updateStuds() {
     let n = 0;
+    const sel = selected && sim.objects.includes(selected) ? selected : null;
     for (const l of sim.links) {
       if (n >= MAXL) break;
+      if (viewMode === 'material' && l.a !== sel && l.b !== sel && l.util < 0.5) continue;      // with the real surfaces showing, only the selected part's fixings and any that are working hard
       const p = sim.linkPoint(l);
       studs.setMatrixAt(n, m4.makeTranslation(p[0], p[1], p[2]));
       studs.setColorAt(n++, l.util < 0.05 ? IDLE : ramp(l.util));
@@ -451,7 +503,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (hit) { P = [hit.point[0], hit.point[1], hit.point[2]]; if (hit.normal.y < 0.6) { P[0] -= hit.normal.x * 0.05; P[2] -= hit.normal.z * 0.05; } }
     else if (d[1] < -1e-3) { const t = -o[1] / d[1]; P = [o[0] + d[0] * t, 0, o[2] + d[2] * t]; }
     else return null;
-    return { x: clamp(P[0], -7, 7), y: P[1], z: clamp(P[2], -6, 6) };
+    return { x: clamp(P[0], -17, 7), y: P[1], z: clamp(P[2], -8, 8) };
   }
   function steer(e: { clientX: number; clientY: number }) {
     const a = aim(e); if (!a || !sim.held) return;
@@ -506,8 +558,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('pointerdown', onDown);
   const controls = new OrbitControls(camera, canvas);
-  controls.target.set(-1.4, 0.5, -0.4); controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches; controls.dampingFactor = 0.08;
-  controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1.2; controls.maxDistance = 26; controls.update();
+  controls.target.set(-4.8, 0.4, -0.4); controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches; controls.dampingFactor = 0.08;
+  controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1.2; controls.maxDistance = 40; controls.update();
 
   const onMove = (e: PointerEvent) => {
     if (dragging) { steer(e); const over = overPalette(e); if (!over) leftPanel = true; paletteState(over && leftPanel); return; }
@@ -538,7 +590,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // ---------- starter scene ----------
   const yaw = (a: number): Quat => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
-  let toFix: Part[] = [], fixAt = 0;
   function starter() {
     sim.clear();
     sim.addBlock([-1.25, 0.25, 0.5]); sim.addBlock([1.25, 0.25, 0.5]);
@@ -548,13 +599,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     sim.addBlock([2.7, 0.25, -1.5], yaw(0.4));
     sim.addMember('tube', [1.7, 0.03, 2.3], yaw(0.12));
     sim.addMember('sheet', [-2.2, 0.01, 2.05], yaw(-0.08));
-    // a small cabin on the lab floor beside the platform, built from catalogue parts and then fixed together the way Attach does it,
-    // so it carries as one. Detach a piece to take it apart.
-    toFix = []; fixAt = sim.time + 0.6;
-    for (const p of cabin([-6.3, -PLATFORM.thick, -1.6])) {
-      if (isSolidKind(p.kind)) toFix.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
-      else toFix.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
+    // A modern single-storey house on the lab floor beside the platform, built only from catalogue parts and then fixed together
+    // the way Attach does it, so it stands and carries as one. Detach a piece to take it apart.
+    const built: Part[] = [];
+    for (const p of house([-10.6, -PLATFORM.thick, -0.6])) {
+      if (isSolidKind(p.kind)) built.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
+      else built.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
     }
+    sim.step(1 / 120);                                  // one step, so the physics knows what touches what
+    for (const o of built) sim.attach(o, false, 0.004);
   }
   starter();
 
@@ -683,7 +736,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     sim.step(dt);
     handleEvents();
     syncViews();
-    if (toFix.length && sim.time > fixAt) { for (const o of toFix) if (sim.objects.includes(o) && !o.held) sim.attach(o, false); toFix = []; }
     updateArrows();
     updateStuds();
     const h = sim.held && sim.held.ghost ? sim.held : null;
