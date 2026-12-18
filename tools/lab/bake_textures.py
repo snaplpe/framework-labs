@@ -796,6 +796,259 @@ def wpc(g):
     height = g.sat(g.add(g.add(0.55, g.lin(emboss, -0.30)), g.lin(brush, 0.3, -0.15)))
     return col, height, rough
 
+# ---------------------------------------------------------------- loads and sheets
+
+def _weave(g, pitch, dark, pale, fuzz):
+    """Plain weave: threads `pitch` apart going both ways, each passing over then under."""
+    fu, fv = g.div(g.x, pitch), g.div(g.y, pitch)
+    over = g.mul(g.fract(g.mul(g.add(g.floor(fu), g.floor(fv)), 0.5)), 2.0)
+    a, b = g.math('SINE', g.mul(g.fract(fv), math.pi)), g.math('SINE', g.mul(g.fract(fu), math.pi))
+    crown = g.sep(g.mix(over, g.rgb(b, b, b), g.rgb(a, a, a)))[0]
+    fibre = g.noise(g.at(1 / pitch * 6, 1 / pitch * 6, 3.0), 2)
+    slub = g.noise(g.vec(g.mul(g.floor(fu), 3.1), g.mul(g.floor(fv), 2.3), 5.0), 0)          # threads differ in thickness and colour
+    cloud = g.noise(g.at(4, 4, 7.0), 3)
+    col = g.mix(g.sat(g.add(g.lin(crown, 0.7, 0.1), g.lin(slub, 0.5, -0.25))), dark, pale)
+    col = g.tint(col, g.add(g.lin(fibre, fuzz, 1 - fuzz / 2), g.lin(cloud, 0.12, -0.06)))
+    return col, g.sat(g.add(g.lin(crown, 0.6, 0.2), g.lin(fibre, 0.2, -0.1))), g.sat(g.add(0.85, g.lin(fibre, 0.1)))
+
+
+def hessian(g):
+    """Jute sandbag cloth: a coarse, hairy plain weave."""
+    return _weave(g, 0.003, srgb(120, 92, 56), srgb(196, 166, 118), 0.30)
+
+
+def wovenpp(g):
+    """A bulk bag: flat white polypropylene tapes, woven."""
+    col, h, r = _weave(g, 0.0028, srgb(196, 198, 196), srgb(240, 240, 236), 0.08)
+    return col, h, g.sat(g.lin(r, 0.6, 0.0))
+
+
+def kraft(g):
+    """A paper cement sack lying flat: brown kraft paper, a printed band, creases where it was filled."""
+    fibre = g.noise(g.at(60, 260, 0.0), 2)
+    cloud = g.noise(g.at(5, 5, 2.0), 3)
+    crease = g.step(g.abs(g.sub(g.noise(g.at(7, 5, 4.0), 3, 0.6, 1.5), 0.5)), 0.012, 0.0)
+    band = g.mul(g.step(g.abs(g.sub(g.v, 0.5)), 0.20, 0.19), g.step(g.abs(g.sub(g.u, 0.5)), 0.40, 0.39))
+    stripe = g.mul(g.step(g.abs(g.sub(g.v, 0.5)), 0.30, 0.29), g.sub(1.0, g.step(g.abs(g.sub(g.v, 0.5)), 0.26, 0.25)))
+    col = g.tint(g.rgb(*srgb(178, 140, 96)), g.add(g.lin(fibre, 0.12, 0.92), g.lin(cloud, 0.14, -0.07)))
+    col = g.mix(g.mul(band, 0.9), col, srgb(44, 84, 62))
+    col = g.mix(g.mul(stripe, 0.9), col, srgb(44, 84, 62))
+    col = g.tint(col, g.lin(crease, -0.18, 1.0))
+    rough = g.sat(g.add(0.82, g.lin(fibre, 0.08)))
+    height = g.sat(g.add(g.add(0.5, g.lin(cloud, 0.3, -0.15)), g.add(g.lin(crease, -0.3), g.lin(fibre, 0.08, -0.04))))
+    return col, height, rough
+
+
+def brick(g):
+    """A wire-cut clay facing brick: sandy red, dragged texture, a few darker fired patches."""
+    drag = g.noise(g.at(30, 700, 0.0), 2)
+    sandy = g.noise(g.at(900, 900, 2.0), 1)
+    fire = g.step(g.noise(g.at(9, 9, 4.0), 3), 0.52, 0.78)
+    pit = g.mul(g.step(g.cells(g.at(260, 260, 6.0)), 0.16, 0.06), g.step(g.noise(g.at(30, 30, 8.0), 2), 0.50, 0.60))
+    col = g.mix(g.mul(fire, 0.6), srgb(170, 84, 58), srgb(112, 58, 48))
+    col = g.tint(col, g.add(g.add(g.lin(drag, 0.18, 0.90), g.lin(sandy, 0.16, -0.08)), g.lin(pit, -0.3)))
+    rough = g.sat(g.add(0.86, g.lin(sandy, 0.1)))
+    height = g.sat(g.add(g.add(0.5, g.lin(drag, 0.36, -0.18)), g.add(g.lin(sandy, 0.2, -0.1), g.lin(pit, -0.4))))
+    return col, height, rough
+
+
+def brickpack(g):
+    """The side of a banded pack of bricks: twelve courses of four, each brick its own shade, two straps round the pack."""
+    fu, fv = g.mul(g.u, 4.0), g.mul(g.v, 12.0)
+    shift = g.mul(g.fract(g.mul(g.floor(fv), 0.5)), 0.0)                                      # stacked in columns, not bonded
+    bu, bv = g.fract(g.add(fu, shift)), g.fract(fv)
+    gap = g.max(g.step(g.min(bu, g.sub(1.0, bu)), 0.030, 0.012), g.step(g.min(bv, g.sub(1.0, bv)), 0.085, 0.035))
+    shade = g.noise(g.vec(g.mul(g.floor(fu), 5.3), g.mul(g.floor(fv), 3.7), 1.0), 0)
+    sandy = g.noise(g.vec(g.mul(g.u, 700), g.mul(g.v, 700), 2.0), 1)
+    drag = g.noise(g.vec(g.mul(g.u, 30), g.mul(g.v, 600), 4.0), 2)
+    col = g.mix(g.sat(g.lin(shade, 1.8, -0.4)), srgb(176, 88, 60), srgb(120, 62, 50))
+    col = g.tint(col, g.add(g.lin(sandy, 0.16, 0.92), g.lin(drag, 0.12, -0.06)))
+    col = g.mix(gap, col, srgb(38, 26, 22))
+    strap = g.max(g.step(g.abs(g.sub(g.u, 0.27)), 0.011, 0.009), g.step(g.abs(g.sub(g.u, 0.73)), 0.011, 0.009))
+    col = g.mix(strap, col, srgb(28, 30, 34))
+    rough = g.sat(g.add(g.add(0.86, g.lin(sandy, 0.08)), g.lin(strap, -0.45)))
+    height = g.sat(g.add(g.add(0.6, g.lin(gap, -0.5)), g.add(g.lin(drag, 0.1, -0.05), g.lin(strap, 0.3))))
+    return col, height, rough
+
+
+def granite(g):
+    """Sawn grey granite: interlocking crystals of pale feldspar, glassy quartz and black mica."""
+    r1, r2, _ = g.cellrand(g.at(260, 260, 0.0))
+    r3, _, _ = g.cellrand(g.at(120, 120, 5.0))
+    mica = g.mul(g.gt(r1, 0.80), g.gt(r3, 0.35))
+    quartz = g.mul(g.gt(0.30, r1), g.gt(r3, 0.5))
+    cloud = g.noise(g.at(3, 3, 7.0), 4, 0.6)
+    fine = g.noise(g.at(900, 900, 9.0), 1)
+    col = g.mix(g.sat(g.lin(g.add(r2, g.lin(r3, 0.6, -0.3)), 1.3, -0.15)), srgb(150, 150, 152), srgb(214, 210, 204))
+    col = g.mix(quartz, col, srgb(126, 128, 134))
+    col = g.mix(mica, col, srgb(36, 36, 40))
+    col = g.tint(col, g.add(g.lin(cloud, 0.14, 0.93), g.lin(fine, 0.08, -0.04)))
+    rough = g.sat(g.add(g.add(0.55, g.lin(mica, -0.25)), g.add(g.lin(quartz, -0.2), g.lin(fine, 0.1))))
+    height = g.sat(g.add(0.5, g.add(g.lin(fine, 0.2, -0.1), g.lin(mica, -0.1))))
+    return col, height, rough
+
+
+def lead(g):
+    """A cast lead ingot: dull blue-grey, with the soft ripples left as it froze in the mould."""
+    ripple = g.noise(g.at(26, 60, 0.0), 3, 0.6, 1.2)
+    cloud = g.noise(g.at(6, 6, 2.0), 3)
+    fine = g.noise(g.at(500, 500, 4.0), 1)
+    col = g.tint(g.rgb(*srgb(112, 116, 126)), g.add(g.add(g.lin(ripple, 0.20, 0.88), g.lin(cloud, 0.14, -0.07)), g.lin(fine, 0.06, -0.03)))
+    rough = g.sat(g.add(0.50, g.lin(ripple, 0.16)))
+    height = g.sat(g.add(g.add(0.5, g.lin(ripple, 0.5, -0.25)), g.lin(fine, 0.1, -0.05)))
+    return col, height, rough
+
+
+def drum(g):
+    """The wall of a 200 litre steel drum, unrolled, in neutral grey so the paint colour can be set: two rolled hoops, rims, a weld seam."""
+    hoop = g.max(g.math('EXPONENT', g.lin(g.math('POWER', g.div(g.sub(g.v, 0.345), 0.016), 2.0), -1.0)), g.math('EXPONENT', g.lin(g.math('POWER', g.div(g.sub(g.v, 0.655), 0.016), 2.0), -1.0)))
+    rim = g.max(g.step(g.v, 0.035, 0.015), g.step(g.v, 0.965, 0.985))
+    seam = g.step(g.abs(g.sub(g.ca, 0.0)), 0.012, 0.004)
+    seam = g.mul(seam, g.gt(g.sa, 0.0))
+    paint = g.noise(g.ring(30, 30, 0.0), 3)
+    peel = g.noise(g.ring(300, 300, 2.0), 1)                                                  # the faint orange-peel of sprayed paint
+    col = g.tint(g.rgb(0.86, 0.86, 0.86), g.add(g.add(g.lin(paint, 0.08, 0.96), g.lin(peel, 0.04, -0.02)), g.add(g.lin(hoop, 0.06), g.lin(rim, -0.25))))
+    rough = g.sat(g.add(g.add(0.36, g.lin(peel, 0.08)), g.lin(rim, 0.2)))
+    height = g.sat(g.add(g.add(0.25, g.lin(hoop, 0.6)), g.add(g.add(g.lin(rim, 0.35), g.lin(seam, 0.12)), g.lin(peel, 0.03, -0.015))))
+    return col, height, rough
+
+
+def ibc(g):
+    """One side of a 1000 litre water tank (IBC): a white plastic bottle, the water showing through it, in a galvanised tube cage on a steel pallet."""
+    pallet = g.step(g.v, 0.105, 0.10)
+    vt = g.fract(g.mul(g.u, 9.0))
+    vbar = g.step(g.abs(g.sub(vt, 0.5)), 0.060, 0.045)
+    hbar = None
+    for y in (0.16, 0.38, 0.60, 0.82, 0.975):
+        b = g.step(g.abs(g.sub(g.v, y)), 0.011, 0.008)
+        hbar = b if hbar is None else g.max(hbar, b)
+    cage = g.mul(g.max(vbar, hbar), g.sub(1.0, pallet))
+    water = g.step(g.v, 0.91, 0.90)
+    slosh = g.noise(g.at(3, 3, 0.0), 3)
+    col = g.mix(water, srgb(232, 236, 234), srgb(186, 208, 214))                             # translucent plastic: darker where the water is behind it
+    col = g.tint(col, g.lin(slosh, 0.08, 0.96))
+    col = g.mix(cage, col, srgb(176, 182, 188))
+    slot = g.mul(g.step(g.abs(g.sub(g.v, 0.045)), 0.03, 0.028), g.step(g.abs(g.sub(g.fract(g.mul(g.u, 2.0)), 0.5)), 0.30, 0.29))
+    col = g.mix(pallet, col, srgb(150, 156, 162))
+    col = g.mix(g.mul(slot, pallet), col, srgb(30, 32, 36))
+    rough = g.sat(g.add(g.add(0.45, g.lin(cage, -0.12)), g.lin(pallet, 0.05)))
+    height = g.sat(g.add(g.add(0.3, g.lin(cage, 0.6)), g.add(g.lin(pallet, 0.5), g.lin(g.mul(slot, pallet), -0.7))))
+    return col, height, rough
+
+
+def packend(g):
+    """The end of a pack of sawn timber: twelve boards across, sixteen high, each showing its own end grain; thin sticks between layers."""
+    fu, fv = g.mul(g.u, 12.0), g.mul(g.v, 16.0)
+    bu, bv = g.fract(fu), g.fract(fv)
+    gap = g.max(g.step(g.min(bu, g.sub(1.0, bu)), 0.030, 0.010), g.step(g.min(bv, g.sub(1.0, bv)), 0.070, 0.025))
+    cell = g.add(g.mul(g.floor(fu), 7.0), g.mul(g.floor(fv), 13.0))
+    px = g.lin(g.noise(g.vec(g.mul(cell, 0.37), 1.0, 0.0), 0), 1.6, -0.3)
+    py = g.lin(g.noise(g.vec(g.mul(cell, 0.53), 5.0, 2.0), 0), 3.0, -1.0)
+    r = g.hyp(g.mul(g.sub(bu, px), 0.100), g.mul(g.sub(bv, py), 0.047))
+    late = _rings(g, r, 0.0046, g.lin(g.noise(g.vec(g.mul(g.u, 70), g.mul(g.v, 60), 3.0), 2), 1.2))
+    tone = g.lin(g.noise(g.vec(g.mul(cell, 0.91), 3.0, 4.0), 0), 0.22, -0.11)
+    saw = g.noise(g.vec(g.add(g.mul(g.u, 40), g.mul(g.v, 300)), g.mul(g.v, 40), 5.0), 2)
+    col = g.mix(g.mul(late, 0.9), srgb(220, 190, 142), srgb(166, 120, 72))
+    col = g.tint(col, g.add(g.add(0.95, tone), g.lin(saw, 0.12, -0.06)))
+    col = g.mix(gap, col, srgb(52, 38, 26))
+    strap = g.max(g.step(g.abs(g.sub(g.u, 0.25)), 0.008, 0.006), g.step(g.abs(g.sub(g.u, 0.75)), 0.008, 0.006))
+    col = g.mix(strap, col, srgb(26, 28, 32))
+    rough = g.sat(g.add(g.add(0.82, g.lin(saw, 0.1)), g.lin(strap, -0.4)))
+    height = g.sat(g.add(g.add(0.6, g.lin(gap, -0.5)), g.add(g.lin(late, 0.1), g.lin(strap, 0.3))))
+    return col, height, rough
+
+
+def slabstack(g):
+    """The side of ten paving slabs stacked up: pressed concrete edges with chamfered arrises and a shadow line between each."""
+    fv = g.mul(g.v, 10.0)
+    t = g.fract(fv)
+    joint = g.step(g.min(t, g.sub(1.0, t)), 0.07, 0.02)
+    shift = g.lin(g.noise(g.vec(g.mul(g.floor(fv), 3.3), 1.0, 0.0), 0), 0.02, -0.01)          # no stack is perfectly square
+    tone = g.lin(g.noise(g.vec(g.mul(g.floor(fv), 5.1), 2.0, 3.0), 0), 0.12, -0.06)
+    mottle = g.noise(g.vec(g.mul(g.add(g.u, shift), 22), g.mul(g.v, 18), 5.0), 3)
+    sand = g.noise(g.vec(g.mul(g.u, 300), g.mul(g.v, 250), 9.0), 1)
+    col = g.tint(g.rgb(*srgb(178, 177, 171)), g.add(g.add(0.94, tone), g.add(g.lin(mottle, 0.12, -0.06), g.lin(sand, 0.08, -0.04))))
+    col = g.mix(joint, col, srgb(54, 54, 52))
+    rough = g.sat(g.add(0.84, g.lin(mottle, 0.08)))
+    height = g.sat(g.add(g.add(0.65, g.lin(joint, -0.55)), g.add(g.lin(sand, 0.08, -0.04), g.lin(mottle, 0.08, -0.04))))
+    return col, height, rough
+
+
+def spruce_ply(g):
+    """Sanded spruce plywood: a peeled softwood face with a broad wandering figure, small knots and fine lathe checks."""
+    warp = g.add(g.lin(g.noise(g.at(0.35, 1.6, 0.0), 4, 0.6), 0.34, -0.17), g.lin(g.noise(g.at(3, 9, 3.0), 2), 0.03))
+    kr, _, kd = g.cellrand(g.at(2.2, 4.5, 3.0))
+    knot = g.mul(g.step(kd, 0.07, 0.05), g.gt(kr, 0.45))
+    ft = g.fract(g.div(g.add(g.add(g.y, warp), g.lin(g.math('EXPONENT', g.lin(g.math('POWER', g.div(kd, 0.16), 2.0), -1.0)), 0.03)), 0.034))
+    fig = g.mul(g.step(ft, 0.40, 0.92), g.step(ft, 1.0, 0.94))
+    check = g.step(g.noise(g.at(34, 700, 6.0), 1), 0.66, 0.74)
+    shimmer = g.noise(g.at(2.6, 60, 8.0), 2)
+    tone = g.noise(g.at(0.5, 1.2, 10.0), 3)
+    col = g.mix(g.mul(fig, 0.55), srgb(230, 206, 160), srgb(192, 152, 100))
+    col = g.tint(col, g.add(g.add(g.lin(shimmer, 0.10, 0.92), g.lin(tone, 0.12, -0.06)), g.lin(check, -0.08)))
+    col = g.mix(knot, col, srgb(108, 68, 38))
+    rough = g.sat(g.add(0.58, g.add(g.lin(fig, 0.06), g.lin(check, 0.10))))
+    height = g.sat(g.add(g.add(0.5, g.lin(fig, -0.10)), g.add(g.add(g.lin(check, -0.25), g.lin(shimmer, 0.16, -0.08)), g.lin(knot, 0.08))))
+    return col, height, rough
+
+
+def mdf(g):
+    """MDF: a smooth, even tan face of pressed wood fibre, with only the faintest mottle."""
+    mottle = g.noise(g.at(60, 60, 0.0), 3, 0.6)
+    fibre = g.noise(g.at(600, 600, 2.0), 1)
+    cloud = g.noise(g.at(1.5, 1.5, 4.0), 3)
+    col = g.tint(g.rgb(*srgb(198, 164, 120)), g.add(g.add(g.lin(mottle, 0.07, 0.965), g.lin(fibre, 0.06, -0.03)), g.lin(cloud, 0.06, -0.03)))
+    rough = g.sat(g.add(0.62, g.lin(fibre, 0.08)))
+    height = g.sat(g.add(0.5, g.add(g.lin(fibre, 0.2, -0.1), g.lin(mottle, 0.1, -0.05))))
+    return col, height, rough
+
+
+def mdf_edge(g):
+    """A sawn MDF edge: darker and fuzzier than the face, densest at the two skins."""
+    t = g.div(g.y, 0.018)
+    skin = g.step(g.min(t, g.sub(1.0, t)), 0.22, 0.02)
+    fibre = g.noise(g.at(500, 2600, 0.0), 2)
+    col = g.tint(g.rgb(*srgb(170, 132, 90)), g.add(g.lin(fibre, 0.22, 0.86), g.lin(skin, -0.14)))
+    rough = g.sat(g.add(0.86, g.lin(fibre, 0.1)))
+    height = g.sat(g.add(0.5, g.lin(fibre, 0.4, -0.2)))
+    return col, height, rough
+
+
+def chipboard(g):
+    """Chipboard: fine wood particles in resin, a busy straw-coloured speckle."""
+    r1, r2, _ = g.cellrand(g.vec(g.mul(g.x, 260), g.mul(g.y, 420), 0.0))
+    r3, _, _ = g.cellrand(g.vec(g.mul(g.x, 900), g.mul(g.y, 900), 4.0))
+    cloud = g.noise(g.at(2, 2, 6.0), 3)
+    col = g.mix(g.sat(g.add(g.lin(r1, 0.7, 0.05), g.lin(r3, 0.4, -0.2))), srgb(226, 196, 138), srgb(170, 126, 74))
+    col = g.mix(g.mul(g.gt(r2, 0.93), 0.7), col, srgb(104, 70, 40))
+    col = g.tint(col, g.lin(cloud, 0.08, 0.96))
+    rough = g.sat(g.add(0.72, g.lin(r2, 0.12)))
+    height = g.sat(g.add(0.45, g.add(g.lin(r1, 0.2), g.lin(r3, 0.12))))
+    return col, height, rough
+
+
+def fibrecement(g):
+    """Fibre-cement board: flat pale grey, with the faint felt pattern its forming belt leaves."""
+    felt = g.mul(g.math('SINE', g.mul(g.x, 2 * math.pi / 0.004)), g.math('SINE', g.mul(g.y, 2 * math.pi / 0.004)))
+    cloud = g.noise(g.at(2.5, 2.5, 0.0), 4, 0.6)
+    fibre = g.step(g.noise(g.at(120, 500, 2.0), 1), 0.70, 0.78)
+    fine = g.noise(g.at(700, 700, 4.0), 1)
+    col = g.tint(g.rgb(*srgb(186, 188, 184)), g.add(g.add(g.lin(cloud, 0.14, 0.93), g.lin(fine, 0.06, -0.03)), g.add(g.lin(felt, 0.02), g.lin(fibre, 0.05))))
+    rough = g.sat(g.add(0.84, g.lin(fine, 0.08)))
+    height = g.sat(g.add(g.add(0.5, g.lin(felt, 0.2)), g.lin(fine, 0.1, -0.05)))
+    return col, height, rough
+
+
+def foam(g):
+    """Extruded foam insulation board, in near-white so its colour can be set: a smooth skin with faint extrusion lines and tiny cells."""
+    lines = g.noise(g.at(0.6, 180, 0.0), 2)
+    cells = g.cells(g.at(1400, 1400, 2.0))
+    cloud = g.noise(g.at(2, 2, 4.0), 3)
+    col = g.tint(g.rgb(0.90, 0.90, 0.90), g.add(g.add(g.lin(lines, 0.06, 0.97), g.lin(cells, 0.06, -0.02)), g.lin(cloud, 0.05, -0.025)))
+    rough = g.sat(g.add(0.70, g.lin(cells, 0.14)))
+    height = g.sat(g.add(g.add(0.5, g.lin(lines, 0.3, -0.15)), g.lin(cells, 0.2, -0.08)))
+    return col, height, rough
+
 
 # name: (graph, metres wide, metres high, pixels wide, pixels high)
 TEXTURES = {
@@ -834,6 +1087,23 @@ TEXTURES = {
     'bamboo': (bamboo, 3.0, 0.314159, 2048, 256),
     'bamboo_end': (bamboo_end, 0.10, 0.10, 256, 256),
     'wpc': (wpc, 3.0, 0.3, 2048, 256),
+    'hessian': (hessian, 0.6, 0.3, 1024, 512),
+    'wovenpp': (wovenpp, 0.9, 0.9, 1536, 1536),
+    'kraft': (kraft, 0.5, 0.3, 768, 460),
+    'brick': (brick, 0.43, 0.215, 768, 384),
+    'brickpack': (brickpack, 0.9, 0.78, 1024, 896),
+    'granite': (granite, 1.0, 1.0, 1024, 1024),
+    'lead': (lead, 0.5, 0.5, 384, 384),
+    'drum': (drum, 1.822, 0.88, 1024, 512),
+    'ibc': (ibc, 1.2, 1.16, 1024, 1024),
+    'packend': (packend, 1.2, 0.75, 1280, 800),
+    'slabstack': (slabstack, 0.6, 0.5, 768, 640),
+    'spruce_ply': (spruce_ply, 2.4, 1.2, 2048, 1024),
+    'mdf': (mdf, 1.2, 1.2, 768, 768),
+    'mdf_edge': (mdf_edge, 1.2, 0.018, 1024, 16),
+    'chipboard': (chipboard, 1.2, 1.2, 1536, 1536),
+    'fibrecement': (fibrecement, 1.2, 1.2, 1024, 1024),
+    'foam': (foam, 1.2, 1.2, 1024, 1024),
 }
 
 

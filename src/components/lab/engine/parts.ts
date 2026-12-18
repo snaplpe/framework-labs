@@ -54,6 +54,18 @@ export const MATERIALS = {
   precast:   { name: 'Precast concrete C40',       E: 35e9,  strength: 5e6,   comp: 40e6, shear: 2.5e6, limit: 'flexural strength', density: 2400, friction: 0.60, brittle: true, ductile: false },
   rc:        { name: 'Reinforced concrete C40',    E: 35e9,  strength: 15e6,  comp: 40e6, shear: 2.0e6, limit: 'equivalent bending strength', density: 2500, friction: 0.60, brittle: false, ductile: true, hingeAtLimit: true },
   sandstone: { name: 'Sandstone',                  E: 20e9,  strength: 7e6,   comp: 70e6, shear: 4.0e6, limit: 'flexural strength', density: 2300, friction: 0.60, brittle: true, ductile: false },
+
+  softply:   { name: 'Spruce plywood',             E: 8e9,   strength: 21e6,  shear: 1.6e6, limit: 'bending strength', density: 460, friction: 0.50, brittle: true, ductile: false },
+  mdf:       { name: 'MDF',                        E: 3.0e9, strength: 22e6,  shear: 1.5e6, limit: 'bending strength', density: 730, friction: 0.45, brittle: true, ductile: false },
+  chipboard: { name: 'Chipboard P5',               E: 2.4e9, strength: 14e6,  shear: 1.2e6, limit: 'bending strength', density: 680, friction: 0.45, brittle: true, ductile: false },
+  hardboard: { name: 'Hardboard',                  E: 4.5e9, strength: 35e6,  shear: 2.0e6, limit: 'bending strength', density: 950, friction: 0.40, brittle: true, ductile: false },
+  fibrecem:  { name: 'Fibre cement',               E: 12e9,  strength: 14e6,  comp: 40e6, shear: 3.0e6, limit: 'bending strength', density: 1350, friction: 0.55, brittle: true, ductile: false },
+  polycarb:  { name: 'Polycarbonate',              E: 2.35e9, strength: 62e6, shear: 36e6,  limit: 'yield strength', density: 1200, friction: 0.35, brittle: false, ductile: true },
+  acrylic:   { name: 'Cast acrylic',               E: 3.2e9, strength: 100e6, shear: 40e6,  limit: 'bending strength', density: 1190, friction: 0.35, brittle: true, ductile: false },
+  xps:       { name: 'Extruded polystyrene',       E: 20e6,  strength: 0.45e6, shear: 0.15e6, limit: 'bending strength', density: 33, friction: 0.50, brittle: true, ductile: false },
+  granite:   { name: 'Granite',                    E: 50e9,  strength: 130e6, shear: 15e6,  limit: 'crushing strength', density: 2700, friction: 0.60, brittle: true, ductile: false },
+  brick:     { name: 'Clay brick',                 E: 12e9,  strength: 30e6,  shear: 3e6,   limit: 'crushing strength', density: 2000, friction: 0.60, brittle: true, ductile: false },
+  lead:      { name: 'Lead',                       E: 16e9,  strength: 12e6,  shear: 7e6,   limit: 'yield strength', density: 11340, friction: 0.45, brittle: false, ductile: true },
 } satisfies Record<string, Material>;
 export type MaterialKey = keyof typeof MATERIALS;
 
@@ -391,6 +403,126 @@ export const SECTIONS: Record<string, Section> = {
     pieces: [],
     outer: [[0.0105,-0.07],[0.011914,-0.069414],[0.0125,-0.068],[0.0125,0.068],[0.011914,0.069414],[0.0105,0.07],[-0.0105,0.07],[-0.011914,0.069414],[-0.0125,0.068],[-0.0125,-0.068],[-0.011914,-0.069414],[-0.0105,-0.07]],
     holes: [[[-0.005,-0.061],[-0.006061,-0.060561],[-0.0065,-0.0595],[-0.0065,-0.0365],[-0.006061,-0.035439],[-0.005,-0.035],[0.005,-0.035],[0.006061,-0.035439],[0.0065,-0.0365],[0.0065,-0.0595],[0.006061,-0.060561],[0.005,-0.061]],[[-0.005,-0.029],[-0.006061,-0.028561],[-0.0065,-0.0275],[-0.0065,-0.0045],[-0.006061,-0.003439],[-0.005,-0.003],[0.005,-0.003],[0.006061,-0.003439],[0.0065,-0.0045],[0.0065,-0.0275],[0.006061,-0.028561],[0.005,-0.029]],[[-0.005,0.003],[-0.006061,0.003439],[-0.0065,0.0045],[-0.0065,0.0275],[-0.006061,0.028561],[-0.005,0.029],[0.005,0.029],[0.006061,0.028561],[0.0065,0.0275],[0.0065,0.0045],[0.006061,0.003439],[0.005,0.003]],[[-0.005,0.035],[-0.006061,0.035439],[-0.0065,0.0365],[-0.0065,0.0595],[-0.006061,0.060561],[-0.005,0.061],[0.005,0.061],[0.006061,0.060561],[0.0065,0.0595],[0.0065,0.0365],[0.006061,0.035439],[0.005,0.035]]] },
+  // 9 mm birch plywood, 1200 wide
+  ply9: { A: 0.0108, Izz: 7.29e-08, Iyy: 0.001296, Iyz: 0, Imin: 7.29e-08, Sz: 1.62e-05, Sy: 0.00216, Zz: 2.43e-05, Zy: 0.00324, Avy: 0.0072, Avz: 0.0072, hy: 0.0045, hz: 0.6, box: [0.0,0.0,0.0045,0.6], bd: [1.0,0.0],
+    hull: [[-0.0045,-0.6],[0.0045,-0.6],[0.0045,0.6],[-0.0045,0.6]],
+    pieces: [],
+    outer: [[0.0045,-0.6],[0.0045,0.6],[-0.0045,0.6],[-0.0045,-0.6]],
+    holes: [] },
+  // 12 mm birch plywood, 1200 wide
+  ply12: { A: 0.0144, Izz: 1.728e-07, Iyy: 0.001728, Iyz: 0, Imin: 1.728e-07, Sz: 2.88e-05, Sy: 0.00288, Zz: 4.32e-05, Zy: 0.00432, Avy: 0.0096, Avz: 0.0096, hy: 0.006, hz: 0.6, box: [0.0,0.0,0.006,0.6], bd: [1.0,0.0],
+    hull: [[-0.006,-0.6],[0.006,-0.6],[0.006,0.6],[-0.006,0.6]],
+    pieces: [],
+    outer: [[0.006,-0.6],[0.006,0.6],[-0.006,0.6],[-0.006,-0.6]],
+    holes: [] },
+  // 25 mm birch plywood, 1200 wide
+  ply25: { A: 0.03, Izz: 1.5625e-06, Iyy: 0.0036, Iyz: 0, Imin: 1.5625e-06, Sz: 0.000125, Sy: 0.006, Zz: 0.0001875, Zy: 0.009, Avy: 0.02, Avz: 0.02, hy: 0.0125, hz: 0.6, box: [0.0,0.0,0.0125,0.6], bd: [1.0,0.0],
+    hull: [[-0.0125,-0.6],[0.0125,-0.6],[0.0125,0.6],[-0.0125,0.6]],
+    pieces: [],
+    outer: [[0.0125,-0.6],[0.0125,0.6],[-0.0125,0.6],[-0.0125,-0.6]],
+    holes: [] },
+  // 18 mm spruce plywood, 1200 wide
+  spruce_ply: { A: 0.0216, Izz: 5.832e-07, Iyy: 0.002592, Iyz: 0, Imin: 5.832e-07, Sz: 6.48e-05, Sy: 0.00432, Zz: 9.72e-05, Zy: 0.00648, Avy: 0.0144, Avz: 0.0144, hy: 0.009, hz: 0.6, box: [1.73472e-18,-1.11022e-16,0.009,0.6], bd: [1.0,0.0],
+    hull: [[-0.009,-0.6],[0.009,-0.6],[0.009,0.6],[-0.009,0.6]],
+    pieces: [],
+    outer: [[0.009,-0.6],[0.009,0.6],[-0.009,0.6],[-0.009,-0.6]],
+    holes: [] },
+  // 11 mm OSB/3, 1200 wide
+  osb11: { A: 0.0132, Izz: 1.331e-07, Iyy: 0.001584, Iyz: 0, Imin: 1.331e-07, Sz: 2.42e-05, Sy: 0.00264, Zz: 3.63e-05, Zy: 0.00396, Avy: 0.0088, Avz: 0.0088, hy: 0.0055, hz: 0.6, box: [0.0,0.0,0.0055,0.6], bd: [1.0,0.0],
+    hull: [[-0.0055,-0.6],[0.0055,-0.6],[0.0055,0.6],[-0.0055,0.6]],
+    pieces: [],
+    outer: [[0.0055,-0.6],[0.0055,0.6],[-0.0055,0.6],[-0.0055,-0.6]],
+    holes: [] },
+  // 22 mm OSB/3, 1200 wide
+  osb22: { A: 0.0264, Izz: 1.0648e-06, Iyy: 0.003168, Iyz: 0, Imin: 1.0648e-06, Sz: 9.68e-05, Sy: 0.00528, Zz: 0.0001452, Zy: 0.00792, Avy: 0.0176, Avz: 0.0176, hy: 0.011, hz: 0.6, box: [0.0,0.0,0.011,0.6], bd: [1.0,0.0],
+    hull: [[-0.011,-0.6],[0.011,-0.6],[0.011,0.6],[-0.011,0.6]],
+    pieces: [],
+    outer: [[0.011,-0.6],[0.011,0.6],[-0.011,0.6],[-0.011,-0.6]],
+    holes: [] },
+  // 18 mm MDF, 1200 wide
+  mdf18: { A: 0.0216, Izz: 5.832e-07, Iyy: 0.002592, Iyz: 0, Imin: 5.832e-07, Sz: 6.48e-05, Sy: 0.00432, Zz: 9.72e-05, Zy: 0.00648, Avy: 0.0144, Avz: 0.0144, hy: 0.009, hz: 0.6, box: [1.73472e-18,-1.11022e-16,0.009,0.6], bd: [1.0,0.0],
+    hull: [[-0.009,-0.6],[0.009,-0.6],[0.009,0.6],[-0.009,0.6]],
+    pieces: [],
+    outer: [[0.009,-0.6],[0.009,0.6],[-0.009,0.6],[-0.009,-0.6]],
+    holes: [] },
+  // 12 mm moisture-resistant MDF, 1200 wide
+  mdf_mr12: { A: 0.0144, Izz: 1.728e-07, Iyy: 0.001728, Iyz: 0, Imin: 1.728e-07, Sz: 2.88e-05, Sy: 0.00288, Zz: 4.32e-05, Zy: 0.00432, Avy: 0.0096, Avz: 0.0096, hy: 0.006, hz: 0.6, box: [0.0,0.0,0.006,0.6], bd: [1.0,0.0],
+    hull: [[-0.006,-0.6],[0.006,-0.6],[0.006,0.6],[-0.006,0.6]],
+    pieces: [],
+    outer: [[0.006,-0.6],[0.006,0.6],[-0.006,0.6],[-0.006,-0.6]],
+    holes: [] },
+  // 22 mm P5 flooring chipboard, 1200 wide
+  chipboard: { A: 0.0264, Izz: 1.0648e-06, Iyy: 0.003168, Iyz: 0, Imin: 1.0648e-06, Sz: 9.68e-05, Sy: 0.00528, Zz: 0.0001452, Zy: 0.00792, Avy: 0.0176, Avz: 0.0176, hy: 0.011, hz: 0.6, box: [0.0,0.0,0.011,0.6], bd: [1.0,0.0],
+    hull: [[-0.011,-0.6],[0.011,-0.6],[0.011,0.6],[-0.011,0.6]],
+    pieces: [],
+    outer: [[0.011,-0.6],[0.011,0.6],[-0.011,0.6],[-0.011,-0.6]],
+    holes: [] },
+  // 18 mm melamine-faced chipboard, 1200 wide
+  melamine: { A: 0.0216, Izz: 5.832e-07, Iyy: 0.002592, Iyz: 0, Imin: 5.832e-07, Sz: 6.48e-05, Sy: 0.00432, Zz: 9.72e-05, Zy: 0.00648, Avy: 0.0144, Avz: 0.0144, hy: 0.009, hz: 0.6, box: [1.73472e-18,-1.11022e-16,0.009,0.6], bd: [1.0,0.0],
+    hull: [[-0.009,-0.6],[0.009,-0.6],[0.009,0.6],[-0.009,0.6]],
+    pieces: [],
+    outer: [[0.009,-0.6],[0.009,0.6],[-0.009,0.6],[-0.009,-0.6]],
+    holes: [] },
+  // 3.2 mm hardboard, 1200 wide
+  hardboard: { A: 0.00384, Izz: 3.2768e-09, Iyy: 0.0004608, Iyz: 0, Imin: 3.2768e-09, Sz: 2.048e-06, Sy: 0.000768, Zz: 3.072e-06, Zy: 0.001152, Avy: 0.00256, Avz: 0.00256, hy: 0.0016, hz: 0.6, box: [0.0,0.0,0.0016,0.6], bd: [1.0,0.0],
+    hull: [[-0.0016,-0.6],[0.0016,-0.6],[0.0016,0.6],[-0.0016,0.6]],
+    pieces: [],
+    outer: [[0.0016,-0.6],[0.0016,0.6],[-0.0016,0.6],[-0.0016,-0.6]],
+    holes: [] },
+  // 9.5 mm plasterboard, 1200 wide
+  pb9: { A: 0.0114, Izz: 8.57375e-08, Iyy: 0.001368, Iyz: 0, Imin: 8.57375e-08, Sz: 1.805e-05, Sy: 0.00228, Zz: 2.7075e-05, Zy: 0.00342, Avy: 0.0076, Avz: 0.0076, hy: 0.00475, hz: 0.6, box: [0.0,0.0,0.00475,0.6], bd: [1.0,0.0],
+    hull: [[-0.00475,-0.6],[0.00475,-0.6],[0.00475,0.6],[-0.00475,0.6]],
+    pieces: [],
+    outer: [[0.00475,-0.6],[0.00475,0.6],[-0.00475,0.6],[-0.00475,-0.6]],
+    holes: [] },
+  // 15 mm fire-rated plasterboard, 1200 wide
+  pb_fire: { A: 0.018, Izz: 3.375e-07, Iyy: 0.00216, Iyz: 0, Imin: 3.375e-07, Sz: 4.5e-05, Sy: 0.0036, Zz: 6.75e-05, Zy: 0.0054, Avy: 0.012, Avz: 0.012, hy: 0.0075, hz: 0.6, box: [0.0,0.0,0.0075,0.6], bd: [1.0,0.0],
+    hull: [[-0.0075,-0.6],[0.0075,-0.6],[0.0075,0.6],[-0.0075,0.6]],
+    pieces: [],
+    outer: [[0.0075,-0.6],[0.0075,0.6],[-0.0075,0.6],[-0.0075,-0.6]],
+    holes: [] },
+  // 12.5 mm moisture-resistant plasterboard, 1200 wide
+  pb_mr: { A: 0.015, Izz: 1.95313e-07, Iyy: 0.0018, Iyz: 0, Imin: 1.95312e-07, Sz: 3.125e-05, Sy: 0.003, Zz: 4.6875e-05, Zy: 0.0045, Avy: 0.01, Avz: 0.01, hy: 0.00625, hz: 0.6, box: [0.0,0.0,0.00625,0.6], bd: [1.0,0.0],
+    hull: [[-0.00625,-0.6],[0.00625,-0.6],[0.00625,0.6],[-0.00625,0.6]],
+    pieces: [],
+    outer: [[0.00625,-0.6],[0.00625,0.6],[-0.00625,0.6],[-0.00625,-0.6]],
+    holes: [] },
+  // 9 mm fibre-cement board, 1200 wide
+  fibre_cement: { A: 0.0108, Izz: 7.29e-08, Iyy: 0.001296, Iyz: 0, Imin: 7.29e-08, Sz: 1.62e-05, Sy: 0.00216, Zz: 2.43e-05, Zy: 0.00324, Avy: 0.0072, Avz: 0.0072, hy: 0.0045, hz: 0.6, box: [0.0,0.0,0.0045,0.6], bd: [1.0,0.0],
+    hull: [[-0.0045,-0.6],[0.0045,-0.6],[0.0045,0.6],[-0.0045,0.6]],
+    pieces: [],
+    outer: [[0.0045,-0.6],[0.0045,0.6],[-0.0045,0.6],[-0.0045,-0.6]],
+    holes: [] },
+  // 6 mm solid polycarbonate, 1200 wide
+  polycarbonate: { A: 0.0072, Izz: 2.16e-08, Iyy: 0.000864, Iyz: 0, Imin: 2.16e-08, Sz: 7.2e-06, Sy: 0.00144, Zz: 1.08e-05, Zy: 0.00216, Avy: 0.0048, Avz: 0.0048, hy: 0.003, hz: 0.6, box: [0.0,0.0,0.003,0.6], bd: [1.0,0.0],
+    hull: [[-0.003,-0.6],[0.003,-0.6],[0.003,0.6],[-0.003,0.6]],
+    pieces: [],
+    outer: [[0.003,-0.6],[0.003,0.6],[-0.003,0.6],[-0.003,-0.6]],
+    holes: [] },
+  // 10 mm cast acrylic, 1200 wide
+  acrylic: { A: 0.012, Izz: 1e-07, Iyy: 0.00144, Iyz: 0, Imin: 1e-07, Sz: 2e-05, Sy: 0.0024, Zz: 3e-05, Zy: 0.0036, Avy: 0.008, Avz: 0.008, hy: 0.005, hz: 0.6, box: [0.0,0.0,0.005,0.6], bd: [1.0,0.0],
+    hull: [[-0.005,-0.6],[0.005,-0.6],[0.005,0.6],[-0.005,0.6]],
+    pieces: [],
+    outer: [[0.005,-0.6],[0.005,0.6],[-0.005,0.6],[-0.005,-0.6]],
+    holes: [] },
+  // 3 mm steel sheet, 1200 wide
+  steel_sheet: { A: 0.0036, Izz: 2.7e-09, Iyy: 0.000432, Iyz: 0, Imin: 2.7e-09, Sz: 1.8e-06, Sy: 0.00072, Zz: 2.7e-06, Zy: 0.00108, Avy: 0.0024, Avz: 0.0024, hy: 0.0015, hz: 0.6, box: [0.0,0.0,0.0015,0.6], bd: [1.0,0.0],
+    hull: [[-0.0015,-0.6],[0.0015,-0.6],[0.0015,0.6],[-0.0015,0.6]],
+    pieces: [],
+    outer: [[0.0015,-0.6],[0.0015,0.6],[-0.0015,0.6],[-0.0015,-0.6]],
+    holes: [] },
+  // 3 mm aluminium sheet, 1200 wide
+  alu_sheet: { A: 0.0036, Izz: 2.7e-09, Iyy: 0.000432, Iyz: 0, Imin: 2.7e-09, Sz: 1.8e-06, Sy: 0.00072, Zz: 2.7e-06, Zy: 0.00108, Avy: 0.0024, Avz: 0.0024, hy: 0.0015, hz: 0.6, box: [0.0,0.0,0.0015,0.6], bd: [1.0,0.0],
+    hull: [[-0.0015,-0.6],[0.0015,-0.6],[0.0015,0.6],[-0.0015,0.6]],
+    pieces: [],
+    outer: [[0.0015,-0.6],[0.0015,0.6],[-0.0015,0.6],[-0.0015,-0.6]],
+    holes: [] },
+  // 50 mm extruded polystyrene board, 1200 wide
+  xps: { A: 0.06, Izz: 1.25e-05, Iyy: 0.0072, Iyz: 0, Imin: 1.25e-05, Sz: 0.0005, Sy: 0.012, Zz: 0.00075, Zy: 0.018, Avy: 0.04, Avz: 0.04, hy: 0.025, hz: 0.6, box: [0.0,0.0,0.025,0.6], bd: [1.0,0.0],
+    hull: [[-0.025,-0.6],[0.025,-0.6],[0.025,0.6],[-0.025,0.6]],
+    pieces: [],
+    outer: [[0.025,-0.6],[0.025,0.6],[-0.025,0.6],[-0.025,-0.6]],
+    holes: [] },
   // flat-bottom rail, 54 kg/m class (54E1 size): 159 high, 140 foot, 69 head
   rail: { A: 0.0069775, Izz: 2.33644e-05, Iyy: 4.18836e-06, Iyz: 0, Imin: 4.18836e-06, Sz: 0.000274012, Sy: 5.98338e-05, Zz: 0.000379932, Zy: 0.000127722, Avy: 0.002544, Avz: 0.00149333, hy: 0.0852678, hz: 0.07, box: [0.00576779,0.0,0.0795,0.07], bd: [0.0,1.0],
     hull: [[-0.073732,-0.07],[-0.063732,-0.07],[0.075268,-0.0345],[0.079268,-0.0315],[0.083768,-0.022],[0.085268,-0.009],[0.085268,0.009],[0.083768,0.022],[0.079268,0.0315],[0.075268,0.0345],[-0.063732,0.07],[-0.073732,0.07]],
@@ -421,11 +553,12 @@ export interface Skin {
   cap: string | number;                   // map for the cut ends, or a bare colour (sawn metal)
   capAt?: [number, number];               // where the centroid sits on the cap map, metres from its centre [across, up]
   relief?: number; shine?: number;
-  glass?: boolean;
+  tint?: number;                          // colour the maps are multiplied by (the pink of fire board, the green of moisture-resistant board)
+  paper?: boolean;                        // plasterboard: face paper on top, back paper underneath, from the two halves of one map
+  glass?: boolean;                        // see-through: `tint` is the colour of the pane
 }
 
 export interface MemberSpec { label: string; size: string; material: MaterialKey; L: number; section: Section; skin: Skin }
-export interface BlockSpec { label: string; material: MaterialKey; size: number }
 
 const BARE_STEEL = 0xb4bac2, BARE_ALU = 0xd4d8dd, CUT_ZINC = 0xc3c8cc;
 const S = SECTIONS;
@@ -436,7 +569,7 @@ export const MEMBERS = {
   tube:  { label: 'Aluminium box beam', size: '50 × 100 × 3', material: 'aluminium', L: 3.0, section: S.tube,  skin: { face: 'aluminium', around: 'true', cap: BARE_ALU, relief: 1.2, shine: 1.25 } },
   plank: { label: 'Timber plank',       size: '50 × 300', material: 'timber',    L: 3.0, section: S.plank, skin: { face: 'timber', around: 'true', cap: 'timber_end', relief: 1.3 } },
   ply:   { label: 'Plywood sheet',      size: '18 mm', material: 'plywood',   L: 2.4, section: S.ply,   skin: { face: 'plywood', panel: { edge: 'plywood_edge' }, cap: 'plywood_edge', relief: 1.2 } },
-  sheet: { label: 'Plasterboard sheet', size: '12.5 mm', material: 'gypsum',    L: 2.4, section: S.sheet, skin: { face: 'drywall', panel: { edge: 'drywall' }, cap: 'drywall_core' } },
+  sheet: { label: 'Plasterboard sheet', size: '12.5 mm', material: 'gypsum',    L: 2.4, section: S.sheet, skin: { face: 'drywall', paper: true, cap: 'drywall_core' } },
 
   // ---- beams and girders
   ipe200:       { label: 'Steel I-beam',          size: 'IPE 200',        material: 's355',      L: 3.0, section: S.ipe200,       skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
@@ -496,8 +629,30 @@ export const MEMBERS = {
   osb:        { label: 'OSB board',             size: '18 mm',        material: 'osb',     L: 2.4, section: S.osb,        skin: { face: 'osb', panel: { edge: 'osb_edge' }, cap: 'osb_edge', relief: 1.4 } },
   hollowcore: { label: 'Hollowcore floor plank', size: '200 deep',    material: 'rc',      L: 3.0, section: S.hollowcore, skin: { face: 'precast', cap: 'precast' } },
   flag:       { label: 'Paving flag',           size: '50 thick', material: 'precast', L: 0.9, section: S.flag,     skin: { face: 'concrete', cap: 'concrete' } },
-  glass:      { label: 'Toughened glass pane',  size: '12 mm',        material: 'glass',   L: 2.0, section: S.glass,      skin: { face: '', cap: 0x7fb5a4, glass: true } },
+  glass:      { label: 'Toughened glass pane',  size: '12 mm',        material: 'glass',   L: 2.0, section: S.glass,      skin: { face: '', cap: 0x4f9c86, glass: true, tint: 0x9fd2c3 } },
   deck_board: { label: 'Composite deck board',  size: '25 × 140 hollow', material: 'wpc',  L: 3.0, section: S.deck_board, skin: { face: 'wpc', cap: 'wpc' } },
+
+  // ---- sheets
+  ply9:          { label: 'Plywood, thin',            size: '9 mm',    material: 'plywood',   L: 2.4, section: S.ply9,          skin: { face: 'plywood', panel: { edge: 'plywood_edge' }, cap: 'plywood_edge', relief: 1.2 } },
+  ply12:         { label: 'Plywood, medium',          size: '12 mm',   material: 'plywood',   L: 2.4, section: S.ply12,         skin: { face: 'plywood', panel: { edge: 'plywood_edge' }, cap: 'plywood_edge', relief: 1.2 } },
+  ply25:         { label: 'Plywood, thick',           size: '25 mm',   material: 'plywood',   L: 2.4, section: S.ply25,         skin: { face: 'plywood', panel: { edge: 'plywood_edge' }, cap: 'plywood_edge', relief: 1.2 } },
+  spruce_ply:    { label: 'Spruce plywood',           size: '18 mm',   material: 'softply',   L: 2.4, section: S.spruce_ply,    skin: { face: 'spruce_ply', panel: { edge: 'plywood_edge' }, cap: 'plywood_edge', relief: 1.2 } },
+  osb11:         { label: 'OSB, thin',                size: '11 mm',   material: 'osb',       L: 2.4, section: S.osb11,         skin: { face: 'osb', panel: { edge: 'osb_edge' }, cap: 'osb_edge', relief: 1.4 } },
+  osb22:         { label: 'OSB, thick',               size: '22 mm',   material: 'osb',       L: 2.4, section: S.osb22,         skin: { face: 'osb', panel: { edge: 'osb_edge' }, cap: 'osb_edge', relief: 1.4 } },
+  mdf18:         { label: 'MDF',                      size: '18 mm',   material: 'mdf',       L: 2.4, section: S.mdf18,         skin: { face: 'mdf', panel: { edge: 'mdf_edge' }, cap: 'mdf_edge' } },
+  mdf_mr12:      { label: 'Moisture-resistant MDF',   size: '12 mm',   material: 'mdf',       L: 2.4, section: S.mdf_mr12,      skin: { face: 'mdf', panel: { edge: 'mdf_edge' }, cap: 'mdf_edge', tint: 0xa9d6a4 } },
+  chipboard:     { label: 'Flooring chipboard',       size: '22 mm',   material: 'chipboard', L: 2.4, section: S.chipboard,     skin: { face: 'chipboard', panel: { edge: 'chipboard' }, cap: 'chipboard', relief: 1.2 } },
+  melamine:      { label: 'Melamine-faced chipboard', size: '18 mm',   material: 'chipboard', L: 2.4, section: S.melamine,      skin: { face: '#f2f2ee', panel: { edge: 'chipboard' }, cap: 'chipboard' } },
+  hardboard:     { label: 'Hardboard',                size: '3.2 mm',  material: 'hardboard', L: 2.4, section: S.hardboard,     skin: { face: 'mdf', panel: { edge: 'mdf_edge' }, cap: 'mdf_edge', tint: 0x8a6244 } },
+  pb9:           { label: 'Plasterboard, thin',       size: '9.5 mm',  material: 'gypsum',    L: 2.4, section: S.pb9,           skin: { face: 'drywall', paper: true, cap: 'drywall_core' } },
+  pb_fire:       { label: 'Fire-rated plasterboard',  size: '15 mm',   material: 'gypsum',    L: 2.4, section: S.pb_fire,       skin: { face: 'drywall', paper: true, cap: 'drywall_core', tint: 0xf2c4c4 } },
+  pb_mr:         { label: 'Moisture-resistant plasterboard', size: '12.5 mm', material: 'gypsum', L: 2.4, section: S.pb_mr,    skin: { face: 'drywall', paper: true, cap: 'drywall_core', tint: 0xb6dcc0 } },
+  fibre_cement:  { label: 'Fibre-cement board',       size: '9 mm',    material: 'fibrecem',  L: 2.4, section: S.fibre_cement,  skin: { face: 'fibrecement', panel: { edge: 'fibrecement' }, cap: 'fibrecement' } },
+  polycarbonate: { label: 'Polycarbonate sheet',      size: '6 mm',    material: 'polycarb',  L: 2.4, section: S.polycarbonate, skin: { face: '', cap: 0x8fb4cc, glass: true, tint: 0xc4dbea } },
+  acrylic:       { label: 'Acrylic sheet',            size: '10 mm',   material: 'acrylic',   L: 2.4, section: S.acrylic,       skin: { face: '', cap: 0xb9c6cc, glass: true, tint: 0xe4ecef } },
+  steel_sheet:   { label: 'Steel sheet',              size: '3 mm',    material: 'steel',     L: 2.4, section: S.steel_sheet,   skin: { face: 'steel', panel: { edge: 'steel' }, cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
+  alu_sheet:     { label: 'Aluminium sheet',          size: '3 mm',    material: 'aluminium', L: 2.4, section: S.alu_sheet,     skin: { face: 'aluminium', panel: { edge: 'aluminium' }, cap: BARE_ALU, relief: 1.2, shine: 1.25 } },
+  xps:           { label: 'Insulation board (XPS)',   size: '50 mm',   material: 'xps',       L: 2.4, section: S.xps,           skin: { face: 'foam', panel: { edge: 'foam' }, cap: 'foam', tint: 0x9cc7e6 } },
 
   // ---- rail, piling and kerbs
   rail:       { label: 'Railway rail',     size: '54 kg/m',      material: 'railsteel', L: 3.0,   section: S.rail,       skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
@@ -506,9 +661,66 @@ export const MEMBERS = {
 } satisfies Record<string, MemberSpec>;
 
 export type MemberKind = keyof typeof MEMBERS;
-export type PartKind = MemberKind | 'block';
-export const BLOCK: BlockSpec = { label: 'Concrete block', material: 'concrete', size: 0.5 };
-export const KINDS: Record<MemberKind, MemberSpec> & { block: BlockSpec } = { ...MEMBERS, block: BLOCK };
+export const KINDS: Record<MemberKind, MemberSpec> = MEMBERS;      // the same table, typed for looking a part up by name
+
+// Loads: solid lumps of known weight. A box is [length, height, width]; a cylinder stands on its end, [diameter, height, diameter].
+// A map name ending in "!" is stretched to fit the face (a pack with its courses drawn in); others are laid at true scale.
+export interface SolidSpec {
+  label: string; shape: 'box' | 'cyl'; dims: [number, number, number];
+  density: number;                 // kg/m3 averaged over the whole lump, contents and air included
+  material?: MaterialKey;          // what it is made of, when it is one solid material (then its crushing stress is checked)
+  made?: string;                   // otherwise, what it is
+  friction?: number; round?: number;
+  skin: { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
+}
+export const SOLIDS = {
+  block:        { label: 'Concrete block',         shape: 'box', dims: [0.5, 0.5, 0.5],       density: 2400, material: 'concrete', round: 0.012, skin: { top: 'concrete' } },
+  cube300:      { label: 'Small concrete cube',    shape: 'box', dims: [0.3, 0.3, 0.3],       density: 2400, material: 'concrete', round: 0.008, skin: { top: 'concrete' } },
+  cube750:      { label: 'Large concrete block',   shape: 'box', dims: [0.75, 0.75, 0.75],    density: 2400, material: 'concrete', round: 0.015, skin: { top: 'concrete' } },
+  barrier:      { label: 'Concrete barrier block', shape: 'box', dims: [1.5, 0.75, 0.75],     density: 2400, material: 'concrete', round: 0.02, skin: { top: 'precast' } },
+  cylinder:     { label: 'Concrete test cylinder', shape: 'cyl', dims: [0.15, 0.3, 0.15],     density: 2400, material: 'concrete', skin: { top: 'concrete' } },
+  blockwork:    { label: 'Dense concrete block',   shape: 'box', dims: [0.44, 0.215, 0.1],    density: 2000, material: 'precast', round: 0.003, skin: { top: 'concrete' } },
+  slab_stack:   { label: 'Stack of paving slabs',  shape: 'box', dims: [0.6, 0.5, 0.6],       density: 2400, material: 'precast', round: 0.003, skin: { top: 'precast', side: 'slabstack!' } },
+  brick:        { label: 'Brick',                  shape: 'box', dims: [0.215, 0.065, 0.1025], density: 2000, material: 'brick', round: 0.002, skin: { top: 'brick' } },
+  brick_pack:   { label: 'Pack of bricks',         shape: 'box', dims: [0.9, 0.78, 0.65],     density: 1750, material: 'brick', round: 0.003, skin: { top: 'brickpack!' } },
+  granite:      { label: 'Granite block',          shape: 'box', dims: [0.5, 0.5, 0.5],       density: 2700, material: 'granite', round: 0.004, skin: { top: 'granite' } },
+  stone_block:  { label: 'Sandstone block',        shape: 'box', dims: [0.6, 0.4, 0.4],       density: 2300, material: 'sandstone', round: 0.004, skin: { top: 'sandstone' } },
+  steel_tonne:  { label: 'Steel test block',       shape: 'box', dims: [0.5, 0.5, 0.5],       density: 7850, material: 's355', round: 0.006, skin: { top: 'steel', relief: 1.6, shine: 1.1 } },
+  steel_slab:   { label: 'Steel slab',             shape: 'box', dims: [1.0, 0.05, 0.5],      density: 7850, material: 's355', round: 0.003, skin: { top: 'steel', relief: 1.6, shine: 1.1 } },
+  weight20:     { label: 'Cast-iron weight, 20 kg', shape: 'box', dims: [0.2, 0.1, 0.14],     density: 7200, material: 'castiron', round: 0.008, skin: { top: 'castiron', relief: 1.4 } },
+  weight50:     { label: 'Cast-iron weight, 50 kg', shape: 'box', dims: [0.26, 0.14, 0.19],   density: 7200, material: 'castiron', round: 0.01, skin: { top: 'castiron', relief: 1.4 } },
+  plate20:      { label: 'Weight plate, 20 kg',    shape: 'cyl', dims: [0.4, 0.022, 0.4],     density: 7200, material: 'castiron', skin: { top: 'castiron', relief: 1.4 } },
+  lead_ingot:   { label: 'Lead ingot',             shape: 'box', dims: [0.3, 0.08, 0.1],      density: 11340, material: 'lead', round: 0.008, skin: { top: 'lead' } },
+  drum_full:    { label: 'Steel drum, full of water', shape: 'cyl', dims: [0.58, 0.88, 0.58], density: 1011, made: '200 litre steel drum filled with water', skin: { top: '#1d4f91', side: 'drum!', tint: 0x2f6ab8 } },
+  drum_empty:   { label: 'Steel drum, empty',      shape: 'cyl', dims: [0.58, 0.88, 0.58],    density: 77, made: '200 litre steel drum, empty', skin: { top: '#8a2f2a', side: 'drum!', tint: 0xb23c34 } },
+  gas_cylinder: { label: 'Gas cylinder',           shape: 'cyl', dims: [0.23, 1.46, 0.23],    density: 1320, made: 'Steel gas cylinder, full', skin: { top: '#5d6b74' } },
+  sandbag:      { label: 'Sandbag',                shape: 'box', dims: [0.6, 0.12, 0.3],      density: 1160, made: 'Dry sand in a hessian bag', friction: 0.8, round: 0.045, skin: { top: 'hessian' } },
+  cement_bag:   { label: 'Bag of cement',          shape: 'box', dims: [0.5, 0.1, 0.3],       density: 1670, made: 'Cement in a paper sack', friction: 0.7, round: 0.035, skin: { top: 'kraft!', side: 'kraft', end: 'kraft' } },
+  bulk_bag:     { label: 'Bulk bag of sand',       shape: 'box', dims: [0.9, 0.9, 0.9],       density: 1500, made: 'Sand in a woven bulk bag', friction: 0.8, round: 0.07, skin: { top: 'wovenpp' } },
+  water_tank:   { label: 'Water tank (IBC), full', shape: 'box', dims: [1.2, 1.16, 1.0],      density: 761, made: '1000 litre tank of water in a steel cage', round: 0.02, skin: { top: '#e3e8e8', side: 'ibc!', end: 'ibc!' } },
+  timber_pack:  { label: 'Pack of timber',         shape: 'box', dims: [2.4, 0.75, 1.2],      density: 450, made: 'Banded pack of softwood', friction: 0.5, round: 0.003, skin: { top: 'clt', side: 'clt', end: 'packend!' } },
+  ply_pack:     { label: 'Stack of plywood',       shape: 'box', dims: [2.4, 0.3, 1.2],       density: 680, made: 'Stack of 18 mm birch plywood', friction: 0.5, round: 0.002, skin: { top: 'plywood', side: 'plywood_edge', end: 'plywood_edge' } },
+} satisfies Record<string, SolidSpec>;
+export type SolidKind = keyof typeof SOLIDS;
+export type PartKind = MemberKind | SolidKind;
+export const isSolidKind = (k: string): k is SolidKind => k in SOLIDS;
+
+// A part resized from the gear button: the profile is stretched to the new height and width (wall thicknesses stretch with it),
+// and every section property follows exactly from that stretch.
+export function scaleSection(s: Section, sy: number, sz: number): Section {
+  if (sy === 1 && sz === 1) return s;
+  const Izz = s.Izz * sy ** 3 * sz, Iyy = s.Iyy * sy * sz ** 3, Iyz = s.Iyz * sy * sy * sz * sz;
+  const mean = (Izz + Iyy) / 2, dev = Math.hypot((Izz - Iyy) / 2, Iyz), Imin = mean - dev;
+  let bd = Izz <= Iyy ? [1, 0] : [0, 1];
+  if (Iyz !== 0) { const l = Math.hypot(Iyz, Imin - Izz); bd = [Iyz / l, (Imin - Izz) / l]; }
+  const pt = (p: number[]) => [p[0] * sy, p[1] * sz];
+  const pieces = s.pieces.map((p): Piece => p[0] === 'box' ? ['box', p[1] * sy, p[2] * sz, p[3] * sy, p[4] * sz]
+    : p[0] === 'poly' ? ['poly', p[1].map(pt)]
+    : sy === sz ? ['round', p[1] * sy] : ['poly', Array.from({ length: 24 }, (_, i) => [p[1] * sy * Math.cos(i * Math.PI / 12), p[1] * sz * Math.sin(i * Math.PI / 12)])]);
+  return { A: s.A * sy * sz, Izz, Iyy, Iyz, Imin, Sz: Izz / (s.hy * sy), Sy: Iyy / (s.hz * sz), Zz: s.Zz * sy * sy * sz, Zy: s.Zy * sy * sz * sz,
+    Avy: s.Avy * sy * sz, Avz: s.Avz * sy * sz, hy: s.hy * sy, hz: s.hz * sz, box: [s.box[0] * sy, s.box[1] * sz, s.box[2] * sy, s.box[3] * sz], bd,
+    hull: s.hull.map(pt), pieces, outer: s.outer.map(pt), holes: s.holes.map((h) => h.map(pt)) };
+}
 
 // The parts panel: tabs, and within a tab the parts grouped by what they are for.
 export const CATALOGUE: { tab: string; note: string; groups: { name: string; kinds: PartKind[] }[] }[] = [
@@ -523,6 +735,18 @@ export const CATALOGUE: { tab: string; note: string; groups: { name: string; kin
     { name: 'Slabs and structural panels', kinds: ['clt', 'osb', 'hollowcore', 'flag', 'glass', 'deck_board'] },
     { name: 'Rail, piling and kerbs', kinds: ['rail', 'sheet_pile', 'kerb'] },
   ] },
-  { tab: 'Panels', note: 'thin sheets that sag', groups: [{ name: 'Sheets', kinds: ['ply', 'sheet'] }] },
-  { tab: 'Loads', note: 'dead weight to stack', groups: [{ name: 'Blocks', kinds: ['block'] }] },
+  { tab: 'Sheets', note: 'thin sheets that sag', groups: [
+    { name: 'Plywood and strand board', kinds: ['ply', 'ply9', 'ply12', 'ply25', 'spruce_ply', 'osb11', 'osb22'] },
+    { name: 'Fibre and particle boards', kinds: ['mdf18', 'mdf_mr12', 'chipboard', 'melamine', 'hardboard'] },
+    { name: 'Plasterboard and cement board', kinds: ['sheet', 'pb9', 'pb_fire', 'pb_mr', 'fibre_cement'] },
+    { name: 'Plastics and insulation', kinds: ['polycarbonate', 'acrylic', 'xps'] },
+    { name: 'Metal sheet', kinds: ['steel_sheet', 'alu_sheet'] },
+  ] },
+  { tab: 'Loads', note: 'dead weight to stack', groups: [
+    { name: 'Concrete', kinds: ['block', 'cube300', 'cube750', 'barrier', 'cylinder', 'blockwork', 'slab_stack'] },
+    { name: 'Brick and stone', kinds: ['brick', 'brick_pack', 'granite', 'stone_block'] },
+    { name: 'Metal weights', kinds: ['steel_tonne', 'steel_slab', 'weight20', 'weight50', 'plate20', 'lead_ingot'] },
+    { name: 'Drums and tanks', kinds: ['drum_full', 'drum_empty', 'gas_cylinder', 'water_tank'] },
+    { name: 'Bags and packs', kinds: ['sandbag', 'cement_bag', 'bulk_bag', 'timber_pack', 'ply_pack'] },
+  ] },
 ];

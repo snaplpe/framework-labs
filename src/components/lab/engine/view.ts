@@ -13,7 +13,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
-import { KINDS, MATERIALS, type MemberKind, type PartKind } from './parts';
+import { KINDS, MATERIALS, MEMBERS, SECTIONS, SOLIDS, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
 
 export type ViewMode = 'material' | 'util' | 'tension';
@@ -33,8 +33,10 @@ export interface LabOptions {
   onState: (s: Snapshot) => void;
   onToast: (text: string, tone: Tone) => void;
 }
+// A part resized from its gear button: length in metres, and how much its height and width are stretched (loads: length, height, width).
+export interface Custom { L?: number; scale?: [number, number, number] }
 export interface Lab {
-  spawn(kind: PartKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }): void;
+  spawn(kind: PartKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }, size?: Custom): void;
   turn(mode: 'yaw' | 'roll' | 'pitch', deg: number): void;
   removeSelected(): void;
   setView(mode: ViewMode): void;
@@ -51,7 +53,7 @@ const tone = (u: number): Tone => (u < 0.5 ? 'ok' : u < 0.85 ? 'warn' : 'bad');
 export async function createLab(opts: LabOptions): Promise<Lab> {
   const { canvas } = opts;
   await RAPIER.init();
-  const sim = createSim(RAPIER, { KINDS, MATERIALS });
+  const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection });
 
   // ---------- renderer, camera, light ----------
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -62,7 +64,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   renderer.toneMappingExposure = 0.8;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 200);
-  camera.position.set(5.4, 4.6, 8.2);
+  camera.position.set(6.4, 5.4, 10.8);
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.5;
@@ -86,7 +88,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!e) {
       const made = { ready: false, wait: [] as (() => void)[], t: loader.load(`/textures/lab/${name}_${map}.webp`, () => { made.ready = true; made.wait.splice(0).forEach((f) => f()); }) };
       if (map === 'color') made.t.colorSpace = THREE.SRGBColorSpace;
-      made.t.anisotropy = aniso; made.t.wrapS = made.t.wrapT = mirror ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
+      made.t.anisotropy = aniso;
+      made.t.wrapS = /^(cfrp|checker|hessian|wovenpp)$/.test(name) ? THREE.RepeatWrapping : THREE.MirroredRepeatWrapping;     // a part made longer than its map mirrors it instead of showing a seam
+      made.t.wrapT = mirror ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
       texCache.set(key, (e = made));
     }
     const entry = e;
@@ -94,15 +98,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // red = ambient occlusion, green = roughness, blue = metalness
   const matCache = new Map<string, THREE.MeshStandardMaterial>();
-  function pbr(name: string, o: { relief?: number; shine?: number; mirror?: boolean; ghost?: boolean } = {}) {
-    const key = `${name}|${o.relief ?? 1}|${o.shine ?? 1}|${o.mirror ? 1 : 0}|${o.ghost ? 1 : 0}`;
+  function pbr(name: string, o: { relief?: number; shine?: number; mirror?: boolean; ghost?: boolean; tint?: number } = {}): THREE.MeshStandardMaterial {
+    if (name[0] === '#') return plain(parseInt(name.slice(1), 16), !!o.ghost, false);
+    const key = `${name}|${o.relief ?? 1}|${o.shine ?? 1}|${o.mirror ? 1 : 0}|${o.ghost ? 1 : 0}|${o.tint ?? ''}`;
     let m = matCache.get(key);
     if (m) return m;
-    const relief = o.relief ?? 1, metal = /steel|galv|stainless|alumin|iron|rebar|checker/.test(name);
+    const relief = o.relief ?? 1, metal = /steel|galv|stainless|alumin|iron|rebar|checker|lead/.test(name), tint = o.tint ?? 0xffffff;
     m = new THREE.MeshStandardMaterial({ color: TEXTURES[name]?.tint ?? 0x999999, roughness: metal ? 0.45 : 0.8, metalness: metal ? 0.9 : 0, envMapIntensity: o.shine ?? 1,
       transparent: !!o.ghost, opacity: o.ghost ? 0.5 : 1 });
     const mat = m, mirror = !!o.mirror;
-    tex(name, 'color', mirror, (t) => { mat.map = t; mat.color.set(0xffffff); mat.needsUpdate = true; });
+    tex(name, 'color', mirror, (t) => { mat.map = t; mat.color.set(tint); mat.needsUpdate = true; });
     tex(name, 'normal', mirror, (t) => { mat.normalMap = t; mat.normalScale.set(relief, relief); mat.needsUpdate = true; });
     tex(name, 'orm', mirror, (t) => { mat.roughnessMap = mat.metalnessMap = mat.aoMap = t; mat.roughness = mat.metalness = 1; mat.needsUpdate = true; });
     matCache.set(key, m);
@@ -111,17 +116,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const plain = (color: number, ghost: boolean, metal = true) => {
     const key = `#${color}|${ghost ? 1 : 0}|${metal ? 1 : 0}`;
     let m = matCache.get(key);
-    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: metal ? 1 : 0, roughness: metal ? 0.45 : 0.3, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
+    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: metal ? 1 : 0, roughness: metal ? 0.45 : 0.42, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
     return m;
   };
-  const glassMat = (ghost: boolean, edge: boolean) => {
-    const key = `glass|${ghost ? 1 : 0}|${edge ? 1 : 0}`;
+  const glassMat = (ghost: boolean, edge: boolean, color: number) => {
+    const key = `glass|${ghost ? 1 : 0}|${edge ? 1 : 0}|${color}`;
     let m = matCache.get(key);
-    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color: edge ? 0x4f9c86 : 0x9fd2c3, metalness: 0, roughness: 0.03, envMapIntensity: 2.2,
+    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: 0, roughness: 0.03, envMapIntensity: 2.2,
       transparent: true, opacity: (edge ? 0.85 : 0.42) * (ghost ? 0.6 : 1), depthWrite: edge })));
     return m;
   };
-  const concreteMat = pbr('concrete'), ghostConcrete = pbr('concrete', { ghost: true });
   const stressMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.05 });
 
   // ---------- the platform and the lab floor ----------
@@ -205,18 +209,41 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // ---------- part meshes ----------
-  // Concrete block: cast with chamfered edges. Each face shows its own quarter of the 1 m concrete map so no two faces match.
-  const blockGeo = (() => {
-    const s = KINDS.block.size, geo = new RoundedBoxGeometry(s, s, s, 3, 0.012), uv = geo.attributes.uv, pos = geo.attributes.position, nor = geo.attributes.normal;
-    for (let i = 0; i < uv.count; i++) {
-      const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i), ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
-      const face = ax >= ay && ax >= az ? (nx > 0 ? 0 : 1) : ay >= az ? (ny > 0 ? 2 : 3) : (nz > 0 ? 4 : 5);
-      const a = face < 2 ? pos.getZ(i) : pos.getX(i), b = face === 2 || face === 3 ? pos.getZ(i) : pos.getY(i);
-      const u = a / s + 0.5, v = b / s + 0.5;
-      uv.setXY(i, (face % 2) * 0.5 + (face > 3 ? 1 - u : u) * 0.5, (face >> 1) % 2 * 0.5 + v * 0.5);
+  // Loads: a box with eased edges or a cylinder, each face carrying its map at true scale (or stretched to fit, for maps drawn for one face).
+  const solidGeo = new Map<string, THREE.BufferGeometry>();
+  function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean) {
+    const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
+    const names = K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
+    const mats = names.map((n) => pbr(n.replace('!', ''), { relief: sk.relief, shine: sk.shine, tint: sk.tint, ghost }));
+    const key = `${kind}|${dims.join('|')}`;
+    let geo = solidGeo.get(key);
+    if (!geo) {
+      const size = (n: string) => TEXTURES[n.replace('!', '')] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!');
+      if (K.shape === 'cyl') {
+        const r = dims[0] / 2, h = dims[1];
+        geo = new THREE.CylinderGeometry(r, r, h, 48, 1);
+        const uv = geo.attributes.uv, side = geo.groups[0].count, idx = geo.index!, seen = new Set<number>();
+        for (let i = 0; i < idx.count; i++) {
+          const v = idx.getX(i); if (seen.has(v)) continue; seen.add(v);
+          const n = names[i < side ? 0 : 1], t = size(n);
+          if (i < side) { if (!fit(n)) uv.setXY(v, uv.getX(v) * 2 * Math.PI * r / t.w, uv.getY(v) * h / t.h); }
+          else uv.setXY(v, (uv.getX(v) - 0.5) * 2 * r / t.w, (uv.getY(v) - 0.5) * 2 * r / t.h);
+        }
+      } else {
+        geo = new RoundedBoxGeometry(dims[0], dims[1], dims[2], 3, Math.min((K as { round?: number }).round ?? 0.005, Math.min(...dims) * 0.3));
+        const uv = geo.attributes.uv, pos = geo.attributes.position, nor = geo.attributes.normal;
+        for (let i = 0; i < uv.count; i++) {
+          const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i), ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+          const face = ax >= ay && ax >= az ? (nx > 0 ? 0 : 1) : ay >= az ? (ny > 0 ? 2 : 3) : (nz > 0 ? 4 : 5);
+          const a = face < 2 ? pos.getZ(i) : pos.getX(i), b = face === 2 || face === 3 ? pos.getZ(i) : pos.getY(i);
+          const da = face < 2 ? dims[2] : dims[0], db = face === 2 || face === 3 ? dims[2] : dims[1], n = names[face], t = size(n);
+          if (fit(n)) uv.setXY(i, a / da + 0.5, b / db + 0.5); else uv.setXY(i, (a + da / 2) / t.w + face * 0.37, (b + db / 2) / t.h + face * 0.23);
+        }
+      }
+      solidGeo.set(key, geo);
     }
-    return geo;
-  })();
+    return { geo, mats };
+  }
 
   // How each kind of member is skinned: which material each surface gets and how the maps (laid out in metres) land on it.
   // Material slots: 0 the long surfaces, 1 the cut ends, 2 the narrow edges of a sheet, 3 the underside of a sheet.
@@ -227,18 +254,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function lookOf(kind: MemberKind): Look {
     let look = looks.get(kind);
     if (look) return look;
-    const sk = KINDS[kind].skin, around = sk.panel ? 'true' : sk.around ?? 'mirror', mirror = around === 'mirror';
+    const sk = KINDS[kind].skin, around = sk.panel || sk.paper ? 'true' : sk.around ?? 'mirror', mirror = around === 'mirror';
     const size = (n: string) => TEXTURES[n] ?? { w: 1, h: 1 };
     const make = (ghost: boolean): THREE.Material[] => {
-      if (sk.glass) return [glassMat(ghost, false), glassMat(ghost, true), glassMat(ghost, true), glassMat(ghost, false)];
-      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost });
+      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86); return [pane, rim, rim, pane]; }
+      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint });
       const cap = typeof sk.cap === 'number' ? plain(sk.cap, ghost) : pbr(sk.cap, { relief: sk.relief, ghost });
-      const edge = sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost }) : face;
+      const edge = sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint }) : face;
       return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost }) : face];
     };
     const f = size(sk.face), c = typeof sk.cap === 'string' ? size(sk.cap) : { w: 1, h: 1 }, at = sk.capAt ?? [0, 0], v0 = sk.v0 ?? 0;
     let edge: Look['edge'];
-    if (kind === 'sheet')                                   // plasterboard: face paper on top, grey back paper underneath (the other half of the same map), paper-wrapped long edges
+    if (sk.paper)                                           // plasterboard: face paper on top, grey back paper underneath (the other half of the same map), paper-wrapped long edges
       edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1 ? { m: 0, uv: (p, _r, x) => [x / 2.4, (a[0] > 0 ? 0 : 0.5) + (p[1] + 0.6) / 2.4] } : { m: 0, uv: (_p, _r, x) => [x / 2.4, 0.25] };
     else if (sk.panel) {
       const e = size(sk.panel.edge), bk = sk.panel.back ? size(sk.panel.back) : f;
@@ -261,6 +288,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // A member is its cross-section swept along its length; each station's ring of vertices is moved every frame to show the bend.
   function buildMember(o: Member) {
     const style = lookOf(o.kind), loops = [o.sec.outer, ...o.sec.holes], n = NS + 1;
+    const [sy, sz] = o.scale, raw = (p: number[]) => [p[0] / sy, p[1] / sz];        // maps are laid on the profile as designed, then stretch with it
     const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], by: number[] = [], bz: number[] = [];
     const idx: number[][] = [[], [], [], []];
     const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV) => { pos.push(o.xs[k], y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); by.push(y); bz.push(z); return pos.length / 3 - 1; };
@@ -270,14 +298,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       // corners gentler than about 50 degrees are shaded as one rounded surface (fillets, eased arrises)
       const vn = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j]; if (p[0] * q[0] + p[1] * q[1] < 0.64) return null; const l = Math.hypot(p[0] + q[0], p[1] + q[1]); return [(p[0] + q[0]) / l, (p[1] + q[1]) / l]; });
       let run = 0, perimeter = 0;
-      for (let j = 0; j < E; j++) { const a = pts[j], b = pts[(j + 1) % E]; perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+      const base = pts.map(raw);
+      for (let j = 0; j < E; j++) { const a = base[j], b = base[(j + 1) % E]; perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]); }
       for (let j = 0; j < E; j++) {
-        const a = pts[j], b = pts[(j + 1) % E], len = Math.hypot(b[0] - a[0], b[1] - a[1]), st = style.edge(a, b, perimeter);
+        const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, perimeter);
         const na = vn[j] ?? en[j], nb = vn[(j + 1) % E] ?? en[j];
         let prev = -1;
         for (let k = 0; k < n; k++) {
           const x = o.uo + o.xs[k] + o.L / 2;               // position along the original, unbroken member, so the grain carries across a break
-          const ia = push(k, a[0], a[1], 0, na[0], na[1], st.uv(a, run, x)); push(k, b[0], b[1], 0, nb[0], nb[1], st.uv(b, run + len, x));
+          const ia = push(k, a[0], a[1], 0, na[0], na[1], st.uv(ua, run, x)); push(k, b[0], b[1], 0, nb[0], nb[1], st.uv(ub, run + len, x));
           if (prev >= 0) idx[st.m].push(prev, prev + 1, ia, prev + 1, ia + 1, ia);
           prev = ia;
         }
@@ -289,7 +318,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const tris = THREE.ShapeUtils.triangulateShape(loops[0].map((p) => new THREE.Vector2(p[0], p[1])), loops.slice(1).map((h) => h.map((p) => new THREE.Vector2(p[0], p[1]))));
     for (const [k, nx] of [[0, -1], [NS, 1]]) {
       const base = pos.length / 3;
-      for (const p of flat) push(k, p[0], p[1], nx, 0, 0, style.cap.uv(p));
+      for (const p of flat) push(k, p[0], p[1], nx, 0, 0, style.cap.uv(raw(p)));
       for (const [a, b, c] of tris) {
         const s = (flat[b][0] - flat[a][0]) * (flat[c][1] - flat[a][1]) - (flat[b][1] - flat[a][1]) * (flat[c][0] - flat[a][0]);
         if ((s > 0) === (nx > 0)) idx[style.cap.m].push(base + a, base + b, base + c); else idx[style.cap.m].push(base + a, base + c, base + b);
@@ -327,7 +356,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       const m = buildMember(o);
       v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind).mats) };
       v.mesh.frustumCulled = false;
-    } else v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(blockGeo, concreteMat) };
+    } else { const l = solidLook(o.kind, o.dims, false); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
     v.mesh.castShadow = v.mesh.receiveShadow = true;
     scene.add(v.mesh);
     return v;
@@ -340,7 +369,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       seen.add(o.id);
       const t = o.body.translation(), q = o.body.rotation();
       v.mesh.position.set(t.x, t.y, t.z); v.mesh.quaternion.set(q.x, q.y, q.z, q.w);
-      v.mesh.material = o.ghost ? (isMember(o) ? lookOf(o.kind).ghost : ghostConcrete) : viewMode !== 'material' ? v.stress : isMember(o) ? lookOf(o.kind).mats : concreteMat;
+      v.mesh.material = viewMode !== 'material' && !o.ghost ? v.stress : isMember(o) ? (o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats) : solidLook(o.kind, o.dims, o.ghost).mats;
       v.mesh.castShadow = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass);
       if (isMember(o)) updateMember(o, v);
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
@@ -404,7 +433,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     sim.moveHeld([cx, ry + 0.22, cz], ry);
     landing = rest == null ? null : [cx, ry, cz];
   }
-  const paletteState = (cls: 'ghost' | 'drop' | null) => { const p = opts.palette(); if (!p) return; p.classList.toggle('is-ghost', cls === 'ghost'); p.classList.toggle('is-drop', cls === 'drop'); };
+  // The parts panel turns into a bin while a part is held over it. A part dragged out of the panel has to leave it first.
+  let leftPanel = true;
+  const paletteState = (drop: boolean) => { opts.palette()?.classList.toggle('is-drop', drop); };
   const overPalette = (e: { clientX: number; clientY: number }) => { const p = opts.palette(); if (!p) return false; const r = p.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
   // Turn a part. A carried part turns in the hand; a resting part is lifted, turned and set back down.
   function turn(mode: 'yaw' | 'roll' | 'pitch', deg: number) {
@@ -416,15 +447,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   function removePart(o: Part | null) {
     if (!o) return;
-    if (o === sim.held && dragging) { dragging = false; controls.enabled = true; paletteState(null); }
+    if (o === sim.held && dragging) { dragging = false; controls.enabled = true; paletteState(false); }
     sim.remove(o); if (selected === o) selected = null;
   }
-  function spawn(kind: PartKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }) {
-    const a = aim(e) || { x: 0, y: 0, z: 0 };
-    const o = kind === 'block' ? sim.addBlock([a.x, a.y + 0.6, a.z]) : sim.addMember(kind, [a.x, a.y + 0.5, a.z]);
-    sim.grab(o); selected = o; dragging = true; off = [0, 0]; controls.enabled = false;
+  function spawn(kind: PartKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }, size: Custom = {}) {
+    const a = aim(e) || { x: 0, y: 0, z: 0 }, sc = size.scale ?? [1, 1, 1];
+    const o = isSolidKind(kind) ? sim.addBlock([a.x, a.y + SOLIDS[kind].dims[1] * sc[1] / 2 + 0.3, a.z], undefined, kind, sc)
+      : sim.addMember(kind, [a.x, a.y + 0.5, a.z], undefined, size.L ?? KINDS[kind].L, null, 0, [sc[1], sc[2]]);
+    sim.grab(o); selected = o; dragging = true; off = [0, 0]; controls.enabled = false; leftPanel = false;
     if (e.target instanceof Element) { try { e.target.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ } }
-    paletteState('ghost');
     steer(e);
   }
 
@@ -434,7 +465,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
     e.stopImmediatePropagation();
-    sim.grab(hit.obj, hit.point); selected = hit.obj; dragging = true; controls.enabled = false;
+    sim.grab(hit.obj, hit.point); selected = hit.obj; dragging = true; controls.enabled = false; leftPanel = true;
     const t = hit.obj.body.translation(), a = aim(e);
     off = a ? [t.x - a.x, t.z - a.z] : [0, 0];
     canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing';
@@ -444,18 +475,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('pointerdown', onDown);
   const controls = new OrbitControls(camera, canvas);
-  controls.target.set(0, 0.5, 0); controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches; controls.dampingFactor = 0.08;
+  controls.target.set(-1.4, 0.5, -0.4); controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches; controls.dampingFactor = 0.08;
   controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1.2; controls.maxDistance = 26; controls.update();
 
   const onMove = (e: PointerEvent) => {
-    if (dragging) { steer(e); paletteState(overPalette(e) ? 'drop' : 'ghost'); return; }
+    if (dragging) { steer(e); const over = overPalette(e); if (!over) leftPanel = true; paletteState(over && leftPanel); return; }
     if (e.target !== canvas) { hovered = null; return; }
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     hovered = hit ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : '';
   };
   const endDrag = (e: PointerEvent | null) => {
     if (!dragging) return;
-    dragging = false; controls.enabled = true; canvas.style.cursor = ''; paletteState(null);
+    dragging = false; controls.enabled = true; canvas.style.cursor = ''; paletteState(false);
     if (sim.held && e && overPalette(e)) sim.remove(sim.held); else sim.release();
   };
   const onUp = (e: PointerEvent) => endDrag(e), onCancel = () => endDrag(null);
@@ -471,6 +502,62 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onCancel);
   window.addEventListener('keydown', onKey);
+
+  // ---------- scenery: a small timber cabin beside the platform ----------
+  // It is solid (parts can lean on it or sit on its roof) but it is not one of the parts: it cannot be moved and is not stress-checked.
+  (function house() {
+    const W = 3.2, D = 2.6, H = 2.1, T = 0.09, pitch = 35 * Math.PI / 180, rise = D / 2 * Math.tan(pitch), over = 0.25;
+    const g = new THREE.Group(); g.position.set(-6.4, -PLATFORM.thick, -1.7); scene.add(g);
+    const clad = pbr('clt', { tint: 0xe9d7b4 }), trim = plain(0xf1f0ea, false, false), zinc = pbr('galv', { shine: 1.2, mirror: true });
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], x: number, y: number, z: number, ry = 0) => {
+      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = m.receiveShadow = true; g.add(m); return m;
+    };
+    const rect = (w: number, h: number, x = 0, y = 0) => { const p = new THREE.Path(); p.moveTo(x - w / 2, y); p.lineTo(x - w / 2, y + h); p.lineTo(x + w / 2, y + h); p.lineTo(x + w / 2, y); p.closePath(); return p; };
+    // a wall: its outline with door and window holes, clad in vertical boards (the board map is 3 m of board by 1.2 m across)
+    const wall = (outline: [number, number][], holes: THREE.Path[]) => {
+      const sh = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y))); sh.holes = holes;
+      const geo = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false }), uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) / 3.0, uv.getX(i) / 1.2);
+      return geo;
+    };
+    const box: [number, number][] = [[-W / 2, 0], [W / 2, 0], [W / 2, H], [-W / 2, H]];
+    const gable: [number, number][] = [[-D / 2, 0], [D / 2, 0], [D / 2, H], [0, H + rise], [-D / 2, H]];
+    const door = rect(0.82, 1.92, -0.75, 0.02), win = rect(0.95, 0.85, 0.65, 0.95), sideWin = rect(0.8, 0.8, 0, 1.0);
+    add(new THREE.BoxGeometry(W + 0.5, 0.12, D + 0.5), pbr('concrete'), 0, 0.06, 0);
+    const y0 = 0.12;
+    add(wall(box, [door, win]), clad, 0, y0, D / 2 - T);
+    add(wall(box, []), clad, 0, y0, -D / 2);
+    add(wall(gable, [sideWin]), clad, W / 2, y0, 0, Math.PI / 2).position.x = W / 2 - T;
+    add(wall(gable, []), clad, -W / 2, y0, 0, Math.PI / 2);
+    // door, and windows: a white frame round a pane of glass
+    const frame = (w: number, h: number) => { const sh = new THREE.Shape(); sh.moveTo(-w / 2 - 0.05, -0.05); sh.lineTo(w / 2 + 0.05, -0.05); sh.lineTo(w / 2 + 0.05, h + 0.05); sh.lineTo(-w / 2 - 0.05, h + 0.05); sh.closePath(); sh.holes = [rect(w - 0.08, h - 0.08, 0, 0.04)]; return new THREE.ExtrudeGeometry(sh, { depth: T + 0.03, bevelEnabled: false }); };
+    add(new THREE.BoxGeometry(0.82, 1.92, 0.045), pbr('oak', { relief: 1.3, tint: 0x8d6a4c }), -0.75, y0 + 0.98, D / 2 - T / 2);
+    add(frame(0.82, 1.92), trim, -0.75, y0 + 0.02, D / 2 - T - 0.015);
+    add(new THREE.SphereGeometry(0.03, 12, 8), plain(0xb9bdc2, false), -0.45, y0 + 1.0, D / 2 + 0.01);
+    const pane = glassMat(false, false, 0x9fc4d6);
+    add(frame(0.95, 0.85), trim, 0.65, y0 + 0.95, D / 2 - T - 0.015); add(new THREE.BoxGeometry(0.9, 0.8, 0.012), pane, 0.65, y0 + 1.375, D / 2 - T / 2).castShadow = false;
+    add(frame(0.8, 0.8), trim, W / 2 - T - 0.015, y0 + 1.0, 0, Math.PI / 2); add(new THREE.BoxGeometry(0.012, 0.75, 0.75), pane, W / 2 - T / 2, y0 + 1.4, 0).castShadow = false;
+    // roof: real corrugated sheets (the same profile as the Corrugated sheet part), four each side, lapped at the ridge under a flashing
+    const slope = (D / 2 + over) / Math.cos(pitch), prof = SECTIONS.corrugated.outer;
+    const sheet = new THREE.ExtrudeGeometry(new THREE.Shape(prof.map((p) => new THREE.Vector2(p[1], p[0]))), { depth: slope, bevelEnabled: false, steps: 1 });
+    { const uv = sheet.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 3.0, uv.getY(i) / 0.6); }
+    const ridge = y0 + H + rise + 0.03;
+    for (const side of [1, -1]) for (let i = 0; i < 4; i++) {
+      const m = add(sheet, zinc, (i - 1.5) * 0.915 * side, ridge, 0);
+      m.rotation.order = 'YXZ'; m.rotation.set(pitch, side > 0 ? 0 : Math.PI, 0);
+      const cap = add(new THREE.BoxGeometry(0.93, 0.012, 0.2), zinc, (i - 1.5) * 0.915, ridge + 0.016, side * 0.08);
+      cap.rotation.x = side * pitch;
+    }
+    // what the physics sees: the pad, four walls and two roof slabs
+    const at = (x: number, y: number, z: number): Vec3 => [g.position.x + x, g.position.y + y, g.position.z + z];
+    sim.addFixedBox(at(0, 0.06, 0), [(W + 0.5) / 2, 0.06, (D + 0.5) / 2]);
+    for (const sgn of [1, -1]) {
+      sim.addFixedBox(at(0, y0 + H / 2, sgn * (D - T) / 2), [W / 2, H / 2, T / 2]);
+      sim.addFixedBox(at(sgn * (W - T) / 2, y0 + (H + rise * 0.5) / 2, 0), [T / 2, (H + rise * 0.5) / 2, D / 2]);
+      const c = slope / 2, a = sgn * pitch / 2;
+      sim.addFixedBox(at(0, ridge - c * Math.sin(pitch), sgn * c * Math.cos(pitch)), [W / 2 + 0.25, 0.02, slope / 2], { x: Math.sin(a), y: 0, z: 0, w: Math.cos(a) });
+    }
+  })();
 
   // ---------- starter scene ----------
   const yaw = (a: number): Quat => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
@@ -510,10 +597,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!o) return null;
     const u = o.maxUtil, mat = o.mat, mpa = (v: number, d = 1) => fmt(v / 1e6, d) + ' MPa', kn = (v: number) => fmt(v / 1000, 2) + ' kN';
     const rows: Row[] = [{ label: 'Material', value: mat.name }];
-    if (!isMember(o)) rows.push({ label: 'Mass', value: fmt(o.mass, 0) + ' kg' }, { label: 'Force passing through', value: kn(o.load) }, { label: 'Bearing stress', value: mpa(o.sigma, 3) },
-      { label: upper(mat.limit), value: mpa(mat.strength, 0) }, { label: 'Used', value: fmt(u * 100, 2) + '%' });
+    if (!isMember(o)) {
+      const d = o.dims.map((v) => Math.round(v * 1000));
+      rows.push({ label: 'Size', value: o.shape === 'cyl' ? `Ø${d[0]} × ${d[1]} mm` : `${d[0]} × ${d[1]} × ${d[2]} mm` }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' },
+        { label: 'Force passing through', value: kn(o.load) }, { label: 'Bearing pressure', value: o.sigma < 1e5 ? fmt(o.sigma / 1000, 1) + ' kPa' : mpa(o.sigma, 3) });
+      if (o.checked) rows.push({ label: mat.comp ? 'Compressive strength' : upper(mat.limit), value: mpa(mat.comp ?? mat.strength, 0) }, { label: 'Used', value: fmt(u * 100, 2) + '%' });
+    }
     else {
-      rows.push({ label: 'Section', value: KINDS[o.kind].size }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' });
+      const resized = o.scale[0] !== 1 || o.scale[1] !== 1;
+      rows.push({ label: 'Section', value: resized ? `${Math.round(o.sec.box[3] * 2000)} × ${Math.round(o.sec.box[2] * 2000)} mm (resized)` : KINDS[o.kind].size }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' });
       if (o.mode === 'buckling') rows.push({ label: 'Axial load', value: kn(-o.axial) }, { label: 'Buckling load (Euler)', value: kn(o.Pcr) });
       else if (o.mode === 'shear') rows.push({ label: 'Peak shear stress', value: mpa(o.sigma) }, { label: 'Shear strength', value: mpa(o.cap) });
       else if (o.mode === 'compression') rows.push({ label: 'Peak compressive stress', value: mpa(o.sigma) }, { label: mat.comp ? 'Compressive strength' : upper(mat.limit), value: mpa(o.cap, 0) });

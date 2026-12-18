@@ -393,6 +393,28 @@ PARTS = {
     'glass':     dict(rect_part(0.012, 1.000, 0.001, '12 mm toughened glass, 1000 wide, arrissed edges', n=2), size=0.003),
     'deck_board': dict(outer=_db_outer, holes=_db_holes, size=0.0012, shear=(5 * 0.006 * 0.025, 2 * 0.140 * 0.006 / 1.5), note='25 x 140 hollow composite deck board, four cores'),
 
+    # ---- sheets (all 1200 wide)
+    'ply9':        dict(rect_part(0.009, 1.200, 0, '9 mm birch plywood, 1200 wide'), size=0.003),
+    'ply12':       dict(rect_part(0.012, 1.200, 0, '12 mm birch plywood, 1200 wide'), size=0.003),
+    'ply25':       dict(rect_part(0.025, 1.200, 0, '25 mm birch plywood, 1200 wide'), size=0.005),
+    'spruce_ply':  dict(rect_part(0.018, 1.200, 0, '18 mm spruce plywood, 1200 wide'), size=0.003),
+    'osb11':       dict(rect_part(0.011, 1.200, 0, '11 mm OSB/3, 1200 wide'), size=0.003),
+    'osb22':       dict(rect_part(0.022, 1.200, 0, '22 mm OSB/3, 1200 wide'), size=0.004),
+    'mdf18':       dict(rect_part(0.018, 1.200, 0, '18 mm MDF, 1200 wide'), size=0.003),
+    'mdf_mr12':    dict(rect_part(0.012, 1.200, 0, '12 mm moisture-resistant MDF, 1200 wide'), size=0.003),
+    'chipboard':   dict(rect_part(0.022, 1.200, 0, '22 mm P5 flooring chipboard, 1200 wide'), size=0.004),
+    'melamine':    dict(rect_part(0.018, 1.200, 0, '18 mm melamine-faced chipboard, 1200 wide'), size=0.003),
+    'hardboard':   dict(rect_part(0.0032, 1.200, 0, '3.2 mm hardboard, 1200 wide'), size=0.0016),
+    'pb9':         dict(rect_part(0.0095, 1.200, 0, '9.5 mm plasterboard, 1200 wide'), size=0.003),
+    'pb_fire':     dict(rect_part(0.015, 1.200, 0, '15 mm fire-rated plasterboard, 1200 wide'), size=0.003),
+    'pb_mr':       dict(rect_part(0.0125, 1.200, 0, '12.5 mm moisture-resistant plasterboard, 1200 wide'), size=0.003),
+    'fibre_cement': dict(rect_part(0.009, 1.200, 0, '9 mm fibre-cement board, 1200 wide'), size=0.003),
+    'polycarbonate': dict(rect_part(0.006, 1.200, 0, '6 mm solid polycarbonate, 1200 wide'), size=0.003),
+    'acrylic':     dict(rect_part(0.010, 1.200, 0, '10 mm cast acrylic, 1200 wide'), size=0.003),
+    'steel_sheet': dict(rect_part(0.003, 1.200, 0, '3 mm steel sheet, 1200 wide'), size=0.0015),
+    'alu_sheet':   dict(rect_part(0.003, 1.200, 0, '3 mm aluminium sheet, 1200 wide'), size=0.0015),
+    'xps':         dict(rect_part(0.050, 1.200, 0, '50 mm extruded polystyrene board, 1200 wide'), size=0.008),
+
     # ---- rail, piling and kerbs
     'rail':      dict(outer=rail(), holes=[], size=0.003, shear=(0.159 * 0.016, 0.140 * 0.016 / 1.5),
                       pieces=[('box', 0, 0.018, -0.070, 0.070), ('box', 0.018, 0.118, -0.008, 0.008), ('box', 0.118, 0.159, -0.0345, 0.0345)], note='flat-bottom rail, 54 kg/m class (54E1 size): 159 high, 140 foot, 69 head'),

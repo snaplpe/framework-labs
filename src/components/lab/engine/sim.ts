@@ -26,10 +26,13 @@
 // The parts themselves (materials, cross-sections, sizes) are data in parts.ts and are handed to createSim.
 
 import type RAPIER from '@dimforge/rapier3d-compat';
-import type { BlockSpec, Material, MemberKind, MemberSpec, Section } from './parts';
+import type { Material, MemberKind, MemberSpec, Section, SolidKind, SolidSpec } from './parts';
 
 type Rapier = typeof RAPIER;
-export interface Catalogue { KINDS: Record<MemberKind, MemberSpec> & { block: BlockSpec }; MATERIALS: Record<string, Material> }
+export interface Catalogue {
+  MEMBERS: Record<MemberKind, MemberSpec>; SOLIDS: Record<SolidKind, SolidSpec>; MATERIALS: Record<string, Material>;
+  scaleSection(s: Section, sy: number, sz: number): Section;
+}
 
 const G = 9.81;
 export const NS = 24;                 // station intervals along a member
@@ -73,10 +76,11 @@ interface Common extends Carried {
   sigma: number;        // peak stress, Pa
   maxUtil: number;      // peak stress as a share of the material's strength
 }
-export interface Block extends Common { kind: 'block'; size: number }
+export interface Block extends Common { kind: SolidKind; shape: 'box' | 'cyl'; dims: Vec3; checked: boolean }     // checked: made of one material, so its crushing stress means something
 interface Seg { c: RAPIER.Collider; xc: number; yo: number; zo: number; q0: Quat | null; y: number; z: number; s: number }
 export interface Member extends Common {
   kind: MemberKind; sec: Section; L: number; piece: boolean;
+  scale: [number, number]; fullL: number;   // how the profile was resized (height, width), and the length it was made at
   uo: number;                               // where this piece started along the original member (keeps the grain continuous across a break)
   xs: Float32Array;                         // station positions along the member
   Mz: Float32Array; My: Float32Array;       // bending moments (from forces along y, along z)
@@ -97,7 +101,7 @@ export interface Member extends Common {
 }
 export type Mode = 'bending' | 'compression' | 'shear' | 'buckling';
 export type Part = Block | Member;
-export const isMember = (o: Part): o is Member => o.kind !== 'block';
+export const isMember = (o: Part): o is Member => 'sec' in o;
 
 export interface Contact { p: Vec3; f: Vec3; F: number; other: number }
 export type SimEvent =
@@ -108,8 +112,9 @@ export type SimEvent =
 
 export interface Sim {
   world: RAPIER.World; objects: Part[]; events: SimEvent[]; held: Part | null; time: number; contacts: Contact[]; forceScale: number;
-  addBlock(pos: Vec3, quat?: Quat): Block;
-  addMember(kind: MemberKind, pos: Vec3, quat?: Quat, L?: number, vel?: { lin: Vec3; ang: Vec3 } | null, uo?: number): Member;
+  addBlock(pos: Vec3, quat?: Quat, kind?: SolidKind, scale?: Vec3): Block;
+  addMember(kind: MemberKind, pos: Vec3, quat?: Quat, L?: number, vel?: { lin: Vec3; ang: Vec3 } | null, uo?: number, scale?: [number, number], fullL?: number): Member;
+  addFixedBox(centre: Vec3, half: Vec3, quat?: Quat): void;
   remove(obj: Part): void;
   clear(): void;
   raycast(o: Vec3, d: Vec3, exclude?: Part | null): { obj: Part | null; point: Vec3; normal: { x: number; y: number; z: number } } | null;
@@ -126,7 +131,7 @@ export interface Sim {
 }
 
 export function createSim(R: Rapier, cat: Catalogue): Sim {
-  const { KINDS, MATERIALS } = cat;
+  const { MEMBERS, SOLIDS, MATERIALS } = cat;
   const world = new R.World({ x: 0, y: -G, z: 0 });
   world.timestep = DT;
   world.numSolverIterations = 10;
@@ -164,16 +169,24 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   const carried = (): Carried => ({ held: false, ghost: false, releasing: false, lowering: null, relT: 0, target: [0, 0, 0], restY: 0, grabX: 0, released: -1, born: sim.time });
 
-  function addBlock(pos: Vec3, quat: Quat = QI): Block {
-    const K = KINDS.block, mat: Material = MATERIALS[K.material], s = K.size;
+  function addBlock(pos: Vec3, quat: Quat = QI, kind: SolidKind = 'block', scale: Vec3 = [1, 1, 1]): Block {
+    const K = SOLIDS[kind], d: Vec3 = [K.dims[0] * scale[0], K.dims[1] * scale[1], K.dims[2] * scale[2]];
+    const mat: Material = K.material ? MATERIALS[K.material]
+      : { name: K.made ?? K.label, E: 0, strength: Infinity, shear: Infinity, limit: '', density: K.density, friction: K.friction ?? 0.5, brittle: false, ductile: false };
     const body = world.createRigidBody(bodyDesc(pos, quat));
-    world.createCollider(R.ColliderDesc.cuboid(s / 2, s / 2, s / 2).setDensity(mat.density).setFriction(mat.friction).setRestitution(0.03), body);
-    return register({ ...carried(), id: nextId++, kind: 'block', label: K.label, mat, body, size: s, half: [s / 2, s / 2, s / 2], off: [0, 0, 0],
+    const shape = K.shape === 'cyl' ? R.ColliderDesc.cylinder(d[1] / 2, d[0] / 2) : R.ColliderDesc.cuboid(d[0] / 2, d[1] / 2, d[2] / 2);
+    world.createCollider(shape.setDensity(K.density).setFriction(K.friction ?? mat.friction).setRestitution(0.03), body);
+    return register({ ...carried(), id: nextId++, kind, shape: K.shape, dims: d, checked: !!K.material, label: K.label, mat, body, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0],
       mass: body.mass(), load: 0, sigma: 0, maxUtil: 0 });
   }
+  // scenery: something solid that never moves (the house)
+  function addFixedBox(centre: Vec3, half: Vec3, quat: Quat = QI) {
+    world.createCollider(R.ColliderDesc.cuboid(half[0], half[1], half[2]).setTranslation(centre[0], centre[1], centre[2]).setRotation(quat).setFriction(0.7).setRestitution(0.02), ground);
+  }
 
-  function addMember(kind: MemberKind, pos: Vec3, quat: Quat = QI, L: number = KINDS[kind].L, vel: { lin: Vec3; ang: Vec3 } | null = null, uo = 0): Member {
-    const K = KINDS[kind], mat: Material = MATERIALS[K.material], sec = K.section;
+  function addMember(kind: MemberKind, pos: Vec3, quat: Quat = QI, L: number = MEMBERS[kind].L, vel: { lin: Vec3; ang: Vec3 } | null = null, uo = 0,
+    scale: [number, number] = [1, 1], fullL: number = L): Member {
+    const K = MEMBERS[kind], mat: Material = MATERIALS[K.material], sec = cat.scaleSection(K.section, scale[0], scale[1]);
     const round = sec.pieces.length === 1 && sec.pieces[0][0] === 'round';
     const body = world.createRigidBody(round ? bodyDesc(pos, quat).setAngularDamping(1.5) : bodyDesc(pos, quat));     // a round bar meets rolling resistance
     // Collision shape: a chain of short links that will follow the bent shape. Each link is the section's own pieces
@@ -212,7 +225,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       Mz: arr(), My: arr(), N: arr(), Vy: arr(), Vz: arr(), v: arr(), w: arr(), kpz: arr(), kpy: arr(), util: arr(),
       mass: body.mass(), load: 0, sigma: 0, cap: mat.strength, maxUtil: 0, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionAt: [0, 0],
       axial: 0, Pcr: Math.PI * Math.PI * mat.E * sec.Imin / (L * L), overT: 0, buckled: false,
-      defl: 0, set: 0, yielded: false, piece: L < K.L - 1e-6, uo });
+      defl: 0, set: 0, yielded: false, piece: L < fullL - 1e-6, uo, scale, fullL });
   }
 
   function remove(obj: Part) {
@@ -483,7 +496,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const lin = cross([av.x, av.y, av.z], r);
       const spin = qrot(q, [0, 0, dir * 0.9]);          // halves hinge apart at the break
       parts.push(addMember(obj.kind, [t.x + r[0], t.y + r[1], t.z + r[2]], q, len,
-        { lin: [lv.x + lin[0] - ey[0] * 0.2, lv.y + lin[1] - ey[1] * 0.2, lv.z + lin[2] - ey[2] * 0.2], ang: [av.x + spin[0], av.y + spin[1], av.z + spin[2]] }, obj.uo + x0 + L / 2));
+        { lin: [lv.x + lin[0] - ey[0] * 0.2, lv.y + lin[1] - ey[1] * 0.2, lv.z + lin[2] - ey[2] * 0.2], ang: [av.x + spin[0], av.y + spin[1], av.z + spin[2]] }, obj.uo + x0 + L / 2, obj.scale, obj.fullL));
     }
     events.push({ type: 'fracture', point: where, sigma, cap, mode, label: obj.label, mat: obj.mat, parts });
   }
@@ -519,8 +532,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (!isMember(obj)) {
         let load = 0; for (const c of cs) load += c.F;
         obj.load += alpha * (load / 2 - obj.load);              // force passing through the block
-        obj.sigma = obj.load / (obj.size * obj.size);
-        obj.maxUtil = obj.sigma / obj.mat.strength;
+        // bearing area: the face that is flat to the ground as the block lies now
+        const d = obj.dims, q = obj.body.rotation(), up = [0, 1, 2].map((i) => Math.abs(qrot(q, [i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0])[1]));
+        const ax = up[0] > up[1] && up[0] > up[2] ? 0 : up[1] >= up[2] ? 1 : 2;
+        const area = obj.shape === 'cyl' ? (ax === 1 ? Math.PI * d[0] * d[0] / 4 : d[0] * d[1] * 0.2) : d[0] * d[1] * d[2] / d[ax];
+        obj.sigma = obj.load / area;
+        obj.maxUtil = obj.sigma / (obj.mat.comp ?? obj.mat.strength);
       } else {
         solveMember(obj, cs, alpha, dt);
         const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
@@ -533,7 +550,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
   const sim: Sim = {
     world, objects, events, held: null, time: 0, contacts, forceScale,
-    addBlock, addMember, remove, clear, raycast, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
+    addBlock, addMember, addFixedBox, remove, clear, raycast, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };
   return sim;

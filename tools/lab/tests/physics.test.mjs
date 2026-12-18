@@ -2,7 +2,8 @@
 // Run:  node tools/lab/tests/physics.test.mjs     (Node 22.18+, which runs the TypeScript engine file directly)
 import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember } from '../../../src/components/lab/engine/sim.ts';
-import { KINDS, MATERIALS, MEMBERS } from '../../../src/components/lab/engine/parts.ts';
+import { MATERIALS, MEMBERS, SOLIDS, scaleSection } from '../../../src/components/lab/engine/parts.ts';
+const KINDS = MEMBERS;
 
 await RAPIER.init();
 let failed = 0;
@@ -13,7 +14,7 @@ const check = (name, got, want, tol) => {
 };
 const yes = (name, cond, note = '') => { if (!cond) failed++; console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${note ? ': ' + note : ''}`); };
 const run = (sim, seconds) => { for (let i = 0; i < seconds * 60; i++) sim.step(1 / 60); };
-const fresh = () => createSim(RAPIER, { KINDS, MATERIALS });
+const fresh = () => createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection });
 const g = 9.81;
 
 // 1. a block at rest carries its own weight
@@ -218,6 +219,37 @@ const strut = (kind) => {
   check('sandstone lintel under a block: tension stress vs M / S, MPa', m.tension / 1e6, st / 1e6, 0.03 * st / 1e6);
   yes('it is judged on its flexural (tension) strength, not its crushing strength', m.mode === 'bending' && m.cap === MATERIALS.sandstone.strength && m.tensionAt[0] < 0,
     `${(m.maxUtil * 100).toFixed(0)}% of ${m.cap / 1e6} MPa`);
+}
+
+// 13. every load: weighs what its size and density say, comes to rest, and presses on the platform with its weight
+{
+  const bad = [];
+  for (const [kind, K] of Object.entries(SOLIDS)) {
+    const sim = fresh(), b = sim.addBlock([0, K.dims[1] / 2 + 0.003, 0], undefined, kind);
+    run(sim, 2.5);
+    const vol = K.shape === 'cyl' ? Math.PI * K.dims[0] ** 2 / 4 * K.dims[1] : K.dims[0] * K.dims[1] * K.dims[2], want = vol * K.density;
+    const t = b.body.translation(), v = b.body.linvel(), area = K.shape === 'cyl' ? Math.PI * K.dims[0] ** 2 / 4 : K.dims[0] * K.dims[2];
+    const ok = Math.abs(b.mass - want) < 0.005 * want && Math.abs(t.y - K.dims[1] / 2) < 0.004 && Math.hypot(v.x, v.y, v.z) < 0.02
+      && Math.abs(b.load * 2 - want * g) < 0.04 * want * g && Math.abs(b.sigma - want * g / 2 / area) < 0.05 * want * g / area;
+    if (!ok) bad.push(`${kind} (mass ${b.mass.toFixed(1)}/${want.toFixed(1)}, y ${t.y.toFixed(4)}, load ${(b.load * 2 / want / g).toFixed(2)} W)`);
+  }
+  yes(`all ${Object.keys(SOLIDS).length} loads weigh and rest as they should`, !bad.length, bad.join('; '));
+}
+
+// 14. resized parts: a plank made 2 m long, 75 deep and 200 wide behaves as that rectangle does
+{
+  const sy = 75 / 50, sz = 200 / 300, sec = scaleSection(MEMBERS.plank.section, sy, sz);
+  check('resized plank: second moment vs b h^3 / 12, cm4', sec.Izz * 1e8, 0.2 * 0.075 ** 3 / 12 * 1e8, 0.02 * 0.2 * 0.075 ** 3 / 12 * 1e8);
+  const sim = fresh();
+  sim.addBlock([-0.85, 0.25, 0]); sim.addBlock([0.85, 0.25, 0]);
+  const m = sim.addMember('plank', [0, 0.5 + 0.0375 + 0.003, 0], undefined, 2.0, null, 0, [sy, sz]); run(sim, 2);
+  check('resized plank: mass, kg', m.mass, sec.A * 2.0 * 450, 0.05);
+  sim.addBlock([0, 0.5 + 0.075 + 0.26, 0]); run(sim, 4);
+  const M = Math.max(...m.Mz.map(Math.abs));
+  check('resized plank under a block: stress vs M / S, MPa', m.sigma / 1e6, M / (sec.Izz / 0.0375) / 1e6, 0.02 * M / (sec.Izz / 0.0375) / 1e6);
+  yes('it is not marked as a broken piece', !m.piece && sim.objects.includes(m), `${(m.maxUtil * 100).toFixed(0)}% used`);
+  const tube = scaleSection(MEMBERS.chs.section, 1.5, 1.5), r = 0.1143 / 2 * 1.5, ri = r - 0.005 * 1.5;
+  check('resized round tube: second moment vs pi (R^4 - r^4) / 4, cm4', tube.Izz * 1e8, Math.PI * (r ** 4 - ri ** 4) / 4 * 1e8, 0.01 * tube.Izz * 1e8);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

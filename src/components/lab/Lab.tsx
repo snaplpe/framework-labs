@@ -1,47 +1,80 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
-import { CATALOGUE, KINDS, MATERIALS, type Material, type MemberKind, type PartKind, type Section } from './engine/parts';
+import { CATALOGUE, KINDS, MATERIALS, SOLIDS, isSolidKind, type Material, type PartKind, type Section, type SolidSpec } from './engine/parts';
 import { TEXTURES } from './engine/textures';
-import type { Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
+import type { Custom, Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
 import './lab.css';
 
 // The parts list is built from the catalogue in engine/parts.ts: a new part there shows up here with no further work.
-const BLOCK_ICON = 'M22 6 37 13.5 22 21 7 13.5zM7 13.5v16L22 37V21M37 13.5v16L22 37';
 const COUNT = CATALOGUE.reduce((n, t) => n + t.groups.reduce((m, g) => m + g.kinds.length, 0), 0);
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+const tintOf = (map: string) => map[0] === '#' ? map : hex(TEXTURES[map.replace('!', '')]?.tint ?? 0x999999);
+const solid = (k: PartKind): SolidSpec => SOLIDS[k as keyof typeof SOLIDS];
+const SCALE: [number, number] = [0.5, 2];          // how far a part can be resized, as a share of its catalogue size
+const MAX_L = 6;
 
 // A member's card shows its real cross-section, drawn as a short length of the part seen from the end.
-function profileIcon(sec: Section) {
+function profileIcon(sec: Section, sy = 1, sz = 1) {
   const thin = (pts: number[][]) => { const step = Math.ceil(pts.length / 56); return step > 1 ? pts.filter((_, i) => i % step === 0) : pts; };
-  const [cy, cz, by, bz] = sec.box, k = 25 / (2 * Math.max(by, bz)), dx = 9, dy = -7;
+  const cy = sec.box[0] * sy, cz = sec.box[1] * sz, by = sec.box[2] * sy, bz = sec.box[3] * sz, k = 25 / (2 * Math.max(by, bz)), dx = 9, dy = -7;
   const w = 2 * bz * k, h = 2 * by * k, ox = (44 - w - dx) / 2, oy = (44 - h + dy) / 2 - dy;
-  const pt = (p: number[], back: boolean) => `${(ox + (p[1] - cz + bz) * k + (back ? dx : 0)).toFixed(1)} ${(oy + (cy + by - p[0]) * k + (back ? dy : 0)).toFixed(1)}`;
+  const pt = (p: number[], back: boolean) => `${(ox + (p[1] * sz - cz + bz) * k + (back ? dx : 0)).toFixed(1)} ${(oy + (cy + by - p[0] * sy) * k + (back ? dy : 0)).toFixed(1)}`;
   const loop = (pts: number[][], back: boolean) => 'M' + pts.map((p) => pt(p, back)).join('L') + 'Z';
   const outer = thin(sec.outer), holes = sec.holes.map(thin);
   const body = loop(outer, true) + outer.map((p, i) => { const q = outer[(i + 1) % outer.length]; return `M${pt(p, false)}L${pt(q, false)}L${pt(q, true)}L${pt(p, true)}Z`; }).join('');
   return { body, front: loop(outer, false) + holes.map((hl) => loop(hl, false)).join('') };
 }
-const iconCache = new Map<string, ReturnType<typeof profileIcon>>();
-
-function facts(kind: PartKind) {
-  if (kind === 'block') {
-    const K = KINDS.block, m: Material = MATERIALS[K.material];
-    return { label: K.label, material: m.name, size: `${K.size} m cube`, mass: K.size ** 3 * m.density, limit: `crushes ${m.strength / 1e6} MPa`, tint: hex(TEXTURES.concrete.tint), icon: null };
+// A load's card shows its proportions: a box or an upright cylinder.
+function solidIcon(shape: 'box' | 'cyl', d: number[]) {
+  const k = 26 / Math.max(d[0] + d[2] * 0.45, d[1] + d[2] * 0.35), w = d[0] * k, h = d[1] * k, dx = d[2] * 0.45 * k, dy = d[2] * 0.35 * k;
+  const x = (44 - w - dx) / 2, y = (44 - h - dy) / 2 + dy, f = (v: number) => v.toFixed(1);
+  if (shape === 'cyl') {
+    const rx = w / 2, ry = Math.min(rx * 0.38, 5), cx = 22, top = (44 - h) / 2;
+    return { body: `M${f(cx - rx)} ${f(top)}V${f(top + h)}A${f(rx)} ${f(ry)} 0 0 0 ${f(cx + rx)} ${f(top + h)}V${f(top)}Z`, front: `M${f(cx - rx)} ${f(top)}A${f(rx)} ${f(ry)} 0 0 0 ${f(cx + rx)} ${f(top)}A${f(rx)} ${f(ry)} 0 0 0 ${f(cx - rx)} ${f(top)}Z` };
   }
-  const K = KINDS[kind], m: Material = MATERIALS[K.material], s = K.section, wide = s.box[3] * 2 >= 0.6;
-  let icon = iconCache.get(kind);
-  if (!icon) iconCache.set(kind, (icon = profileIcon(s)));
-  return { label: K.label, material: m.name, size: `${K.size} · ${wide ? `${+(s.box[3] * 2).toFixed(2)} × ` : ''}${K.L} m`, mass: s.A * K.L * m.density,
-    limit: `${m.brittle ? 'snaps' : 'yields'} ${m.strength / 1e6} MPa`, tint: K.skin.glass ? '#cfeee4' : hex(TEXTURES[K.skin.face]?.tint ?? 0x999999), icon };
+  return { body: `M${f(x)} ${f(y)}l${f(dx)} ${f(-dy)}h${f(w)}v${f(h)}l${f(-dx)} ${f(dy)}Z M${f(x + w)} ${f(y)}l${f(dx)} ${f(-dy)}`, front: `M${f(x)} ${f(y)}h${f(w)}v${f(h)}h${f(-w)}Z` };
+}
+
+const mm = (v: number) => Math.round(v * 1000);
+const trim = (v: number, d = 2) => +v.toFixed(d);
+function facts(kind: PartKind, c: Custom | undefined) {
+  const sc = c?.scale ?? [1, 1, 1], changed = !!c;
+  if (isSolidKind(kind)) {
+    const K = solid(kind), d = K.dims.map((v, i) => v * sc[i]), m: Material | null = K.material ? MATERIALS[K.material] : null;
+    const vol = K.shape === 'cyl' ? Math.PI * d[0] * d[0] / 4 * d[1] : d[0] * d[1] * d[2];
+    return { label: K.label, material: m ? m.name : K.made ?? '', size: K.shape === 'cyl' ? `Ø${mm(d[0])} × ${mm(d[1])} mm` : `${mm(d[0])} × ${mm(d[1])} × ${mm(d[2])} mm`,
+      mass: vol * K.density, limit: m ? `crushes ${(m.comp ?? m.strength) / 1e6} MPa` : '', tint: K.skin.tint ? hex(K.skin.tint) : tintOf(K.skin.side ?? K.skin.top), icon: solidIcon(K.shape, d), changed };
+  }
+  const K = KINDS[kind], m: Material = MATERIALS[K.material], s = K.section, L = c?.L ?? K.L, w = s.box[3] * 2 * sc[2], h = s.box[2] * 2 * sc[1], wide = w >= 0.6;
+  return { label: K.label, material: m.name, size: changed ? `${mm(w)} × ${mm(h)} mm · ${trim(L)} m` : `${K.size} · ${wide ? `${trim(w)} × ` : ''}${K.L} m`, mass: s.A * sc[1] * sc[2] * L * m.density,
+    limit: `${m.brittle ? 'snaps' : 'yields'} ${m.strength / 1e6} MPa`, tint: K.skin.glass ? hex(K.skin.tint ?? 0xcfeee4) : K.skin.tint ? hex(K.skin.tint) : tintOf(K.skin.face), icon: profileIcon(s, sc[1], sc[2]), changed };
 }
 const matches = (kind: PartKind, q: string) => {
   if (!q) return true;
-  const K = KINDS[kind], text = `${K.label} ${MATERIALS[K.material].name} ${kind === 'block' ? '' : KINDS[kind as MemberKind].size}`.toLowerCase();
+  const text = (isSolidKind(kind) ? `${solid(kind).label} ${solid(kind).made ?? ''} ${solid(kind).material ?? ''}` : `${KINDS[kind].label} ${MATERIALS[KINDS[kind].material].name} ${KINDS[kind].size}`).toLowerCase();
   return q.toLowerCase().split(/\s+/).every((w) => text.includes(w));
 };
+
+// What the gear button lets you change for a part: each row is one dimension, in the units people buy it in.
+interface Field { label: string; unit: string; min: number; max: number; step: number; value: number; set(v: number): Custom }
+function fields(kind: PartKind, c: Custom | undefined): Field[] {
+  const sc = c?.scale ?? [1, 1, 1];
+  const dim = (label: string, base: number, axes: number[]): Field => ({ label, unit: 'mm', min: Math.max(1, Math.round(base * SCALE[0] * 1000)), max: Math.round(base * SCALE[1] * 1000), step: 1,
+    value: Math.round(base * sc[axes[0]] * 1000), set: (v) => { const n = [...sc] as [number, number, number]; for (const a of axes) n[a] = v / 1000 / base; return { ...c, scale: n }; } });
+  if (isSolidKind(kind)) {
+    const K = solid(kind);
+    return K.shape === 'cyl' ? [dim('Diameter', K.dims[0], [0, 2]), dim('Height', K.dims[1], [1])] : [dim('Length', K.dims[0], [0]), dim('Height', K.dims[1], [1]), dim('Width', K.dims[2], [2])];
+  }
+  const K = KINDS[kind], s = K.section, round = s.pieces.length === 1 && s.pieces[0][0] === 'round';
+  const length: Field = { label: 'Length', unit: 'm', min: trim(Math.max(0.5, K.L * 0.25), 1), max: MAX_L, step: 0.05, value: c?.L ?? K.L, set: (v) => ({ ...c, L: v }) };
+  return round ? [length, dim('Diameter', s.box[2] * 2, [1, 2])] : [length, dim('Height', s.box[2] * 2, [1]), dim('Width', s.box[3] * 2, [2])];
+}
+const GEAR = 'M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.2a3.2 3.2 0 1 1 0-6.4 3.2 3.2 0 0 1 0 6.4z';
+const load = <T,>(key: string, fallback: T): T => { try { const v = window.localStorage.getItem(key); return v ? JSON.parse(v) as T : fallback; } catch { return fallback; } };
+const save = (key: string, v: unknown) => { try { window.localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode: the choice just lasts for this visit */ } };
 
 const VIEWS: { id: ViewMode; label: string; hint: string }[] = [
   { id: 'material', label: 'Materials', hint: 'Show the real surfaces' },
@@ -70,9 +103,13 @@ export default function Lab() {
   const [library, setLibrary] = useState<'Custom' | 'Prebuilt'>('Custom');
   const [group, setGroup] = useState('All');
   const [query, setQuery] = useState('');
+  const [dock, setDock] = useState<number | null>(null);                 // width of the parts panel in px; null = a quarter of the window
+  const [sizes, setSizes] = useState<Record<string, Custom>>({});        // parts resized with the gear button
+  const [editing, setEditing] = useState<PartKind | null>(null);
   const [toasts, setToasts] = useState<{ id: number; text: string; tone: Tone }[]>([]);
   const toastId = useRef(0);
 
+  useEffect(() => { setDock(load<number | null>('lab-dock', null)); setSizes(load('lab-sizes', {})); }, []);
   useEffect(() => {
     let cancelled = false;
     const canvas = canvasRef.current, pinLayer = pinsRef.current;
@@ -100,33 +137,96 @@ export default function Lab() {
 
   const chooseView = (m: ViewMode) => { setView(m); engine.current?.setView(m); };
   const togglePins = () => { const on = !pins; setPins(on); engine.current?.setPins(on); };
-  const grab = useCallback((kind: PartKind, e: ReactPointerEvent<HTMLButtonElement>) => {
+  const grab = useCallback((kind: PartKind, e: ReactPointerEvent<HTMLElement>, size: Custom | undefined) => {
     if (e.button !== 0 || !engine.current) return;
     e.preventDefault();
-    engine.current.spawn(kind, { clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId, target: e.currentTarget });
+    engine.current.spawn(kind, { clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId, target: e.currentTarget }, size);
   }, []);
+  const resize = useCallback((kind: PartKind, c: Custom | null) => setSizes((all) => {
+    const next = { ...all };
+    if (c) next[kind] = c; else delete next[kind];
+    save('lab-sizes', next);
+    return next;
+  }), []);
+  // the divider between the parts panel and the scene
+  const slide = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const bar = e.currentTarget; bar.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setDock(Math.round(Math.max(250, Math.min(window.innerWidth * 0.6, ev.clientX))));
+    const up = () => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up); setDock((w) => { save('lab-dock', w); return w; }); };
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
+  };
+  const nudge = (by: number) => setDock((w) => { const n = Math.round(Math.max(250, Math.min(window.innerWidth * 0.6, (w ?? window.innerWidth / 4) + by))); save('lab-dock', n); return n; });
 
   const insp = snap.inspector;
   const list = view === 'tension' ? snap.tension : snap.weak;
+  // The list is rebuilt only when what it shows changes, not on every reading from the scene.
+  const partList = useMemo(() => {
+    const shown = CATALOGUE.filter((t) => group === 'All' || t.tab === group);
+    return (
+      <div className="lab-pal-list">
+        {shown.map((t) => t.groups.map((g) => {
+          const kinds = g.kinds.filter((k) => matches(k, query));
+          if (!kinds.length) return null;
+          return (
+            <section key={t.tab + g.name} className="lab-group">
+              <h3>{g.name}<small>{kinds.length}</small></h3>
+              {kinds.map((k) => {
+                const c = sizes[k], f = facts(k, c), open = editing === k;
+                return (
+                  <div key={k} className={`lab-card${open ? ' is-open' : ''}`}>
+                    <div className="lab-part" data-kind={k} role="button" tabIndex={0} onPointerDown={(e) => grab(k, e, c)} title={`${f.label}: ${f.material}. Drag it onto the platform.`}>
+                      <span className="lab-ico">
+                        <svg viewBox="0 0 44 44" aria-hidden><path d={f.icon.body} fill={f.tint} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round" opacity="0.55" /><path d={f.icon.front} fill={f.tint} fillRule="evenodd" stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round" /></svg>
+                      </span>
+                      <span>
+                        <b><i style={{ background: f.tint }} /><span>{f.label}</span></b>
+                        <span className="lab-chips"><span className={f.changed ? 'is-custom' : undefined}>{f.size}</span><span>{f.mass < 10 ? f.mass.toFixed(1) : Math.round(f.mass).toLocaleString('en-US')} kg</span>{f.limit && <span className="is-limit">{f.limit}</span>}</span>
+                      </span>
+                    </div>
+                    <button type="button" className="lab-gear" aria-pressed={open} aria-label={`Change the size of ${f.label}`} title="Change its size" data-custom={f.changed || undefined} onClick={() => setEditing(open ? null : k)}>
+                      <svg viewBox="0 0 26 26" fill="currentColor" fillRule="evenodd" aria-hidden><path d={GEAR} /></svg>
+                    </button>
+                    {open && (
+                      <div className="lab-size">
+                        {fields(k, c).map((fl) => (
+                          <label key={fl.label}>
+                            <span>{fl.label}</span>
+                            <input type="range" min={fl.min} max={fl.max} step={fl.step} value={fl.value} onChange={(e) => resize(k, fl.set(+e.target.value))} />
+                            <input type="number" min={fl.min} max={fl.max} step={fl.step} value={fl.value} onChange={(e) => { const v = +e.target.value; if (v >= fl.min && v <= fl.max) resize(k, fl.set(v)); }} />
+                            <em>{fl.unit}</em>
+                          </label>
+                        ))}
+                        <p>
+                          <span>{isSolidKind(k) ? 'Weight follows the size.' : 'The profile stretches to fit, wall thickness included; strength and stiffness follow.'}</span>
+                          <button type="button" disabled={!c} onClick={() => resize(k, null)}>Reset</button>
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+          );
+        }))}
+        {query && !shown.some((t) => t.groups.some((g) => g.kinds.some((k) => matches(k, query)))) && <p className="lab-none">No part matches “{query}”.</p>}
+      </div>
+    );
+  }, [group, query, sizes, editing, grab, resize]);
 
   return (
-    <div className="lab">
-      <canvas ref={canvasRef} className="lab-view" aria-label="3D platform. Drag parts onto it; drag empty space to orbit." />
-      <div ref={pinsRef} className="lab-pins" aria-hidden />
-
-      <header className="lab-title">
-        <Link href="/" className="lab-mark" aria-label="Framework Labs start page">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
-            <path d="M12 2.5 20 7v10l-8 4.5L4 17V7z" /><path d="M12 12 4 7M12 12l8-5M12 12v9.5" />
-          </svg>
-        </Link>
-        <div>
-          <h1>Create <span>·</span> 3D Lab <em>Testing</em></h1>
-          <p>8 × 6 m platform · live physics · beam-theory stress and buckling</p>
-        </div>
-      </header>
-
-      <aside ref={paletteRef} className="lab-palette lab-panel" aria-label="Parts">
+    <div className="lab" style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
+      <aside ref={paletteRef} className="lab-dock" aria-label="Parts">
+        <header className="lab-title">
+          <Link href="/" className="lab-mark" aria-label="Framework Labs start page">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
+              <path d="M12 2.5 20 7v10l-8 4.5L4 17V7z" /><path d="M12 12 4 7M12 12l8-5M12 12v9.5" />
+            </svg>
+          </Link>
+          <div>
+            <h1>Create <span>·</span> 3D Lab <em>Testing</em></h1>
+            <p>Live physics · beam-theory stress and buckling</p>
+          </div>
+        </header>
         <div className="lab-pal-head"><h2>Parts</h2><span>{library === 'Custom' ? `${COUNT} models` : ''}</span></div>
         <div className="lab-tabs lab-tabs-top" role="group" aria-label="Library">
           {(['Custom', 'Prebuilt'] as const).map((n) => <button key={n} type="button" aria-pressed={library === n} onClick={() => setLibrary(n)}>{n}</button>)}
@@ -137,35 +237,8 @@ export default function Lab() {
               {['All', ...CATALOGUE.map((t) => t.tab)].map((n) => <button key={n} type="button" aria-pressed={group === n} onClick={() => setGroup(n)}>{n}</button>)}
             </div>
             <input className="lab-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search parts or materials" aria-label="Search parts" />
-            <div className="lab-pal-list">
-              {CATALOGUE.filter((t) => group === 'All' || t.tab === group).map((t) => t.groups.map((g) => {
-                const kinds = g.kinds.filter((k) => matches(k, query));
-                if (!kinds.length) return null;
-                return (
-                  <section key={t.tab + g.name} className="lab-group">
-                    <h3>{g.name}<small>{kinds.length}</small></h3>
-                    {kinds.map((k) => {
-                      const f = facts(k);
-                      return (
-                        <button key={k} type="button" className="lab-part" data-kind={k} onPointerDown={(e) => grab(k, e)} title={`${f.label}: ${f.material}`}>
-                          <span className="lab-ico">
-                            {f.icon
-                              ? <svg viewBox="0 0 44 44" aria-hidden><path d={f.icon.body} fill={f.tint} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round" opacity="0.55" /><path d={f.icon.front} fill={f.tint} fillRule="evenodd" stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round" /></svg>
-                              : <svg viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden><path d={BLOCK_ICON} /></svg>}
-                          </span>
-                          <span>
-                            <b><i style={{ background: f.tint }} /><span>{f.label}</span></b>
-                            <span className="lab-chips"><span>{f.size}</span><span>{f.mass < 10 ? f.mass.toFixed(1) : Math.round(f.mass)} kg</span><span className="is-limit">{f.limit}</span></span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </section>
-                );
-              }))}
-              {query && !CATALOGUE.some((t) => (group === 'All' || t.tab === group) && t.groups.some((g) => g.kinds.some((k) => matches(k, query)))) && <p className="lab-none">No part matches “{query}”.</p>}
-            </div>
-            <p className="lab-pal-foot">Drag a part onto the platform. It turns solid when you let go. Drop it back here to remove it.</p>
+            {partList}
+            <p className="lab-pal-foot">Drag a part onto the platform. The gear changes its size first. Drop a part back here to remove it.</p>
           </>
         ) : (
           <div className="lab-empty">
@@ -174,82 +247,89 @@ export default function Lab() {
           </div>
         )}
       </aside>
+      <div className="lab-split" role="separator" aria-orientation="vertical" aria-label="Resize the parts panel" tabIndex={0} title="Drag to resize. Double-click to reset."
+        onPointerDown={slide} onDoubleClick={() => { setDock(null); save('lab-dock', null); }}
+        onKeyDown={(e) => { if (e.key === 'ArrowLeft') nudge(-24); else if (e.key === 'ArrowRight') nudge(24); }} />
 
+      <div className="lab-stage">
+        <canvas ref={canvasRef} className="lab-view" aria-label="3D platform. Drag parts onto it; drag empty space to orbit." />
+        <div ref={pinsRef} className="lab-pins" aria-hidden />
       <div className="lab-side">
-        <div className="lab-top">
-          <Link href="/" className="lab-home">← Start page</Link>
-          <ThemeToggle />
-        </div>
-        <div className="lab-tools lab-panel">
-          <div className="lab-tabs" role="group" aria-label="What to show">
-            {VIEWS.map((v) => <button key={v.id} type="button" aria-pressed={view === v.id} title={v.hint} onClick={() => chooseView(v.id)}>{v.label}</button>)}
+          <div className="lab-top">
+            <Link href="/" className="lab-home">← Start page</Link>
+            <ThemeToggle />
           </div>
-          <div className="lab-tool-row">
-            <button type="button" className="lab-tool" aria-pressed={pins} onClick={togglePins} disabled={view === 'tension'} title="Pin the three most loaded points in the scene"><i />Weak points</button>
-            <button type="button" className="lab-tool" onClick={() => engine.current?.reset()}>Reset scene</button>
-            <button type="button" className="lab-tool" onClick={() => engine.current?.clear()}>Clear all</button>
+          <div className="lab-tools lab-panel">
+            <div className="lab-tabs" role="group" aria-label="What to show">
+              {VIEWS.map((v) => <button key={v.id} type="button" aria-pressed={view === v.id} title={v.hint} onClick={() => chooseView(v.id)}>{v.label}</button>)}
+            </div>
+            <div className="lab-tool-row">
+              <button type="button" className="lab-tool" aria-pressed={pins} onClick={togglePins} disabled={view === 'tension'} title="Pin the three most loaded points in the scene"><i />Weak points</button>
+              <button type="button" className="lab-tool" onClick={() => engine.current?.reset()}>Reset scene</button>
+              <button type="button" className="lab-tool" onClick={() => engine.current?.clear()}>Clear all</button>
+            </div>
           </div>
-        </div>
 
-        <section className="lab-inspect lab-panel">
-          <p className="lab-eyebrow">{insp ? insp.eyebrow : 'Selected part'}</p>
-          <h2>{insp ? insp.name : 'Nothing placed'}</h2>
-          <span className={`lab-status tone-${insp ? insp.tone : 'ok'}`}>{insp ? insp.status : 'Drag a part onto the platform'}</span>
-          <div className={`lab-meter tone-${insp ? insp.tone : 'ok'}`}><div style={{ width: `${(insp ? insp.used : 0) * 100}%` }} /></div>
-          <dl>{insp?.rows.map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
-        </section>
+          <section className="lab-inspect lab-panel">
+            <p className="lab-eyebrow">{insp ? insp.eyebrow : 'Selected part'}</p>
+            <h2>{insp ? insp.name : 'Nothing placed'}</h2>
+            <span className={`lab-status tone-${insp ? insp.tone : 'ok'}`}>{insp ? insp.status : 'Drag a part onto the platform'}</span>
+            <div className={`lab-meter tone-${insp ? insp.tone : 'ok'}`}><div style={{ width: `${(insp ? insp.used : 0) * 100}%` }} /></div>
+            <dl>{insp?.rows.map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
+          </section>
 
-        {(view === 'tension' || pins) && (
-          <section className="lab-weak lab-panel">
-            <p className="lab-eyebrow">{view === 'tension' ? 'Highest tension · share of strength' : 'Weak points · highest first'}</p>
-            {list.length ? (
-              <ol>
-                {list.map((w, i) => (
-                  <li key={i}><em>{i + 1}</em><div><b>{w.label}</b><small>{'mpa' in w ? `${w.mpa} MPa · ${w.where}` : w.where}</small></div><strong className={`tone-${w.tone}`}>{w.pct}%</strong></li>
-                ))}
-              </ol>
+          {(view === 'tension' || pins) && (
+            <section className="lab-weak lab-panel">
+              <p className="lab-eyebrow">{view === 'tension' ? 'Highest tension · share of strength' : 'Weak points · highest first'}</p>
+              {list.length ? (
+                <ol>
+                  {list.map((w, i) => (
+                    <li key={i}><em>{i + 1}</em><div><b>{w.label}</b><small>{'mpa' in w ? `${w.mpa} MPa · ${w.where}` : w.where}</small></div><strong className={`tone-${w.tone}`}>{w.pct}%</strong></li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="lab-none">{view === 'tension' ? 'Nothing is being stretched yet. Bridge a plank across two blocks and load it: its underside goes into tension.' : 'Nothing is under meaningful stress. Bridge a plank across two blocks and load it.'}</p>
+              )}
+            </section>
+          )}
+
+          <section className="lab-legend lab-panel">
+            {view === 'tension' ? (
+              <>
+                <p className="lab-eyebrow">Fibre stress vs material strength</p>
+                <div className="lab-bar is-diverging" />
+                <div className="lab-ticks"><span>squeezed</span><span>none</span><span>stretched</span></div>
+                <p className="lab-note">Brittle parts crack from the stretched side first. The pins mark the highest tension in the scene.</p>
+              </>
             ) : (
-              <p className="lab-none">{view === 'tension' ? 'Nothing is being stretched yet. Bridge a plank across two blocks and load it: its underside goes into tension.' : 'Nothing is under meaningful stress. Bridge a plank across two blocks and load it.'}</p>
+              <>
+                <p className="lab-eyebrow">Stress vs material strength</p>
+                <div className="lab-bar" />
+                <div className="lab-ticks"><span>0%</span><span>50%</span><span>100%</span></div>
+                <p className="lab-note">{view === 'util' ? <><span className="lab-arrow" />Arrows are contact forces, sized by load.</> : 'Switch to Stress or Tension to see the forces inside each part.'}</p>
+              </>
             )}
           </section>
-        )}
-
-        <section className="lab-legend lab-panel">
-          {view === 'tension' ? (
-            <>
-              <p className="lab-eyebrow">Fibre stress vs material strength</p>
-              <div className="lab-bar is-diverging" />
-              <div className="lab-ticks"><span>squeezed</span><span>none</span><span>stretched</span></div>
-              <p className="lab-note">Brittle parts crack from the stretched side first. The pins mark the highest tension in the scene.</p>
-            </>
-          ) : (
-            <>
-              <p className="lab-eyebrow">Stress vs material strength</p>
-              <div className="lab-bar" />
-              <div className="lab-ticks"><span>0%</span><span>50%</span><span>100%</span></div>
-              <p className="lab-note">{view === 'util' ? <><span className="lab-arrow" />Arrows are contact forces, sized by load.</> : 'Switch to Stress or Tension to see the forces inside each part.'}</p>
-            </>
-          )}
-        </section>
-      </div>
-
-      <div className="lab-toasts" role="status" aria-live="polite">
-        {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
-      </div>
-
-      <div className="lab-partbar lab-panel" role="group" aria-label="Rotate the selected part">
-        <span>{snap.selected ?? 'Click a part to select it'}</span>
-        {TURNS.map((t) => (
-          <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
-        ))}
-        <button type="button" className="is-remove" title="Remove this part" disabled={!snap.selected} onClick={() => engine.current?.removeSelected()}>Remove <kbd>Del</kbd></button>
-      </div>
-
-      {phase !== 'ready' && (
-        <div className="lab-loading" role="status">
-          {phase === 'loading' ? 'Starting physics…' : 'The 3D Lab could not start in this browser. Reload the page, or open it in a current version of Chrome, Edge, Firefox or Safari.'}
         </div>
-      )}
+
+        <div className="lab-toasts" role="status" aria-live="polite">
+          {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
+        </div>
+
+        <div className="lab-partbar lab-panel" role="group" aria-label="Rotate the selected part">
+          <span>{snap.selected ?? 'Click a part to select it'}</span>
+          {TURNS.map((t) => (
+            <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
+          ))}
+          <button type="button" className="is-remove" title="Remove this part" disabled={!snap.selected} onClick={() => engine.current?.removeSelected()}>Remove <kbd>Del</kbd></button>
+        </div>
+
+        {phase !== 'ready' && (
+          <div className="lab-loading" role="status">
+            {phase === 'loading' ? 'Starting physics…' : 'The 3D Lab could not start in this browser. Reload the page, or open it in a current version of Chrome, Edge, Firefox or Safari.'}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

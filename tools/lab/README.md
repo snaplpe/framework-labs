@@ -17,7 +17,8 @@ Offline scripts behind the lab's assets and numbers. None of them run on the sit
 1. Material data in `MATERIALS` (`engine/parts.ts`), if it is new: stiffness, strength (and compressive strength where it differs), shear strength, density, friction, brittle or ductile.
 2. Its outline in `sections.py`; run it to regenerate the section table.
 3. A material graph in `bake_textures.py` if it needs a new surface (new parts look factory-new: no wear), an entry in `pack_textures.py`, then run both.
-4. One entry in `MEMBERS` and its place in `CATALOGUE` (`engine/parts.ts`). The card in the parts list, its profile icon and its skin all come from that entry.
+4. One entry in `MEMBERS` and its place in `CATALOGUE` (`engine/parts.ts`). The card in the parts list, its profile icon, its size editor and its skin all come from that entry.
+   A load is one entry in `SOLIDS` instead: a box or cylinder with a density, and the maps for its faces.
 5. Look at it in the lab next to the others before keeping it: added surface detail has to make it read better, not busier.
 
 Stress, tension points, deflection, buckling, yielding, fracture, carrying and rotation all come from the shared engine code.
@@ -30,6 +31,8 @@ Stress, tension points, deflection, buckling, yielding, fracture, carrying and r
 - Euler buckling of members in compression, pi^2 E Imin / L^2, as a pin-ended strut.
 
 Checked by `npm run test:lab`: every part's mass and rest state, reported stress against M y / I from its own moment diagram, the sideways lean of the angle and Z-purlin against the principal-axis solution, strut loads against Euler, and tension-governed failure of stone.
+
+Parts resized from the gear button have their profile stretched in height and width (`scaleSection`): every section property follows exactly from the stretch, with wall thicknesses stretching too. Loads are rigid; those made of one material report their bearing stress against its crushing strength.
 
 Not modelled: torsion, local buckling of thin walls (purlins, decking, tubes), lateral-torsional buckling, creep. Reinforced and prestressed concrete parts are treated as one material with an equivalent bending strength. Strengths are typical published values for the named grade, not design values.
 
