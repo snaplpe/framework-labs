@@ -7,6 +7,7 @@ import { CATALOGUE, KINDS, MATERIALS, SOLIDS, isSolidKind, type Material, type P
 import { TEXTURES } from './engine/textures';
 import type { Custom, Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
 import { PREBUILT, type PrebuiltKind } from './engine/prebuilt';
+import { HAZARDS, type HazardKind } from './engine/hazards';
 import './lab.css';
 
 // The parts list is built from the catalogue in engine/parts.ts: a new part there shows up here with no further work.
@@ -90,7 +91,19 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [] };
+const EMPTY: Snapshot = { count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], hazard: null };
+
+const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'fire'];
+const HAZARD_ICON: Record<HazardKind, string> = {
+  earthquake: 'M3 13h3l2-6 3 12 3-16 3 14 2-4h2',
+  wind: 'M3 9h10a3 3 0 1 0-3-3M3 13h14a3 3 0 1 1-3 3M3 17h7',
+  storm: 'M7 15a4 4 0 0 1 .5-8 5.5 5.5 0 0 1 10.5 1.5A3.5 3.5 0 0 1 17 15M12 12l-2.5 4.5H13L10.5 21',
+  tornado: 'M4 5h16M6 9h12M8.5 13h8M10.5 17h5M12.5 21h2',
+  flood: 'M3 15c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 19c2-2 4-2 6 0s4 2 6 0 4-2 6 0M6 11V6l6-3 6 3v5',
+  fire: 'M12 3c1 3.5 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4.5.5 1.5 1 2 2 2C12 8 11 6 12 3z',
+};
+// which way something is travelling, as seen from the usual camera
+const toward = (deg: number) => ['right', 'front right', 'the front', 'front left', 'left', 'back left', 'the back', 'back right'][Math.round(deg / 45) % 8];
 
 export default function Lab() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -138,6 +151,12 @@ export default function Lab() {
 
   const chooseView = (m: ViewMode) => { setView(m); engine.current?.setView(m); };
   const togglePins = () => { const on = !pins; setPins(on); engine.current?.setPins(on); };
+  // the Simulate panel
+  const [simOpen, setSimOpen] = useState(false);
+  const [hzKind, setHzKind] = useState<HazardKind>('earthquake');
+  const [hzLevel, setHzLevel] = useState<Record<string, number>>({});
+  const [hzDir, setHzDir] = useState(0);
+  const hz = HAZARDS[hzKind], level = Math.min(hzLevel[hzKind] ?? 1, hz.levels.length - 1);
   const [frozen, setFrozen] = useState(false);
   const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
   useEffect(() => {
@@ -285,6 +304,10 @@ export default function Lab() {
             <div className="lab-tabs" role="group" aria-label="What to show">
               {VIEWS.map((v) => <button key={v.id} type="button" aria-pressed={view === v.id} title={v.hint} onClick={() => chooseView(v.id)}>{v.label}</button>)}
             </div>
+            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => setSimOpen((o) => !o)} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
+              {snap.hazard?.running ? `${snap.hazard.title} running` : 'Simulate a disaster'}
+            </button>
             <div className="lab-tool-row">
               <button type="button" className="lab-tool" aria-pressed={pins} onClick={togglePins} disabled={view === 'tension'} title="Pin the three most loaded points in the scene"><i />Weak points</button>
               <button type="button" className="lab-tool" aria-pressed={frozen} onClick={toggleFreeze} title="Freeze everything in place so you can build without parts falling. Press again to let the weight come on. (Z)"><i />Freeze</button>
@@ -293,15 +316,60 @@ export default function Lab() {
             </div>
           </div>
 
-          <section className="lab-inspect lab-panel">
+          {simOpen && (
+            <section className="lab-sim lab-panel" aria-label="Simulate a disaster">
+              {snap.hazard?.running ? (
+                <>
+                  <p className="lab-eyebrow">Simulating</p>
+                  <h2>{snap.hazard.title}</h2>
+                  <dl>{snap.hazard.readout.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+                  <div className="lab-damage">
+                    {([['broken', 'broken'], ['loose', 'fixings gone'], ['glass', 'glass'], ['burnt', 'burnt'], ['gone', 'carried off']] as const).map(([k, label]) => (
+                      <span key={k} data-on={snap.hazard!.damage[k] > 0 || undefined}><b>{snap.hazard!.damage[k]}</b>{label}</span>
+                    ))}
+                  </div>
+                  <button type="button" className="lab-sim-go is-stop" onClick={() => engine.current?.stopSimulation()}>Stop</button>
+                </>
+              ) : (
+                <>
+                  <div className="lab-sim-kinds" role="group" aria-label="Disaster">
+                    {HAZARD_ORDER.map((k) => (
+                      <button key={k} type="button" aria-pressed={hzKind === k} onClick={() => setHzKind(k)}>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={HAZARD_ICON[k]} /></svg>
+                        {HAZARDS[k].label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="lab-sim-blurb">{hz.blurb}</p>
+                  <div className="lab-sim-levels" role="group" aria-label="How strong">
+                    {hz.levels.map((l, i) => (
+                      <button key={l.name} type="button" aria-pressed={level === i} onClick={() => setHzLevel((m) => ({ ...m, [hzKind]: i }))}><b>{l.name}</b><span>{l.note}</span></button>
+                    ))}
+                  </div>
+                  {(hz.aim === 'from' || hz.aim === 'path' || (hzKind === 'fire' && level === 2)) && (
+                    <label className="lab-sim-dir">
+                      <span>Heading towards {toward(hzDir)}</span>
+                      <svg viewBox="-12 -12 24 24" aria-hidden style={{ transform: `rotate(${hzDir}deg)` }}><circle r="10.5" fill="none" stroke="currentColor" strokeOpacity="0.25" /><path d="M-6 0H6M2-4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      <input type="range" min={0} max={345} step={15} value={hzDir} onChange={(e) => setHzDir(+e.target.value)} aria-label="Direction of travel" />
+                    </label>
+                  )}
+                  <p className="lab-sim-note">{hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Passes over the selected part, or the biggest thing you have built.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
+                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); engine.current?.simulate(hzKind, level, hzDir); }}>Start {hz.label.toLowerCase()}</button>
+                  {snap.hazard && !snap.hazard.running && <p className="lab-sim-last">Last run: {snap.hazard.title}. {snap.hazard.damage.broken} broken, {snap.hazard.damage.loose} fixings gone, {snap.hazard.damage.burnt} burnt, {snap.hazard.damage.gone} carried off.</p>}
+                </>
+              )}
+            </section>
+          )}
+
+          {!simOpen && <section className="lab-inspect lab-panel">
             <p className="lab-eyebrow">{insp ? insp.eyebrow : 'Selected part'}</p>
             <h2>{insp ? insp.name : 'Nothing placed'}</h2>
             <span className={`lab-status tone-${insp ? insp.tone : 'ok'}`}>{insp ? insp.status : 'Drag a part onto the platform'}</span>
             <div className={`lab-meter tone-${insp ? insp.tone : 'ok'}`}><div style={{ width: `${(insp ? insp.used : 0) * 100}%` }} /></div>
             <dl>{insp?.rows.map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
-          </section>
+          </section>}
 
-          {(view === 'tension' || pins) && (
+          {(view === 'tension' || pins) && !simOpen && (
             <section className="lab-weak lab-panel">
               <p className="lab-eyebrow">{view === 'tension' ? 'Highest tension · share of strength' : 'Weak points · highest first'}</p>
               {list.length ? (

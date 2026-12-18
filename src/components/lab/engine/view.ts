@@ -17,6 +17,8 @@ import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection
 import { TEXTURES } from './textures';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
+import { createEffects } from './effects';
 
 export type ViewMode = 'material' | 'util' | 'tension';
 export type Tone = 'ok' | 'warn' | 'bad';
@@ -28,6 +30,8 @@ export interface Snapshot {
   inspector: { eyebrow: string; name: string; status: string; tone: Tone; used: number; rows: Row[] } | null;
   weak: { label: string; where: string; pct: number; tone: Tone }[];
   tension: { label: string; where: string; mpa: string; pct: number; tone: Tone }[];
+  // the disaster being simulated: what it is, its live readings, and what it has done so far
+  hazard: { kind: HazardKind; title: string; running: boolean; readout: [string, string][]; damage: { broken: number; loose: number; glass: number; burnt: number; gone: number } } | null;
 }
 export interface LabOptions {
   canvas: HTMLCanvasElement;
@@ -44,6 +48,8 @@ export interface Lab {
   removeSelected(): void;
   place(what: PrebuiltKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }): void;   // drag a prebuilt assembly out of the panel
   setFrozen(on: boolean): void;          // freeze: nothing falls or moves until it is switched off
+  simulate(kind: HazardKind, level: number, heading: number): void;   // start a disaster; it acts on everything in the scene
+  stopSimulation(): void;
   attach(): void;                        // fix the selected part to whatever it is touching
   detach(): void;
   setView(mode: ViewMode): void;
@@ -75,7 +81,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.5;
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a96a2, 0.3));
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x8a96a2, 0.3);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff3e2, 3.0);
   sun.position.set(5.5, 10, 4.5);
   sun.castShadow = true;
@@ -188,9 +195,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // The scene sits on the page's own background colour and follows the light / dark theme.
   const probe = document.createElement('span'); probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;color:hsl(var(--background))';
   canvas.parentElement?.appendChild(probe);
+  const themeBg = new THREE.Color('#f4f6fa'); scene.background = themeBg.clone();
   function applyTheme() {
     const bg = new THREE.Color(getComputedStyle(probe).color || '#f4f6fa');
-    scene.background = bg;
+    themeBg.copy(bg); (scene.background as THREE.Color).copy(bg);
     const dark = bg.getHSL({ h: 0, s: 0, l: 0 }).l < 0.4;
     floorMat.color.copy(bg).offsetHSL(0, 0, dark ? 0.05 : -0.045);
     scene.environmentIntensity = dark ? 0.42 : 0.5;
@@ -358,7 +366,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   interface PartView {
-    o: Part; mesh: THREE.Mesh; stress: THREE.MeshStandardMaterial; broken?: boolean;
+    o: Part; mesh: THREE.Mesh; stress: THREE.MeshStandardMaterial; broken?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
     geo?: THREE.BufferGeometry; vk?: Uint8Array; by?: Float32Array; bz?: Float32Array;   // members: station and rest position of every vertex
   }
 
@@ -448,6 +456,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       v.mesh.position.set(t.x, t.y, t.z); v.mesh.quaternion.set(q.x, q.y, q.z, q.w);
       if (!isMember(o) && o.broken && !v.broken) { v.broken = true; v.mesh.geometry = solidLook(o.kind, o.dims, false, true).geo; }
       v.mesh.material = viewMode !== 'material' && !o.ghost ? v.stress : isMember(o) ? (o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats) : solidLook(o.kind, o.dims, o.ghost).mats;
+      // in a fire: charred black, glowing where it is hot enough
+      const fs = o.fire;
+      if (fs && viewMode === 'material' && !o.ghost && (fs.char > 0.0004 || fs.T > 420)) {
+        if (!v.burnt) { const base = v.mesh.material as THREE.Material | THREE.Material[]; v.burnt = (Array.isArray(base) ? base : [base]).map((m) => { const c = m.clone() as THREE.MeshStandardMaterial; c.userData.base = c.color ? c.color.clone() : null; return c; }); v.burntOne = !Array.isArray(base); }
+        // timber goes black as it chars, with a dull ember glow while it burns; bare metal glows from dull red (550 C) to orange (950 C)
+        const black = Math.min(1, fs.char / 0.004), heat = Math.min(1, Math.max(0, (fs.T - 520) / 430)), glowing = fs.burning ? 0.1 + 0.14 * heat : fs.char > 0 ? 0.04 * heat : 0.9 * heat * heat;
+        for (const m of v.burnt) { const b = m.userData.base as THREE.Color | null; if (b) m.color.copy(b).multiplyScalar(1 - 0.93 * black); if (m.emissive) { m.emissive.setRGB(1, 0.16 + 0.3 * heat, 0.02); m.emissiveIntensity = glowing; } }
+        v.mesh.material = v.burntOne ? v.burnt[0] : v.burnt;
+      }
       v.mesh.castShadow = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass);
       if (isMember(o)) updateMember(o, v);
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
@@ -455,7 +472,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     views.forEach((v, id) => {
       if (seen.has(id)) return;
-      scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o)) v.stress.dispose(); views.delete(id);
+      scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o)) v.stress.dispose(); v.burnt?.forEach((m) => m.dispose()); views.delete(id);
       if (selected === v.o) selected = null; if (hovered === v.o) hovered = null;
     });
   }
@@ -561,7 +578,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const a = aim(e) || { x: 0, y: 0, z: 0 }, sc = size.scale ?? [1, 1, 1];
     const o = isSolidKind(kind) ? sim.addBlock([a.x, a.y + SOLIDS[kind].dims[1] * sc[1] / 2 + 0.3, a.z], undefined, kind, sc)
       : sim.addMember(kind, [a.x, a.y + 0.5, a.z], undefined, size.L ?? KINDS[kind].L, null, 0, [sc[1], sc[2]]);
-    sim.grab(o); selected = o; dragging = true; off = [0, 0]; controls.enabled = false; leftPanel = false;
+    sim.grab(o); selected = o; picked = true; dragging = true; off = [0, 0]; controls.enabled = false; leftPanel = false;
     if (e.target instanceof Element) { try { e.target.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ } }
     steer(e);
   }
@@ -572,7 +589,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
     e.stopImmediatePropagation();
-    sim.grab(hit.obj, hit.point); selected = hit.obj; dragging = true; controls.enabled = false; leftPanel = true;
+    sim.grab(hit.obj, hit.point); selected = hit.obj; picked = true; dragging = true; controls.enabled = false; leftPanel = true;
     const t = hit.obj.body.translation(), a = aim(e);
     off = a ? [t.x - a.x, t.z - a.z] : [0, 0];
     canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing';
@@ -614,7 +631,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // ---------- starter scene ----------
   const yaw = (a: number): Quat => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
+  let hazard: HazardRun | null = null;               // the disaster being simulated (see further down)
+  let picked = false;                                // has the user chosen a part themselves since the scene was set up?
   function starter() {
+    if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
+    hazard = null; picked = false;
     sim.clear();
     sim.addBlock([-1.25, 0.25, 0.5]); sim.addBlock([1.25, 0.25, 0.5]);
     selected = sim.addMember('plank', [0, 0.53, 0.5]);
@@ -634,14 +655,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (isSolidKind(p.kind)) made.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
       else made.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
     }
-    sim.assemble(made);
+    sim.assemble(made, undefined, made.filter((_, i) => list[i].founded));
     return made;
   }
   // a prebuilt assembly dragged out of the panel: built where the cursor is and carried like a single part
   function placePrebuilt(what: PrebuiltKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }) {
     const a = aim(e) || { x: 0, y: 0, z: 0 }, made = build(PREBUILT[what].build([a.x, a.y + 3, a.z]));
     const o = made.reduce((best, p) => (sim.groupOf(p).length > sim.groupOf(best).length ? p : best), made[0]);
-    sim.grab(o, null, made); selected = o; dragging = true; off = [0, 0]; controls.enabled = false; leftPanel = false;
+    sim.grab(o, null, made); selected = o; picked = true; dragging = true; off = [0, 0]; controls.enabled = false; leftPanel = false;
     if (e.target instanceof Element) { try { e.target.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ } }
     steer(e);
   }
@@ -740,6 +761,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   function handleEvents() {
     for (const ev of sim.events.splice(0)) {
+      if (hazard) {                                        // in a disaster things break by the dozen: they are counted, not announced one by one
+        const d = damage;
+        if (ev.type === 'fracture' || ev.type === 'crush') d.broken++; else if (ev.type === 'unlink') d.loose++; else if (ev.type === 'shatter') d.glass++; else if (ev.type === 'burnt') d.burnt++; else if (ev.type === 'lost') d.gone++;
+        continue;
+      }
+      if (ev.type === 'ignite' || ev.type === 'burnt' || ev.type === 'blast') continue;
       if (ev.type === 'shatter') {
         opts.onToast(`${ev.label} broke: ${fmt(ev.force / 1000, 1)} kN was passing through it and it is good for ${fmt(ev.cap / 1000, 1)} kN. Its glass is gone.`, 'bad');
         flash('Broke', ev.point, 'tone-bad');
@@ -773,11 +800,43 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // ---------- frame loop ----------
   function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
   const sizeWatch = new ResizeObserver(resize); sizeWatch.observe(canvas); resize();
+  // ---------- simulated disasters ----------
+  const ZERO3: Vec3 = [0, 0, 0];
+  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick });
+  let damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  function summary() {
+    const d = damage, out = [d.broken && plural(d.broken, 'part broke', 'parts broke'), d.loose && plural(d.loose, 'fixing let go', 'fixings let go'), d.glass && plural(d.glass, 'pane of glass went', 'panes of glass went'),
+      d.burnt && plural(d.burnt, 'part burnt away', 'parts burnt away'), d.gone && plural(d.gone, 'part was carried off', 'parts were carried off')].filter(Boolean) as string[];
+    return out.length ? names(out) + '.' : 'Nothing broke.';
+  }
+  function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
+  function simulate(kind: HazardKind, level: number, heading: number) {
+    if (sim.hazard && hazard) { hazard.stop(); sim.hazard = null; }
+    if (sim.frozen) sim.setFrozen(false);
+    // it is aimed at the selected part, or else at the biggest thing that has been built
+    let at: Vec3 | null = null;
+    const sel = picked && selected && sim.objects.includes(selected) ? selected : null;
+    if (sel) { const t = sel.body.translation(); at = [t.x, 0, t.z]; }
+    else {
+      let best: Part[] = [];
+      const done = new Set<Part>();
+      for (const o of sim.objects) { if (done.has(o)) continue; const grp = sim.groupOf(o); grp.forEach((p) => done.add(p)); if (grp.length > best.length) best = grp; }
+      if (best.length > 1) { at = [0, 0, 0]; for (const p of best) { const t = p.body.translation(); at[0] += t.x / best.length; at[2] += t.z / best.length; } }
+    }
+    damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
+    hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9) });
+    sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
+  }
   let last = performance.now(), tick = 0, raf = 0, alive = true;
   function frame(now: number) {
     if (!alive) return;
     const dt = Math.min((now - last) / 1000, 0.1); last = now;
     sim.step(dt);
+    if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
+    effects.update(sim.hazard ? hazard : null, sim, dt);
+    const g = hazard && sim.hazard ? hazard.ground : ZERO3;
+    platform.position.set(g[0], g[1] - PLATFORM.thick / 2, g[2]); floor.position.set(g[0] - 5, g[1] - PLATFORM.thick, g[2]);
     handleEvents();
     syncViews();
     updateArrows();
@@ -801,6 +860,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         count: sim.objects.length, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
         weak: [...weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
           ...sim.links.filter((l) => l.util > 0.03).map((l) => ({ label: `${l.count} ${l.fixing.name}`, where: `${l.a.label} to ${l.b ? l.b.label.toLowerCase() : 'the platform'} · ${fmt(Math.max(l.tension, l.shear) / 1000, 2)} kN`, pct: Math.round(l.util * 100), tone: tone(l.util) }))].sort((a, b) => b.pct - a.pct).slice(0, 3),
+        hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].label} · ${hazard.level.name}`, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
         tension: tens.map((o) => ({ label: o.label, where: `${faceOf(o)}, ${along(o, o.tensionK)}`, mpa: fmt(o.tension / 1e6, 1), pct: Math.round(o.tension / o.mat.strength * 100), tone: tone(o.tension / o.mat.strength) })),
       });
     }
@@ -815,7 +875,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   return {
     spawn, turn,
     removeSelected: () => removePart(selected),
-    attach, detach, place: placePrebuilt,
+    attach, detach, place: placePrebuilt, simulate, stopSimulation,
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
@@ -829,7 +889,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      pmrem.dispose(); renderer.dispose(); sim.free();
+      effects.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };

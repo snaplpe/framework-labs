@@ -119,7 +119,7 @@ npm run test:lab     # Physics and stress checks for the 3D Lab (Node 22.18+)
 yielding and fracture. The catalogue has 120 parts in four tabs (building, structure, sheets, loads); each can be resized from
 its gear button before it is dragged out. The parts panel is docked beside the scene and the
 divider between them drags. Parts can be fixed to each other (Attach): the fixing carries force until it is overloaded, then lets go.
-Freeze (Z) holds everything in place while you build. A single-storey house with a pitched tiled roof, built from 61 catalogue parts (`engine/prebuilt.ts`), stands beside the platform and can be dragged in again from the Prebuilt tab. It runs entirely in the browser and is open without signing in while it is being built;
+Freeze (Z) holds everything in place while you build. Simulate runs an earthquake, hurricane-force wind, a storm, a tornado, a flood or a fire on whatever is in the scene (`engine/hazards.ts` for the physics, `engine/effects.ts` for how it looks). A single-storey house with a pitched tiled roof, built from 61 catalogue parts (`engine/prebuilt.ts`), stands beside the platform and can be dragged in again from the Prebuilt tab. It runs entirely in the browser and is open without signing in while it is being built;
 the start page has a "Testing" shortcut to it.
 
 - `src/components/lab/engine/parts.ts`: the catalogue: materials, cross-sections (generated), parts.

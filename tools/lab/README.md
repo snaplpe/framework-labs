@@ -61,7 +61,26 @@ Three things keep the physics steady, all checked in `npm run test:lab`:
 
 Round bars have rolling resistance (3% of weight). Nothing is put to sleep or held still artificially: a plank leaning five degrees falls over.
 
-Not modelled: impact (a short jolt does not break anything, only a load that stays), torsion, local buckling of thin walls (purlins, decking, tubes), lateral-torsional buckling, creep. Reinforced and prestressed concrete parts are treated as one material with an equivalent bending strength. Strengths are typical published values for the named grade, not design values.
+## Simulated disasters (`engine/hazards.ts`)
+
+Each one loads the scene the way the real thing loads a building. Nothing is scripted to fall down: a part breaks or comes away only when the engine above says it does.
+
+| | What it does to the parts | Settings |
+| --- | --- | --- |
+| Earthquake | Moves the ground (one kinematic body) along a synthetic record: a sum of sines with a Kanai-Tajimi acceleration spectrum, enveloped, scaled so its peak is the peak ground acceleration asked for, with a vertical component. Parts get their forces through friction and their fixings, as in life. | 0.15, 0.35, 0.6, 1.0 g |
+| Wind | Pressure q = ½ρv² on every face, sampled at five points: +0.8 on a face turned into the wind with nothing within 8 m upstream, −0.5 on a face turned away with an open wake, −0.7 on a face the wind runs along that has open air outside and a closed space behind (a roof, a side wall). Speed follows a power law with height and gusts. Once a window or door has gone, everything enclosing the building within 9 m of it gets +0.55 internal pressure. | 90 to 260 km/h sustained |
+| Storm | The same wind arriving in squalls that swing through tens of degrees. | gusts to 80, 120, 170 km/h |
+| Tornado | A Rankine vortex crossing the scene: tangential wind rising to the core radius and falling off beyond it, inflow, updraft, its own forward speed, and half the cyclostrophic pressure drop across anything enclosed. | EF1, EF2, EF3, EF5 |
+| Flood | Archimedes on the submerged share of each part's solid volume, heave damping, and the current's pressure on exposed faces under water. A flash flood or surge arrives as a front. Water is assumed to get inside a building (no pressure difference across a wall from depth alone). | 1.0 to 3.5 m, 0.4 to 7 m/s |
+| Fire | Each part heats towards the gas round it (as hot as the hottest flame near it, following ISO 834; heat reaches a metre sideways and three up) at a rate set by how thick it is. Timber and board ignite at 300 °C and char at 0.5 to 1.0 mm a minute; what is left carries the load. Steel, aluminium, concrete, masonry, gypsum and glass lose strength and stiffness by the Eurocode curves; glass cracks at about 180 °C; aluminium is gone at 660 °C. Shown 90 times faster than life. | one ignition, several, a wildfire front |
+
+Forces from wind and water go to the bodies and, as point loads, into the same stress and fixing calculations as contacts (`Part.ext`). Fire lowers each part's `k.s` and `k.e`; fixings are limited by the weaker of the two parts they are in. Overloads accumulate (a fixing loosened by one gust is nearer to going in the next).
+
+A foundation (`founded` in `prebuilt.ts`) is fixed to the ground, and is fixed down again when a carried building is set down. The house's slabs and deck joists are founded.
+
+What the house does, as built (160 mm cross-laminated timber, structural screws at 150 mm): it rides out the strongest earthquake and a category 3 hurricane; a category 5 wind onto its glazed front breaks the glass and the pressure inside takes roof panels; an EF3 tornado takes most of the roof; a fire brings it down in an hour and a half to two hours. A free-standing brick wall goes over in the severe earthquake; a sheet of plywood on trestles leaves in the wind.
+
+Not modelled: impact (a short jolt does not break anything, only a load that stays, so flying debris does not break what it hits), real flowing water, flame spread through air (fire spreads part to part), soil failure, torsion, local buckling of thin walls (purlins, decking, tubes), lateral-torsional buckling, creep. Reinforced and prestressed concrete parts are treated as one material with an equivalent bending strength. Strengths are typical published values for the named grade, not design values.
 
 ## Cross-check (starter scene: 3.0 m C24 plank, 2.0 m clear span, 300 kg block at mid-span)
 

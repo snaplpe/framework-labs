@@ -83,6 +83,9 @@ interface Common extends Carried {
   id: number; label: string; mat: Material; body: RAPIER.RigidBody; mass: number;
   half: Vec3; off: Vec3;  // bounding box: half sizes, and its centre measured from the body's origin (the centroid)
   pv: Vec3;             // its velocity at the last reading (for its acceleration)
+  ext: Contact[];       // forces put on it this frame from outside the physics: wind, water (a simulation sets these)
+  k: { s: number; e: number };   // what is left of its strength and of its stiffness, 0..1 (fire lowers them)
+  fire: FireState | null;        // how hot and how burnt it is, once a fire simulation has touched it
   load: number;         // contact force on it, N
   sigma: number;        // peak stress, Pa
   maxUtil: number;      // peak stress as a share of the material's strength
@@ -136,6 +139,9 @@ export interface Link {
   tension: number; shear: number; moment: number; util: number; overT: number;
 }
 export type SimEvent =
+  | { type: 'blast'; point: Vec3; label: string }
+  | { type: 'burnt'; point: Vec3; label: string }
+  | { type: 'ignite'; point: Vec3; label: string }
   | { type: 'unlink'; point: Vec3; a: string; b: string; fixing: Fixing; count: number; how: 'pulled out' | 'sheared off' | 'levered off'; force: number; cap: number }
   | { type: 'fracture'; point: Vec3; sigma: number; cap: number; label: string; mode: Mode; mat: Material; parts: Member[] }
   | { type: 'yield'; point: Vec3; label: string; mat: Material; part: Member }
@@ -150,7 +156,7 @@ export interface Sim {
   addMember(kind: MemberKind, pos: Vec3, quat?: Quat, L?: number, vel?: { lin: Vec3; ang: Vec3 } | null, uo?: number, scale?: [number, number], fullL?: number): Member;
   remove(obj: Part): void;
   attach(obj: Part, toPlatform?: boolean, reach?: number): Link[];   // fix it to every part it touches or is within `reach` of (or, touching none, to the platform)
-  assemble(parts: Part[], reach?: number): void;                     // fix a set of parts just placed to each other wherever they touch, before anything has moved
+  assemble(parts: Part[], reach?: number, founded?: Part[]): void;                     // fix a set of parts just placed to each other wherever they touch, before anything has moved
   detach(obj: Part): number;
   linkPoint(l: Link): Vec3;
   groupOf(obj: Part): Part[];                             // it and everything fixed to it, directly or through other parts
@@ -165,10 +171,21 @@ export interface Sim {
   memberPoint(obj: Member, k: number, y?: number, z?: number): Vec3;
   fibreStress(obj: Member, k: number, y: number, z: number): number;
   frozen: boolean;
+  hazard: Hazard | null;                                  // the disaster being simulated, if any
+  ground: RAPIER.RigidBody;                               // the platform and the floor: one body, moved by an earthquake
+  moveGround(to: Vec3): void;                             // where the ground should be after the next physics step
+  shatter(obj: Block, why?: string): void;                // break a window, door or panel's glass
+  burn(obj: Part): void;                                  // a part burnt away to nothing
   setFrozen(on: boolean): void;                           // freeze: nothing moves or falls until it is switched off; parts can still be carried and set down
   step(frameDt: number): void;
   free(): void;
 }
+
+// A part in a fire: its temperature, whether it is alight, and how deep the char has gone.
+export interface FireState { T: number; burning: boolean; since: number; char: number; out: boolean }
+// A simulated disaster. `step` runs before every physics step (to move the ground); `frame` runs once per frame, before the
+// physics, and puts its forces on the parts (Part.ext, and the same forces on their bodies).
+export interface Hazard { step(dt: number): void; frame(dt: number): void }
 
 export function createSim(R: Rapier, cat: Catalogue): Sim {
   const { MEMBERS, SOLIDS, MATERIALS } = cat;
@@ -179,7 +196,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // into the floor. At 480 Hz a brick under a tonne gives 1.5 mm.
   world.integrationParameters.contact_natural_frequency = CONTACT_HZ;
 
-  const ground = world.createRigidBody(R.RigidBodyDesc.fixed());
+  const ground = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
   world.createCollider(R.ColliderDesc.cuboid(PLATFORM.x / 2, PLATFORM.thick / 2, PLATFORM.z / 2)
     .setTranslation(0, -PLATFORM.thick / 2, 0).setFriction(0.7).setRestitution(0.02), ground);
   world.createCollider(R.ColliderDesc.cuboid(FLOOR / 2, 0.5, FLOOR / 2)            // the lab floor the platform stands on
@@ -211,7 +228,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       .setCanSleep(false).setCcdEnabled(true).setLinearDamping(0.04).setAngularDamping(0.25);
   }
   const qinv = (q: Quat): Quat => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
-  const carried = (): Carried & { pv: Vec3 } => ({ pv: [0, 0, 0],  held: false, ghost: false, releasing: false, lowering: null, relT: 0, target: [0, 0, 0], restY: 0, grabX: 0, released: -1, born: sim.time });
+  const carried = (): Carried & { pv: Vec3; ext: Contact[]; k: { s: number; e: number }; fire: FireState | null } => ({ pv: [0, 0, 0], ext: [], k: { s: 1, e: 1 }, fire: null,  held: false, ghost: false, releasing: false, lowering: null, relT: 0, target: [0, 0, 0], restY: 0, grabX: 0, released: -1, born: sim.time });
 
   function addBlock(pos: Vec3, quat: Quat = QI, kind: SolidKind = 'block', scale: Vec3 = [1, 1, 1]): Block {
     const K = SOLIDS[kind], d: Vec3 = [K.dims[0] * scale[0], K.dims[1] * scale[1], K.dims[2] * scale[2]];
@@ -318,14 +335,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     return out;
   }
+  let regrip: Part[] = [];                 // carried parts that were fixed to the ground when they were picked up
   let carry: Part[] = [];                  // the held part and everything fixed to it: they travel together
   function dropCarry() { for (const g of carry) { g.held = false; g.releasing = false; g.lowering = null; } carry = []; sim.held = null; }
   // A carried part is a ghost: it touches nothing and nothing touches it until it is set down.
   function grab(obj: Part, worldPoint: Vec3 | null = null, also: Part[] = []) {
     if (sim.held) finishRelease(sim.held);
-    for (const l of links.filter((l) => !l.b && groupOf(obj).includes(l.a))) unlink(l);       // lifting it pulls it off the platform
     carry = groupOf(obj);
     for (const o of also) for (const g of groupOf(o)) if (!carry.includes(g)) carry.push(g);      // a ready-made assembly in several pieces travels as one
+    regrip = [];
+    for (const l of links.filter((l) => !l.b && carry.includes(l.a))) { regrip.push(l.a); unlink(l); }      // lifting it pulls it off the ground; set down again, it is fixed down again
     sim.held = obj; obj.releasing = false; obj.lowering = null; obj.relT = 0;
     const t = obj.body.translation();
     obj.target = [t.x, t.y, t.z]; obj.restY = t.y;
@@ -352,6 +371,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     o.lowering = null; o.releasing = false;
     if (sim.held === o) { sim.held = null; carry = []; }
+    for (const g of regrip) if (objects.includes(g)) anchor(g, 0.03);
+    regrip = [];
   }
   // mode: 'yaw' (turn on the spot), 'roll' (flip on edge), 'pitch' (stand up / lay down). Anything fixed to it turns with it.
   function rotateHeld(mode: 'yaw' | 'roll' | 'pitch', angle = Math.PI / 2) {
@@ -377,6 +398,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (net < 0.97 * tot) return;                         // pushed from more than one side: no telling
     const v = obj.body.linvel(), a: Vec3 = [(v.x - obj.pv[0]) / dt, (v.y - obj.pv[1]) / dt + G, (v.z - obj.pv[2]) / dt];
     if (Math.hypot(a[0], a[1] - G, a[2]) > 2) return;     // in the middle of landing or being knocked
+    for (const e of obj.ext) { a[0] -= e.f[0] / obj.mass; a[1] -= e.f[1] / obj.mass; a[2] -= e.f[2] / obj.mass; }      // what the wind or water is already providing
     const k = clamp(obj.mass * dot(a, sum) / (net * net), 0.6, 1.2);
     for (const c of cs) { c.F *= k; c.f[0] *= k; c.f[1] *= k; c.f[2] *= k; }
   }
@@ -469,9 +491,19 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   // Parts placed as a ready-made assembly are fixed where they stand: the physics is told where they are without being run,
   // so nothing has started to fall when the fixings go on.
-  function assemble(parts: Part[], reach = 0.006) {
+  function assemble(parts: Part[], reach = 0.006, founded: Part[] = []) {
     world.propagateModifiedBodyPositionsToColliders(); world.updateSceneQueries();
     for (const o of parts) attach(o, false, reach);
+    for (const o of founded) anchor(o, reach);
+  }
+  // A foundation: fixed down to the ground it stands on, whatever else it is fixed to.
+  function anchor(obj: Part, reach = REACH): Link | null {
+    if (links.some((l) => l.a === obj && !l.b)) return null;
+    const e = touching(obj, reach).get(ground.handle); if (!e) return null;
+    const P: Vec3 = [0, 0, 0]; let len = 0;
+    for (const p of e.pts) { P[0] += p[0] / e.pts.length; P[1] += p[1] / e.pts.length; P[2] += p[2] / e.pts.length; }
+    for (const p of e.pts) for (const q of e.pts) len = Math.max(len, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+    return makeLink(obj, null, P, e.n, Math.max(len, Math.max(obj.half[0], obj.half[1], obj.half[2])));
   }
   function detach(obj: Part) { const mine = links.filter((l) => l.a === obj || l.b === obj); mine.forEach(unlink); return mine.length; }
 
@@ -545,8 +577,10 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       l.tension = Math.max(0, fn);
       l.shear = Math.max(0, Math.hypot(l.F[0] - fn * n[0], l.F[1] - fn * n[1], l.F[2] - fn * n[2]) - GRIP * press);
       l.moment = Math.max(0, Math.hypot(l.M[0], l.M[1], l.M[2]) - press * 0.4 * l.len);
-      l.util = Math.hypot(l.tension / l.Tcap, l.shear / l.Vcap) + l.moment / l.Mcap;
-      l.overT = l.util >= 1 && !carried && !fresh ? l.overT + dt : 0;
+      const left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1));      // a fixing is no better than the weaker of the two parts it is in
+      l.util = (Math.hypot(l.tension / l.Tcap, l.shear / l.Vcap) + l.moment / l.Mcap) / left;
+      // overloads add up: a fixing worked past its capacity again and again (an earthquake, gusts) loosens a little each time
+      l.overT = l.util >= 1 && !carried && !fresh ? l.overT + dt : Math.max(0, l.overT - dt / 2);
       // how far the two parts have been dragged out of line at the fixing
       const ob = l.b ? l.b.body : ground, tb = ob.translation(), wb = qrot(ob.rotation(), l.pb), Pa = P[j];
       const slip = Math.hypot(tb.x + wb[0] - Pa[0], tb.y + wb[1] - Pa[1], tb.z + wb[2] - Pa[2]);
@@ -651,7 +685,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const ea: Pt = [lo, 0, 0, 0, src], eb: Pt = [hi, 0, 0, 0, src]; ea[c] = -couple; eb[c] = couple; pts.push(ea, eb);
     }
 
-    const ft = mat.strength, fc = mat.comp ?? mat.strength;
+    const ft = mat.strength * obj.k.s, fc = (mat.comp ?? mat.strength) * obj.k.s, fv = mat.shear * obj.k.s, Pcr = obj.Pcr * obj.k.e;
     const Mpz = (mat.hingeAtLimit ? sec.Sz : sec.Zz) * ft, Mpy = (mat.hingeAtLimit ? sec.Sy : sec.Zy) * ft, Np = sec.A * ft;
     const D = sec.Izz * sec.Iyy - sec.Iyz * sec.Iyz, hull = sec.hull;
     const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
@@ -673,12 +707,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         if (s < sc) sc = s;
       }
       const ut = st / ft, uc = -sc / fc, ub = Math.max(ut, uc);
-      const us = Math.max(Math.abs(obj.Vy[k]) / sec.Avy, Math.abs(obj.Vz[k]) / sec.Avz) / mat.shear;
+      const us = Math.max(Math.abs(obj.Vy[k]) / sec.Avy, Math.abs(obj.Vz[k]) / sec.Avz) / fv;
       const u = Math.max(ub, us);
       obj.util[k] = u;
       if (u > maxU) {
         maxU = u; maxK = k;
-        if (us > ub) { mode = 'shear'; sig = us * mat.shear; cap = mat.shear; }
+        if (us > ub) { mode = 'shear'; sig = us * fv; cap = fv; }
         else if (uc > ut * 1.02) { mode = 'compression'; sig = -sc; cap = fc; }
         else { mode = 'bending'; sig = st; cap = ft; }
       }
@@ -695,9 +729,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     // Buckling: a pin-ended strut gives way sideways at its Euler load, however strong the material is.
     obj.axial = (nsum - obj.N[0] - obj.N[NS]) / (n - 2);
-    const ubk = obj.axial < 0 ? -obj.axial / obj.Pcr : 0, mid = NS >> 1;
+    const ubk = obj.axial < 0 ? -obj.axial / Pcr : 0, mid = NS >> 1;
     obj.overT = ubk >= 1 && settled ? obj.overT + dt : 0;
-    if (ubk > maxU) { maxU = ubk; maxK = mid; mode = 'buckling'; sig = -obj.axial / sec.A; cap = obj.Pcr / sec.A; }
+    if (ubk > maxU) { maxU = ubk; maxK = mid; mode = 'buckling'; sig = -obj.axial / sec.A; cap = Pcr / sec.A; }
     if (ubk > 0.02) for (let k = 0; k < n; k++) if (obj.util[k] < ubk) obj.util[k] = ubk;
     if (mat.ductile && obj.overT > BUCKLE_HOLD && obj.set < MAX_SET) {
       // it kinks at mid-height, about its weak axis, and keeps folding while the load stays on
@@ -713,7 +747,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     obj.load += alpha * (load - obj.load);
 
     // shape = elastic bend + whatever permanent bend yielding has left
-    const ED = mat.E * D;
+    const ED = mat.E * obj.k.e * D;
     if (mat.ductile) {
       integrate((k) => obj.kpz[k], xs, dx, tmpV, 0.4); integrate((k) => obj.kpy[k], xs, dx, tmpW, 0.4);
       const was = obj.set; obj.set = sagOf(tmpV, tmpW);
@@ -780,6 +814,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       parts.push(addMember(obj.kind, [t.x + r[0], t.y + r[1], t.z + r[2]], q, len,
         { lin: [lv.x + lin[0] - ey[0] * 0.2, lv.y + lin[1] - ey[1] * 0.2, lv.z + lin[2] - ey[2] * 0.2], ang: [av.x + spin[0], av.y + spin[1], av.z + spin[2]] }, obj.uo + x0 + L / 2, obj.scale, obj.fullL));
     }
+    for (const piece of parts) { piece.k = { ...obj.k }; piece.fire = obj.fire ? { ...obj.fire } : null; }                      // as hot and as burnt as what it broke from
     for (const k of kept) makeLink(parts[k.x < xf ? 0 : 1], k.other, k.P, k.flip ? [-k.n[0], -k.n[1], -k.n[2]] : k.n, k.len);      // a fixing stays on the piece it is in
     events.push({ type: 'fracture', point: where, sigma, cap, mode, label: obj.label, mat: obj.mat, parts });
   }
@@ -844,7 +879,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function step(frameDt: number) {
     acc += Math.min(frameDt, 0.05);
     let steps = 0;
+    if (sim.hazard && !sim.frozen && acc >= DT) sim.hazard.frame(Math.min(frameDt, 0.05));
     while (acc >= DT && steps < 6) {
+      if (sim.hazard && !sim.frozen) sim.hazard.step(DT);
       holdStep(); rolling(); note(); world.step(); limit(); acc -= DT; sim.time += DT; steps++;
       const h = sim.held;
       if (h && h.lowering != null && (sim.time - h.lowering > 1.4 || carry.some((c) => gather(c).length))) finishRelease(h);
@@ -854,7 +891,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const dt = steps * DT, alpha = 1 - Math.exp(-dt / TAU);
     contacts.length = 0;
     const all = new Map<Part, Contact[]>();
-    for (const obj of objects) { const cs = gather(obj); weigh(obj, cs, dt); all.set(obj, cs); for (const c of cs) contacts.push(c); }
+    for (const obj of objects) { const cs = gather(obj); weigh(obj, cs, dt); for (const c of cs) contacts.push(c); for (const e of obj.ext) cs.push(e); all.set(obj, cs); }
     if (links.length && !sim.frozen) solveLinks(all, alpha, dt);
     const crushed: Block[] = [];
     const snap: Member[] = [];
@@ -868,13 +905,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         const ax = up[0] > up[1] && up[0] > up[2] ? 0 : up[1] >= up[2] ? 1 : 2;
         const area = obj.shape === 'cyl' ? (ax === 1 ? Math.PI * d[0] * d[0] / 4 : d[0] * d[1] * 0.2) : d[0] * d[1] * d[2] / d[ax];
         obj.sigma = obj.load / area;
-        obj.maxUtil = obj.sigma / (obj.mat.comp ?? obj.mat.strength);
+        obj.maxUtil = obj.sigma / ((obj.mat.comp ?? obj.mat.strength) * obj.k.s);
         const settled = !obj.held && !sim.frozen && sim.time - obj.released > 0.3 && sim.time - obj.born > 0.3;
         // a window or door breaks when more force passes through it (from what rests on it, or through its fixings) than its frame and glass can take
         if (obj.breaks && !obj.broken) {
-          let through = obj.load; for (const l of linksOf(obj)) through = Math.max(through, Math.hypot(l.F[0], l.F[1], l.F[2]));
-          obj.maxUtil = through / obj.breaks;
-          obj.overT = through >= obj.breaks && settled ? obj.overT + dt : 0;
+          let through = obj.load, pushed = 0; for (const l of linksOf(obj)) through = Math.max(through, Math.hypot(l.F[0], l.F[1], l.F[2]));
+          for (const e of obj.ext) pushed += e.F; through = Math.max(through, pushed);        // wind or water pressing on the glass itself
+          const rated = obj.breaks * obj.k.s;
+          obj.maxUtil = through / rated;
+          obj.overT = through >= rated && settled ? obj.overT + dt : Math.max(0, obj.overT - dt / 2);
           if (obj.overT > LINK_HOLD) { obj.broken = true; const t = obj.body.translation(); events.push({ type: 'shatter', point: [t.x, t.y, t.z], label: obj.label, force: through, cap: obj.breaks }); }
         } else if (obj.checked && !obj.mat.ductile && obj.shape === 'box') {
           // a lump of brittle material loaded past its crushing strength splits
@@ -885,7 +924,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         solveMember(obj, cs, alpha, dt);
         const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
         // it snaps once the overload has lasted: the jolt of something landing on it is over in a few hundredths of a second
-        obj.hot = obj.maxUtil >= 1 && settled ? obj.hot + dt : 0;
+        obj.hot = obj.maxUtil >= 1 && settled ? obj.hot + dt : Math.max(0, obj.hot - dt / 2);
         if (obj.mat.brittle && obj.hot > SNAP_HOLD && obj.L > 0.7 && (obj.mode !== 'buckling' || obj.overT > BUCKLE_HOLD)) snap.push(obj);
       }
     }
@@ -911,8 +950,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (on) for (const l of links) { l.F = [0, 0, 0]; l.M = [0, 0, 0]; l.Fi = [0, 0, 0]; l.Mi = [0, 0, 0]; l.util = l.tension = l.shear = l.moment = 0; }
   }
 
+  function shatter(obj: Block, why = 'force') {
+    if (obj.broken || !obj.breaks) return;
+    obj.broken = true; const t = obj.body.translation();
+    events.push({ type: 'shatter', point: [t.x, t.y, t.z], label: obj.label, force: why === 'heat' ? 0 : obj.load, cap: obj.breaks });
+  }
+  function burn(obj: Part) { const t = obj.body.translation(); events.push({ type: 'burnt', point: [t.x, t.y, t.z], label: obj.label }); remove(obj); }
   const sim: Sim = {
-    world, objects, links, events, held: null, time: 0, contacts, forceScale, frozen: false, setFrozen,
+    world, objects, links, events, held: null, time: 0, contacts, forceScale, frozen: false, setFrozen, hazard: null, ground, shatter, burn,
+    moveGround(to) { ground.setNextKinematicTranslation({ x: to[0], y: to[1], z: to[2] }); },
     addBlock, addMember, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };

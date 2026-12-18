@@ -3,6 +3,7 @@
 
 export interface Placed {
   kind: string;
+  founded?: boolean;      // a foundation: fixed down to the ground it stands on
   pos: [number, number, number];
   quat: { x: number; y: number; z: number; w: number };
   L?: number;                       // members: length, m
@@ -43,7 +44,7 @@ export function house(at: [number, number, number]): Placed[] {
   const unit = (w: Wall, kind: string, s0: number, s1: number, y0: number, size: [number, number, number]) => { const [x, z] = w.at((s0 + s1) / 2); parts.push({ kind, scale: [(s1 - s0) / size[0], 1, 1], pos: p(x, S + y0 + size[1] / 2, z), quat: basis(cross(up, w.n), up) }); };
   const windowBay = (w: Wall, kind: string, s0: number) => { across(w, kind, s0, s0 + 1.2, 0, 0.9); unit(w, 'window', s0, s0 + 1.2, 0.9, [1.2, 1.2, 0.12]); across(w, kind, s0, s0 + 1.2, 2.1, H); };
 
-  for (const x of [-2, 2]) parts.push({ kind: 'floor_slab', scale: [1, 1, 2], pos: p(x, S / 2, 0), quat: basis([1, 0, 0], up) });
+  for (const x of [-2, 2]) parts.push({ founded: true, kind: 'floor_slab', scale: [1, 1, 2], pos: p(x, S / 2, 0), quat: basis([1, 0, 0], up) });
   // front: clad corner, door, sliding door, render, window
   panel(front, 'wall_clad', 0, 1.2);
   unit(front, 'door', 1.2, 2.4, 0, [1.2, 2.1, 0.12]); across(front, 'wall_clad', 1.2, 2.4, 2.1, H);
@@ -73,7 +74,7 @@ export function house(at: [number, number, number]): Placed[] {
   for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) parts.push({ kind: 'downpipe', L: H, pos: p(x, S + H / 2, -D / 2 - 0.036), quat: basis(up, [0, 0, -1]) });
   // terrace in front of the sliding door: free-standing, seven joists on edge at 575 mm centres, eleven deck boards across them
   const dx0 = -1.3, dx1 = 2.3, dz = D / 2 + 0.3 + 0.02, nj = 7;
-  for (let i = 0; i < nj; i++) parts.push({ kind: 'joist', L: 1.74, pos: p(dx0 + 0.075 + (dx1 - dx0 - 0.15) * i / (nj - 1), 0.1, dz + 0.87), quat: basis([0, 0, 1], up) });
+  for (let i = 0; i < nj; i++) parts.push({ founded: true, kind: 'joist', L: 1.74, pos: p(dx0 + 0.075 + (dx1 - dx0 - 0.15) * i / (nj - 1), 0.1, dz + 0.87), quat: basis([0, 0, 1], up) });
   for (let i = 0; i < 11; i++) parts.push({ kind: 'decking', L: dx1 - dx0, pos: p((dx0 + dx1) / 2, 0.2 + 0.0145, dz + 0.085 + i * 0.157), quat: basis([1, 0, 0], up) });
   // a step at the front door
   parts.push({ kind: 'flag', scale: [1, 2, 1], pos: p(-1.8, 0.05, D / 2 + 0.3 + 0.46), quat: basis([0, 0, 1], up) });

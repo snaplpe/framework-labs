@@ -1,0 +1,387 @@
+// Simulated disasters: earthquake, wind, storm, tornado, flood, fire.
+//
+// Each one acts on the scene the way the real thing acts on a building, and leaves the breaking to the engine that already
+// decides it (sim.ts: member stress, buckling, fixings, glass, crushing):
+//   earthquake  the ground itself is moved, along a synthetic record scaled to a peak ground acceleration
+//   wind        pressure on every exposed face, suction on sheltered and roof faces (q = 1/2 rho v^2 x pressure coefficient)
+//   storm       the same, in squalls that veer
+//   tornado     a Rankine vortex crossing the scene: tangential wind, inflow, updraft and the pressure drop in its core
+//   flood       buoyancy on what is under water and drag from the current, behind a front if the water arrives as one
+//   fire        parts heat up from what burns near them; timber chars, steel and aluminium soften, glass cracks (Eurocode curves)
+// This file is physics only. What it looks like is in effects.ts.
+import type RAPIER from '@dimforge/rapier3d-compat';
+import type { Block, Contact, FireState, Hazard, Member, Part, Sim } from './sim';
+import type { Material, SolidSpec } from './parts';
+
+type Vec3 = [number, number, number];
+type Rapier = typeof RAPIER;
+export type HazardKind = 'earthquake' | 'wind' | 'storm' | 'tornado' | 'flood' | 'fire';
+
+const G = 9.81, AIR = 1.225, WATER = 1000;
+export const FIRE_RATE = 90;             // a fire is shown ninety times faster than life: one second is a minute and a half
+
+interface Level { name: string; note: string; [k: string]: number | string }
+// What each setting means in real units. Tornado cores are drawn to the lab's scale (a real one is 50 to 500 m across).
+export const HAZARDS: Record<HazardKind, { label: string; blurb: string; aim: 'none' | 'from' | 'path' | 'point'; levels: Level[] }> = {
+  earthquake: { label: 'Earthquake', aim: 'none', blurb: 'The ground moves under the building. What is not tied down slides or topples; what is tied down pulls on its fixings.', levels: [
+    { name: 'Moderate', note: 'M 5.5 nearby · peak 0.15 g', pga: 0.15, fg: 3.5, dur: 14 },
+    { name: 'Strong', note: 'M 6.5 · peak 0.35 g', pga: 0.35, fg: 2.6, dur: 20 },
+    { name: 'Severe', note: 'M 7 · peak 0.6 g', pga: 0.6, fg: 2.0, dur: 26 },
+    { name: 'Extreme', note: 'M 7.5, near the fault · peak 1.0 g', pga: 1.0, fg: 1.5, dur: 30 }] },
+  wind: { label: 'Intense wind', aim: 'from', blurb: 'Steady wind with gusts. It pushes on windward walls, pulls on leeward ones and lifts roofs.', levels: [
+    { name: 'Gale', note: '90 km/h sustained', v: 25, gust: 0.15, veer: 6 },
+    { name: 'Hurricane, category 1', note: '130 km/h sustained', v: 36, gust: 0.18, veer: 8 },
+    { name: 'Hurricane, category 3', note: '190 km/h sustained', v: 53, gust: 0.2, veer: 10 },
+    { name: 'Hurricane, category 5', note: '260 km/h sustained', v: 72, gust: 0.22, veer: 12 }] },
+  storm: { label: 'Storm', aim: 'from', blurb: 'A thunderstorm: heavy rain and squalls that arrive in bursts and swing round.', levels: [
+    { name: 'Thunderstorm', note: 'gusts to 80 km/h', v: 13, gust: 0.7, veer: 35 },
+    { name: 'Severe storm', note: 'gusts to 120 km/h', v: 20, gust: 0.7, veer: 45 },
+    { name: 'Derecho', note: 'gusts to 170 km/h', v: 28, gust: 0.7, veer: 30 }] },
+  tornado: { label: 'Tornado', aim: 'path', blurb: 'A vortex crosses the scene. The wind turns as it passes, the air rushes in and up, and the pressure in its core drops.', levels: [
+    { name: 'EF1', note: '160 km/h', v: 44, rc: 4, travel: 8 },
+    { name: 'EF2', note: '200 km/h', v: 56, rc: 5, travel: 7.5 },
+    { name: 'EF3', note: '250 km/h', v: 70, rc: 7, travel: 7 },
+    { name: 'EF5', note: '330 km/h', v: 92, rc: 10, travel: 6 }] },
+  flood: { label: 'Flood', aim: 'from', blurb: 'Water lifts whatever is lighter than it and the current drags on everything it meets.', levels: [
+    { name: 'Rising water', note: '1.0 m deep · 0.4 m/s', depth: 1.0, u: 0.4, front: 0 },
+    { name: 'River flood', note: '1.8 m deep · 1.5 m/s', depth: 1.8, u: 1.5, front: 0 },
+    { name: 'Flash flood', note: '2.4 m deep · 4 m/s, arrives as a wall', depth: 2.4, u: 4, front: 1 },
+    { name: 'Surge', note: '3.5 m deep · 7 m/s bore', depth: 3.5, u: 7, front: 1 }] },
+  fire: { label: 'Fire', aim: 'point', blurb: `Shown ${FIRE_RATE} times faster than life. Timber chars, steel and aluminium soften, glass cracks, and the fire spreads to what is near and above it.`, levels: [
+    { name: 'One ignition', note: 'starts at one part', seeds: 1, front: 0 },
+    { name: 'Several ignitions', note: 'starts in four places', seeds: 4, front: 0 },
+    { name: 'Wildfire front', note: 'a wall of flame crosses the scene', seeds: 0, front: 1 }] },
+};
+
+export interface HazardOptions { kind: HazardKind; level: number; heading: number; at?: Vec3; floorY: number; seed?: number }
+export interface HazardRun extends Hazard {
+  kind: HazardKind; level: Level; time: number; done: boolean;
+  ground: Vec3;                                  // where the ground has moved to
+  air: ((p: Vec3) => Vec3) | null;               // the wind at a point, m/s
+  rain: number;                                  // 0..1
+  water: { dir: Vec3; floor: number; depth: number; front: number | null; ramp: number; rise: number; speed: number; level(x: number, z: number): number } | null;
+  vortex: { x: number; z: number; rc: number; vmax: number } | null;
+  flames: { dir: Vec3; s: number } | null;       // a wildfire front: which way it travels and how far it has come
+  clock: number;                                 // fire time, minutes
+  readout(): [string, string][];
+  stop(): void;
+}
+
+const isMember = (o: Part): o is Member => 'sec' in o;
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const smooth = (t: number) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
+function qrot(q: { x: number; y: number; z: number; w: number }, v: Vec3): Vec3 {
+  const { x, y, z, w } = q, tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]);
+  return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx];
+}
+function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const fmt = (v: number, d = 1) => v.toFixed(d);
+
+// ---- strength left at temperature (Eurocode 3 table 3.1 for steel, Eurocode 9 for aluminium, Eurocode 2 for concrete) ----
+const curve = (pts: [number, number][]) => (T: number) => {
+  if (T <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (T <= pts[i][0]) { const [t0, v0] = pts[i - 1], [t1, v1] = pts[i]; return v0 + (v1 - v0) * (T - t0) / (t1 - t0); }
+  return pts[pts.length - 1][1];
+};
+export const STEEL_FY = curve([[400, 1], [500, 0.78], [600, 0.47], [700, 0.23], [800, 0.11], [900, 0.06], [1000, 0.04], [1200, 0]]);
+export const STEEL_E = curve([[100, 1], [200, 0.9], [300, 0.8], [400, 0.7], [500, 0.6], [600, 0.31], [700, 0.13], [800, 0.09], [900, 0.0675], [1000, 0.045], [1200, 0]]);
+const ALU_FY = curve([[100, 0.97], [150, 0.9], [200, 0.72], [250, 0.5], [300, 0.28], [350, 0.11], [500, 0.02], [550, 0]]);
+const ALU_E = curve([[50, 1], [200, 0.86], [300, 0.72], [400, 0.4], [550, 0]]);
+const CONC = curve([[100, 1], [200, 0.95], [300, 0.85], [400, 0.75], [500, 0.6], [600, 0.45], [700, 0.3], [800, 0.15], [1000, 0.04], [1200, 0]]);
+const STONE = curve([[200, 1], [600, 0.7], [900, 0.4], [1200, 0.2]]);
+const GYPSUM = curve([[100, 1], [200, 0.6], [400, 0.3], [700, 0.1], [900, 0]]);
+const FRP = curve([[80, 1], [150, 0.7], [250, 0.3], [400, 0.1], [600, 0]]);
+const SOFT = (at: number) => curve([[20, 1], [at, 0.5], [at * 1.6, 0.05]]);
+
+// How a material behaves in fire. char: mm a minute once it is alight. melt: it is gone at this temperature.
+interface Fire { ignites?: number; char?: number; melt?: number; ks?: (T: number) => number; ke?: (T: number) => number; tau?: number }
+const wood = (char: number): Fire => ({ ignites: 300, char, tau: 1.5 });
+const steel: Fire = { ks: STEEL_FY, ke: STEEL_E }, mineral: Fire = { ks: CONC, ke: CONC, tau: 18 };
+const FIRE: Record<string, Fire> = {
+  timber: wood(0.8), softply: wood(1.0), plywood: wood(1.0), osb: wood(0.9), mdf: wood(0.9), chipboard: wood(0.9), hardboard: wood(0.9), bamboo: wood(0.7),
+  glulam: wood(0.65), lvl: wood(0.65), clt: wood(0.65), oak: wood(0.5), wpc: wood(0.8),
+  steel, s355: steel, galv: steel, stainless: steel, rebar: steel, railsteel: steel, castiron: steel,
+  aluminium: { ks: ALU_FY, ke: ALU_E, melt: 660 }, alu6063: { ks: ALU_FY, ke: ALU_E, melt: 660 }, lead: { ks: SOFT(150), melt: 327 },
+  concrete: mineral, precast: mineral, rc: mineral, brick: { ks: STONE, ke: STONE, tau: 18 }, sandstone: { ks: STONE, ke: STONE, tau: 18 }, granite: { ks: STONE, ke: STONE, tau: 18 },
+  fibrecem: { ks: CONC, tau: 3 }, gypsum: { ks: GYPSUM, ke: GYPSUM, tau: 4, melt: 900 }, glass: { ks: curve([[120, 1], [180, 0.05]]), tau: 2 },
+  pvc: { ks: SOFT(80), melt: 220, tau: 1 }, polycarb: { ks: SOFT(140), melt: 320, tau: 1 }, acrylic: { ks: SOFT(100), ignites: 300, char: 3, tau: 1 }, xps: { ks: SOFT(90), ignites: 350, char: 20, melt: 500, tau: 0.5 },
+  gfrp: { ks: FRP, ke: FRP, tau: 2 }, cfrp: { ks: FRP, ke: FRP, tau: 2 },
+};
+// ISO 834: the temperature of the gases in a fire that has been going for t minutes
+export const ISO834 = (t: number) => 20 + 345 * Math.log10(8 * Math.max(0, t) + 1);
+
+export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<string, Material>; SOLIDS: Record<string, SolidSpec> }, opts: HazardOptions): HazardRun {
+  const def = HAZARDS[opts.kind], L = def.levels[clamp(opts.level, 0, def.levels.length - 1)], num = (k: string) => L[k] as number;
+  const rand = rng(opts.seed ?? 20260101), th = opts.heading * Math.PI / 180, dir: Vec3 = [Math.cos(th), 0, Math.sin(th)], side: Vec3 = [-dir[2], 0, dir[0]];
+  const floor = opts.floorY, world = sim.world;
+  const matKey = new Map<Material, string>(); for (const k of Object.keys(cat.MATERIALS)) matKey.set(cat.MATERIALS[k], k);
+  const centre: Vec3 = opts.at ?? (() => { const c: Vec3 = [0, 0, 0]; for (const o of sim.objects) { const t = o.body.translation(); c[0] += t.x; c[2] += t.z; } const n = sim.objects.length || 1; return [c[0] / n, 0, c[2] / n] as Vec3; })();
+  let frameNo = 0;
+
+  // ---- a part as a box: where it is, which way it faces, what it displaces ----
+  interface Box { c: Vec3; ax: [Vec3, Vec3, Vec3]; h: Vec3; lo: number; hi: number; v: Vec3; w: Vec3; t: Vec3 }
+  function boxOf(o: Part): Box {
+    const q = o.body.rotation(), t = o.body.translation(), off = qrot(q, o.off), ax: [Vec3, Vec3, Vec3] = [qrot(q, [1, 0, 0]), qrot(q, [0, 1, 0]), qrot(q, [0, 0, 1])];
+    const ext = Math.abs(ax[0][1]) * o.half[0] + Math.abs(ax[1][1]) * o.half[1] + Math.abs(ax[2][1]) * o.half[2], lv = o.body.linvel(), av = o.body.angvel();
+    return { c: [t.x + off[0], t.y + off[1], t.z + off[2]], ax, h: o.half, lo: t.y + off[1] - ext, hi: t.y + off[1] + ext, v: [lv.x, lv.y, lv.z], w: [av.x, av.y, av.z], t: [t.x, t.y, t.z] };
+  }
+  const solidVolume = (o: Part) => (isMember(o) ? o.sec.A * o.L : (cat.SOLIDS[o.kind] as SolidSpec).model ? o.mass / 2500 : (o as Block).shape === 'cyl' ? Math.PI * o.half[0] * o.half[0] * 2 * o.half[1] : 8 * o.half[0] * o.half[1] * o.half[2]);
+
+  // ---- pressure of a moving fluid on a part ----
+  // Five points along each of its six faces. A face turned into the flow is pushed (Cp +0.8) unless something stands within 8 m
+  // upstream of it; a face turned away is pulled (Cp -0.5) unless it looks into a closed space; a face the flow runs along, with
+  // open air on that side and a closed space behind it (a roof, a side wall), is pulled outwards (Cp -0.7).
+  const FR = [-0.8, -0.4, 0, 0.4, 0.8];
+  const seen = new Map<Part, { at: number; flag: Uint8Array }>();
+  const ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
+  function clear(o: Part, p: Vec3, d: Vec3, reach: number, sign = 1): number {       // distance to the first thing along d from p, or -1
+    ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = sign * d[0]; ray.dir.y = sign * d[1]; ray.dir.z = sign * d[2];
+    const hit = world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, o.body);
+    return hit ? hit.timeOfImpact : -1;
+  }
+  function push(o: Part, p: Vec3, f: Vec3) {
+    const F = Math.hypot(f[0], f[1], f[2]); if (F < 0.05) return;
+    o.ext.push({ p, f, F, other: -3 });
+    o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true);
+  }
+  interface Fluid { rho: number; vel(p: Vec3): Vec3 | null; suction: number; drop?(p: Vec3): number; inside?(p: Vec3): number }
+  function pressure(o: Part, b: Box, fl: Fluid) {
+    let memo = seen.get(o); const fresh = !memo || frameNo - memo.at >= 8 + (o.id % 5);
+    if (!memo) seen.set(o, (memo = { at: frameNo, flag: new Uint8Array(30) })); if (fresh) memo.at = frameNo;
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3, k = (i + 2) % 3, long = b.h[j] >= b.h[k] ? j : k, dA = 4 * b.h[j] * b.h[k] / 5;
+      if (dA < 2e-4) continue;
+      for (const sg of [-1, 1]) for (let m = 0; m < 5; m++) {
+        const n: Vec3 = [sg * b.ax[i][0], sg * b.ax[i][1], sg * b.ax[i][2]], a = FR[m] * b.h[long], idx = (i * 2 + (sg > 0 ? 1 : 0)) * 5 + m;
+        const p: Vec3 = [b.c[0] + n[0] * b.h[i] + b.ax[long][0] * a, b.c[1] + n[1] * b.h[i] + b.ax[long][1] * a, b.c[2] + n[2] * b.h[i] + b.ax[long][2] * a];
+        const u = fl.vel(p); if (!u) continue;
+        const r: Vec3 = [p[0] - b.t[0], p[1] - b.t[1], p[2] - b.t[2]];
+        const rel: Vec3 = [u[0] - b.v[0] - (b.w[1] * r[2] - b.w[2] * r[1]), u[1] - b.v[1] - (b.w[2] * r[0] - b.w[0] * r[2]), u[2] - b.v[2] - (b.w[0] * r[1] - b.w[1] * r[0])];
+        const U = Math.hypot(rel[0], rel[1], rel[2]); if (U < 0.3) continue;
+        const d: Vec3 = [rel[0] / U, rel[1] / U, rel[2] / U], cos = dot(n, d), q = 0.5 * fl.rho * U * U, start: Vec3 = [p[0] + n[0] * 0.03, p[1] + n[1] * 0.03, p[2] + n[2] * 0.03];
+        if (fresh) {
+          let f = 0;
+          if (cos < -0.05 && clear(o, start, d, 8, -1) < 0) f |= 1;                                   // nothing upstream
+          if (cos > 0.05 && clear(o, start, d, 6) < 0) f |= 2;                                        // open wake behind
+          if (Math.abs(cos) < 0.85 && (fl.suction > 0 || fl.drop)) {
+            const back: Vec3 = [p[0] - n[0] * (2 * b.h[i] + 0.03), p[1] - n[1] * (2 * b.h[i] + 0.03), p[2] - n[2] * (2 * b.h[i] + 0.03)], behind = clear(o, back, n, 4.5, -1);
+            if (clear(o, start, n, 6) < 0 && behind > 0.06) f |= 4;                                   // open on this side, a closed space on the other
+          }
+          memo.flag[idx] = f;
+        }
+        const f = memo.flag[idx];
+        let cp = 0;
+        if (cos < -0.05 && f & 1) cp -= 0.8 * -cos;
+        if (cos > 0.05 && f & 2) cp += 0.5 * cos;
+        if (f & 4) { cp += fl.suction * (1 - Math.abs(cos)) * (1 - Math.abs(cos)); if (fl.drop) cp += fl.drop(p) / q; if (fl.inside) cp += fl.inside(p); }
+        if (cp) push(o, p, [n[0] * cp * q * dA, n[1] * cp * q * dA, n[2] * cp * q * dA]);
+      }
+    }
+  }
+
+  const run: HazardRun = {
+    kind: opts.kind, level: L, time: 0, done: false, ground: [0, 0, 0], air: null, rain: 0, water: null, vortex: null, flames: null, clock: 0,
+    step() { /* set below */ }, frame() { /* set below */ }, readout: () => [],
+    stop() {
+      for (const o of sim.objects) { o.ext.length = 0; o.body.resetForces(true); o.body.resetTorques(true); }
+      sim.moveGround([0, 0, 0]); run.ground = [0, 0, 0]; run.done = true;
+    },
+  };
+  const begin = () => { frameNo++; for (const o of sim.objects) { o.ext.length = 0; o.body.resetForces(false); o.body.resetTorques(false); } };
+  const loose = (o: Part) => !o.held && !o.ghost;
+
+  // ================= earthquake =================
+  if (opts.kind === 'earthquake') {
+    const pga = num('pga') * G, fg = num('fg'), dur = num('dur'), N = 28;
+    const env = (t: number) => (t < 0 || t > dur ? 0 : smooth(t / (0.18 * dur)) * (t < 0.55 * dur ? 1 : Math.exp(-3.2 * (t - 0.55 * dur) / (0.45 * dur))) * smooth((dur - t) / 1.5));
+    // each axis: a sum of sines whose acceleration spectrum peaks at the ground's own frequency (Kanai-Tajimi), with no drift
+    const axis = (scale: number, shift: number) => {
+      const c: { w: number; a: number; ph: number }[] = [];
+      for (let i = 0; i < N; i++) {
+        const f = 0.35 * Math.pow(12 / 0.35, (i + rand() * 0.8) / N), x = f / (fg * shift), z = 0.6;
+        const acc = Math.sqrt((1 + 4 * z * z * x * x) / ((1 - x * x) * (1 - x * x) + 4 * z * z * x * x)) * (f * f / (f * f + 0.25));
+        c.push({ w: 2 * Math.PI * f, a: acc / (4 * Math.PI * Math.PI * f * f), ph: rand() * 2 * Math.PI });
+      }
+      let peak = 0;
+      for (let t = 0; t < dur; t += 1 / 240) { let a = 0; for (const s of c) a -= s.a * s.w * s.w * Math.sin(s.w * t + s.ph); peak = Math.max(peak, Math.abs(a * env(t))); }
+      for (const s of c) s.a *= scale * pga / peak;
+      return (t: number) => { let d = 0; for (const s of c) d += s.a * Math.sin(s.w * t + s.ph); return d * env(t); };
+    };
+    const dx = axis(1, 1), dz = axis(0.85, 1.1), dy = axis(0.55, 1.6);
+    let t = 0, acc = 0, peak = 0, slide = 0; const v0: Vec3 = [0, 0, 0];
+    run.step = (dt) => {
+      t += dt; const g: Vec3 = [dx(t), dy(t), dz(t)], v: Vec3 = [(g[0] - run.ground[0]) / dt, (g[1] - run.ground[1]) / dt, (g[2] - run.ground[2]) / dt];
+      acc = Math.hypot(v[0] - v0[0], v[2] - v0[2]) / dt / G; if (t > 2 * dt) peak = Math.max(peak, acc);
+      v0[0] = v[0]; v0[1] = v[1]; v0[2] = v[2]; slide = Math.max(slide, Math.hypot(g[0], g[2]));
+      run.ground = g; sim.moveGround(g);
+      if (t > dur + 0.5) run.done = true;
+    };
+    run.frame = (dt) => { run.time += dt; };
+    run.readout = () => [['Time', `${fmt(Math.min(t, dur))} of ${fmt(dur, 0)} s`], ['Ground acceleration', `${fmt(acc, 2)} g`], ['Peak so far', `${fmt(peak, 2)} g`], ['Largest ground movement', `${fmt(slide * 1000, 0)} mm`]];
+  }
+
+  // ================= wind, storm, tornado =================
+  if (opts.kind === 'wind' || opts.kind === 'storm' || opts.kind === 'tornado') {
+    const V = num('v');
+    let speed = 0, gustNow = 0, peak = 0, bearing = th;
+    const ph = [rand() * 6.28, rand() * 6.28, rand() * 6.28, rand() * 6.28, rand() * 6.28];
+    // tornado: where its centre is
+    const rc = opts.kind === 'tornado' ? num('rc') : 0, travel = opts.kind === 'tornado' ? num('travel') : 0, startBack = 42;
+    let tx = centre[0] - dir[0] * startBack, tz = centre[2] - dir[2] * startBack;
+    const profile = (y: number) => Math.pow(clamp((y - floor) / 10, 0.03, 3), 0.14);            // slower near the ground (open-country power law)
+    const windAt = (p: Vec3): Vec3 => {
+      if (opts.kind !== 'tornado') { const s = speed * profile(p[1]); return [Math.cos(bearing) * s, 0, Math.sin(bearing) * s]; }
+      const rx = p[0] - tx, rz = p[2] - tz, r = Math.hypot(rx, rz) || 1e-3, ramp = smooth(run.time / 2);
+      const vt = ramp * V * (r < rc ? r / rc : Math.pow(rc / r, 0.7)), vr = -0.45 * vt * Math.min(1, r / rc), k = Math.pow(clamp((p[1] - floor) / 3, 0.05, 1), 0.1);
+      const up = ramp * (0.5 * V * Math.exp(-(r / (1.2 * rc)) * (r / (1.2 * rc))) + 0.12 * vt) * clamp((p[1] - floor) / 1.5, 0.15, 1);
+      return [(-rz / r * vt + rx / r * vr) * k + dir[0] * travel, up, (rx / r * vt + rz / r * vr) * k + dir[2] * travel];
+    };
+    // the pressure in a vortex falls towards its centre (cyclostrophic balance of a Rankine vortex); half of it is felt across a building's skin
+    const drop = (p: Vec3) => { const r = Math.hypot(p[0] - tx, p[2] - tz), ramp = smooth(run.time / 2); return 0.5 * ramp * AIR * V * V * (r < rc ? 1 - r * r / (2 * rc * rc) : rc * rc / (2 * r * r)); };
+    // Once a window or door has gone the wind gets in, and the inside of the building is pressurised: everything that encloses
+    // it is pushed outwards as well as pulled (internal pressure coefficient +0.55 with a dominant opening).
+    let holes: Vec3[] = [];
+    const inside = (p: Vec3) => { for (const h of holes) if (Math.hypot(p[0] - h[0], p[1] - h[1], p[2] - h[2]) < 9) return 0.55; return 0; };
+    const air: Fluid = { rho: AIR, vel: windAt, suction: 0.7, drop: opts.kind === 'tornado' ? drop : undefined, inside };
+    run.air = windAt;
+    run.rain = opts.kind === 'storm' ? 1 : opts.kind === 'tornado' ? 0.35 : opts.level >= 1 ? 0.5 : 0;
+    run.step = () => undefined;
+    run.frame = (dt) => {
+      run.time += dt; begin();
+      const t = run.time, turb = (Math.sin(0.9 * t + ph[0]) + 0.7 * Math.sin(2.3 * t + ph[1]) + 0.5 * Math.sin(5.1 * t + ph[2])) / 2.2;
+      if (opts.kind === 'tornado') {
+        tx += dir[0] * travel * dt; tz += dir[2] * travel * dt; run.vortex = { x: tx, z: tz, rc, vmax: V * smooth(t / 2) };
+        const gone = (tx - centre[0]) * dir[0] + (tz - centre[2]) * dir[2]; if (gone > 55) run.done = true;
+        const here = windAt([centre[0], floor + 3, centre[2]]); speed = Math.hypot(here[0], here[1], here[2]);
+      } else if (opts.kind === 'storm') {
+        // squalls: a burst every eight to twelve seconds, on top of a lighter wind, the direction swinging through tens of degrees
+        const cyc = (t + ph[3]) % 10, burst = cyc < 3.2 ? Math.sin(Math.PI * cyc / 3.2) : 0;
+        gustNow = 1 + num('gust') * (0.9 * burst + 0.35 * turb); speed = V * smooth(t / 3) * Math.max(0.35, gustNow);
+        bearing = th + num('veer') * Math.PI / 180 * Math.sin(0.21 * t + ph[4]);
+      } else {
+        gustNow = 1 + num('gust') * turb * 1.6; speed = V * smooth(t / 4) * gustNow; bearing = th + num('veer') * Math.PI / 180 * Math.sin(0.33 * t + ph[4]);
+      }
+      peak = Math.max(peak, speed);
+      holes = sim.objects.filter((o) => !isMember(o) && (o as Block).broken).map((o) => { const t = o.body.translation(); return [t.x, t.y, t.z] as Vec3; });
+      for (const o of sim.objects) if (loose(o)) pressure(o, boxOf(o), air);
+    };
+    const kmh = (v: number) => `${fmt(v * 3.6, 0)} km/h`;
+    run.readout = () => (opts.kind === 'tornado'
+      ? [['Wind at the centre of the scene', kmh(speed)], ['Peak so far', kmh(peak)], ['Wind in the core wall', kmh(V)], ['Pressure drop in the core', `${fmt(AIR * V * V / 1000, 1)} kPa`], ['Distance to the vortex', `${fmt(Math.hypot(tx - centre[0], tz - centre[2]), 0)} m`]]
+      : [['Wind speed at 10 m', kmh(speed)], ['Peak gust so far', kmh(peak)], ['Pressure on a wall facing it', `${fmt(0.5 * AIR * speed * speed * 0.8 / 1000, 2)} kPa`], ['Lift on a flat roof', `${fmt(0.5 * AIR * speed * speed * 0.7 / 1000, 2)} kPa`]]);
+  }
+
+  // ================= flood =================
+  if (opts.kind === 'flood') {
+    const D = num('depth'), U = num('u'), bore = num('front') > 0, rampLen = bore ? 5 : 0, riseT = bore ? 6 : 24;
+    const reach = (p: Vec3 | number[]) => (p[0] - centre[0]) * dir[0] + (p[2] - centre[2]) * dir[2];
+    let front = -34, rise = 0, afloat = 0;
+    const depthAt = (x: number, z: number) => D * rise * (bore ? smooth((front - reach([x, 0, z])) / rampLen) : 1);
+    const level = (x: number, z: number) => floor + depthAt(x, z);
+    run.water = { dir, floor, depth: D, front: bore ? front : null, ramp: rampLen, rise: 0, speed: U, level };
+    const water: Fluid = {
+      rho: WATER, suction: 0,
+      vel: (p) => {
+        const d = depthAt(p[0], p[2]); if (p[1] > floor + d) return null;
+        // fastest just behind the front of a bore; over the whole depth otherwise, slower near the bed
+        const s = U * (bore ? 0.6 + 0.7 * Math.exp(-Math.max(0, front - reach(p)) / 6) : smooth(run.time / 8)) * Math.pow(clamp((p[1] - floor) / Math.max(d, 0.05), 0.08, 1), 1 / 7) * Math.min(1, d / (0.4 * D));
+        return [dir[0] * s, 0, dir[2] * s];
+      },
+    };
+    run.step = () => undefined;
+    run.frame = (dt) => {
+      run.time += dt; begin();
+      if (bore) { front += U * 1.1 * dt; rise = 1; } else rise = smooth(run.time / riseT);
+      run.water!.front = bore ? front : null; run.water!.rise = rise; afloat = 0;
+      for (const o of sim.objects) {
+        if (!loose(o)) continue;
+        const b = boxOf(o), h = level(b.c[0], b.c[2]); if (h <= b.lo) continue;
+        // Archimedes: it is pushed up by the weight of the water it displaces, at the middle of the part of it that is under
+        const part = clamp((h - b.lo) / Math.max(b.hi - b.lo, 1e-4), 0, 1), lift = WATER * G * solidVolume(o) * part;
+        push(o, [b.c[0], b.lo + (Math.min(h, b.hi) - b.lo) / 2, b.c[2]], [0, lift, 0]);
+        if (lift > o.mass * G * 0.98 && part < 0.999) afloat++;
+        pressure(o, b, water);
+        // A body bobbing at the surface makes waves, and they carry its energy away: heave damping, set against the stiffness of
+        // its own waterplane (rho g A) so that it settles in a bob or two, as floating things do.
+        const plane = 8 * b.h[0] * b.h[1] * b.h[2] / Math.max(b.hi - b.lo, 1e-3);
+        push(o, b.c, [0, -1.4 * Math.sqrt(WATER * G * plane * o.mass) * b.v[1] * (part < 1 ? 1 : 0.3), 0]);
+        // and the water it sits in carries it along
+        const u = water.vel([b.c[0], Math.min(b.c[1], h - 0.01), b.c[2]]);
+        if (u) { const rx = u[0] - b.v[0], rz = u[2] - b.v[2], sp = Math.hypot(rx, rz), cd = 0.5 * WATER * 0.25 * part * plane * 0.3; push(o, b.c, [cd * sp * rx, 0, cd * sp * rz]); }
+      }
+    };
+    run.readout = () => [['Depth at the centre of the scene', `${fmt(depthAt(centre[0], centre[2]), 2)} m`], ['Current', `${fmt(U * (bore ? 1 : smooth(run.time / 8)), 1)} m/s`],
+      ['Push on a wall facing the current', `${fmt(0.5 * WATER * U * U * 1.3 / 1000, 1)} kPa`], ['Parts afloat', `${afloat}`]];
+  }
+
+  // ================= fire =================
+  if (opts.kind === 'fire') {
+    const wild = num('front') > 0, seeds = num('seeds');
+    const fireOf = (o: Part): Fire => {
+      if (!isMember(o)) {
+        const K = cat.SOLIDS[o.kind] as SolidSpec;
+        if (K.model === 'door') return { ...wood(0.7), ks: ALU_FY };
+        if (K.model) return { ks: ALU_FY, ke: ALU_E, tau: 2, melt: 660 };
+        if (!K.material) return /softwood|timber|plywood/i.test(K.made ?? '') ? wood(0.8) : /gas cylinder/i.test(K.made ?? '') ? { melt: -1, tau: 3 } : { tau: 10 };
+      }
+      return FIRE[matKey.get(o.mat) ?? ''] ?? mineral;
+    };
+    const thick = (o: Part) => (isMember(o) ? Math.min(o.L, 2 * o.half[1], 2 * o.half[2], Math.max(0.002, 2 * o.sec.A / (4 * (o.half[1] + o.half[2])) * 2)) : 2 * Math.min(o.half[0], o.half[1], o.half[2]));
+    const state = (o: Part): FireState => o.fire ?? (o.fire = { T: 20, burning: false, since: 0, char: 0, out: false });
+    const light = (o: Part) => { const s = state(o); if (s.burning || s.out) return; s.burning = true; s.since = run.clock; s.T = Math.max(s.T, 320); const t = o.body.translation(); sim.events.push({ type: 'ignite', point: [t.x, t.y, t.z], label: o.label }); };
+    // where it starts: the things that burn nearest the chosen point, a few metres apart
+    if (!wild) {
+      const fuel = sim.objects.filter((o) => fireOf(o).ignites).map((o) => ({ o, t: o.body.translation() })), lit: { x: number; z: number }[] = [];
+      fuel.sort((a, b) => Math.hypot(a.t.x - centre[0], a.t.z - centre[2]) - Math.hypot(b.t.x - centre[0], b.t.z - centre[2]));
+      for (const f of fuel) { if (lit.length >= seeds) break; if (lit.every((l) => Math.hypot(l.x - f.t.x, l.z - f.t.z) > 2.5)) { light(f.o); lit.push({ x: f.t.x, z: f.t.z }); } }
+    }
+    let frontS = -22, burning = 0, hottest = 20, gone = 0, idle = 0;
+    run.flames = wild ? { dir, s: frontS } : null;
+    run.step = () => undefined;
+    run.frame = (dt) => {
+      run.time += dt; const dm = dt * FIRE_RATE / 60; run.clock += dm;
+      if (wild) { frontS += 1.1 * dt; run.flames = { dir, s: frontS }; }
+      const all = sim.objects.map((o) => ({ o, b: boxOf(o), s: state(o), f: fireOf(o) }));
+      const src = all.filter((e) => e.s.burning).map((e) => {
+        const r = Math.abs(e.b.ax[0][0]) * e.b.h[0] + Math.abs(e.b.ax[1][0]) * e.b.h[1] + Math.abs(e.b.ax[2][0]) * e.b.h[2], rz = Math.abs(e.b.ax[0][2]) * e.b.h[0] + Math.abs(e.b.ax[1][2]) * e.b.h[1] + Math.abs(e.b.ax[2][2]) * e.b.h[2];
+        return { e, rx: r, rz, Tf: Math.min(1050, ISO834(run.clock - e.s.since + 0.5)) };
+      });
+      burning = src.length; hottest = 20; const dead: Part[] = [];
+      for (const e of all) {
+        const { o, b, s, f } = e; if (!loose(o) || s.out) continue;
+        // the gas round it: as hot as the hottest flame near it. Heat falls off within a metre to the side and reaches three metres up.
+        let Tenv = 20;
+        if (s.burning) Tenv = Math.min(1050, ISO834(run.clock - s.since + 0.5));
+        for (const q of src) {
+          if (q.e === e) continue;
+          const gx = Math.max(0, Math.abs(b.c[0] - q.e.b.c[0]) - q.rx), gz = Math.max(0, Math.abs(b.c[2] - q.e.b.c[2]) - q.rz), gh = Math.max(0, Math.hypot(gx, gz) - Math.max(b.h[0], b.h[2]) * 0.5);
+          const above = b.lo - q.e.b.hi, below = q.e.b.lo - b.hi, gv = above > 0 ? above / 3.2 : below > 0 ? below / 0.5 : 0;
+          const g = Math.exp(-gh / 0.9 - gv); if (g > 0.02) Tenv = Math.max(Tenv, 20 + (q.Tf - 20) * g);
+        }
+        if (wild) { const d = Math.abs((b.c[0] - centre[0]) * dir[0] + (b.c[2] - centre[2]) * dir[2] - frontS); Tenv = Math.max(Tenv, 20 + 1000 * Math.exp(-d / 4.5)); }
+        // a thin part follows the gas within a minute or two; a heavy one takes a quarter of an hour
+        const tau = f.tau ?? clamp(1.2 * thick(o) * 1000 * 0.5, 1.5, 22);
+        s.T += (Tenv - s.T) * (1 - Math.exp(-dm / tau));
+        hottest = Math.max(hottest, s.T);
+        if (f.ignites && !s.burning && s.T >= f.ignites) light(o);
+        if (s.burning && f.char) s.char += f.char / 1000 * dm;
+        // what is left: timber is as strong as ever inside the char line; metals and masonry lose strength with temperature
+        let ks = f.ks ? f.ks(s.T) : 1, ke = f.ke ? f.ke(s.T) : ks;
+        if (f.char) { const d0 = thick(o), wide = isMember(o) ? 2 * Math.max(o.half[1], o.half[2]) : 2 * Math.max(o.half[0], o.half[2]), a = Math.max(0, 1 - 2 * s.char / d0), w = Math.max(0, 1 - 2 * s.char / wide); ks *= a * a * w; ke *= a * a * a * w; }
+        o.k.s = Math.min(o.k.s, clamp(ks, 0.02, 1)); o.k.e = Math.min(o.k.e, clamp(ke, 0.02, 1));       // nothing gets its strength back when it cools
+        if (!isMember(o) && (o as Block).breaks && s.T > 180) sim.shatter(o as Block, 'heat');             // ordinary glass cracks at a difference of about 150 degrees
+        if (f.melt === -1 && s.T > 380) {                                                                  // a gas cylinder bursts
+          const t = o.body.translation(); sim.events.push({ type: 'blast', point: [t.x, t.y, t.z], label: o.label });
+          for (const n of all) { const dx = n.b.c[0] - t.x, dy = n.b.c[1] - t.y + 0.3, dz = n.b.c[2] - t.z, d = Math.hypot(dx, dy, dz); if (d < 6 && n.o !== o) { const J = Math.min(n.o.mass * 6, 2500 / (1 + d * d)) / (d || 1); n.o.body.applyImpulse({ x: dx * J, y: dy * J, z: dz * J }, true); if (n.f.ignites && d < 3.5) light(n.o); } }
+          s.out = true; dead.push(o); continue;
+        }
+        if ((f.char && 2 * s.char >= 0.92 * thick(o)) || (f.melt && f.melt > 0 && s.T >= f.melt)) { s.out = true; dead.push(o); }
+      }
+      for (const o of dead) { sim.burn(o); gone++; }
+      idle = burning || (wild && frontS < 30) ? 0 : idle + dt; if (idle > 6) run.done = true;
+    };
+    run.readout = () => [['Fire clock', `${fmt(run.clock, 0)} min`], ['Parts alight', `${burning}`], ['Hottest part', `${fmt(hottest, 0)} °C`], ['Gas temperature (ISO 834)', `${fmt(ISO834(run.clock), 0)} °C`], ['Burnt away', `${gone}`]];
+  }
+  return run;
+}
