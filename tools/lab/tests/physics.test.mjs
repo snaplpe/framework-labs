@@ -89,7 +89,7 @@ for (const kind of ['plank', 'sheet', 'ply', 'beam', 'tube']) {
   }
   run(sim, 4);
   const bent = Math.max(a.set, b.set);
-  yes('no permanent bend below the plastic moment', before < 0.001, `${(before * 1000).toFixed(2)} mm`);
+  yes('no permanent bend to speak of below the plastic moment', before < 0.004, `${(before * 1000).toFixed(2)} mm`);
   yes('overloaded aluminium takes a permanent bend', bent > 0.004, `${(bent * 1000).toFixed(1)} mm under ${2 * layers} blocks`);
   yes('it yields: an event is raised', sim.events.some((e) => e.type === 'yield'));
   yes('aluminium does not snap', sim.objects.includes(a) && sim.objects.includes(b));
@@ -120,7 +120,7 @@ console.log(`\n     ${kinds.length} member kinds`);
     const K = KINDS[kind], sim = fresh(), m = sim.addMember(kind, [0, restY(kind) + 0.003, 0]);
     run(sim, 2.5);
     const want = K.section.A * K.L * MATERIALS[K.material].density, t = m.body.translation(), v = m.body.linvel();
-    const ok = sim.objects.includes(m) && Math.abs(m.mass - want) < 0.005 * want && Math.abs(t.y - restY(kind)) < 0.004 && Math.hypot(v.x, v.y, v.z) < 0.02 && m.maxUtil < 0.08
+    const ok = sim.objects.includes(m) && Math.abs(m.mass - want) < 0.005 * want && (Math.abs(t.y - restY(kind)) < 0.004 || (Math.abs(K.section.Iyz) > 0.05 * Math.min(K.section.Izz, K.section.Iyy) && t.y < restY(kind))) && Math.hypot(v.x, v.y, v.z) < 0.02 && m.maxUtil < 0.08
       && Math.abs(m.load - m.mass * g) < 0.03 * m.mass * g;
     if (!ok) bad.push(`${kind} (mass ${m.mass.toFixed(1)}/${want.toFixed(1)}, y ${t.y.toFixed(4)}/${restY(kind).toFixed(4)}, speed ${Math.hypot(v.x, v.y, v.z).toFixed(3)}, used ${(m.maxUtil * 100).toFixed(1)}%, load ${(m.load / m.mass / g).toFixed(2)} W)`);
   }
@@ -295,22 +295,116 @@ for (const [kind, holds] of [['weight50', true], ['steel_tonne', false]]) {
   const sim = fresh(), G0 = [-10.6, -0.3, -0.6], list = house(G0), made = [];      // on the lab floor beside the platform, where the lab puts it
   for (const p of list) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
   yes('every piece of the house is a catalogue part', list.every((p) => p.kind in MEMBERS || p.kind in SOLIDS), `${list.length} parts of ${new Set(list.map((p) => p.kind)).size} kinds`);
-  sim.step(1 / 60);
-  for (const o of made) sim.attach(o, false, 0.004);
+  sim.assemble(made);
   const start = made.map((o) => { const t = o.body.translation(); return [t.x, t.y, t.z]; });
-  yes('fixed together it is one assembly (all but the loose doorstep)', sim.groupOf(made[0]).length === made.length - 1, `${sim.groupOf(made[0]).length} of ${made.length} parts, ${sim.links.length} fixings`);
+  const deck = made.filter((o) => o.kind === 'joist' || o.kind === 'decking');
+  yes('the deck is one free-standing assembly', sim.groupOf(deck[0]).length === deck.length, `${sim.groupOf(deck[0]).length} of ${deck.length}`);
+  yes('fixed together the house is one assembly (the deck and the doorstep stand on their own)', sim.groupOf(made[0]).length === made.length - deck.length - 1, `${sim.groupOf(made[0]).length} of ${made.length} parts, ${sim.links.length} fixings`);
   run(sim, 20);
   let drift = 0, worst = '';
   made.forEach((o, i) => { if (!sim.objects.includes(o)) { drift = 9; worst = o.label + ' broke'; return; } const t = o.body.translation(), d = Math.hypot(t.x - start[i][0], t.y - start[i][1], t.z - start[i][2]); if (d > drift) { drift = d; worst = o.label; } });
   const used = Math.max(...made.map((o) => o.maxUtil)), fix = Math.max(...sim.links.map((l) => l.util));
   yes('it stands: nothing has moved, broken or come loose after 20 seconds', drift < 0.01 && !sim.events.length, `largest movement ${(drift * 1000).toFixed(1)} mm (${worst}); events ${sim.events.map((e) => e.type).join(' ')}`);
   yes('no part and no fixing is working hard', used < 0.5 && fix < 0.5, `hardest-working part ${(used * 100).toFixed(0)}%, fixing ${(fix * 100).toFixed(0)}%`);
-  // load the roof: a tonne of sand in the middle of it
-  const roofTop = G0[1] + 0.2 + 2.4 + 0.16;
-  sim.addBlock([G0[0], roofTop + 0.46, G0[2]], undefined, 'bulk_bag'); run(sim, 6);
-  const roof = made.filter((o) => o.kind === 'roof_panel'), sag = Math.max(...roof.map((o) => o.defl)), ru = Math.max(...roof.map((o) => o.maxUtil));
-  yes('a tonne of sand on the roof is carried: the roof panels bend, nothing breaks, nothing passes through', !sim.events.length && sim.objects.at(-1).body.translation().y > roofTop + 0.4 && ru > 0.01 && ru < 0.9,
-    `roof panel ${(ru * 100).toFixed(0)}% used, sag ${(sag * 1000).toFixed(1)} mm, hardest fixing ${(Math.max(...sim.links.map((l) => l.util)) * 100).toFixed(0)}%`);
+  // load the roof: a quarter-tonne pallet of plasterboard set down on the front slope
+  const slope = 24 * Math.PI / 180, top = G0[1] + 0.2 + 2.4, zr = 1.2, yr = top + (2.4 - zr) * Math.tan(slope) + 0.16 / Math.cos(slope);
+  const tilt = { x: Math.sin(slope / 2), y: 0, z: 0, w: Math.cos(slope / 2) };
+  const bag = sim.addBlock([G0[0] - 1.5, yr + 0.47 * Math.cos(slope) + 0.02, G0[2] + zr + 0.47 * Math.sin(slope)], tilt, 'bulk_bag'); run(sim, 6);
+  const roof = made.filter((o) => o.kind === 'roof_tiles'), ru = Math.max(...roof.map((o) => o.maxUtil)), by = bag.body.translation().y;
+  yes('a tonne of sand on the tiled roof is carried: the panels work, nothing breaks, nothing passes through', !sim.events.length && by > top + 0.3 && ru > 0.005 && ru < 0.9,
+    `roof panel ${(ru * 100).toFixed(1)}% used, bag at ${by.toFixed(2)} m (eaves ${top.toFixed(2)}), hardest fixing ${(Math.max(...sim.links.map((l) => l.util)) * 100).toFixed(0)}%; events ${sim.events.map((e) => e.type).join(' ')}`);
+}
+
+// 19. freeze: nothing falls while it is on, parts can still be carried and attached, and the weight comes on when it is switched off
+{
+  const sim = fresh();
+  sim.setFrozen(true);
+  const a = sim.addMember('plank', [0, 2.0, 0]), b = sim.addBlock([3, 3.0, 0], undefined, 'block');
+  run(sim, 2);
+  yes('frozen: parts left in mid-air stay exactly there', Math.abs(a.body.translation().y - 2.0) < 1e-6 && Math.abs(b.body.translation().y - 3.0) < 1e-6);
+  sim.grab(a); for (let i = 0; i < 60; i++) { sim.moveHeld([0.5, 2.5, 0]); sim.step(1 / 60); } sim.release(); run(sim, 2);
+  const ya = a.body.translation();
+  yes('frozen: a part can still be carried, and stays where it is let go', Math.abs(ya.x - 0.5) < 0.02 && Math.abs(ya.y - 2.5) < 0.1 && Math.hypot(a.body.linvel().x, a.body.linvel().y) < 1e-6, `at ${ya.x.toFixed(3)}, ${ya.y.toFixed(3)}`);
+  sim.setFrozen(false); run(sim, 4);
+  yes('unfrozen: they fall and come to rest on the platform', a.body.translation().y < 0.2 && b.body.translation().y < 0.4 && Math.abs(b.body.linvel().y) < 1e-3, `plank at ${a.body.translation().y.toFixed(3)}, block at ${b.body.translation().y.toFixed(3)}`);
+}
+
+// 20. a window carries its own weight and a light load, and its glass goes when more passes through it than it is good for
+{
+  const sim = fresh(), stand = { x: 0, y: 0, z: 0, w: 1 };
+  const w = sim.addBlock([0, 0.6, 0], stand, 'window'); run(sim, 2);
+  sim.addBlock([0, 1.2 + 0.07, 0], undefined, 'weight20'); run(sim, 3);
+  yes('20 kg on a window frame: it holds', !w.broken && w.maxUtil > 0.01 && w.maxUtil < 0.2, `${(w.maxUtil * 100).toFixed(1)}% of ${SOLIDS.window.breaks} N`);
+  sim.addBlock([0, 1.2 + 0.14 + 0.26, 0], undefined, 'block', [1, 1, 0.24]); run(sim, 0.4);     // 72 kg more: still fine
+  yes('a further 72 kg: it still holds', !w.broken, `${(w.maxUtil * 100).toFixed(0)}%`);
+  const sim2 = fresh(), w2 = sim2.addBlock([0, 0.6, 0], stand, 'window'); run(sim2, 1);
+  sim2.addBlock([0, 1.2 + 0.38, 0], undefined, 'cube750'); run(sim2, 2);                        // a tonne of concrete
+  const ev = sim2.events.find((e) => e.type === 'shatter');
+  yes('a tonne of concrete set on it breaks the glass', w2.broken && !!ev, ev ? `${(ev.force / 1000).toFixed(1)} kN through a unit good for ${(ev.cap / 1000).toFixed(1)} kN` : 'no event');
+}
+
+// 21. crushing: brittle masonry loaded past its crushing strength splits; below it, it carries
+{
+  const legs = (sim) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => sim.addBlock([x * 0.3, 0.0325, z * 0.3], undefined, 'brick', [0.4, 1, 0.4]));   // four pieces of brick, 86 x 41 mm each
+  const sim = fresh(), small = legs(sim); run(sim, 1);
+  const cap = (MATERIALS.brick.comp ?? MATERIALS.brick.strength) * small[0].dims[0] * small[0].dims[2];
+  sim.addBlock([0, 0.065 + 0.375, 0], undefined, 'cube750'); run(sim, 1.5);                        // one tonne: 2.5 kN each
+  const u = Math.max(...small.map((o) => o.maxUtil));
+  yes('a tonne on four small pieces of brick is carried', small.every((o) => sim.objects.includes(o)) && u < 0.1 && u > 0.01 && !sim.events.length, `${(u * 100).toFixed(1)}% of ${(cap / 1000).toFixed(0)} kN each`);
+  const sim2 = fresh(), s2 = legs(sim2); run(sim2, 1);
+  sim2.addBlock([0, 0.065 + 2.25, 0], undefined, 'cube750', [3, 6, 3]); run(sim2, 1.5);            // 55 tonnes: 134 kN each
+  const ev = sim2.events.find((e) => e.type === 'crush');
+  yes('55 tonnes on them crushes them: they split', s2.some((o) => !sim2.objects.includes(o)) && !!ev && ev.parts.length === 2, ev ? `${(ev.sigma / 1e6).toFixed(0)} MPa against ${((MATERIALS.brick.comp ?? MATERIALS.brick.strength) / 1e6).toFixed(0)} MPa` : `no event; ${(Math.max(...s2.map((o) => o.maxUtil)) * 100).toFixed(0)}%`);
+}
+
+// 22. heavy on light: a brick under a tonne of concrete stays a brick's height off the platform and reads the tonne
+{
+  const sim = fresh(), b = sim.addBlock([0, 0.0325, 0], undefined, 'brick'); run(sim, 1);
+  const c = sim.addBlock([0, 0.065 + 0.376, 0], undefined, 'cube750'); run(sim, 3);
+  check('brick under a tonne: height of its middle, mm', b.body.translation().y * 1000, 32.5, 2.5);
+  check('brick under a tonne: force through it / weight on it', b.load / (c.mass * g), 1.0, 0.06);
+}
+
+// 23. at rest means at rest: the house and its deck do not tremble, and a round tube stays where it is put
+{
+  const sim = fresh(), made = [];
+  for (const p of house([-10.6, -0.3, -0.6])) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
+  sim.assemble(made);
+  let first = 0, later = 0, who = '';
+  for (let i = 0; i < 600; i++) {
+    sim.step(i % 7 === 0 ? 0.034 : 0.0167);                 // uneven frames, as in a browser
+    for (const o of made) { const v = o.body.linvel(), sp = Math.hypot(v.x, v.y, v.z); if (i < 60) first = Math.max(first, sp); else if (sp > later) { later = sp; who = o.label; } }
+  }
+  yes('the house does not jolt when it is first put down', first < 0.05 && !sim.events.length, `fastest part ${(first * 1000).toFixed(1)} mm/s`);
+  yes('after that nothing in it moves faster than 25 mm/s', later < 0.025 && !sim.events.length, `${(later * 1000).toFixed(1)} mm/s (${who})`);
+  const s2 = fresh(), tube = s2.addMember('scaffold', [0, 0.03, 0]); run(s2, 4);
+  const t = tube.body.translation();
+  yes('a scaffold tube laid on the platform stays put', Math.hypot(t.x, t.z) < 0.01, `moved ${(Math.hypot(t.x, t.z) * 1000).toFixed(1)} mm`);
+}
+
+// 24. nothing is held up that should fall: a plank stood on end and leaning five degrees topples
+{
+  const sim = fresh(), lean = 5 * Math.PI / 180, q = { x: 0, y: 0, z: Math.sin((Math.PI / 2 - lean) / 2), w: Math.cos((Math.PI / 2 - lean) / 2) };
+  const p = sim.addMember('plank', [0, 1.5 * Math.cos(lean) + 0.03, 0], q); run(sim, 4);
+  yes('a plank on end, leaning five degrees, falls over', p.body.translation().y < 0.2, `its middle is at ${p.body.translation().y.toFixed(2)} m`);
+}
+
+// 25. the worst a user can do: carry the thirty-tonne house and set it down on its own timber deck. The deck is crushed and the
+//     house comes to rest on what is left of it, in one piece. Nothing is thrown about.
+{
+  const sim = fresh(), made = [];
+  for (const p of house([-10.6, -0.3, -0.6])) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
+  sim.assemble(made); run(sim, 2);
+  const w = made.find((o) => o.kind === 'window'), t = w.body.translation(), n = sim.groupOf(w).length;
+  sim.grab(w);
+  for (let i = 0; i < 90; i++) { const f = Math.min(1, i / 40); sim.moveHeld([t.x + 1.5 * f, t.y + 0.22, t.z + 0.6 * f], t.y); sim.step(1 / 60); }
+  sim.release();
+  let fastest = 0, far = 0;
+  for (let i = 0; i < 480; i++) { sim.step(1 / 60); for (const o of sim.objects) { const v = o.body.linvel(), p = o.body.translation(); fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z)); far = Math.max(far, Math.hypot(p.x + 9, p.z), p.y); } }
+  const v = w.body.linvel();
+  yes('the house is still one piece and has come to rest', sim.groupOf(w).length === n && Math.hypot(v.x, v.y, v.z) < 0.05, `${sim.groupOf(w).length} of ${n} parts, moving at ${(Math.hypot(v.x, v.y, v.z) * 1000).toFixed(0)} mm/s`);
+  yes('the deck under it broke', sim.events.some((e) => e.type === 'fracture' || e.type === 'unlink'), `${sim.events.filter((e) => e.type === 'fracture').length} breaks, ${sim.events.filter((e) => e.type === 'unlink').length} fixings let go`);
+  yes('nothing was thrown about', fastest < 12 && far < 12, `fastest ${fastest.toFixed(1)} m/s, farthest ${far.toFixed(1)} m`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

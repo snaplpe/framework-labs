@@ -305,7 +305,7 @@ def concrete(g):
     small = g.mul(g.step(g.cells(g.at(60, 60, 0.0)), 0.095, 0.05), g.step(g.noise(g.at(9, 9, 3.0), 2), 0.46, 0.54))
     large = g.mul(g.step(g.cells(g.at(15, 15, 7.0)), 0.065, 0.04), g.step(g.noise(g.at(4, 4, 8.0), 2), 0.44, 0.52))
     hole = g.math('MAXIMUM', g.math('MAXIMUM', small, large), pin)
-    k = g.add(g.add(g.lin(cloud, 0.42, 0.79), g.lin(blot, 0.09, -0.045)), g.add(g.add(g.lin(mottle, 0.14, -0.07), g.lin(sand, 0.10, -0.05)), g.lin(fleck, -0.07)))
+    k = g.add(g.add(g.lin(cloud, 0.24, 0.88), g.lin(blot, 0.06, -0.03)), g.add(g.add(g.lin(mottle, 0.16, -0.08), g.lin(sand, 0.14, -0.07)), g.lin(fleck, -0.09)))
     col = g.tint(g.mix(blot, srgb(158, 157, 153), srgb(174, 172, 165)), k)
     col = g.mix(g.mul(hole, 0.85), col, srgb(58, 58, 56))
     rough = g.sat(g.add(g.add(0.84, g.lin(mottle, 0.10)), g.lin(hole, 0.06)))
@@ -316,9 +316,9 @@ def concrete(g):
 
 def galv(g):
     """Hot-dip galvanised steel: bright zinc with a small crystalline spangle."""
-    r1, r2, d = g.cellrand(g.at(95, 95, 0.0))
-    r3, _, _ = g.cellrand(g.at(31, 31, 4.0))
-    seam = g.step(g.edge(g.at(95, 95, 0.0)), 0.05, 0.0)
+    r1, r2, d = g.cellrand(g.at(170, 170, 0.0))
+    r3, _, _ = g.cellrand(g.at(60, 60, 4.0))
+    seam = g.step(g.edge(g.at(170, 170, 0.0)), 0.05, 0.0)
     feather = g.noise(g.vec(g.lin(g.x, 700, 0.0), g.add(g.mul(g.y, 700), g.mul(r2, 40)), g.mul(r1, 9.0)), 2)     # each crystal has its own sheen
     cloud = g.noise(g.at(2.0, 2.0, 7.0), 3)
     k = g.add(g.add(g.lin(r1, 0.10, 0.80), g.lin(r3, 0.04, -0.02)), g.add(g.lin(feather, 0.07, -0.035), g.lin(cloud, 0.06, -0.03)))
@@ -482,10 +482,11 @@ def oak(g):
     ray = g.mul(g.step(g.noise(g.at(55, 520, 6.0), 1), 0.70, 0.78), g.step(g.noise(g.at(1.2, 5, 7.0), 3), 0.40, 0.60))
     fibre = g.noise(g.at(8, 420, 8.0), 2)
     tone = g.noise(g.at(0.6, 2.4, 10.0), 3)
-    col = g.mix(g.mul(late, 0.85), srgb(205, 170, 118), srgb(160, 118, 70))
-    col = g.mix(g.mul(pore, 0.7), col, srgb(104, 72, 42))
-    col = g.mix(g.mul(ray, 0.55), col, srgb(226, 200, 150))
-    col = g.tint(col, g.add(g.lin(tone, 0.18, 0.91), g.lin(fibre, 0.10, -0.05)))
+    band = g.noise(g.at(0.25, 9, 12.0), 3, 0.6)                                           # broad darker and paler streaks from board to board of growth
+    col = g.mix(g.sat(g.add(g.mul(late, 0.9), g.lin(band, 0.5, -0.25))), srgb(208, 172, 118), srgb(150, 106, 60))
+    col = g.mix(g.mul(pore, 0.8), col, srgb(92, 62, 36))
+    col = g.mix(g.mul(ray, 0.7), col, srgb(232, 208, 158))
+    col = g.tint(col, g.add(g.lin(tone, 0.24, 0.88), g.lin(fibre, 0.14, -0.07)))
     rough = g.sat(g.add(g.add(0.62, g.lin(pore, 0.16)), g.add(g.lin(fibre, 0.08), g.lin(ray, -0.12))))
     height = g.sat(g.add(g.add(0.5, g.lin(late, 0.12)), g.add(g.add(g.lin(pore, -0.4), g.lin(fibre, 0.2, -0.1)), g.lin(ray, 0.06))))
     return col, height, rough
@@ -1117,6 +1118,42 @@ def membrane(g):
     height = g.sat(g.add(g.add(0.45, g.lin(lap, 0.25)), g.add(g.lin(ripple, 0.12, -0.06), g.lin(grain, 0.04, -0.02))))
     return col, height, rough
 
+def rooftile(g):
+    """Flat interlocking roof tiles in slate grey, laid broken-bond. x runs down the slope: a course every 300 mm, each lapping the one below."""
+    course = g.div(g.x, 0.300)
+    odd = g.mul(g.fract(g.mul(g.floor(course), 0.5)), 2.0)
+    along = g.add(g.div(g.y, 0.300), g.mul(odd, 0.5))
+    tu, tv = g.fract(course), g.fract(along)
+    lap = g.step(tu, 0.045, 0.0)                                                             # the shadow under each tile's leading edge
+    side = g.step(g.min(tv, g.sub(1.0, tv)), 0.020, 0.008)
+    cell = g.add(g.mul(g.floor(along), 7.0), g.mul(g.floor(course), 13.0))
+    shade = g.lin(g.noise(g.vec(g.mul(cell, 0.37), 1.0, 0.0), 0), 0.22, -0.11)
+    grit = g.noise(g.at(800, 800, 2.0), 1)
+    weather = g.noise(g.at(6, 3, 4.0), 3)
+    col = g.tint(g.rgb(*srgb(74, 78, 86)), g.add(g.add(0.98, shade), g.add(g.lin(grit, 0.16, -0.08), g.lin(weather, 0.10, -0.05))))
+    col = g.mix(g.max(lap, side), col, srgb(14, 15, 17))
+    rough = g.sat(g.add(0.62, g.lin(grit, 0.14)))
+    height = g.sat(g.add(g.add(g.lin(tu, -0.55, 0.85), g.lin(g.max(lap, side), -0.3)), g.lin(grit, 0.04, -0.02)))     # each tile tilts up towards its leading edge
+    return col, height, rough
+
+
+def blockwork(g):
+    """Fair-faced concrete blockwork: 440 x 215 blocks in stretcher bond with flush grey mortar. x runs up the wall."""
+    course = g.div(g.x, 0.225)
+    odd = g.mul(g.fract(g.mul(g.floor(course), 0.5)), 2.0)
+    along = g.add(g.div(g.y, 0.450), g.mul(odd, 0.5))
+    bu, bv = g.fract(along), g.fract(course)
+    joint = g.max(g.step(g.min(bu, g.sub(1.0, bu)), 0.013, 0.008), g.step(g.min(bv, g.sub(1.0, bv)), 0.026, 0.016))
+    cell = g.add(g.mul(g.floor(along), 7.0), g.mul(g.floor(course), 13.0))
+    shade = g.lin(g.noise(g.vec(g.mul(cell, 0.37), 1.0, 0.0), 0), 0.16, -0.08)
+    open_ = g.mul(g.step(g.cells(g.at(170, 170, 2.0)), 0.20, 0.08), g.step(g.noise(g.at(20, 20, 4.0), 2), 0.45, 0.55))    # the open texture of a dense block
+    grit = g.noise(g.at(600, 600, 6.0), 1)
+    col = g.tint(g.rgb(*srgb(150, 150, 146)), g.add(g.add(0.97, shade), g.add(g.lin(grit, 0.14, -0.07), g.lin(open_, -0.25))))
+    col = g.mix(joint, col, g.tint(g.rgb(*srgb(172, 170, 162)), g.lin(grit, 0.1, 0.95)))
+    rough = g.sat(g.add(0.88, g.lin(grit, 0.08)))
+    height = g.sat(g.add(g.add(0.6, g.lin(joint, -0.25)), g.add(g.lin(open_, -0.35), g.lin(grit, 0.1, -0.05))))
+    return col, height, rough
+
 
 # name: (graph, metres wide, metres high, pixels wide, pixels high)
 TEXTURES = {
@@ -1176,6 +1213,8 @@ TEXTURES = {
     'cladding': (cladding, 2.4, 1.2, 2048, 1024),
     'brickwork': (brickwork, 2.4, 1.2, 2048, 1024),
     'membrane': (membrane, 2.4, 1.2, 1024, 512),
+    'rooftile': (rooftile, 2.4, 1.2, 2048, 1024),
+    'blockwork': (blockwork, 1.8, 0.9, 2048, 1024),
 }
 
 

@@ -15,7 +15,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
-import { house } from './prebuilt';
+import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export type ViewMode = 'material' | 'util' | 'tension';
@@ -42,6 +42,8 @@ export interface Lab {
   spawn(kind: PartKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }, size?: Custom): void;
   turn(mode: 'yaw' | 'roll' | 'pitch', deg: number): void;
   removeSelected(): void;
+  place(what: PrebuiltKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }): void;   // drag a prebuilt assembly out of the panel
+  setFrozen(on: boolean): void;          // freeze: nothing falls or moves until it is switched off
   attach(): void;                        // fix the selected part to whatever it is touching
   detach(): void;
   setView(mode: ViewMode): void;
@@ -218,7 +220,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const solidGeo = new Map<string, THREE.BufferGeometry>();
   // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
   // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
-  function unitModel(model: 'window' | 'door' | 'slider', [W, H, D]: Vec3) {
+  type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar';
+  function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean) {
     const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
     const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
     const rod = (x: number, y: number, z: number, r: number, len: number, m: number) => { const g = new THREE.CylinderGeometry(r, r, len, 12); g.translate(x, y, z); geos.push(g); mi.push(m); };
@@ -234,7 +237,23 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       box(cx, cy, z, w - 2 * sash - 0.012, h - 2 * sash - 0.012, 0.024, 1);
     };
     const F = model === 'slider' ? 0.07 : 0.06;
-    frame(0, 0, W, H, F, D, 0, 0);
+    if (model === 'solar') {                                 // lying flat: a thin aluminium frame, dark glass, and the grid of cells showing through
+      const rim = 0.028, top = H / 2 - 0.004;                // an aluminium rim standing a few millimetres proud of the glass
+      box(0, -0.004, 0, W - 0.01, H - 0.012, D - 0.01, 0);
+      for (const sg of [-1, 1]) { box(sg * (W - rim) / 2, 0, 0, rim, H, D, 3); box(0, 0, sg * (D - rim) / 2, W - 2 * rim, H, rim, 3); }
+      box(0, top - 0.002, 0, W - 2 * rim, 0.004, D - 2 * rim, 5);
+      for (let i = 1; i < 10; i++) box(-W / 2 + rim + (W - 2 * rim) * i / 10, top + 0.0004, 0, 0.003, 0.0008, D - 2 * rim, 3);
+      for (let j = 1; j < 6; j++) box(0, top + 0.0004, -D / 2 + rim + (D - 2 * rim) * j / 6, W - 2 * rim, 0.0008, 0.003, 3);
+    } else if (model === 'garage') {                         // a sectional door: frame, four ribbed sections, a handle
+      frame(0, 0, W, H, F, D, 0, 0);
+      const ih = H - F, iw = W - 2 * F;
+      for (let i = 0; i < 4; i++) {
+        const y = -H / 2 + ih * (i + 0.5) / 4;
+        box(0, y, 0, iw, ih / 4 - 0.008, 0.045, 6);
+        for (const dy of [-0.3, 0.3]) box(0, y + dy * ih / 4, 0.024, iw, 0.01, 0.004, 0);
+      }
+      box(0, -H / 2 + ih * 0.3, 0.035, 0.16, 0.03, 0.03, 3);
+    } else frame(0, 0, W, H, F, D, 0, 0);
     if (model === 'window') {
       const two = W >= 0.9, iw = (W - 2 * F - (two ? F : 0)) / (two ? 2 : 1), ih = H - 2 * F;
       if (two) { box(0, 0, 0, F, ih, D * 0.8, 0); light(-(iw + F) / 2, 0, iw, ih, -0.01, 0); }                      // fixed light
@@ -247,7 +266,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       light(-iw / 2 + pw / 2, 0, pw, ih, 0.025, 0.045); light(iw / 2 - pw / 2, 0, pw, ih, -0.025, 0.045);          // two panels on separate tracks
       box(0, -H / 2 + F / 2, 0, iw, 0.012, D, 3);                                                                 // track
       rod(-0.045, 0, 0.065, 0.011, 0.5, 3); box(-0.045, 0.2, 0.05, 0.02, 0.02, 0.03, 3); box(-0.045, -0.2, 0.05, 0.02, 0.02, 0.03, 3);   // pull handle
-    } else {
+    } else if (model === 'door') {
       const side = W > 1.05 ? Math.min(0.3, W - 0.9) : 0, lw = W - 2 * F - (side ? side + F : 0), ih = H - 2 * F, lx = -W / 2 + F + lw / 2;
       box(lx, 0, 0, lw - 0.008, ih - 0.008, 0.05, 2);                                                             // the leaf
       for (const y of [-0.55, -0.18, 0.18, 0.55]) box(lx, y * ih / 2 * 1.6, 0.026, lw - 0.008, 0.008, 0.004, 0);   // inlaid lines across it
@@ -257,22 +276,26 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (side) { const sx = W / 2 - F - side / 2; box(sx - side / 2 - F / 2, 0, 0, F, ih, D * 0.8, 0); light(sx, 0, side, ih, 0, 0); }
       box(0, -H / 2 + 0.01, 0, W - 2 * F, 0.02, D, 3);                                                             // threshold
     }
-    const geo = mergeGeometries(geos, true);
-    geo.groups.forEach((g, i) => { g.materialIndex = mi[i]; });
+    // broken: the glass is gone
+    const keep = geos.map((_, i) => i).filter((i) => !(broken && mi[i] === 1));
+    const geo = mergeGeometries(keep.map((i) => geos[i]), true);
+    geo.groups.forEach((g, i) => { g.materialIndex = mi[keep[i]]; });
     return geo;
   }
-  const unitMats = (ghost: boolean): THREE.Material[] => [plain(0x2c3035, ghost, false), glassMat(ghost, false, 0x9cc3d4), pbr('oak', { relief: 1.3, tint: 0x6f5442, ghost }), plain(0xc9ccd0, ghost, true), plain(0x101112, ghost, false)];
+  const unitMats = (ghost: boolean): THREE.Material[] => [plain(0x2c3035, ghost, false), glassMat(ghost, false, 0x9cc3d4), pbr('oak', { relief: 1.3, tint: 0x6f5442, ghost }), plain(0xc9ccd0, ghost, true), plain(0x101112, ghost, false),
+    plain(0x141c33, ghost, true), plain(0x4a4f56, ghost, false)];      // 5 solar glass, 6 garage door sections
 
-  function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean) {
+  function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false) {
     const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
     const names = (K as { model?: string }).model ? [] : K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
-    const mats = names.map((n) => pbr(n.replace('!', ''), { relief: sk.relief, shine: sk.shine, tint: sk.tint, ghost }));
-    const key = `${kind}|${dims.join('|')}`;
+    const bare = (n: string) => n.replace(/[!^]/g, '');
+    const mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, ghost }));
+    const key = `${kind}|${dims.join('|')}|${broken ? 1 : 0}`;
     let geo = solidGeo.get(key);
-    const model = (K as { model?: 'window' | 'door' | 'slider' }).model;
-    if (model) { if (!geo) solidGeo.set(key, (geo = unitModel(model, dims))); return { geo, mats: unitMats(ghost) }; }
+    const model = (K as { model?: Model }).model;
+    if (model) { if (!geo) solidGeo.set(key, (geo = unitModel(model, dims, broken))); return { geo, mats: unitMats(ghost) }; }
     if (!geo) {
-      const size = (n: string) => TEXTURES[n.replace('!', '')] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!');
+      const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!'), turned = (n: string) => n.endsWith('^');     // ^: a wall map, drawn with x running up
       if (K.shape === 'cyl') {
         const r = dims[0] / 2, h = dims[1];
         geo = new THREE.CylinderGeometry(r, r, h, 48, 1);
@@ -291,7 +314,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
           const face = ax >= ay && ax >= az ? (nx > 0 ? 0 : 1) : ay >= az ? (ny > 0 ? 2 : 3) : (nz > 0 ? 4 : 5);
           const a = face < 2 ? pos.getZ(i) : pos.getX(i), b = face === 2 || face === 3 ? pos.getZ(i) : pos.getY(i);
           const da = face < 2 ? dims[2] : dims[0], db = face === 2 || face === 3 ? dims[2] : dims[1], n = names[face], t = size(n);
-          if (fit(n)) uv.setXY(i, a / da + 0.5, b / db + 0.5); else uv.setXY(i, (a + da / 2) / t.w + face * 0.37, (b + db / 2) / t.h + face * 0.23);
+          if (fit(n)) uv.setXY(i, a / da + 0.5, b / db + 0.5); else if (turned(n)) uv.setXY(i, (b + db / 2) / t.w, (a + da / 2) / t.h); else uv.setXY(i, (a + da / 2) / t.w + face * 0.37, (b + db / 2) / t.h + face * 0.23);
         }
       }
       solidGeo.set(key, geo);
@@ -335,7 +358,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   interface PartView {
-    o: Part; mesh: THREE.Mesh; stress: THREE.MeshStandardMaterial;
+    o: Part; mesh: THREE.Mesh; stress: THREE.MeshStandardMaterial; broken?: boolean;
     geo?: THREE.BufferGeometry; vk?: Uint8Array; by?: Float32Array; bz?: Float32Array;   // members: station and rest position of every vertex
   }
 
@@ -423,6 +446,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       seen.add(o.id);
       const t = o.body.translation(), q = o.body.rotation();
       v.mesh.position.set(t.x, t.y, t.z); v.mesh.quaternion.set(q.x, q.y, q.z, q.w);
+      if (!isMember(o) && o.broken && !v.broken) { v.broken = true; v.mesh.geometry = solidLook(o.kind, o.dims, false, true).geo; }
       v.mesh.material = viewMode !== 'material' && !o.ghost ? v.stress : isMember(o) ? (o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats) : solidLook(o.kind, o.dims, o.ghost).mats;
       v.mesh.castShadow = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass);
       if (isMember(o)) updateMember(o, v);
@@ -601,13 +625,25 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     sim.addMember('sheet', [-2.2, 0.01, 2.05], yaw(-0.08));
     // A modern single-storey house on the lab floor beside the platform, built only from catalogue parts and then fixed together
     // the way Attach does it, so it stands and carries as one. Detach a piece to take it apart.
-    const built: Part[] = [];
-    for (const p of house([-10.6, -PLATFORM.thick, -0.6])) {
-      if (isSolidKind(p.kind)) built.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
-      else built.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
+    build(PREBUILT.house.build([-10.6, -PLATFORM.thick, -0.6]));
+  }
+  // put a list of parts into the scene and fix together the ones that touch
+  function build(list: Placed[]) {
+    const made: Part[] = [];
+    for (const p of list) {
+      if (isSolidKind(p.kind)) made.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
+      else made.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
     }
-    sim.step(1 / 120);                                  // one step, so the physics knows what touches what
-    for (const o of built) sim.attach(o, false, 0.004);
+    sim.assemble(made);
+    return made;
+  }
+  // a prebuilt assembly dragged out of the panel: built where the cursor is and carried like a single part
+  function placePrebuilt(what: PrebuiltKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }) {
+    const a = aim(e) || { x: 0, y: 0, z: 0 }, made = build(PREBUILT[what].build([a.x, a.y + 3, a.z]));
+    const o = made.reduce((best, p) => (sim.groupOf(p).length > sim.groupOf(best).length ? p : best), made[0]);
+    sim.grab(o, null, made); selected = o; dragging = true; off = [0, 0]; controls.enabled = false; leftPanel = false;
+    if (e.target instanceof Element) { try { e.target.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ } }
+    steer(e);
   }
   starter();
 
@@ -621,6 +657,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   };
   function statusOf(o: Part) {
     const u = o.maxUtil;
+    if (sim.frozen) return 'Frozen';
+    if (!isMember(o) && o.broken) return 'Broken';
     if (isMember(o)) {
       if (o.piece) return 'Broken piece';
       if (o.buckled) return 'Buckled';
@@ -702,7 +740,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   function handleEvents() {
     for (const ev of sim.events.splice(0)) {
-      if (ev.type === 'unlink') {
+      if (ev.type === 'shatter') {
+        opts.onToast(`${ev.label} broke: ${fmt(ev.force / 1000, 1)} kN was passing through it and it is good for ${fmt(ev.cap / 1000, 1)} kN. Its glass is gone.`, 'bad');
+        flash('Broke', ev.point, 'tone-bad');
+      } else if (ev.type === 'crush') {
+        opts.onToast(`${ev.label} was crushed at ${fmt(ev.sigma / 1e6, 1)} MPa and split. It can take ${fmt((ev.mat.comp ?? ev.mat.strength) / 1e6, 0)} MPa.`, 'bad');
+        flash('Crushed', ev.point, 'tone-bad');
+      } else if (ev.type === 'unlink') {
         const unit = ev.how === 'levered off' ? 'kN m' : 'kN';
         opts.onToast(`${ev.a} came away from ${ev.b.toLowerCase()}: its ${ev.count} ${ev.fixing.name} were ${ev.how} at ${fmt(ev.force / 1000, 1)} ${unit}. Together they hold ${fmt(ev.cap / 1000, 1)} ${unit}.`, 'bad');
         flash('Tore off', ev.point, 'tone-bad');
@@ -771,7 +815,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   return {
     spawn, turn,
     removeSelected: () => removePart(selected),
-    attach, detach,
+    attach, detach, place: placePrebuilt,
+    setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
     reset: starter,

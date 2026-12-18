@@ -421,6 +421,12 @@ PARTS = {
     'fascia':      dict(outer=strip([[0.110, -0.050], [0.110, 0], [-0.110, 0], [-0.110, -0.020]], 0.003), holes=[], size=0.0012, shear=(0.22 * 0.003, 0.07 * 0.003 / 1.5), note='roof-edge fascia, 220 deep, 3 mm aluminium, 50 mm top return'),
     'downpipe':    ring_part(0.068, 0.002, 'rainwater downpipe 68 x 2', 24),
 
+    'roof_tiles':  dict(rect_part(0.160, 1.200, 0, '160 mm tiled roof panel (rafters, battens, tiles), 1200 wide'), size=0.012),
+    'partition':   dict(rect_part(0.100, 1.200, 0, '100 mm partition panel, 1200 wide'), size=0.010),
+    'gable':       dict(outer=[[0, -2.4], [0, 2.4], [1.2, 0]], holes=[], size=0.05, shear=(2.88 / 1.5, 2.88 / 1.5), pieces=[('poly', [[0, -2.4], [0, 2.4], [1.2, 0]])], note='gable-end wall panel: a triangle 4.8 m wide and 1.2 m high, 140 mm thick'),
+    'ridge':       dict(outer=strip([[0.11 * math.cos(math.radians(a)), 0.11 * math.sin(math.radians(a))] for a in range(-70, 71, 14)], 0.015), holes=[], size=0.005, shear=(0.002, 0.002), note='half-round ridge tile, 220 across'),
+    'gutter':      dict(outer=strip([[-0.056 * math.cos(math.radians(a)), 0.056 * math.sin(math.radians(a))] for a in range(-90, 91, 15)], 0.002), holes=[], size=0.0008, shear=(0.00015, 0.00015), note='half-round gutter, 112 across'),
+
     # ---- rail, piling and kerbs
     'rail':      dict(outer=rail(), holes=[], size=0.003, shear=(0.159 * 0.016, 0.140 * 0.016 / 1.5),
                       pieces=[('box', 0, 0.018, -0.070, 0.070), ('box', 0.018, 0.118, -0.008, 0.008), ('box', 0.118, 0.159, -0.0345, 0.0345)], note='flat-bottom rail, 54 kg/m class (54E1 size): 159 high, 140 foot, 69 head'),

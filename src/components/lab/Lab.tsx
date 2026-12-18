@@ -6,6 +6,7 @@ import ThemeToggle from '@/components/theme/ThemeToggle';
 import { CATALOGUE, KINDS, MATERIALS, SOLIDS, isSolidKind, type Material, type PartKind, type Section, type SolidSpec } from './engine/parts';
 import { TEXTURES } from './engine/textures';
 import type { Custom, Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
+import { PREBUILT, type PrebuiltKind } from './engine/prebuilt';
 import './lab.css';
 
 // The parts list is built from the catalogue in engine/parts.ts: a new part there shows up here with no further work.
@@ -137,6 +138,17 @@ export default function Lab() {
 
   const chooseView = (m: ViewMode) => { setView(m); engine.current?.setView(m); };
   const togglePins = () => { const on = !pins; setPins(on); engine.current?.setPins(on); };
+  const [frozen, setFrozen] = useState(false);
+  const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target;
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.toLowerCase() === 'z') toggleFreeze();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleFreeze]);
   const grab = useCallback((kind: PartKind, e: ReactPointerEvent<HTMLElement>, size: Custom | undefined) => {
     if (e.button !== 0 || !engine.current) return;
     e.preventDefault();
@@ -241,10 +253,20 @@ export default function Lab() {
             <p className="lab-pal-foot">Drag a part onto the platform. The gear changes its size first. Select a part and press Attach to fix it to what it touches. Drop a part back here to remove it.</p>
           </>
         ) : (
-          <div className="lab-empty">
-            <svg viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M6 30 22 21l16 9M6 30v-9l16-9 16 9v9M6 21l16 9 16-9M22 12v9" /></svg>
-            <p><b>Prebuilt is empty for now</b>Ready-made walls, floors and other assemblies will live here. You will drop them in like any part.</p>
-          </div>
+          <>
+            <div className="lab-pal-list">
+              {(Object.keys(PREBUILT) as PrebuiltKind[]).map((k) => (
+                <div key={k} className="lab-card">
+                  <div className="lab-part lab-prebuilt" data-prebuilt={k} role="button" tabIndex={0} title={`${PREBUILT[k].label}. Drag it into the scene.`}
+                    onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); engine.current?.place(k, e); } }}>
+                    <svg viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M5 22 22 9l17 13M9 20v15h26V20M18 35v-9h8v9" /></svg>
+                    <span><b>{PREBUILT[k].label}</b><small>{PREBUILT[k].note}</small></span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="lab-pal-foot">Drag a building into the scene. It is made only of catalogue parts, fixed together the way Attach fixes them, so it carries as one piece and comes apart under enough force. Detach a part to take it out.</p>
+          </>
         )}
       </aside>
       <div className="lab-split" role="separator" aria-orientation="vertical" aria-label="Resize the parts panel" tabIndex={0} title="Drag to resize. Double-click to reset."
@@ -265,6 +287,7 @@ export default function Lab() {
             </div>
             <div className="lab-tool-row">
               <button type="button" className="lab-tool" aria-pressed={pins} onClick={togglePins} disabled={view === 'tension'} title="Pin the three most loaded points in the scene"><i />Weak points</button>
+              <button type="button" className="lab-tool" aria-pressed={frozen} onClick={toggleFreeze} title="Freeze everything in place so you can build without parts falling. Press again to let the weight come on. (Z)"><i />Freeze</button>
               <button type="button" className="lab-tool" onClick={() => engine.current?.reset()}>Reset scene</button>
               <button type="button" className="lab-tool" onClick={() => engine.current?.clear()}>Clear all</button>
             </div>

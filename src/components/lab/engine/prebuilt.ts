@@ -26,8 +26,8 @@ const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b
 //   walls      140 mm wall panels 2.4 m tall, white render with a dark timber-clad corner, timber showing inside;
 //              short panels laid across as sills under the windows and lintels over every opening
 //   openings   a front door with a sidelight, a 2.4 m sliding glass door, three windows
-//   roof       four flat roof panels oversailing the walls, a fascia round the edge, two downpipes
-//   terrace    softwood deck boards on joists in front of the sliding door, and a paving-flag step at the front door
+//   roof       a pitched roof of tiled panels meeting at a ridge, on a gable panel at each end; ridge tiles, gutters, downpipes, two solar panels
+//   terrace    a free-standing softwood deck in front of the sliding door (boards on joists at 575 mm centres), and a paving-flag step at the front door
 // Nothing is glued by this list: the lab fixes the pieces together with Attach, the way a user would.
 export function house(at: [number, number, number]): Placed[] {
   const S = 0.2, T = 0.14, H = 2.4, W = 7.2, D = 4.8, R = 0.16, up = [0, 1, 0];
@@ -55,19 +55,33 @@ export function house(at: [number, number, number]): Placed[] {
   const side = D - 2 * T;
   panel(left, 'wall_clad', 0, side / 2); panel(left, 'wall_clad', side / 2, side);
   panel(right, 'wall_render', 0, (side - 1.2) / 2); windowBay(right, 'wall_render', (side - 1.2) / 2); panel(right, 'wall_render', (side + 1.2) / 2, side);
-  // roof: four panels spanning front to back, oversailing 0.5 m front and back and 0.3 m at the sides
-  const rl = D + 1.0, rw = (W + 0.6) / 4, ry = S + H + R / 2;
-  for (let i = 0; i < 4; i++) parts.push({ kind: 'roof_panel', L: rl, scale: [1, 1, rw / 1.2], pos: p(-W / 2 - 0.3 + rw * (i + 0.5), ry + 0.001, 0), quat: basis([0, 0, 1], up) });
-  // fascia: hooked over the roof edge all round
-  const fy = S + H + R - 0.11 + 0.004, edge: [number[], number, number, number][] = [[[0, 0, 1], 0, rl / 2, W + 0.6], [[0, 0, -1], 0, -rl / 2, W + 0.6], [[1, 0, 0], W / 2 + 0.3, 0, rl], [[-1, 0, 0], -W / 2 - 0.3, 0, rl]];
-  for (const [n, x, z, len] of edge) parts.push({ kind: 'fascia', L: len, pos: p(x + n[0] * 0.003, fy, z + n[2] * 0.003), quat: basis(cross(up, n), up) });
+  // pitched roof at 24 degrees. The underside of each slope passes through the outer top edge of its wall and they meet over the middle.
+  const pitch = 24 * Math.PI / 180, c = Math.cos(pitch), sn = Math.sin(pitch), rise = D / 2 * Math.tan(pitch), over = 0.45, len = (D / 2 + over) / c, top = S + H;
+  for (const x of [-W / 2 + T / 2, W / 2 - T / 2]) parts.push({ kind: 'gable', scale: [1, rise / 1.2, 1], pos: p(x, top + rise / 3, 0), quat: basis([1, 0, 0], up) });
+  const rw = (W + 0.5) / 4;
+  for (const sg of [1, -1]) {
+    const n = [0, c, sg * sn], down = [0, -sn, sg * c], mid = (D / 2 + over) / 2;                      // slope normal, and the way down the slope
+    const centre = (off: number): [number, number, number] => [0, top + rise - mid * Math.tan(pitch) + n[1] * off, sg * mid + n[2] * off];
+    for (let i = 0; i < 4; i++) { const q = centre(R / 2 + 0.002); parts.push({ kind: 'roof_tiles', L: len, scale: [1, 1, rw / 1.2], pos: p(-W / 2 - 0.25 + rw * (i + 0.5), q[1], q[2]), quat: basis(down, n) }); }
+    // gutter under the eaves edge
+    parts.push({ kind: 'gutter', L: W + 0.5, pos: p(0, top - over * Math.tan(pitch) - 0.02, sg * (D / 2 + over + 0.05)), quat: basis([1, 0, 0], up) });
+    // solar panels on the sunny slope
+    if (sg > 0) for (const x of [1.0, 2.8]) { const q = centre(R + 0.035 / 2 + 0.006); parts.push({ kind: 'solar', pos: p(x, q[1] + 0.12 * sn, q[2] - 0.12 * c), quat: basis([1, 0, 0], n) }); }
+  }
+  for (const x of [-(W + 0.5) / 4, (W + 0.5) / 4]) parts.push({ kind: 'ridge', L: (W + 0.5) / 2, pos: p(x, top + rise + R / c - 0.045, 0), quat: basis([1, 0, 0], up) });
   // downpipes at the two back corners
   for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) parts.push({ kind: 'downpipe', L: H, pos: p(x, S + H / 2, -D / 2 - 0.036), quat: basis(up, [0, 0, -1]) });
-  // terrace in front of the sliding door: four joists on edge, eleven deck boards across them
-  const dx0 = -1.5, dx1 = 3.3, dz = D / 2 + 0.3;
-  for (const x of [dx0 + 0.15, dx0 + 1.65, dx1 - 1.65, dx1 - 0.15]) parts.push({ kind: 'joist', L: 1.74, pos: p(x, 0.1, dz + 0.87), quat: basis([0, 0, 1], up) });
+  // terrace in front of the sliding door: free-standing, seven joists on edge at 575 mm centres, eleven deck boards across them
+  const dx0 = -1.3, dx1 = 2.3, dz = D / 2 + 0.3 + 0.02, nj = 7;
+  for (let i = 0; i < nj; i++) parts.push({ kind: 'joist', L: 1.74, pos: p(dx0 + 0.075 + (dx1 - dx0 - 0.15) * i / (nj - 1), 0.1, dz + 0.87), quat: basis([0, 0, 1], up) });
   for (let i = 0; i < 11; i++) parts.push({ kind: 'decking', L: dx1 - dx0, pos: p((dx0 + dx1) / 2, 0.2 + 0.0145, dz + 0.085 + i * 0.157), quat: basis([1, 0, 0], up) });
   // a step at the front door
   parts.push({ kind: 'flag', scale: [1, 2, 1], pos: p(-1.8, 0.05, D / 2 + 0.3 + 0.46), quat: basis([0, 0, 1], up) });
   return parts;
 }
+
+// What the Prebuilt tab offers.
+export const PREBUILT = {
+  house: { label: 'Modern house', note: '7.2 × 4.8 m · pitched tiled roof · deck', build: house },
+} satisfies Record<string, { label: string; note: string; build(at: [number, number, number]): Placed[] }>;
+export type PrebuiltKind = keyof typeof PREBUILT;
