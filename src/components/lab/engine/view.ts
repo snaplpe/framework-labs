@@ -13,8 +13,9 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
-import { KINDS, MATERIALS, MEMBERS, SECTIONS, SOLIDS, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
+import { KINDS, MATERIALS, MEMBERS, SOLIDS, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
+import { cabin } from './prebuilt';
 
 export type ViewMode = 'material' | 'util' | 'tension';
 export type Tone = 'ok' | 'warn' | 'bad';
@@ -503,62 +504,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   window.addEventListener('pointercancel', onCancel);
   window.addEventListener('keydown', onKey);
 
-  // ---------- scenery: a small timber cabin beside the platform ----------
-  // It is solid (parts can lean on it or sit on its roof) but it is not one of the parts: it cannot be moved and is not stress-checked.
-  (function house() {
-    const W = 3.2, D = 2.6, H = 2.1, T = 0.09, pitch = 35 * Math.PI / 180, rise = D / 2 * Math.tan(pitch), over = 0.25;
-    const g = new THREE.Group(); g.position.set(-6.4, -PLATFORM.thick, -1.7); scene.add(g);
-    const clad = pbr('clt', { tint: 0xe9d7b4 }), trim = plain(0xf1f0ea, false, false), zinc = pbr('galv', { shine: 1.2, mirror: true });
-    const add = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], x: number, y: number, z: number, ry = 0) => {
-      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = m.receiveShadow = true; g.add(m); return m;
-    };
-    const rect = (w: number, h: number, x = 0, y = 0) => { const p = new THREE.Path(); p.moveTo(x - w / 2, y); p.lineTo(x - w / 2, y + h); p.lineTo(x + w / 2, y + h); p.lineTo(x + w / 2, y); p.closePath(); return p; };
-    // a wall: its outline with door and window holes, clad in vertical boards (the board map is 3 m of board by 1.2 m across)
-    const wall = (outline: [number, number][], holes: THREE.Path[]) => {
-      const sh = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y))); sh.holes = holes;
-      const geo = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false }), uv = geo.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) / 3.0, uv.getX(i) / 1.2);
-      return geo;
-    };
-    const box: [number, number][] = [[-W / 2, 0], [W / 2, 0], [W / 2, H], [-W / 2, H]];
-    const gable: [number, number][] = [[-D / 2, 0], [D / 2, 0], [D / 2, H], [0, H + rise], [-D / 2, H]];
-    const door = rect(0.82, 1.92, -0.75, 0.02), win = rect(0.95, 0.85, 0.65, 0.95), sideWin = rect(0.8, 0.8, 0, 1.0);
-    add(new THREE.BoxGeometry(W + 0.5, 0.12, D + 0.5), pbr('concrete'), 0, 0.06, 0);
-    const y0 = 0.12;
-    add(wall(box, [door, win]), clad, 0, y0, D / 2 - T);
-    add(wall(box, []), clad, 0, y0, -D / 2);
-    add(wall(gable, [sideWin]), clad, W / 2, y0, 0, Math.PI / 2).position.x = W / 2 - T;
-    add(wall(gable, []), clad, -W / 2, y0, 0, Math.PI / 2);
-    // door, and windows: a white frame round a pane of glass
-    const frame = (w: number, h: number) => { const sh = new THREE.Shape(); sh.moveTo(-w / 2 - 0.05, -0.05); sh.lineTo(w / 2 + 0.05, -0.05); sh.lineTo(w / 2 + 0.05, h + 0.05); sh.lineTo(-w / 2 - 0.05, h + 0.05); sh.closePath(); sh.holes = [rect(w - 0.08, h - 0.08, 0, 0.04)]; return new THREE.ExtrudeGeometry(sh, { depth: T + 0.03, bevelEnabled: false }); };
-    add(new THREE.BoxGeometry(0.82, 1.92, 0.045), pbr('oak', { relief: 1.3, tint: 0x8d6a4c }), -0.75, y0 + 0.98, D / 2 - T / 2);
-    add(frame(0.82, 1.92), trim, -0.75, y0 + 0.02, D / 2 - T - 0.015);
-    add(new THREE.SphereGeometry(0.03, 12, 8), plain(0xb9bdc2, false), -0.45, y0 + 1.0, D / 2 + 0.01);
-    const pane = glassMat(false, false, 0x9fc4d6);
-    add(frame(0.95, 0.85), trim, 0.65, y0 + 0.95, D / 2 - T - 0.015); add(new THREE.BoxGeometry(0.9, 0.8, 0.012), pane, 0.65, y0 + 1.375, D / 2 - T / 2).castShadow = false;
-    add(frame(0.8, 0.8), trim, W / 2 - T - 0.015, y0 + 1.0, 0, Math.PI / 2); add(new THREE.BoxGeometry(0.012, 0.75, 0.75), pane, W / 2 - T / 2, y0 + 1.4, 0).castShadow = false;
-    // roof: real corrugated sheets (the same profile as the Corrugated sheet part), four each side, lapped at the ridge under a flashing
-    const slope = (D / 2 + over) / Math.cos(pitch), prof = SECTIONS.corrugated.outer;
-    const sheet = new THREE.ExtrudeGeometry(new THREE.Shape(prof.map((p) => new THREE.Vector2(p[1], p[0]))), { depth: slope, bevelEnabled: false, steps: 1 });
-    { const uv = sheet.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 3.0, uv.getY(i) / 0.6); }
-    const ridge = y0 + H + rise + 0.03;
-    for (const side of [1, -1]) for (let i = 0; i < 4; i++) {
-      const m = add(sheet, zinc, (i - 1.5) * 0.915 * side, ridge, 0);
-      m.rotation.order = 'YXZ'; m.rotation.set(pitch, side > 0 ? 0 : Math.PI, 0);
-      const cap = add(new THREE.BoxGeometry(0.93, 0.012, 0.2), zinc, (i - 1.5) * 0.915, ridge + 0.016, side * 0.08);
-      cap.rotation.x = side * pitch;
-    }
-    // what the physics sees: the pad, four walls and two roof slabs
-    const at = (x: number, y: number, z: number): Vec3 => [g.position.x + x, g.position.y + y, g.position.z + z];
-    sim.addFixedBox(at(0, 0.06, 0), [(W + 0.5) / 2, 0.06, (D + 0.5) / 2]);
-    for (const sgn of [1, -1]) {
-      sim.addFixedBox(at(0, y0 + H / 2, sgn * (D - T) / 2), [W / 2, H / 2, T / 2]);
-      sim.addFixedBox(at(sgn * (W - T) / 2, y0 + (H + rise * 0.5) / 2, 0), [T / 2, (H + rise * 0.5) / 2, D / 2]);
-      const c = slope / 2, a = sgn * pitch / 2;
-      sim.addFixedBox(at(0, ridge - c * Math.sin(pitch), sgn * c * Math.cos(pitch)), [W / 2 + 0.25, 0.02, slope / 2], { x: Math.sin(a), y: 0, z: 0, w: Math.cos(a) });
-    }
-  })();
-
   // ---------- starter scene ----------
   const yaw = (a: number): Quat => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
   function starter() {
@@ -570,6 +515,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     sim.addBlock([2.7, 0.25, -1.5], yaw(0.4));
     sim.addMember('tube', [1.7, 0.03, 2.3], yaw(0.12));
     sim.addMember('sheet', [-2.2, 0.01, 2.05], yaw(-0.08));
+    // a small cabin on the lab floor beside the platform, built from catalogue parts: every piece of it can be picked up and moved
+    for (const p of cabin([-6.3, -PLATFORM.thick, -1.6])) {
+      if (isSolidKind(p.kind)) sim.addBlock(p.pos, p.quat, p.kind, p.scale);
+      else sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined);
+    }
   }
   starter();
 

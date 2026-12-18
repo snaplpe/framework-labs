@@ -4,6 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember } from '../../../src/components/lab/engine/sim.ts';
 import { MATERIALS, MEMBERS, SOLIDS, scaleSection } from '../../../src/components/lab/engine/parts.ts';
 const KINDS = MEMBERS;
+import { cabin } from '../../../src/components/lab/engine/prebuilt.ts';
 
 await RAPIER.init();
 let failed = 0;
@@ -250,6 +251,22 @@ const strut = (kind) => {
   yes('it is not marked as a broken piece', !m.piece && sim.objects.includes(m), `${(m.maxUtil * 100).toFixed(0)}% used`);
   const tube = scaleSection(MEMBERS.chs.section, 1.5, 1.5), r = 0.1143 / 2 * 1.5, ri = r - 0.005 * 1.5;
   check('resized round tube: second moment vs pi (R^4 - r^4) / 4, cm4', tube.Izz * 1e8, Math.PI * (r ** 4 - ri ** 4) / 4 * 1e8, 0.01 * tube.Izz * 1e8);
+}
+
+// 15. the cabin: built only from catalogue parts, with nothing holding it together but weight and friction, it has to stand
+{
+  const sim = fresh(), made = [];
+  for (const p of cabin([0, 0, 0])) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
+  yes('every piece of the cabin is a catalogue part', made.length === 13 && cabin([0, 0, 0]).every((p) => p.kind in MEMBERS || p.kind in SOLIDS));
+  run(sim, 4);
+  const start = made.map((o) => { const t = o.body.translation(); return [t.x, t.y, t.z]; });
+  run(sim, 40);
+  let drift = 0, worst = '', used = 0;
+  made.forEach((o, i) => { const t = o.body.translation(), d = Math.hypot(t.x - start[i][0], t.y - start[i][1], t.z - start[i][2]); if (d > drift) { drift = d; worst = o.label; } used = Math.max(used, o.maxUtil); });
+  const roof = made.filter((o) => o.kind === 'osb22' || o.kind === 'corrugated');
+  yes('it stands: nothing has moved after 40 seconds', drift < 0.01 && made.every((o) => sim.objects.includes(o)) && !sim.events.length, `largest movement ${(drift * 1000).toFixed(1)} mm (${worst}), events ${sim.events.map((e) => e.type)}`);
+  yes('the roof is still up on the walls', roof.every((o) => o.body.translation().y > 1.5), roof.map((o) => o.body.translation().y.toFixed(2)).join(' '));
+  yes('no piece is working hard', used < 0.5, `most loaded piece at ${(used * 100).toFixed(0)}%`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

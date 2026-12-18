@@ -114,7 +114,6 @@ export interface Sim {
   world: RAPIER.World; objects: Part[]; events: SimEvent[]; held: Part | null; time: number; contacts: Contact[]; forceScale: number;
   addBlock(pos: Vec3, quat?: Quat, kind?: SolidKind, scale?: Vec3): Block;
   addMember(kind: MemberKind, pos: Vec3, quat?: Quat, L?: number, vel?: { lin: Vec3; ang: Vec3 } | null, uo?: number, scale?: [number, number], fullL?: number): Member;
-  addFixedBox(centre: Vec3, half: Vec3, quat?: Quat): void;
   remove(obj: Part): void;
   clear(): void;
   raycast(o: Vec3, d: Vec3, exclude?: Part | null): { obj: Part | null; point: Vec3; normal: { x: number; y: number; z: number } } | null;
@@ -179,11 +178,6 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return register({ ...carried(), id: nextId++, kind, shape: K.shape, dims: d, checked: !!K.material, label: K.label, mat, body, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0],
       mass: body.mass(), load: 0, sigma: 0, maxUtil: 0 });
   }
-  // scenery: something solid that never moves (the house)
-  function addFixedBox(centre: Vec3, half: Vec3, quat: Quat = QI) {
-    world.createCollider(R.ColliderDesc.cuboid(half[0], half[1], half[2]).setTranslation(centre[0], centre[1], centre[2]).setRotation(quat).setFriction(0.7).setRestitution(0.02), ground);
-  }
-
   function addMember(kind: MemberKind, pos: Vec3, quat: Quat = QI, L: number = MEMBERS[kind].L, vel: { lin: Vec3; ang: Vec3 } | null = null, uo = 0,
     scale: [number, number] = [1, 1], fullL: number = L): Member {
     const K = MEMBERS[kind], mat: Material = MATERIALS[K.material], sec = cat.scaleSection(K.section, scale[0], scale[1]);
@@ -550,7 +544,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
   const sim: Sim = {
     world, objects, events, held: null, time: 0, contacts, forceScale,
-    addBlock, addMember, addFixedBox, remove, clear, raycast, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
+    addBlock, addMember, remove, clear, raycast, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };
   return sim;
