@@ -12,7 +12,9 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { createSim, isMember, KINDS, NS, PLATFORM, type Member, type MemberKind, type Part, type PartKind, type Quat, type Vec3 } from './sim';
+import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
+import { KINDS, MATERIALS, type MemberKind, type PartKind } from './parts';
+import { TEXTURES } from './textures';
 
 export type ViewMode = 'material' | 'util' | 'tension';
 export type Tone = 'ok' | 'warn' | 'bad';
@@ -49,7 +51,7 @@ const tone = (u: number): Tone => (u < 0.5 ? 'ok' : u < 0.85 ? 'warn' : 'bad');
 export async function createLab(opts: LabOptions): Promise<Lab> {
   const { canvas } = opts;
   await RAPIER.init();
-  const sim = createSim(RAPIER);
+  const sim = createSim(RAPIER, { KINDS, MATERIALS });
 
   // ---------- renderer, camera, light ----------
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -74,32 +76,53 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   scene.add(sun);
 
   // ---------- materials (maps baked in Blender, see tools/lab) ----------
+  // Maps load the first time a part that uses them is put down. Until they arrive the part shows the map's average colour.
   const loader = new THREE.TextureLoader();
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const tex = (name: string, map: 'color' | 'normal' | 'orm') => {
-    const t = loader.load(`/textures/lab/${name}_${map}.webp`);
-    if (map === 'color') t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = aniso; t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    return t;
-  };
+  const texCache = new Map<string, { t: THREE.Texture; ready: boolean; wait: (() => void)[] }>();
+  function tex(name: string, map: 'color' | 'normal' | 'orm', mirror: boolean, use: (t: THREE.Texture) => void) {
+    const key = `${name}_${map}${mirror ? '~' : ''}`;
+    let e = texCache.get(key);
+    if (!e) {
+      const made = { ready: false, wait: [] as (() => void)[], t: loader.load(`/textures/lab/${name}_${map}.webp`, () => { made.ready = true; made.wait.splice(0).forEach((f) => f()); }) };
+      if (map === 'color') made.t.colorSpace = THREE.SRGBColorSpace;
+      made.t.anisotropy = aniso; made.t.wrapS = made.t.wrapT = mirror ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
+      texCache.set(key, (e = made));
+    }
+    const entry = e;
+    if (entry.ready) use(entry.t); else entry.wait.push(() => use(entry.t));
+  }
   // red = ambient occlusion, green = roughness, blue = metalness
-  const pbr = (name: string, relief = 1, extra: THREE.MeshStandardMaterialParameters = {}) => {
-    const orm = tex(name, 'orm');
-    return new THREE.MeshStandardMaterial({ map: tex(name, 'color'), normalMap: tex(name, 'normal'), normalScale: new THREE.Vector2(relief, relief),
-      roughnessMap: orm, metalnessMap: orm, aoMap: orm, roughness: 1, metalness: 1, ...extra });
+  const matCache = new Map<string, THREE.MeshStandardMaterial>();
+  function pbr(name: string, o: { relief?: number; shine?: number; mirror?: boolean; ghost?: boolean } = {}) {
+    const key = `${name}|${o.relief ?? 1}|${o.shine ?? 1}|${o.mirror ? 1 : 0}|${o.ghost ? 1 : 0}`;
+    let m = matCache.get(key);
+    if (m) return m;
+    const relief = o.relief ?? 1, metal = /steel|galv|stainless|alumin|iron|rebar|checker/.test(name);
+    m = new THREE.MeshStandardMaterial({ color: TEXTURES[name]?.tint ?? 0x999999, roughness: metal ? 0.45 : 0.8, metalness: metal ? 0.9 : 0, envMapIntensity: o.shine ?? 1,
+      transparent: !!o.ghost, opacity: o.ghost ? 0.5 : 1 });
+    const mat = m, mirror = !!o.mirror;
+    tex(name, 'color', mirror, (t) => { mat.map = t; mat.color.set(0xffffff); mat.needsUpdate = true; });
+    tex(name, 'normal', mirror, (t) => { mat.normalMap = t; mat.normalScale.set(relief, relief); mat.needsUpdate = true; });
+    tex(name, 'orm', mirror, (t) => { mat.roughnessMap = mat.metalnessMap = mat.aoMap = t; mat.roughness = mat.metalness = 1; mat.needsUpdate = true; });
+    matCache.set(key, m);
+    return m;
+  }
+  const plain = (color: number, ghost: boolean, metal = true) => {
+    const key = `#${color}|${ghost ? 1 : 0}|${metal ? 1 : 0}`;
+    let m = matCache.get(key);
+    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: metal ? 1 : 0, roughness: metal ? 0.45 : 0.3, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
+    return m;
   };
-  const concreteMat = pbr('concrete', 1);
-  const skins: Record<MemberKind, THREE.Material[]> = {
-    beam: [pbr('steel', 1.6, { envMapIntensity: 1.1 }), new THREE.MeshStandardMaterial({ color: 0xb4bac2, metalness: 1, roughness: 0.42 })],        // sawn ends are bright bare steel
-    tube: [pbr('aluminium', 1.2, { envMapIntensity: 1.25 }), new THREE.MeshStandardMaterial({ color: 0xd4d8dd, metalness: 1, roughness: 0.5 })],
-    plank: [pbr('timber', 1.3), pbr('timber_end', 1.2)],
-    ply: [pbr('plywood', 1.2), pbr('plywood_edge', 1)],
-    sheet: [pbr('drywall', 1), pbr('drywall_core', 1)],
+  const glassMat = (ghost: boolean, edge: boolean) => {
+    const key = `glass|${ghost ? 1 : 0}|${edge ? 1 : 0}`;
+    let m = matCache.get(key);
+    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color: edge ? 0x4f9c86 : 0x9fd2c3, metalness: 0, roughness: 0.03, envMapIntensity: 2.2,
+      transparent: true, opacity: (edge ? 0.85 : 0.42) * (ghost ? 0.6 : 1), depthWrite: edge })));
+    return m;
   };
+  const concreteMat = pbr('concrete'), ghostConcrete = pbr('concrete', { ghost: true });
   const stressMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.05 });
-  const ghostOf = (m: THREE.Material) => { const g = m.clone(); g.transparent = true; g.opacity = 0.5; return g; };
-  const ghostSkins = Object.fromEntries(Object.entries(skins).map(([k, ms]) => [k, ms.map(ghostOf)])) as Record<MemberKind, THREE.Material[]>;
-  const ghostConcrete = ghostOf(concreteMat);
 
   // ---------- the platform and the lab floor ----------
   // Platform top: trowelled concrete with a painted survey grid, drawn once on a canvas.
@@ -196,22 +219,39 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   })();
 
   // How each kind of member is skinned: which material each surface gets and how the maps (laid out in metres) land on it.
+  // Material slots: 0 the long surfaces, 1 the cut ends, 2 the narrow edges of a sheet, 3 the underside of a sheet.
   type UV = [number, number];
-  interface Style { edge(a: number[], b: number[]): { m: number; uv(p: number[], run: number, x: number): UV }; cap: { m: number; uv(p: number[]): UV } }
-  const wrap = (len: number, around: number): Style['edge'] => () => ({ m: 0, uv: (_p, run, x) => [x / len, run / around] });
-  const STYLE: Record<MemberKind, Style> = {
-    beam: { edge: wrap(3.0, 0.6), cap: { m: 1, uv: (p) => [p[1] * 4, p[0] * 4] } },
-    tube: { edge: wrap(3.0, 0.3), cap: { m: 1, uv: (p) => [p[1] * 4, p[0] * 4] } },
-    plank: { edge: wrap(3.0, 0.7), cap: { m: 1, uv: (p) => [p[1] / 0.3 + 0.5, p[0] / 0.05 + 0.5] } },
-    ply: {
-      edge: (a, b) => Math.abs(b[1] - a[1]) > 0.1 ? { m: 0, uv: (p, _r, x) => [x / 2.4, p[1] / 1.2 + 0.5] } : { m: 1, uv: (p, _r, x) => [x / 2.4, p[0] / 0.018 + 0.5] },
-      cap: { m: 1, uv: (p) => [(p[1] + 0.6) / 2.4, p[0] / 0.018 + 0.5] },
-    },
-    sheet: {                                              // face paper on top, grey back paper underneath, paper-wrapped long edges, chalky cut ends
-      edge: (a, b) => Math.abs(b[1] - a[1]) > 0.1 ? { m: 0, uv: (p, _r, x) => [x / 2.4, (a[0] > 0 ? 0 : 0.5) + (p[1] + 0.6) / 2.4] } : { m: 0, uv: (_p, _r, x) => [x / 2.4, 0.25] },
-      cap: { m: 1, uv: (p) => [(p[1] + 0.6) / 1.2, p[0] / 0.0125 + 0.5] },
-    },
-  };
+  type Edge = { m: number; uv(p: number[], run: number, x: number): UV };
+  interface Look { mats: THREE.Material[]; ghost: THREE.Material[]; edge(a: number[], b: number[], perimeter: number): Edge; cap: { m: number; uv(p: number[]): UV } }
+  const looks = new Map<MemberKind, Look>();
+  function lookOf(kind: MemberKind): Look {
+    let look = looks.get(kind);
+    if (look) return look;
+    const sk = KINDS[kind].skin, around = sk.panel ? 'true' : sk.around ?? 'mirror', mirror = around === 'mirror';
+    const size = (n: string) => TEXTURES[n] ?? { w: 1, h: 1 };
+    const make = (ghost: boolean): THREE.Material[] => {
+      if (sk.glass) return [glassMat(ghost, false), glassMat(ghost, true), glassMat(ghost, true), glassMat(ghost, false)];
+      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost });
+      const cap = typeof sk.cap === 'number' ? plain(sk.cap, ghost) : pbr(sk.cap, { relief: sk.relief, ghost });
+      const edge = sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost }) : face;
+      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost }) : face];
+    };
+    const f = size(sk.face), c = typeof sk.cap === 'string' ? size(sk.cap) : { w: 1, h: 1 }, at = sk.capAt ?? [0, 0], v0 = sk.v0 ?? 0;
+    let edge: Look['edge'];
+    if (kind === 'sheet')                                   // plasterboard: face paper on top, grey back paper underneath (the other half of the same map), paper-wrapped long edges
+      edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1 ? { m: 0, uv: (p, _r, x) => [x / 2.4, (a[0] > 0 ? 0 : 0.5) + (p[1] + 0.6) / 2.4] } : { m: 0, uv: (_p, _r, x) => [x / 2.4, 0.25] };
+    else if (sk.panel) {
+      const e = size(sk.panel.edge), bk = sk.panel.back ? size(sk.panel.back) : f;
+      edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1
+        ? (a[0] < 0 && sk.panel!.back ? { m: 3, uv: (p, _r, x) => [x / bk.w, p[1] / bk.h + 0.5] } : { m: 0, uv: (p, _r, x) => [x / f.w, p[1] / f.h + 0.5] })
+        : { m: 2, uv: (p, _r, x) => [x / e.w, p[0] / e.h + 0.5] };
+    } else if (around === 'true') edge = () => ({ m: 0, uv: (_p, run, x) => [x / f.w, (run + v0) / f.h] });
+    else if (around === 'fit') edge = (_a, _b, P) => ({ m: 0, uv: (_p, run, x) => [x / f.w, run / P] });
+    else edge = (_a, _b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: 0, uv: (_p, run, x) => [x / f.w, run * k] }; };   // whole mirror periods round the profile: no seam anywhere
+    look = { mats: make(false), ghost: make(true), edge, cap: { m: 1, uv: (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
+    looks.set(kind, look);
+    return look;
+  }
 
   interface PartView {
     o: Part; mesh: THREE.Mesh; stress: THREE.MeshStandardMaterial;
@@ -220,18 +260,19 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // A member is its cross-section swept along its length; each station's ring of vertices is moved every frame to show the bend.
   function buildMember(o: Member) {
-    const style = STYLE[o.kind], loops = [o.sec.outer, ...o.sec.holes], n = NS + 1;
+    const style = lookOf(o.kind), loops = [o.sec.outer, ...o.sec.holes], n = NS + 1;
     const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], by: number[] = [], bz: number[] = [];
-    const idx: number[][] = [[], []];
+    const idx: number[][] = [[], [], [], []];
     const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV) => { pos.push(o.xs[k], y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); by.push(y); bz.push(z); return pos.length / 3 - 1; };
     for (const pts of loops) {
       const E = pts.length;
       const en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz); return [dz / l, -dy / l]; });   // outward normal of each edge
       // corners gentler than about 50 degrees are shaded as one rounded surface (fillets, eased arrises)
       const vn = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j]; if (p[0] * q[0] + p[1] * q[1] < 0.64) return null; const l = Math.hypot(p[0] + q[0], p[1] + q[1]); return [(p[0] + q[0]) / l, (p[1] + q[1]) / l]; });
-      let run = 0;
+      let run = 0, perimeter = 0;
+      for (let j = 0; j < E; j++) { const a = pts[j], b = pts[(j + 1) % E]; perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]); }
       for (let j = 0; j < E; j++) {
-        const a = pts[j], b = pts[(j + 1) % E], len = Math.hypot(b[0] - a[0], b[1] - a[1]), st = style.edge(a, b);
+        const a = pts[j], b = pts[(j + 1) % E], len = Math.hypot(b[0] - a[0], b[1] - a[1]), st = style.edge(a, b, perimeter);
         const na = vn[j] ?? en[j], nb = vn[(j + 1) % E] ?? en[j];
         let prev = -1;
         for (let k = 0; k < n; k++) {
@@ -259,18 +300,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.length).fill(1), 3));
-    geo.setIndex([...idx[0], ...idx[1]]);
-    geo.addGroup(0, idx[0].length, 0); geo.addGroup(idx[0].length, idx[1].length, 1);
+    geo.setIndex(idx.flat());
+    for (let m = 0, at = 0; m < idx.length; at += idx[m++].length) if (idx[m].length) geo.addGroup(at, idx[m].length, m);
     return { geo, vk: Uint8Array.from(vk), by: Float32Array.from(by), bz: Float32Array.from(bz) };
   }
   function updateMember(o: Member, v: PartView) {
     const geo = v.geo!, vk = v.vk!, by = v.by!, bz = v.bz!, pos = geo.attributes.position.array as Float32Array, col = geo.attributes.color.array as Float32Array;
-    const fy = o.mat.strength;
+    const ft = o.mat.strength, fc = o.mat.comp ?? ft;
     for (let i = 0, n = vk.length; i < n; i++) {
       const k = vk[i];
       pos[i * 3 + 1] = by[i] + o.v[k]; pos[i * 3 + 2] = bz[i] + o.w[k];
       if (viewMode === 'material') continue;
-      if (viewMode === 'util') ramp(o.util[k]); else diverge(sim.fibreStress(o, k, by[i], bz[i]) / fy);
+      if (viewMode === 'util') ramp(o.util[k]); else { const f = sim.fibreStress(o, k, by[i], bz[i]); diverge(f > 0 ? f / ft : f / fc); }
       col[i * 3] = tmpC.r; col[i * 3 + 1] = tmpC.g; col[i * 3 + 2] = tmpC.b;
     }
     geo.attributes.position.needsUpdate = true;
@@ -284,7 +325,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     let v: PartView;
     if (isMember(o)) {
       const m = buildMember(o);
-      v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, skins[o.kind]) };
+      v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind).mats) };
       v.mesh.frustumCulled = false;
     } else v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(blockGeo, concreteMat) };
     v.mesh.castShadow = v.mesh.receiveShadow = true;
@@ -299,8 +340,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       seen.add(o.id);
       const t = o.body.translation(), q = o.body.rotation();
       v.mesh.position.set(t.x, t.y, t.z); v.mesh.quaternion.set(q.x, q.y, q.z, q.w);
-      v.mesh.material = o.ghost ? (isMember(o) ? ghostSkins[o.kind] : ghostConcrete) : viewMode !== 'material' ? v.stress : isMember(o) ? skins[o.kind] : concreteMat;
-      v.mesh.castShadow = !o.ghost;
+      v.mesh.material = o.ghost ? (isMember(o) ? lookOf(o.kind).ghost : ghostConcrete) : viewMode !== 'material' ? v.stress : isMember(o) ? lookOf(o.kind).mats : concreteMat;
+      v.mesh.castShadow = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass);
       if (isMember(o)) updateMember(o, v);
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
       else if (viewMode === 'tension') diverge(-o.maxUtil, v.stress.color);      // a block is only ever squeezed
@@ -447,36 +488,42 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // ---------- readouts ----------
   const faceOf = (o: Member) => {                          // which face of the member the peak tension is on, in plain words
-    const [sy, sz] = o.tensionSide;
-    if (!sy && !sz) return 'whole section';
-    const q = o.body.rotation(), w = new THREE.Vector3(0, sy * o.sec.hy, sz * o.sec.hz).applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w)).normalize();
+    if (!o.tensionAt[0] && !o.tensionAt[1]) return 'whole section';
+    // the direction across the section in which the stress rises fastest
+    const k = o.tensionK, s0 = sim.fibreStress(o, k, 0, 0), gy = sim.fibreStress(o, k, 1, 0) - s0, gz = sim.fibreStress(o, k, 0, 1) - s0;
+    const q = o.body.rotation(), w = new THREE.Vector3(0, gy, gz).applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w)).normalize();
     return w.y < -0.5 ? 'underside' : w.y > 0.5 ? 'top face' : 'side face';
   };
   function statusOf(o: Part) {
     const u = o.maxUtil;
     if (isMember(o)) {
       if (o.piece) return 'Broken piece';
+      if (o.buckled) return 'Buckled';
       if (o.set > 0.002) return 'Permanently bent';
-      if (u >= 1) return o.mat.brittle ? 'Past its limit' : 'Yielding at the surface';
+      if (u >= 1) return o.mode === 'buckling' ? 'Past its buckling load' : o.mat.brittle ? 'Past its limit' : 'Yielding at the surface';
     }
     return u < 0.5 ? 'Within capacity' : u < 0.85 ? 'Working hard' : 'Close to its limit';
   }
+  const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
   function inspect(): Snapshot['inspector'] {
     const o = sim.held || hovered || selected || sim.objects[0];
     if (!o) return null;
-    const u = o.maxUtil, mat = o.mat, mpa = (v: number, d = 1) => fmt(v / 1e6, d) + ' MPa';
-    const rows: Row[] = [{ label: 'Material', value: mat.name }, { label: 'Mass', value: fmt(o.mass, 0) + ' kg' }];
-    const cap = mat.limit[0].toUpperCase() + mat.limit.slice(1);
-    if (!isMember(o)) rows.push({ label: 'Force passing through', value: fmt(o.load / 1000, 2) + ' kN' }, { label: 'Bearing stress', value: mpa(o.sigma, 3) },
-      { label: cap, value: mpa(mat.strength, 0) }, { label: 'Used', value: fmt(u * 100, 2) + '%' });
+    const u = o.maxUtil, mat = o.mat, mpa = (v: number, d = 1) => fmt(v / 1e6, d) + ' MPa', kn = (v: number) => fmt(v / 1000, 2) + ' kN';
+    const rows: Row[] = [{ label: 'Material', value: mat.name }];
+    if (!isMember(o)) rows.push({ label: 'Mass', value: fmt(o.mass, 0) + ' kg' }, { label: 'Force passing through', value: kn(o.load) }, { label: 'Bearing stress', value: mpa(o.sigma, 3) },
+      { label: upper(mat.limit), value: mpa(mat.strength, 0) }, { label: 'Used', value: fmt(u * 100, 2) + '%' });
     else {
-      rows.push({ label: o.mode === 'shear' ? 'Peak shear stress' : 'Peak bending stress', value: mpa(o.sigma) },
-        o.mode === 'shear' ? { label: 'Shear strength', value: mpa(mat.shear) } : { label: cap, value: mpa(mat.strength, 0) },
-        { label: 'Used', value: fmt(u * 100, 0) + '%' });
+      rows.push({ label: 'Section', value: KINDS[o.kind].size }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' });
+      if (o.mode === 'buckling') rows.push({ label: 'Axial load', value: kn(-o.axial) }, { label: 'Buckling load (Euler)', value: kn(o.Pcr) });
+      else if (o.mode === 'shear') rows.push({ label: 'Peak shear stress', value: mpa(o.sigma) }, { label: 'Shear strength', value: mpa(o.cap) });
+      else if (o.mode === 'compression') rows.push({ label: 'Peak compressive stress', value: mpa(o.sigma) }, { label: mat.comp ? 'Compressive strength' : upper(mat.limit), value: mpa(o.cap, 0) });
+      else rows.push({ label: 'Peak bending stress', value: mpa(o.sigma) }, { label: upper(mat.limit), value: mpa(o.cap, 0) });
+      rows.push({ label: 'Used', value: fmt(u * 100, 0) + '%' });
       if (o.tension > 0.02 * mat.strength) rows.push({ label: 'Peak tension', value: `${mpa(o.tension)} · ${faceOf(o)}` });
+      if (o.mode !== 'buckling' && o.axial < -0.05 * o.Pcr) rows.push({ label: 'Buckling load used', value: fmt(-o.axial / o.Pcr * 100, 0) + '%' });
       rows.push({ label: 'Deflection', value: fmt(o.defl * 1000, 1) + ' mm' + (o.defl > 0.001 ? ` · L/${Math.round(o.L / o.defl)}` : '') });
       if (o.set > 0.0005) rows.push({ label: 'Permanent bend', value: fmt(o.set * 1000, 1) + ' mm' });
-      rows.push({ label: 'Contact forces', value: fmt(o.load / 1000, 2) + ' kN' });
+      rows.push({ label: 'Contact forces', value: kn(o.load) });
     }
     return { eyebrow: o === sim.held ? 'Carrying' : o === hovered ? 'Under the cursor' : 'Selected part', name: o.label + (isMember(o) ? ` · ${fmt(o.L, 2)} m` : ''),
       status: statusOf(o), tone: isMember(o) && o.set > 0.002 ? 'bad' : tone(u), used: clamp(u, 0, 1), rows };
@@ -504,7 +551,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (viewMode === 'tension') {
         el.className = 'lab-pin is-tension tone-' + tone(o.tension / o.mat.strength);
         b.textContent = fmt(o.tension / 1e6, 1) + ' MPa'; s.textContent = 'tension';
-        place(el, sim.memberPoint(o, o.tensionK, o.tensionSide[0] * o.sec.hy, o.tensionSide[1] * o.sec.hz));
+        place(el, sim.memberPoint(o, o.tensionK, o.tensionAt[0], o.tensionAt[1]));
       } else {
         el.className = 'lab-pin tone-' + tone(o.maxUtil);
         b.textContent = Math.round(o.maxUtil * 100) + '%'; s.textContent = fmt(o.sigma / 1e6, 1) + ' MPa';
@@ -521,12 +568,19 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (const ev of sim.events.splice(0)) {
       if (ev.type === 'fracture') {
         if (ev.parts[0]) selected = ev.parts[0];
-        const cap = ev.mode === 'shear' ? `shear strength is ${fmt(ev.mat.shear / 1e6, 1)} MPa` : `${ev.mat.limit} is ${fmt(ev.mat.strength / 1e6, 0)} MPa`;
-        opts.onToast(`${ev.label} snapped at ${fmt(ev.sigma / 1e6, 1)} MPa. Its ${cap}.`, 'bad');
-        flash('Snapped', ev.point, 'tone-bad');
+        const at = fmt(ev.sigma / 1e6, 1), cap = fmt(ev.cap / 1e6, ev.cap < 2e7 ? 1 : 0);
+        opts.onToast(ev.mode === 'buckling' ? `${ev.label} buckled and snapped. A strut this slender bows sideways at ${cap} MPa, long before the material itself gives out.`
+          : ev.mode === 'shear' ? `${ev.label} snapped at ${at} MPa. Its shear strength is ${cap} MPa.`
+          : ev.mode === 'compression' ? `${ev.label} was crushed at ${at} MPa. It can take ${cap} MPa in compression.`
+          : `${ev.label} snapped at ${at} MPa. Its ${ev.mat.limit} is ${cap} MPa.`, 'bad');
+        flash(ev.mode === 'buckling' ? 'Buckled' : 'Snapped', ev.point, 'tone-bad');
       } else if (ev.type === 'yield') {
-        opts.onToast(`${ev.label} has yielded. Past ${fmt(ev.mat.strength / 1e6, 0)} MPa the metal stretches for good, so the bend stays.`, 'warn');
+        opts.onToast(ev.mat.hingeAtLimit ? `${ev.label} has cracked and hinged: its reinforcement has yielded, so the bend stays.`
+          : `${ev.label} has yielded. Past ${fmt(ev.mat.strength / 1e6, 0)} MPa it stretches for good, so the bend stays.`, 'warn');
         flash('Yielded', ev.point, 'tone-warn');
+      } else if (ev.type === 'buckle') {
+        opts.onToast(`${ev.label} has buckled under ${fmt(ev.force / 1000, 1)} kN. As a pin-ended strut it can carry ${fmt(ev.Pcr / 1000, 1)} kN; the bow is permanent.`, 'warn');
+        flash('Buckled', ev.point, 'tone-warn');
       }
     }
     for (let i = flashes.length - 1; i >= 0; i--) { const s = flashes[i]; if (performance.now() > s.until) { s.el.remove(); flashes.splice(i, 1); } else place(s.el, s.point, 70); }
@@ -549,6 +603,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (f) {
       const v = views.get(f.id)!; frameBox.position.copy(v.mesh.position); frameBox.quaternion.copy(v.mesh.quaternion);
       if (h && landing) frameBox.position.set(landing[0], landing[1], landing[2]);     // outline of where it will land
+      frameBox.position.add(va.set(f.off[0], f.off[1], f.off[2]).applyQuaternion(frameBox.quaternion));
       frameBox.scale.set(f.half[0] * 2 + 0.03, f.half[1] * 2 + 0.03, f.half[2] * 2 + 0.03);
       (frameBox.material as THREE.LineBasicMaterial).opacity = f === h || f === hovered ? 0.95 : 0.45;
     }

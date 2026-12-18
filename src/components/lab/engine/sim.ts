@@ -9,25 +9,27 @@
 // its length: bending moment about both axes, shear both ways and axial force,
 // with the member's own weight and inertia included (d'Alembert). From those:
 //   fibre stress   sigma(y, z) = N / A - Mz * y / Izz - My * z / Iyy   (tension positive)
+//                  for sections with a product of inertia (angles, Z-purlins) the full unsymmetric form is used,
+//                  so they are stressed, and lean, the way they really do
 //   shear stress   tau = V / Av
+//   buckling       a member in compression is checked against its Euler load, pi^2 E Imin / L^2 (pin-ended strut)
 //   shape          curvature = M / EI (+ any permanent plastic curvature), integrated twice
+// Tension and compression are compared with their own strengths, which matters for concrete, stone,
+// cast iron and glass: they crack on the stretched side long before they crush.
 // The member's collision shape follows the solved shape, so loads sit in the sag.
 //
 // What happens at the limit depends on the material:
-//   brittle (timber, plywood, plasterboard): it snaps where the stress peaked
-//   ductile (steel, aluminium): the outer fibres yield at 100%; once the whole
-//     section has yielded (the plastic moment) a hinge forms and the member
-//     bends permanently
+//   brittle (timber, boards, stone, glass, cast iron, composites): it snaps where the stress peaked
+//   ductile (steel, aluminium, PVC, reinforced concrete): the outer fibres yield at 100%; once the
+//     whole section has yielded (the plastic moment) a hinge forms and the member bends permanently
 //
-// Adding a part: every part follows the same recipe.
-//   1. Real material data in MATERIALS.
-//   2. Its real cross-section in tools/lab/sections.py (Gmsh integrates the properties), then a KINDS entry.
-//   3. Nothing else. Stress, tension points, deflection, yielding, fracture,
-//      carrying and rotation all come from the shared code below.
+// The parts themselves (materials, cross-sections, sizes) are data in parts.ts and are handed to createSim.
 
 import type RAPIER from '@dimforge/rapier3d-compat';
+import type { BlockSpec, Material, MemberKind, MemberSpec, Section } from './parts';
 
 type Rapier = typeof RAPIER;
+export interface Catalogue { KINDS: Record<MemberKind, MemberSpec> & { block: BlockSpec }; MATERIALS: Record<string, Material> }
 
 const G = 9.81;
 export const NS = 24;                 // station intervals along a member
@@ -35,83 +37,11 @@ const DT = 1 / 120;                   // fixed physics step
 const TAU = 0.09;                     // smoothing time for the force diagrams, seconds
 const PLASTIC_RATE = 0.8;             // hinge rotation speed: curvature per second per unit of overload
 const MAX_SET = 0.3;                  // a hinge stops folding once the member has sagged this far, metres
+const BUCKLE_HOLD = 0.25;             // a strut has to stay over its buckling load this long before it gives way, seconds
 
 export type Vec3 = [number, number, number];
 export interface Quat { x: number; y: number; z: number; w: number }
 const QI: Quat = { x: 0, y: 0, z: 0, w: 1 };
-
-export interface Material {
-  name: string;
-  E: number;            // Young's modulus, Pa
-  strength: number;     // bending / yield / crushing strength, Pa
-  shear: number;        // shear strength, Pa
-  limit: string;        // what `strength` is called for this material
-  density: number;      // kg/m3
-  friction: number;
-  brittle: boolean;     // snaps at its limit
-  ductile: boolean;     // yields and bends permanently instead
-}
-
-export const MATERIALS = {
-  steel:     { name: 'Steel S235',        E: 200e9, strength: 235e6, shear: 135.7e6, limit: 'yield strength',   density: 7850, friction: 0.45, brittle: false, ductile: true },
-  aluminium: { name: 'Aluminium 6061-T6', E: 69e9,  strength: 240e6, shear: 138.6e6, limit: 'yield strength',   density: 2700, friction: 0.40, brittle: false, ductile: true },
-  timber:    { name: 'Softwood C24',      E: 11e9,  strength: 24e6,  shear: 4.0e6,   limit: 'bending strength', density: 450,  friction: 0.50, brittle: true,  ductile: false },
-  plywood:   { name: 'Birch plywood',     E: 9e9,   strength: 40e6,  shear: 2.8e6,   limit: 'bending strength', density: 680,  friction: 0.50, brittle: true,  ductile: false },
-  gypsum:    { name: 'Plasterboard',      E: 2.5e9, strength: 6e6,   shear: 1.0e6,   limit: 'bending strength', density: 720,  friction: 0.50, brittle: true,  ductile: false },
-  concrete:  { name: 'Concrete C30',      E: 33e9,  strength: 30e6,  shear: 3.0e6,   limit: 'crushing strength', density: 2400, friction: 0.60, brittle: false, ductile: false },
-} satisfies Record<string, Material>;
-export type MaterialKey = keyof typeof MATERIALS;
-
-export interface Section {
-  A: number;                    // area, m2
-  Izz: number; Iyy: number;     // second moments about the z axis (bending in y) and the y axis
-  Sz: number; Sy: number;       // elastic section moduli
-  Zz: number; Zy: number;       // plastic section moduli
-  Avy: number; Avz: number;     // shear areas for load along y and along z
-  hy: number; hz: number;       // half depth and half width
-  outer: number[][];            // outline as [y, z] points, counter-clockwise
-  holes: number[][][];          // hollow interiors, clockwise
-}
-
-// SECTIONS:BEGIN  (generated by tools/lab/sections.py; Gmsh meshes each outline and the properties are integrated over the mesh)
-export const SECTIONS: Record<string, Section> = {
-  // H-section 80 x 100, 5 mm flanges, 4 mm web, 5 mm root fillets
-  beam: { A: 0.00130346, Izz: 1.54953e-06, Iyy: 8.33968e-07, Sz: 3.87383e-05, Sy: 1.66794e-05, Zz: 4.31936e-05, Zy: 2.53546e-05, Avy: 0.00028, Avz: 0.000666667, hy: 0.04, hz: 0.05,
-    outer: [[-0.04,-0.05],[-0.035,-0.05],[-0.035,-0.007],[-0.034619,-0.005087],[-0.033536,-0.003464],[-0.031913,-0.002381],[-0.03,-0.002],[0.03,-0.002],[0.031913,-0.002381],[0.033536,-0.003464],[0.034619,-0.005087],[0.035,-0.007],[0.035,-0.05],[0.04,-0.05],[0.04,0.05],[0.035,0.05],[0.035,0.007],[0.034619,0.005087],[0.033536,0.003464],[0.031913,0.002381],[0.03,0.002],[-0.03,0.002],[-0.031913,0.002381],[-0.033536,0.003464],[-0.034619,0.005087],[-0.035,0.007],[-0.035,0.05],[-0.04,0.05]],
-    holes: [] },
-  // box 50 x 100, 3 mm wall, 4 mm outer corner radius
-  tube: { A: 0.000850155, Izz: 3.66244e-07, Iyy: 1.0876e-06, Sz: 1.46498e-05, Sy: 2.1752e-05, Zz: 1.66682e-05, Zy: 2.71221e-05, Avy: 0.000282, Avz: 0.000582, hy: 0.025, hz: 0.05,
-    outer: [[0.021,-0.05],[0.022531,-0.049696],[0.023828,-0.048828],[0.024696,-0.047531],[0.025,-0.046],[0.025,0.046],[0.024696,0.047531],[0.023828,0.048828],[0.022531,0.049696],[0.021,0.05],[-0.021,0.05],[-0.022531,0.049696],[-0.023828,0.048828],[-0.024696,0.047531],[-0.025,0.046],[-0.025,-0.046],[-0.024696,-0.047531],[-0.023828,-0.048828],[-0.022531,-0.049696],[-0.021,-0.05]],
-    holes: [[[-0.021,-0.047],[-0.021707,-0.046707],[-0.022,-0.046],[-0.022,0.046],[-0.021707,0.046707],[-0.021,0.047],[0.021,0.047],[0.021707,0.046707],[0.022,0.046],[0.022,-0.046],[0.021707,-0.046707],[0.021,-0.047]]] },
-  // 50 x 300 sawn and planed, 3 mm eased arrises
-  plank: { A: 0.014991, Izz: 3.1197e-06, Iyy: 0.000112299, Sz: 0.000124788, Sy: 0.000748663, Zz: 0.000187282, Zy: 0.00112366, Avy: 0.01, Avz: 0.01, hy: 0.025, hz: 0.15,
-    outer: [[0.022,-0.15],[0.0235,-0.149598],[0.024598,-0.1485],[0.025,-0.147],[0.025,0.147],[0.024598,0.1485],[0.0235,0.149598],[0.022,0.15],[-0.022,0.15],[-0.0235,0.149598],[-0.024598,0.1485],[-0.025,0.147],[-0.025,-0.147],[-0.024598,-0.1485],[-0.0235,-0.149598],[-0.022,-0.15]],
-    holes: [] },
-  // 18 mm sheet, 1200 wide
-  ply: { A: 0.0216, Izz: 5.832e-07, Iyy: 0.002592, Sz: 6.48e-05, Sy: 0.00432, Zz: 9.72e-05, Zy: 0.00648, Avy: 0.0144, Avz: 0.0144, hy: 0.009, hz: 0.6,
-    outer: [[-0.009,-0.6],[0.009,-0.6],[0.009,0.6],[-0.009,0.6]],
-    holes: [] },
-  // 12.5 mm board, 1200 wide
-  sheet: { A: 0.015, Izz: 1.95313e-07, Iyy: 0.0018, Sz: 3.125e-05, Sy: 0.003, Zz: 4.6875e-05, Zy: 0.0045, Avy: 0.01, Avz: 0.01, hy: 0.00625, hz: 0.6,
-    outer: [[-0.00625,-0.6],[0.00625,-0.6],[0.00625,0.6],[-0.00625,0.6]],
-    holes: [] },
-};
-// SECTIONS:END
-
-export type MemberKind = 'beam' | 'tube' | 'plank' | 'ply' | 'sheet';
-export type PartKind = MemberKind | 'block';
-
-interface MemberSpec { label: string; material: MaterialKey; L: number; section: Section; web?: { h: number; b: number; tf: number; tw: number } }
-interface BlockSpec { label: string; material: MaterialKey; size: number }
-
-export const KINDS: Record<MemberKind, MemberSpec> & { block: BlockSpec } = {
-  beam:  { label: 'Steel H-beam',       material: 'steel',     L: 3.0, section: SECTIONS.beam, web: { h: 0.08, b: 0.1, tf: 0.005, tw: 0.004 } },
-  tube:  { label: 'Aluminium box beam', material: 'aluminium', L: 3.0, section: SECTIONS.tube },
-  plank: { label: 'Timber plank',       material: 'timber',    L: 3.0, section: SECTIONS.plank },
-  ply:   { label: 'Plywood sheet',      material: 'plywood',   L: 2.4, section: SECTIONS.ply },
-  sheet: { label: 'Plasterboard sheet', material: 'gypsum',    L: 2.4, section: SECTIONS.sheet },
-  block: { label: 'Concrete block',     material: 'concrete',  size: 0.5 },
-};
 
 export const PLATFORM = { x: 8, z: 6, thick: 0.3 };
 export const FLOOR = 40;              // the lab floor around the platform, metres square
@@ -137,13 +67,14 @@ interface Carried {
   target: Vec3; restY: number; grabX: number; released: number; born: number;
 }
 interface Common extends Carried {
-  id: number; label: string; mat: Material; body: RAPIER.RigidBody; half: Vec3; mass: number;
+  id: number; label: string; mat: Material; body: RAPIER.RigidBody; mass: number;
+  half: Vec3; off: Vec3;  // bounding box: half sizes, and its centre measured from the body's origin (the centroid)
   load: number;         // contact force on it, N
   sigma: number;        // peak stress, Pa
   maxUtil: number;      // peak stress as a share of the material's strength
 }
 export interface Block extends Common { kind: 'block'; size: number }
-interface Seg { c: RAPIER.Collider; xc: number; yo: number; y: number; z: number; s: number }
+interface Seg { c: RAPIER.Collider; xc: number; yo: number; zo: number; q0: Quat | null; y: number; z: number; s: number }
 export interface Member extends Common {
   kind: MemberKind; sec: Section; L: number; piece: boolean;
   uo: number;                               // where this piece started along the original member (keeps the grain continuous across a break)
@@ -154,20 +85,25 @@ export interface Member extends Common {
   v: Float32Array; w: Float32Array;         // deflected shape along y and z (elastic + permanent)
   kpz: Float32Array; kpy: Float32Array;     // permanent (plastic) curvature
   util: Float32Array;                       // governing utilisation at each station
-  maxK: number; mode: 'bending' | 'shear';  // where the peak is, and which check governs there
-  tension: number; tensionK: number; tensionSide: [number, number];   // peak tensile stress, its station, and which corner of the section (+/-1, +/-1)
+  maxK: number; mode: Mode;                 // where the peak is, and which check governs there
+  cap: number;                              // the strength `sigma` is being compared with, Pa
+  tension: number; tensionK: number; tensionAt: [number, number];   // peak tensile stress, its station, and the fibre of the section it is in (y, z)
+  axial: number; Pcr: number;               // axial force (compression negative) and the Euler buckling load, N
+  overT: number; buckled: boolean;          // how long it has been over its buckling load; whether it has given way
   defl: number;                             // sag right now, m
   set: number;                              // permanent sag left by yielding, m
   yielded: boolean;
   segs: Seg[];
 }
+export type Mode = 'bending' | 'compression' | 'shear' | 'buckling';
 export type Part = Block | Member;
 export const isMember = (o: Part): o is Member => o.kind !== 'block';
 
 export interface Contact { p: Vec3; f: Vec3; F: number; other: number }
 export type SimEvent =
-  | { type: 'fracture'; point: Vec3; sigma: number; label: string; mode: 'bending' | 'shear'; mat: Material; parts: Member[] }
+  | { type: 'fracture'; point: Vec3; sigma: number; cap: number; label: string; mode: Mode; mat: Material; parts: Member[] }
   | { type: 'yield'; point: Vec3; label: string; mat: Material; part: Member }
+  | { type: 'buckle'; point: Vec3; label: string; force: number; Pcr: number; part: Member }
   | { type: 'lost'; label: string };
 
 export interface Sim {
@@ -189,7 +125,8 @@ export interface Sim {
   free(): void;
 }
 
-export function createSim(R: Rapier): Sim {
+export function createSim(R: Rapier, cat: Catalogue): Sim {
+  const { KINDS, MATERIALS } = cat;
   const world = new R.World({ x: 0, y: -G, z: 0 });
   world.timestep = DT;
   world.numSolverIterations = 10;
@@ -231,34 +168,50 @@ export function createSim(R: Rapier): Sim {
     const K = KINDS.block, mat: Material = MATERIALS[K.material], s = K.size;
     const body = world.createRigidBody(bodyDesc(pos, quat));
     world.createCollider(R.ColliderDesc.cuboid(s / 2, s / 2, s / 2).setDensity(mat.density).setFriction(mat.friction).setRestitution(0.03), body);
-    return register({ ...carried(), id: nextId++, kind: 'block', label: K.label, mat, body, size: s, half: [s / 2, s / 2, s / 2],
+    return register({ ...carried(), id: nextId++, kind: 'block', label: K.label, mat, body, size: s, half: [s / 2, s / 2, s / 2], off: [0, 0, 0],
       mass: body.mass(), load: 0, sigma: 0, maxUtil: 0 });
   }
 
   function addMember(kind: MemberKind, pos: Vec3, quat: Quat = QI, L: number = KINDS[kind].L, vel: { lin: Vec3; ang: Vec3 } | null = null, uo = 0): Member {
     const K = KINDS[kind], mat: Material = MATERIALS[K.material], sec = K.section;
-    const body = world.createRigidBody(bodyDesc(pos, quat));
-    // Collision shape: a chain of short boxes (three per link for the H-beam: two flanges and the web) that will follow the bent shape.
+    const round = sec.pieces.length === 1 && sec.pieces[0][0] === 'round';
+    const body = world.createRigidBody(round ? bodyDesc(pos, quat).setAngularDamping(1.5) : bodyDesc(pos, quat));     // a round bar meets rolling resistance
+    // Collision shape: a chain of short links that will follow the bent shape. Each link is the section's own pieces
+    // (flanges and web, the legs of an angle, a round bar, a convex outline), or its bounding box.
     const segs: Seg[] = [];
     const nc = Math.max(2, Math.round(L / 0.25)), h = L / nc, mass = sec.A * h * mat.density;
+    const pieces = sec.pieces.length ? sec.pieces : [['box', ...sec.box] as ['box', number, number, number, number]];
+    const areas = pieces.map((p) => {
+      if (p[0] === 'box') return 4 * p[3] * p[4];
+      if (p[0] === 'round') return Math.PI * p[1] * p[1];
+      let a = 0; const q = p[1]; for (let i = 0; i < q.length; i++) { const r = q[(i + 1) % q.length]; a += q[i][0] * r[1] - r[0] * q[i][1]; }
+      return Math.abs(a) / 2;
+    });
+    const total = areas.reduce((a, b) => a + b, 0);
+    const lay = qaxis([0, 0, 1], -Math.PI / 2);          // Rapier's cylinder stands along y; a member runs along x
     for (let j = 0; j < nc; j++) {
       const xc = -L / 2 + h * (j + 0.5);
-      const put = (hy: number, hz: number, yo: number, m: number, bounce: number) => {
-        const c = world.createCollider(R.ColliderDesc.cuboid(h / 2, hy, hz).setTranslation(xc, yo, 0).setMass(m).setFriction(mat.friction).setRestitution(bounce), body);
-        segs.push({ c, xc, yo, y: 0, z: 0, s: 0 });
-      };
-      if (K.web) {
-        const { h: d, b, tf, tw } = K.web, af = b * tf, aw = (d - 2 * tf) * tw, tot = 2 * af + aw;
-        put(tf / 2, b / 2, (d - tf) / 2, mass * af / tot, 0.05); put(tf / 2, b / 2, -(d - tf) / 2, mass * af / tot, 0.05);
-        put((d - 2 * tf) / 2, tw / 2, 0, mass * aw / tot, 0);
-      } else put(sec.hy, sec.hz, 0, mass, 0.05);
+      pieces.forEach((p, i) => {
+        let desc: RAPIER.ColliderDesc | null = null, yo = 0, zo = 0, q0: Quat | null = null;
+        if (p[0] === 'box') { desc = R.ColliderDesc.cuboid(h / 2, p[3], p[4]); yo = p[1]; zo = p[2]; }
+        else if (p[0] === 'round') { desc = R.ColliderDesc.cylinder(h / 2, p[1]).setRotation(lay); q0 = lay; }
+        else {
+          const v = new Float32Array(p[1].length * 6);
+          p[1].forEach((q, n) => { v.set([-h / 2, q[0], q[1], h / 2, q[0], q[1]], n * 6); });
+          desc = R.ColliderDesc.convexHull(v);
+        }
+        if (!desc) { desc = R.ColliderDesc.cuboid(h / 2, sec.box[2], sec.box[3]); yo = sec.box[0]; zo = sec.box[1]; }
+        const c = world.createCollider(desc.setTranslation(xc, yo, zo).setMass(mass * areas[i] / total).setFriction(mat.friction).setRestitution(0.05), body);
+        segs.push({ c, xc, yo, zo, q0, y: 0, z: 0, s: 0 });
+      });
     }
     if (vel) { body.setLinvel({ x: vel.lin[0], y: vel.lin[1], z: vel.lin[2] }, true); body.setAngvel({ x: vel.ang[0], y: vel.ang[1], z: vel.ang[2] }, true); }
     const n = NS + 1, xs = new Float32Array(n), arr = () => new Float32Array(n);
     for (let k = 0; k < n; k++) xs[k] = -L / 2 + L * k / NS;
-    return register({ ...carried(), id: nextId++, kind, label: K.label, mat, sec, body, L, xs, segs, half: [L / 2, sec.hy, sec.hz],
+    return register({ ...carried(), id: nextId++, kind, label: K.label, mat, sec, body, L, xs, segs, half: [L / 2, sec.box[2], sec.box[3]], off: [0, sec.box[0], sec.box[1]],
       Mz: arr(), My: arr(), N: arr(), Vy: arr(), Vz: arr(), v: arr(), w: arr(), kpz: arr(), kpy: arr(), util: arr(),
-      mass: body.mass(), load: 0, sigma: 0, maxUtil: 0, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionSide: [0, 0],
+      mass: body.mass(), load: 0, sigma: 0, cap: mat.strength, maxUtil: 0, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionAt: [0, 0],
+      axial: 0, Pcr: Math.PI * Math.PI * mat.E * sec.Imin / (L * L), overT: 0, buckled: false,
       defl: 0, set: 0, yielded: false, piece: L < K.L - 1e-6, uo });
   }
 
@@ -278,13 +231,15 @@ export function createSim(R: Rapier): Sim {
     const t = hit.timeOfImpact, parent = hit.collider.parent();
     return { obj: (parent && byBody.get(parent.handle)) || null, point: [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t] as Vec3, normal: hit.normal };
   }
+  // How far the body's origin sits above the lowest point of its bounding box, as it is turned now.
   function worldHalfHeight(obj: Part) {
     const q = obj.body.rotation(), h = obj.half;
-    return Math.abs(qrot(q, [h[0], 0, 0])[1]) + Math.abs(qrot(q, [0, h[1], 0])[1]) + Math.abs(qrot(q, [0, 0, h[2]])[1]);
+    return Math.abs(qrot(q, [h[0], 0, 0])[1]) + Math.abs(qrot(q, [0, h[1], 0])[1]) + Math.abs(qrot(q, [0, 0, h[2]])[1]) - qrot(q, obj.off)[1];
   }
   // Where a part would come to rest if lowered straight down at (cx, cz): sweeps its whole box, so nothing under it is missed.
   function restHeight(obj: Part, cx: number, cz: number) {
-    const h = obj.half, hit = world.castShape({ x: cx, y: 40, z: cz }, obj.body.rotation(), { x: 0, y: -1, z: 0 },
+    const h = obj.half, q = obj.body.rotation(), o = qrot(q, obj.off);
+    const hit = world.castShape({ x: cx + o[0], y: 40 + o[1], z: cz + o[2] }, q, { x: 0, y: -1, z: 0 },
       new R.Cuboid(h[0], h[1], h[2]), 0, 80, true, undefined, undefined, undefined, obj.body);
     return hit ? 40 - hit.time_of_impact : null;
   }
@@ -414,22 +369,38 @@ export function createSim(R: Rapier): Sim {
       const ea: Pt = [lo, 0, 0, 0, src], eb: Pt = [hi, 0, 0, 0, src]; ea[c] = -couple; eb[c] = couple; pts.push(ea, eb);
     }
 
-    const fy = mat.strength, Mpz = sec.Zz * fy, Mpy = sec.Zy * fy, Np = sec.A * fy;
+    const ft = mat.strength, fc = mat.comp ?? mat.strength;
+    const Mpz = (mat.hingeAtLimit ? sec.Sz : sec.Zz) * ft, Mpy = (mat.hingeAtLimit ? sec.Sy : sec.Zy) * ft, Np = sec.A * ft;
+    const D = sec.Izz * sec.Iyy - sec.Iyz * sec.Iyz, hull = sec.hull;
     const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
-    let maxU = 0, maxK = 0, mode: 'bending' | 'shear' = 'bending', ten = 0, tenK = 0;
+    let maxU = 0, maxK = 0, mode: Mode = 'bending', sig = 0, cap = ft, ten = 0, tenK = 0, tenY = 0, tenZ = 0, nsum = 0;
     for (let k = 0; k < n; k++) {
       const x = xs[k];
       let mz = 0, my = 0, ax = 0, vy = 0, vz = 0;
       for (const p of pts) if (p[0] < x) { const a = x - p[0]; mz += p[2] * a; my += p[3] * a; ax -= p[1]; vy += p[2]; vz += p[3]; }
       obj.Mz[k] += alpha * (mz - obj.Mz[k]); obj.My[k] += alpha * (my - obj.My[k]);
       obj.N[k] += alpha * (ax - obj.N[k]); obj.Vy[k] += alpha * (vy - obj.Vy[k]); obj.Vz[k] += alpha * (vz - obj.Vz[k]);
-      const Mz = obj.Mz[k], My = obj.My[k], sa = obj.N[k] / sec.A, sb = Math.abs(Mz) / sec.Sz + Math.abs(My) / sec.Sy;
-      const ub = (Math.abs(sa) + sb) / fy;                                          // extreme-fibre stress over strength
+      const Mz = obj.Mz[k], My = obj.My[k], sa = obj.N[k] / sec.A;
+      nsum += obj.N[k];
+      // fibre stress is linear over the section, so its extremes are at corners of the convex outline
+      const ky = (Mz * sec.Iyy - My * sec.Iyz) / D, kz = (My * sec.Izz - Mz * sec.Iyz) / D;
+      let st = -Infinity, sc = Infinity, py = 0, pz = 0;
+      for (let i = 0; i < hull.length; i++) {
+        const s = sa - ky * hull[i][0] - kz * hull[i][1];
+        if (s > st) { st = s; py = hull[i][0]; pz = hull[i][1]; }
+        if (s < sc) sc = s;
+      }
+      const ut = st / ft, uc = -sc / fc, ub = Math.max(ut, uc);
       const us = Math.max(Math.abs(obj.Vy[k]) / sec.Avy, Math.abs(obj.Vz[k]) / sec.Avz) / mat.shear;
       const u = Math.max(ub, us);
       obj.util[k] = u;
-      if (u > maxU) { maxU = u; maxK = k; mode = us > ub ? 'shear' : 'bending'; }
-      if (sa + sb > ten) { ten = sa + sb; tenK = k; }
+      if (u > maxU) {
+        maxU = u; maxK = k;
+        if (us > ub) { mode = 'shear'; sig = us * mat.shear; cap = mat.shear; }
+        else if (uc > ut * 1.02) { mode = 'compression'; sig = -sc; cap = fc; }
+        else { mode = 'bending'; sig = st; cap = ft; }
+      }
+      if (st > ten) { ten = st; tenK = k; const bend = st - sa > 0.02 * st; tenY = bend ? py : 0; tenZ = bend ? pz : 0; }
       // ductile members: once the whole section has yielded a hinge forms and keeps folding while the overload lasts
       if (mat.ductile && settled && obj.set < MAX_SET) {
         const rz = Math.abs(Mz) / Mpz, ry = Math.abs(My) / Mpy, r = rz + ry + Math.abs(obj.N[k]) / Np;
@@ -440,14 +411,27 @@ export function createSim(R: Rapier): Sim {
         }
       }
     }
-    obj.maxUtil = maxU; obj.maxK = maxK; obj.mode = mode;
-    obj.sigma = mode === 'shear' ? maxU * mat.shear : maxU * fy;
-    obj.tension = ten; obj.tensionK = tenK;
-    obj.tensionSide = [Math.abs(obj.Mz[tenK]) / sec.Sz > 0.02 * ten ? -Math.sign(obj.Mz[tenK]) : 0, Math.abs(obj.My[tenK]) / sec.Sy > 0.02 * ten ? -Math.sign(obj.My[tenK]) : 0];
+    // Buckling: a pin-ended strut gives way sideways at its Euler load, however strong the material is.
+    obj.axial = (nsum - obj.N[0] - obj.N[NS]) / (n - 2);
+    const ubk = obj.axial < 0 ? -obj.axial / obj.Pcr : 0, mid = NS >> 1;
+    obj.overT = ubk >= 1 && settled ? obj.overT + dt : 0;
+    if (ubk > maxU) { maxU = ubk; maxK = mid; mode = 'buckling'; sig = -obj.axial / sec.A; cap = obj.Pcr / sec.A; }
+    if (ubk > 0.02) for (let k = 0; k < n; k++) if (obj.util[k] < ubk) obj.util[k] = ubk;
+    if (mat.ductile && obj.overT > BUCKLE_HOLD && obj.set < MAX_SET) {
+      // it kinks at mid-height, about its weak axis, and keeps folding while the load stays on
+      const bd = sec.bd, way = Math.sign((obj.v[mid] - (obj.v[0] + obj.v[NS]) / 2) * bd[0] + (obj.w[mid] - (obj.w[0] + obj.w[NS]) / 2) * bd[1]) || -1;
+      const dk = PLASTIC_RATE * Math.min(ubk - 1 + 0.25, 1) * dt * 2;
+      for (let k = mid - 1; k <= mid + 1; k++) {
+        obj.kpz[k] = clamp(obj.kpz[k] - way * dk * bd[0], -1.5, 1.5); obj.kpy[k] = clamp(obj.kpy[k] - way * dk * bd[1], -1.5, 1.5);
+      }
+      if (!obj.buckled) { obj.buckled = obj.yielded = true; events.push({ type: 'buckle', point: memberPoint(obj, mid), label: obj.label, force: -obj.axial, Pcr: obj.Pcr, part: obj }); }
+    }
+    obj.maxUtil = maxU; obj.maxK = maxK; obj.mode = mode; obj.sigma = sig; obj.cap = cap;
+    obj.tension = ten; obj.tensionK = tenK; obj.tensionAt = [tenY, tenZ];
     obj.load += alpha * (load - obj.load);
 
     // shape = elastic bend + whatever permanent bend yielding has left
-    const EIz = mat.E * sec.Izz, EIy = mat.E * sec.Iyy;
+    const ED = mat.E * D;
     if (mat.ductile) {
       integrate((k) => obj.kpz[k], xs, dx, tmpV, 0.4); integrate((k) => obj.kpy[k], xs, dx, tmpW, 0.4);
       const was = obj.set; obj.set = sagOf(tmpV, tmpW);
@@ -456,8 +440,8 @@ export function createSim(R: Rapier): Sim {
         events.push({ type: 'yield', point: memberPoint(obj, maxK), label: obj.label, mat, part: obj });
       }
     }
-    integrate((k) => obj.Mz[k] / EIz + obj.kpz[k], xs, dx, obj.v, 0.4);
-    integrate((k) => obj.My[k] / EIy + obj.kpy[k], xs, dx, obj.w, 0.4);
+    integrate((k) => (obj.Mz[k] * sec.Iyy - obj.My[k] * sec.Iyz) / ED + obj.kpz[k], xs, dx, obj.v, 0.4);
+    integrate((k) => (obj.My[k] * sec.Izz - obj.Mz[k] * sec.Iyz) / ED + obj.kpy[k], xs, dx, obj.w, 0.4);
     obj.defl = sagOf(obj.v, obj.w);
 
     // the collision shape follows the bent shape, so loads sit in the sag
@@ -467,9 +451,9 @@ export function createSim(R: Rapier): Sim {
       const slope = (obj.v[k0 + 1] - obj.v[k0]) / dx;
       if (Math.abs(y - s.y) + Math.abs(z - s.z) > 2e-4 || Math.abs(slope - s.s) > 5e-4) {
         s.y = y; s.z = z; s.s = slope;
-        const a = Math.atan(slope);
-        s.c.setTranslationWrtParent({ x: s.xc - s.yo * Math.sin(a), y: y + s.yo * Math.cos(a), z });
-        s.c.setRotationWrtParent(qaxis([0, 0, 1], a));
+        const a = Math.atan(slope), tilt = qaxis([0, 0, 1], a);
+        s.c.setTranslationWrtParent({ x: s.xc - s.yo * Math.sin(a), y: y + s.yo * Math.cos(a), z: z + s.zo });
+        s.c.setRotationWrtParent(s.q0 ? qmul(tilt, s.q0) : tilt);
       }
     }
   }
@@ -481,14 +465,15 @@ export function createSim(R: Rapier): Sim {
   }
   // stress in one fibre of the cross-section at station k (tension positive), Pa
   function fibreStress(obj: Member, k: number, y: number, z: number) {
-    return obj.N[k] / obj.sec.A - obj.Mz[k] * y / obj.sec.Izz - obj.My[k] * z / obj.sec.Iyy;
+    const s = obj.sec, D = s.Izz * s.Iyy - s.Iyz * s.Iyz, Mz = obj.Mz[k], My = obj.My[k];
+    return obj.N[k] / s.A - ((Mz * s.Iyy - My * s.Iyz) * y + (My * s.Izz - Mz * s.Iyz) * z) / D;
   }
 
   function fracture(obj: Member) {
     const { L, xs } = obj, minPiece = 0.3;
     const xf = clamp(xs[obj.maxK], -L / 2 + minPiece, L / 2 - minPiece);
     const t = obj.body.translation(), q = obj.body.rotation(), lv = obj.body.linvel(), av = obj.body.angvel();
-    const where = memberPoint(obj, obj.maxK), sigma = obj.sigma, mode = obj.mode;
+    const where = memberPoint(obj, obj.maxK), sigma = obj.sigma, mode = obj.mode, cap = obj.cap;
     const ey = qrot(q, [0, 1, 0]);
     remove(obj);
     const parts: Member[] = [];
@@ -500,7 +485,7 @@ export function createSim(R: Rapier): Sim {
       parts.push(addMember(obj.kind, [t.x + r[0], t.y + r[1], t.z + r[2]], q, len,
         { lin: [lv.x + lin[0] - ey[0] * 0.2, lv.y + lin[1] - ey[1] * 0.2, lv.z + lin[2] - ey[2] * 0.2], ang: [av.x + spin[0], av.y + spin[1], av.z + spin[2]] }, obj.uo + x0 + L / 2));
     }
-    events.push({ type: 'fracture', point: where, sigma, mode, label: obj.label, mat: obj.mat, parts });
+    events.push({ type: 'fracture', point: where, sigma, cap, mode, label: obj.label, mat: obj.mat, parts });
   }
 
   function holdStep() {
@@ -539,7 +524,7 @@ export function createSim(R: Rapier): Sim {
       } else {
         solveMember(obj, cs, alpha, dt);
         const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
-        if (obj.mat.brittle && obj.maxUtil >= 1 && settled && obj.L > 0.7) snap.push(obj);
+        if (obj.mat.brittle && obj.maxUtil >= 1 && settled && obj.L > 0.7 && (obj.mode !== 'buckling' || obj.overT > BUCKLE_HOLD)) snap.push(obj);
       }
     }
     for (const obj of snap) fracture(obj);

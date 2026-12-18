@@ -3,44 +3,45 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
-import { KINDS, MATERIALS, type Material, type PartKind } from './engine/sim';
+import { CATALOGUE, KINDS, MATERIALS, type Material, type MemberKind, type PartKind, type Section } from './engine/parts';
+import { TEXTURES } from './engine/textures';
 import type { Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
 import './lab.css';
 
-// The parts list is built from this catalogue, grouped by type. A new part is one more entry here plus its KINDS entry in the engine.
-const ICONS: Record<PartKind, string> = {
-  beam: 'M5 25h12v3h-4.5v7H17v3H5v-3h4.5v-7H5zM5 25 27 9h12L17 25M39 9v3L17 28M17 35l22-16v3L17 38',
-  tube: 'M5 27h10v9H5zM8 30h4v3H8zM5 27 27 11h10L15 27M37 11v9L15 36',
-  plank: 'M4 25 28 11l12 6-24 14zM4 25v4l12 6v-4M16 35l24-14v-4',
-  ply: 'M3 23 25 8l16 8-22 15zM3 23v5l16 8v-5M19 36l22-15v-5M3 25.5l16 8 22-15',
-  sheet: 'M3 24 25 9l16 8-22 15zM3 24v2l16 8v-2M19 34l22-15v-2',
-  block: 'M22 6 37 13.5 22 21 7 13.5zM7 13.5v16L22 37V21M37 13.5v16L22 37',
-};
-// which baked colour map each card shows a patch of: [file, background-size, background-position]
-const SWATCH: Record<PartKind, [string, string, string]> = {
-  beam: ['steel', '900% auto', '30% 40%'],
-  tube: ['aluminium', '900% auto', '40% 50%'],
-  plank: ['timber', '1400% auto', '21% 78%'],
-  ply: ['plywood', '700% auto', '50% 40%'],
-  sheet: ['drywall', '400% auto', '30% 90%'],
-  block: ['concrete', '260% auto', '30% 30%'],
-};
-const GROUPS: { name: string; note: string; kinds: PartKind[] }[] = [
-  { name: 'Structure', note: 'spans between supports', kinds: ['beam', 'tube', 'plank'] },
-  { name: 'Panels', note: 'thin sheets that sag', kinds: ['ply', 'sheet'] },
-  { name: 'Loads', note: 'dead weight to stack', kinds: ['block'] },
-];
-const COUNT = GROUPS.reduce((n, g) => n + g.kinds.length, 0);
+// The parts list is built from the catalogue in engine/parts.ts: a new part there shows up here with no further work.
+const BLOCK_ICON = 'M22 6 37 13.5 22 21 7 13.5zM7 13.5v16L22 37V21M37 13.5v16L22 37';
+const COUNT = CATALOGUE.reduce((n, t) => n + t.groups.reduce((m, g) => m + g.kinds.length, 0), 0);
+const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+
+// A member's card shows its real cross-section, drawn as a short length of the part seen from the end.
+function profileIcon(sec: Section) {
+  const thin = (pts: number[][]) => { const step = Math.ceil(pts.length / 56); return step > 1 ? pts.filter((_, i) => i % step === 0) : pts; };
+  const [cy, cz, by, bz] = sec.box, k = 25 / (2 * Math.max(by, bz)), dx = 9, dy = -7;
+  const w = 2 * bz * k, h = 2 * by * k, ox = (44 - w - dx) / 2, oy = (44 - h + dy) / 2 - dy;
+  const pt = (p: number[], back: boolean) => `${(ox + (p[1] - cz + bz) * k + (back ? dx : 0)).toFixed(1)} ${(oy + (cy + by - p[0]) * k + (back ? dy : 0)).toFixed(1)}`;
+  const loop = (pts: number[][], back: boolean) => 'M' + pts.map((p) => pt(p, back)).join('L') + 'Z';
+  const outer = thin(sec.outer), holes = sec.holes.map(thin);
+  const body = loop(outer, true) + outer.map((p, i) => { const q = outer[(i + 1) % outer.length]; return `M${pt(p, false)}L${pt(q, false)}L${pt(q, true)}L${pt(p, true)}Z`; }).join('');
+  return { body, front: loop(outer, false) + holes.map((hl) => loop(hl, false)).join('') };
+}
+const iconCache = new Map<string, ReturnType<typeof profileIcon>>();
 
 function facts(kind: PartKind) {
   if (kind === 'block') {
     const K = KINDS.block, m: Material = MATERIALS[K.material];
-    return { label: K.label, material: m.name, size: `${K.size} m cube`, mass: K.size ** 3 * m.density, limit: `crushes ${m.strength / 1e6} MPa` };
+    return { label: K.label, material: m.name, size: `${K.size} m cube`, mass: K.size ** 3 * m.density, limit: `crushes ${m.strength / 1e6} MPa`, tint: hex(TEXTURES.concrete.tint), icon: null };
   }
-  const K = KINDS[kind], m: Material = MATERIALS[K.material], s = K.section;
-  return { label: K.label, material: m.name, size: s.hz * 2 > 0.6 ? `${K.L} × ${s.hz * 2} m` : `${K.L.toFixed(1)} m`, mass: s.A * K.L * m.density,
-    limit: `${m.brittle ? 'snaps' : 'yields'} ${m.strength / 1e6} MPa` };
+  const K = KINDS[kind], m: Material = MATERIALS[K.material], s = K.section, wide = s.box[3] * 2 >= 0.6;
+  let icon = iconCache.get(kind);
+  if (!icon) iconCache.set(kind, (icon = profileIcon(s)));
+  return { label: K.label, material: m.name, size: `${K.size} · ${wide ? `${+(s.box[3] * 2).toFixed(2)} × ` : ''}${K.L} m`, mass: s.A * K.L * m.density,
+    limit: `${m.brittle ? 'snaps' : 'yields'} ${m.strength / 1e6} MPa`, tint: K.skin.glass ? '#cfeee4' : hex(TEXTURES[K.skin.face]?.tint ?? 0x999999), icon };
 }
+const matches = (kind: PartKind, q: string) => {
+  if (!q) return true;
+  const K = KINDS[kind], text = `${K.label} ${MATERIALS[K.material].name} ${kind === 'block' ? '' : KINDS[kind as MemberKind].size}`.toLowerCase();
+  return q.toLowerCase().split(/\s+/).every((w) => text.includes(w));
+};
 
 const VIEWS: { id: ViewMode; label: string; hint: string }[] = [
   { id: 'material', label: 'Materials', hint: 'Show the real surfaces' },
@@ -68,6 +69,7 @@ export default function Lab() {
   const [pins, setPins] = useState(true);
   const [library, setLibrary] = useState<'Custom' | 'Prebuilt'>('Custom');
   const [group, setGroup] = useState('All');
+  const [query, setQuery] = useState('');
   const [toasts, setToasts] = useState<{ id: number; text: string; tone: Tone }[]>([]);
   const toastId = useRef(0);
 
@@ -120,7 +122,7 @@ export default function Lab() {
         </Link>
         <div>
           <h1>Create <span>·</span> 3D Lab <em>Testing</em></h1>
-          <p>8 × 6 m platform · live physics · beam-theory stress</p>
+          <p>8 × 6 m platform · live physics · beam-theory stress and buckling</p>
         </div>
       </header>
 
@@ -132,26 +134,36 @@ export default function Lab() {
         {library === 'Custom' ? (
           <>
             <div className="lab-tabs" role="group" aria-label="Part type">
-              {['All', ...GROUPS.map((g) => g.name)].map((n) => <button key={n} type="button" aria-pressed={group === n} onClick={() => setGroup(n)}>{n}</button>)}
+              {['All', ...CATALOGUE.map((t) => t.tab)].map((n) => <button key={n} type="button" aria-pressed={group === n} onClick={() => setGroup(n)}>{n}</button>)}
             </div>
+            <input className="lab-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search parts or materials" aria-label="Search parts" />
             <div className="lab-pal-list">
-              {GROUPS.filter((g) => group === 'All' || g.name === group).map((g) => (
-                <section key={g.name} className="lab-group">
-                  <h3>{g.name}<small>{g.note}</small></h3>
-                  {g.kinds.map((k) => {
-                    const f = facts(k), [file, size, at] = SWATCH[k];
-                    return (
-                      <button key={k} type="button" className="lab-part" data-kind={k} onPointerDown={(e) => grab(k, e)} title={`${f.label}: ${f.material}`}>
-                        <span className="lab-ico"><svg viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden><path d={ICONS[k]} /></svg></span>
-                        <span>
-                          <b><i style={{ backgroundImage: `url(/textures/lab/${file}_color.webp)`, backgroundSize: size, backgroundPosition: at }} />{f.label}</b>
-                          <span className="lab-chips"><span>{f.size}</span><span>{Math.round(f.mass)} kg</span><span className="is-limit">{f.limit}</span></span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </section>
-              ))}
+              {CATALOGUE.filter((t) => group === 'All' || t.tab === group).map((t) => t.groups.map((g) => {
+                const kinds = g.kinds.filter((k) => matches(k, query));
+                if (!kinds.length) return null;
+                return (
+                  <section key={t.tab + g.name} className="lab-group">
+                    <h3>{g.name}<small>{kinds.length}</small></h3>
+                    {kinds.map((k) => {
+                      const f = facts(k);
+                      return (
+                        <button key={k} type="button" className="lab-part" data-kind={k} onPointerDown={(e) => grab(k, e)} title={`${f.label}: ${f.material}`}>
+                          <span className="lab-ico">
+                            {f.icon
+                              ? <svg viewBox="0 0 44 44" aria-hidden><path d={f.icon.body} fill={f.tint} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round" opacity="0.55" /><path d={f.icon.front} fill={f.tint} fillRule="evenodd" stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round" /></svg>
+                              : <svg viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden><path d={BLOCK_ICON} /></svg>}
+                          </span>
+                          <span>
+                            <b><i style={{ background: f.tint }} /><span>{f.label}</span></b>
+                            <span className="lab-chips"><span>{f.size}</span><span>{f.mass < 10 ? f.mass.toFixed(1) : Math.round(f.mass)} kg</span><span className="is-limit">{f.limit}</span></span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </section>
+                );
+              }))}
+              {query && !CATALOGUE.some((t) => (group === 'All' || t.tab === group) && t.groups.some((g) => g.kinds.some((k) => matches(k, query)))) && <p className="lab-none">No part matches “{query}”.</p>}
             </div>
             <p className="lab-pal-foot">Drag a part onto the platform. It turns solid when you let go. Drop it back here to remove it.</p>
           </>

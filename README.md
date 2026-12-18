@@ -115,10 +115,12 @@ npm run test:lab     # Physics and stress checks for the 3D Lab (Node 22.18+)
 ## 3D Lab (Create)
 
 `/create` is the 3D Lab: drag real building parts onto a platform, with live rigid-body physics
-(Rapier) and a beam-theory solver that shows bending, shear and tension, deflection, yielding and
-fracture. It runs entirely in the browser and is open without signing in while it is being built;
+(Rapier) and a beam-theory solver that shows bending, shear and tension, deflection, buckling,
+yielding and fracture. The catalogue has 56 parts: rolled and cold-formed steel, tubes, timber and
+engineered timber, precast concrete, stone, glass and composites. It runs entirely in the browser and is open without signing in while it is being built;
 the start page has a "Testing" shortcut to it.
 
+- `src/components/lab/engine/parts.ts`: the catalogue: materials, cross-sections (generated), parts.
 - `src/components/lab/engine/sim.ts`: physics and stress. No DOM, runs headless under Node.
 - `src/components/lab/engine/view.ts`: renderer, part meshes, dragging and rotating.
 - `src/components/lab/Lab.tsx`, `lab.css`: the panels around the scene.

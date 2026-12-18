@@ -4,9 +4,9 @@ Offline scripts behind the lab's assets and numbers. None of them run on the sit
 
 | Script | Needs | What it does |
 | --- | --- | --- |
-| `sections.py` | Python with `gmsh` | Defines each part's real cross-section outline (root fillets, rounded corners, eased edges), meshes it with Gmsh and integrates area, second moments, elastic and plastic moduli. Rewrites the `SECTIONS` block in `src/components/lab/engine/sim.ts`, so the shape that is drawn is the shape that is analysed. |
-| `bake_textures.py` | Blender's Python (`bpy`, Cycles) | Procedural, real-scale node graphs for steel, aluminium, timber, plywood, plasterboard and concrete, baked to raw colour / height / roughness arrays in `out/raw/`. |
-| `pack_textures.py` | Python with `numpy`, `Pillow` | Turns the raw bakes into `public/textures/lab/*_color.webp`, `*_normal.webp` and `*_orm.webp` (occlusion, roughness, metalness), plus preview sheets in `out/`. |
+| `sections.py` | Python with `gmsh` | Defines each part's real cross-section outline (root fillets, corner radii, eased edges, hollow cores, corrugations), meshes it with Gmsh and integrates area, second moments, product of inertia, elastic and plastic moduli, plus the convex outline and the collision pieces. Rewrites the `SECTIONS` block in `src/components/lab/engine/parts.ts`, so the shape that is drawn is the shape that is analysed. `--check` compares the rolled-steel sections with their published catalogue values. |
+| `bake_textures.py` | Blender's Python (`bpy`, Cycles) | Procedural, real-scale node graphs for every material (steels, zinc, stainless, cast iron, aluminium, softwood, oak, glulam, LVL, CLT, OSB, bamboo, composites, concrete, sandstone ...), baked to raw colour / height / roughness arrays in `out/raw/`. |
+| `pack_textures.py` | Python with `numpy`, `Pillow` | Turns the raw bakes into `public/textures/lab/*_color.webp`, `*_normal.webp` and `*_orm.webp` (occlusion, roughness, metalness), plus preview sheets in `out/`, and writes `engine/textures.ts` (each map's real size and average colour). |
 | `fea_check.py` | The BlendTopo add-on's `core` package, `numpy` | Runs a 3D voxel finite-element model of the starter scene's loaded plank and compares it with beam theory. |
 | `tests/physics.test.mjs` | Node 22.18+ | Runs the real engine headless and checks it against hand calculations: `npm run test:lab`. |
 
@@ -14,13 +14,24 @@ Offline scripts behind the lab's assets and numbers. None of them run on the sit
 
 ## Adding a part
 
-1. Material data in `MATERIALS` (`sim.ts`): stiffness, strength, shear strength, density, friction, brittle or ductile.
-2. Its outline in `sections.py`; run it to regenerate the section table. Add a `KINDS` entry.
-3. A material graph in `bake_textures.py` (new parts look factory-new: no wear), an entry in `pack_textures.py`, and a skin in `view.ts` (`skins` and `STYLE`).
-4. A card in `Lab.tsx` (`ICONS`, `SWATCH`, `GROUPS`).
+1. Material data in `MATERIALS` (`engine/parts.ts`), if it is new: stiffness, strength (and compressive strength where it differs), shear strength, density, friction, brittle or ductile.
+2. Its outline in `sections.py`; run it to regenerate the section table.
+3. A material graph in `bake_textures.py` if it needs a new surface (new parts look factory-new: no wear), an entry in `pack_textures.py`, then run both.
+4. One entry in `MEMBERS` and its place in `CATALOGUE` (`engine/parts.ts`). The card in the parts list, its profile icon and its skin all come from that entry.
 5. Look at it in the lab next to the others before keeping it: added surface detail has to make it read better, not busier.
 
-Stress, tension points, deflection, yielding, fracture, carrying and rotation all come from the shared engine code.
+Stress, tension points, deflection, buckling, yielding, fracture, carrying and rotation all come from the shared engine code.
+
+## What the solver checks
+
+- Bending about both axes plus axial force, at the corners of the section's convex outline. Sections with a product of inertia (angles, Z-purlins) use the unsymmetric-bending form, so they also deflect sideways.
+- Tension against the material's tensile / bending strength and compression against its compressive strength (they differ for concrete, stone, cast iron and glass).
+- Shear, V / Av.
+- Euler buckling of members in compression, pi^2 E Imin / L^2, as a pin-ended strut.
+
+Checked by `npm run test:lab`: every part's mass and rest state, reported stress against M y / I from its own moment diagram, the sideways lean of the angle and Z-purlin against the principal-axis solution, strut loads against Euler, and tension-governed failure of stone.
+
+Not modelled: torsion, local buckling of thin walls (purlins, decking, tubes), lateral-torsional buckling, creep. Reinforced and prestressed concrete parts are treated as one material with an equivalent bending strength. Strengths are typical published values for the named grade, not design values.
 
 ## Cross-check (starter scene: 3.0 m C24 plank, 2.0 m clear span, 300 kg block at mid-span)
 

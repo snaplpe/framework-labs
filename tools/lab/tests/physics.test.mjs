@@ -1,7 +1,8 @@
 // Headless checks of the lab's physics and stress solver against hand calculations.
 // Run:  node tools/lab/tests/physics.test.mjs     (Node 22.18+, which runs the TypeScript engine file directly)
 import RAPIER from '@dimforge/rapier3d-compat';
-import { createSim, KINDS, MATERIALS, isMember } from '../../../src/components/lab/engine/sim.ts';
+import { createSim, isMember } from '../../../src/components/lab/engine/sim.ts';
+import { KINDS, MATERIALS, MEMBERS } from '../../../src/components/lab/engine/parts.ts';
 
 await RAPIER.init();
 let failed = 0;
@@ -12,7 +13,7 @@ const check = (name, got, want, tol) => {
 };
 const yes = (name, cond, note = '') => { if (!cond) failed++; console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${note ? ': ' + note : ''}`); };
 const run = (sim, seconds) => { for (let i = 0; i < seconds * 60; i++) sim.step(1 / 60); };
-const fresh = () => createSim(RAPIER);
+const fresh = () => createSim(RAPIER, { KINDS, MATERIALS });
 const g = 9.81;
 
 // 1. a block at rest carries its own weight
@@ -39,10 +40,10 @@ const g = 9.81;
   const EI = MATERIALS.timber.E * KINDS.plank.section.Izz, Ph = 300 * g / 2, arm = 0.75;
   const M = w * (2 ** 2 / 8 - 0.5 ** 2 / 2) + Ph * arm;
   const d = Ph * arm * (3 * 2 ** 2 - 4 * arm ** 2) / (24 * EI) + 5 * w * 2 ** 4 / (384 * EI) - w * 0.5 ** 2 * 2 ** 2 / (16 * EI);
-  console.log(`     loaded plank: ${(p.sigma / 1e6).toFixed(2)} MPa (${(p.maxUtil * 100).toFixed(1)}%), sag ${(p.defl * 1000).toFixed(1)} mm, tension ${(p.tension / 1e6).toFixed(2)} MPa on side [${p.tensionSide}] at station ${p.tensionK}, mode ${p.mode}`);
+  console.log(`     loaded plank: ${(p.sigma / 1e6).toFixed(2)} MPa (${(p.maxUtil * 100).toFixed(1)}%), sag ${(p.defl * 1000).toFixed(1)} mm, tension ${(p.tension / 1e6).toFixed(2)} MPa at fibre [${p.tensionAt}] at station ${p.tensionK}, mode ${p.mode}`);
   check('loaded plank: bending stress, MPa', p.sigma / 1e6, M / S / 1e6, 0.5);
   check('loaded plank: mid-span sag, mm', (p.v[12] - (p.v[4] + p.v[20]) / 2) * -1000, d * 1000, 0.8);
-  yes('tension is on the underside at mid-span', p.tensionSide[0] === -1 && Math.abs(p.tensionK - 12) <= 2);
+  yes('tension is on the underside at mid-span', p.tensionAt[0] < 0 && Math.abs(p.tensionK - 12) <= 2);
   yes('plank holds one block', sim.objects.includes(p));
   // 3. a second and third block: C24 gives way
   sim.addBlock([0, 1.33, 0]); run(sim, 3);
@@ -104,6 +105,119 @@ for (const kind of ['ply', 'tube', 'sheet', 'beam']) {
   const own = m.maxUtil;
   sim.addBlock([0, 0.5 + 2 * KINDS[kind].section.hy + 0.27, 0]); run(sim, 3);
   console.log(`     ${kind}: own weight ${(own * 100).toFixed(1)}%, with a block ${sim.objects.includes(m) ? (m.maxUtil * 100).toFixed(0) + '%, sag ' + (m.defl * 1000).toFixed(1) + ' mm, ' + m.mode : 'SNAPPED'}`);
+}
+
+// 8. every part in the catalogue: set down on the platform it weighs what it should, comes to rest and is not stressed
+const up = { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 };            // turns a member to stand on its end
+const restY = (kind) => KINDS[kind].section.box[2] - KINDS[kind].section.box[0];
+const kinds = Object.keys(MEMBERS);
+console.log(`\n     ${kinds.length} member kinds`);
+{
+  let bad = [];
+  for (const kind of kinds) {
+    const K = KINDS[kind], sim = fresh(), m = sim.addMember(kind, [0, restY(kind) + 0.003, 0]);
+    run(sim, 2.5);
+    const want = K.section.A * K.L * MATERIALS[K.material].density, t = m.body.translation(), v = m.body.linvel();
+    const ok = sim.objects.includes(m) && Math.abs(m.mass - want) < 0.005 * want && Math.abs(t.y - restY(kind)) < 0.004 && Math.hypot(v.x, v.y, v.z) < 0.02 && m.maxUtil < 0.08
+      && Math.abs(m.load - m.mass * g) < 0.03 * m.mass * g;
+    if (!ok) bad.push(`${kind} (mass ${m.mass.toFixed(1)}/${want.toFixed(1)}, y ${t.y.toFixed(4)}/${restY(kind).toFixed(4)}, speed ${Math.hypot(v.x, v.y, v.z).toFixed(3)}, used ${(m.maxUtil * 100).toFixed(1)}%, load ${(m.load / m.mass / g).toFixed(2)} W)`);
+  }
+  yes('all parts rest on the platform at their own weight, unstressed', !bad.length, bad.join('; '));
+}
+
+// 9. every part long enough to span: bridged across two blocks under its own weight, then with one 300 kg block at mid-span.
+// The reported stress has to agree with M y / I worked from the member's own moment diagram, taken to the furthest fibre each side.
+console.log('\n     part              mass kg   own weight            with a 300 kg block');
+for (const kind of kinds) {
+  const K = KINDS[kind], L = K.L, sec = K.section, mat = MATERIALS[K.material];
+  if (L < 1.7) continue;
+  const sim = fresh(), sx = L / 2 - 0.3;
+  sim.addBlock([-sx, 0.25, 0]); sim.addBlock([sx, 0.25, 0]);
+  const m = sim.addMember(kind, [0, 0.5 + restY(kind) + 0.003, 0]); run(sim, 3);
+  const top = sec.box[0] + sec.box[2], bot = sec.box[2] - sec.box[0];
+  const own = m.maxUtil, ownMode = m.mode, ownSag = m.defl;
+  let after = 'fell off';
+  if (sim.objects.includes(m)) {
+    sim.addBlock([0, 0.5 + top + bot + 0.26, m.body.translation().z + sec.box[1]]); run(sim, 4);
+    const ev = sim.events.find((e) => e.type === 'fracture');
+    after = ev ? `SNAPPED in ${ev.mode} at ${(ev.sigma / 1e6).toFixed(1)} MPa` : !sim.objects.includes(m) ? 'gone'
+      : `${(m.maxUtil * 100).toFixed(0)}% ${m.mode}, sag ${(m.defl * 1000).toFixed(1)} mm${m.set > 0.002 ? ', BENT ' + (m.set * 1000).toFixed(0) + ' mm' : ''}`;
+    if (!ev && sim.objects.includes(m) && sec.Iyz === 0 && (m.mode === 'bending' || m.mode === 'compression')) {
+      let want = 0;
+      const zt = sec.box[1] + sec.box[3], zb = sec.box[3] - sec.box[1];
+      for (let k = 0; k <= 24; k++) {
+        const Mz = m.Mz[k], My = m.My[k], sa = m.N[k] / sec.A;
+        const t = sa + Math.max(-Mz * top, Mz * bot) / sec.Izz + Math.max(-My * zt, My * zb) / sec.Iyy, c = -sa + Math.max(Mz * top, -Mz * bot) / sec.Izz + Math.max(My * zt, -My * zb) / sec.Iyy;
+        want = Math.max(want, t / mat.strength, c / (mat.comp ?? mat.strength));
+      }
+      // corners carry both bending stresses at once only on box-like sections; on round and tapered ones this is an upper bound
+      const boxy = sec.hull.some((p) => Math.abs(p[0] - top) < 1e-6 && Math.abs(Math.abs(p[1] - sec.box[1]) - sec.box[3]) < 1e-6);
+      const ok = boxy ? Math.abs(m.maxUtil - want) <= Math.max(0.02 * want, 2e-4) : m.maxUtil <= want * 1.005 + 2e-4 && m.maxUtil >= 0.6 * want;
+      if (!ok) { failed++; console.log(`FAIL ${kind}: reports ${(m.maxUtil * 100).toFixed(2)}%, M y / I gives ${(want * 100).toFixed(2)}%`); }
+    }
+  }
+  console.log(`     ${kind.padEnd(16)} ${m.mass.toFixed(1).padStart(7)}   ${(own * 100).toFixed(1).padStart(5)}% ${ownMode.padEnd(11)} ${(ownSag * 1000).toFixed(1).padStart(5)} mm   ${after}`);
+}
+
+// 10. unsymmetric bending: an angle loaded straight down also moves sideways. Checked against the principal-axis solution:
+// resolve the moment onto the section's two principal axes, bend about each, recombine.
+for (const kind of ['angle', 'z_purlin']) {
+  const sim = fresh(), sec = KINDS[kind].section;
+  sim.addBlock([-1.2, 0.25, 0]); sim.addBlock([1.2, 0.25, 0]);
+  const m = sim.addMember(kind, [0, 0.5 + restY(kind) + 0.003, 0]); run(sim, 4);
+  const mid = 12, dv = m.v[mid] - (m.v[0] + m.v[24]) / 2, dw = m.w[mid] - (m.w[0] + m.w[24]) / 2;
+  const th = 0.5 * Math.atan2(2 * sec.Iyz, sec.Izz - sec.Iyy), c = Math.cos(th), s = Math.sin(th);
+  const I1 = sec.Izz * c * c + 2 * sec.Iyz * s * c + sec.Iyy * s * s, I2 = sec.Izz + sec.Iyy - I1;
+  // curvature = sum over the principal axes of (M . p) / (E I) p, for the moment the engine found at mid-span
+  let ky = 0, kz = 0, n = 0;
+  for (let k = 8; k <= 16; k++) { const a = (m.Mz[k] * c + m.My[k] * s) / I1, b = (-m.Mz[k] * s + m.My[k] * c) / I2; ky += a * c - b * s; kz += a * s + b * c; n++; }
+  check(`${kind}: sideways movement / sag`, dw / dv, kz / ky, 0.04 * Math.abs(kz / ky));
+  yes(`${kind}: it does lean (${(dw * 1000).toFixed(2)} mm sideways for ${(dv * 1000).toFixed(2)} mm of sag)`, Math.abs(dw / dv) > 0.3);
+  yes(`${kind}: principal moments match the section table`, Math.abs(Math.min(I1, I2) - sec.Imin) < 1e-3 * sec.Imin);
+}
+
+// 11. buckling: a strut stood on end under a 300 kg block (both kept upright, as if braced at the ends)
+const strut = (kind) => {
+  const sim = fresh(), L = KINDS[kind].L, m = sim.addMember(kind, [0, L / 2 + 0.002, 0], up);
+  m.body.lockRotations(true, true); m.body.setEnabledTranslations(false, true, false, true);
+  run(sim, 1);
+  const b = sim.addBlock([0, L + 0.26, 0]);
+  b.body.lockRotations(true, true); b.body.setEnabledTranslations(false, true, false, true);
+  return { sim, m, b, L };
+};
+{
+  const { sim, m, L } = strut('stud'); run(sim, 3);
+  const sec = KINDS.stud.section, Pcr = Math.PI ** 2 * MATERIALS.timber.E * sec.Izz / L ** 2, P = 300 * g + m.mass * g / 2;
+  check('stud as a strut: axial force, kN', -m.axial / 1000, P / 1000, 0.1);
+  check('stud as a strut: share of its Euler load', m.maxUtil, P / Pcr, 0.02);
+  yes('stud: buckling governs, and it holds', m.mode === 'buckling' && sim.objects.includes(m), `${(m.maxUtil * 100).toFixed(0)}% of ${(Pcr / 1000).toFixed(1)} kN`);
+}
+{
+  const { sim, m, L } = strut('floorboard'); run(sim, 3);
+  const Pcr = Math.PI ** 2 * MATERIALS.timber.E * KINDS.floorboard.section.Imin / L ** 2, ev = sim.events.find((e) => e.type === 'fracture');
+  yes('floorboard as a strut buckles and snaps (Euler load below the block weight)', Pcr < 300 * g && !!ev && ev.mode === 'buckling', `Euler load ${(Pcr / 1000).toFixed(2)} kN`);
+}
+{
+  const { sim, m, L } = strut('flat_bar'); run(sim, 4);
+  const Pcr = Math.PI ** 2 * MATERIALS.s355.E * KINDS.flat_bar.section.Imin / L ** 2;
+  yes('steel flat bar as a strut buckles but does not snap', Pcr < 300 * g && sim.events.some((e) => e.type === 'buckle') && sim.objects.includes(m) && m.set > 0.01,
+    `Euler load ${(Pcr / 1000).toFixed(2)} kN, permanent bow ${(m.set * 1000).toFixed(0)} mm`);
+}
+{
+  const { sim, m } = strut('heb200'); run(sim, 3);
+  yes('steel column stood up under a block is barely working', sim.objects.includes(m) && m.maxUtil < 0.01 && !sim.events.length, `${(m.maxUtil * 100).toFixed(2)}%`);
+}
+
+// 12. materials that are weaker in tension than compression fail on the stretched side
+{
+  const sim = fresh();
+  sim.addBlock([-0.55, 0.25, 0]); sim.addBlock([0.55, 0.25, 0]);
+  const m = sim.addMember('stone_lintel', [0, 0.5 + restY('stone_lintel') + 0.003, 0]); run(sim, 2);
+  sim.addBlock([0, 0.5 + 0.15 + 0.26, 0]); run(sim, 4);
+  const sec = KINDS.stone_lintel.section, M = Math.max(...m.Mz.map(Math.abs)), st = M / sec.Sz;
+  check('sandstone lintel under a block: tension stress vs M / S, MPa', m.tension / 1e6, st / 1e6, 0.03 * st / 1e6);
+  yes('it is judged on its flexural (tension) strength, not its crushing strength', m.mode === 'bending' && m.cap === MATERIALS.sandstone.strength && m.tensionAt[0] < 0,
+    `${(m.maxUtil * 100).toFixed(0)}% of ${m.cap / 1e6} MPa`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
