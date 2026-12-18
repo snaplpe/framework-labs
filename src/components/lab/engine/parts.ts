@@ -738,7 +738,12 @@ export interface SolidSpec {
   material?: MaterialKey;          // what it is made of, when it is one solid material (then its crushing stress is checked)
   made?: string;                   // otherwise, what it is
   friction?: number; round?: number;
-  model?: 'window' | 'door' | 'slider' | 'garage' | 'solar';   // a made-up unit (frame, glass, leaf) drawn in detail; it behaves as one rigid piece
+  model?: 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck';
+  style?: 'hatch' | 'sedan' | 'suv' | 'pickup' | 'van' | 'truck' | 'bus';   // which kind of vehicle
+  paint?: number;         // its colour
+  bounce?: number;        // how much of its speed it keeps when it bounces (0.03 unless given)
+  hidden?: boolean;       // not in the parts list: it arrives with a simulation
+    // a made-up unit (frame, glass, leaf) drawn in detail; it behaves as one rigid piece
   breaks?: number;                 // the force through such a unit that breaks it, N
   skin: { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
 }
@@ -773,6 +778,15 @@ export const SOLIDS = {
   window:       { label: 'Window',                 shape: 'box', dims: [1.2, 1.2, 0.12],      density: 260, material: 'alu6063', model: 'window', breaks: 4000, skin: { top: '#2c3035' } },
   door:         { label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 230, material: 'alu6063', model: 'door', breaks: 10000, skin: { top: '#2c3035' } },
   slider:       { label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 270, material: 'alu6063', model: 'slider', breaks: 6000, skin: { top: '#2c3035' } },
+  // vehicles: length x height x width, and a density that gives the kerb weight
+  car_hatch:    { label: 'Hatchback',  hidden: true, shape: 'box', dims: [3.95, 1.45, 1.72], density: 1150 / (3.95 * 1.45 * 1.72), made: 'Steel body, 1.15 tonnes', friction: 0.6, model: 'car', style: 'hatch', paint: 0xc8102e, skin: { top: '#c8102e' } },
+  car_sedan:    { label: 'Saloon car', hidden: true, shape: 'box', dims: [4.75, 1.44, 1.85], density: 1550 / (4.75 * 1.44 * 1.85), made: 'Steel body, 1.55 tonnes', friction: 0.6, model: 'car', style: 'sedan', paint: 0x1f3a5f, skin: { top: '#1f3a5f' } },
+  car_suv:      { label: 'SUV',        hidden: true, shape: 'box', dims: [4.85, 1.78, 1.96], density: 2200 / (4.85 * 1.78 * 1.96), made: 'Steel body, 2.2 tonnes', friction: 0.6, model: 'car', style: 'suv', paint: 0xe9e9e6, skin: { top: '#e9e9e6' } },
+  car_pickup:   { label: 'Pickup truck', hidden: true, shape: 'box', dims: [5.85, 1.92, 2.03], density: 2600 / (5.85 * 1.92 * 2.03), made: 'Steel body on a ladder frame, 2.6 tonnes', friction: 0.6, model: 'car', style: 'pickup', paint: 0x2b2d30, skin: { top: '#2b2d30' } },
+  car_van:      { label: 'Van',        hidden: true, shape: 'box', dims: [5.4, 2.35, 2.02], density: 2400 / (5.4 * 2.35 * 2.02), made: 'Steel body, 2.4 tonnes', friction: 0.6, model: 'car', style: 'van', paint: 0xf2c200, skin: { top: '#f2c200' } },
+  car_truck:    { label: 'Box truck',  hidden: true, shape: 'box', dims: [7.6, 3.3, 2.5], density: 9000 / (7.6 * 3.3 * 2.5), made: 'Steel chassis and box body, 9 tonnes laden', friction: 0.6, model: 'car', style: 'truck', paint: 0x2f6fb3, skin: { top: '#2f6fb3' } },
+  car_bus:      { label: 'Bus',        hidden: true, shape: 'box', dims: [11.9, 3.15, 2.55], density: 13000 / (11.9 * 3.15 * 2.55), made: 'Steel-framed coach, 13 tonnes', friction: 0.6, model: 'car', style: 'bus', paint: 0xd9482b, skin: { top: '#d9482b' } },
+  duck:         { label: 'Rubber duck', hidden: true, shape: 'box', dims: [0.62, 0.56, 0.5], density: 170, made: 'Rubber. It squeaks.', friction: 0.5, bounce: 0.55, model: 'duck', paint: 0xffd21f, skin: { top: '#ffd21f' } },
   garage:       { label: 'Garage door',            shape: 'box', dims: [2.4, 2.1, 0.12],      density: 110, material: 'alu6063', model: 'garage', breaks: 8000, skin: { top: '#3a3f45' } },
   solar:        { label: 'Solar panel',            shape: 'box', dims: [1.7, 0.035, 1.0],     density: 330, material: 'alu6063', model: 'solar', breaks: 2500, skin: { top: '#1b2540' } },
   brick_wall:   { label: 'Brick wall section',     shape: 'box', dims: [1.8, 1.2, 0.215],     density: 1900, material: 'brick', round: 0.003, skin: { top: 'brick', side: 'brickwork^', end: 'brickwork^' } },

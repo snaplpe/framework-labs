@@ -93,7 +93,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
 
 const EMPTY: Snapshot = { count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], hazard: null };
 
-const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'fire'];
+const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'fire', 'cars', 'mystery'];
 const HAZARD_ICON: Record<HazardKind, string> = {
   earthquake: 'M3 13h3l2-6 3 12 3-16 3 14 2-4h2',
   wind: 'M3 9h10a3 3 0 1 0-3-3M3 13h14a3 3 0 1 1-3 3M3 17h7',
@@ -101,6 +101,8 @@ const HAZARD_ICON: Record<HazardKind, string> = {
   tornado: 'M4 5h16M6 9h12M8.5 13h8M10.5 17h5M12.5 21h2',
   flood: 'M3 15c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 19c2-2 4-2 6 0s4 2 6 0 4-2 6 0M6 11V6l6-3 6 3v5',
   fire: 'M12 3c1 3.5 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4.5.5 1.5 1 2 2 2C12 8 11 6 12 3z',
+  cars: 'M3 15v-3l2.2-4.5h9.6L17 12l3.5 1v2.5M3 15.5h1.5M9.5 15.5h5M7 15.5a1.8 1.8 0 1 0 0 .1M17 15.5a1.8 1.8 0 1 0 0 .1M6 12h10',
+  mystery: 'M9 9a3 3 0 1 1 4.2 2.8c-.8.4-1.2 1-1.2 2.2M12 17.5v.5',
 };
 // which way something is travelling, as seen from the usual camera
 const toward = (deg: number) => ['right', 'front right', 'the front', 'front left', 'left', 'back left', 'the back', 'back right'][Math.round(deg / 45) % 8];
@@ -152,6 +154,7 @@ export default function Lab() {
   const chooseView = (m: ViewMode) => { setView(m); engine.current?.setView(m); };
   const togglePins = () => { const on = !pins; setPins(on); engine.current?.setPins(on); };
   // the Simulate panel
+  const [confirmRestart, setConfirmRestart] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
   const [hzKind, setHzKind] = useState<HazardKind>('earthquake');
   const [hzLevel, setHzLevel] = useState<Record<string, number>>({});
@@ -311,8 +314,14 @@ export default function Lab() {
             <div className="lab-tool-row">
               <button type="button" className="lab-tool" aria-pressed={pins} onClick={togglePins} disabled={view === 'tension'} title="Pin the three most loaded points in the scene"><i />Weak points</button>
               <button type="button" className="lab-tool" aria-pressed={frozen} onClick={toggleFreeze} title="Freeze everything in place so you can build without parts falling. Press again to let the weight come on. (Z)"><i />Freeze</button>
-              <button type="button" className="lab-tool" onClick={() => engine.current?.reset()}>Reset scene</button>
-              <button type="button" className="lab-tool" onClick={() => engine.current?.clear()}>Clear all</button>
+              <button type="button" className="lab-tool" onClick={() => engine.current?.reset()} title="Put the scene back to how it stood before the last simulation. Everything you built stays.">Reset scene</button>
+              {confirmRestart ? (
+                <span className="lab-confirm" role="group" aria-label="Restart the project?">
+                  <button type="button" className="lab-tool is-danger" onClick={() => { setConfirmRestart(false); engine.current?.restart(); }}>Yes, restart</button>
+                  <button type="button" className="lab-tool" onClick={() => setConfirmRestart(false)}>Cancel</button>
+                </span>
+              ) : <button type="button" className="lab-tool" onClick={() => setConfirmRestart(true)} title="Throw everything away and start again with the scene the lab opens with">Restart project</button>}
+              <button type="button" className="lab-tool lab-tool-wide" onClick={() => engine.current?.clear()}>Clear all</button>
             </div>
           </div>
 
@@ -353,8 +362,8 @@ export default function Lab() {
                       <input type="range" min={0} max={345} step={15} value={hzDir} onChange={(e) => setHzDir(+e.target.value)} aria-label="Direction of travel" />
                     </label>
                   )}
-                  <p className="lab-sim-note">{hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Passes over the selected part, or the biggest thing you have built.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
-                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); engine.current?.simulate(hzKind, level, hzDir); }}>Start {hz.label.toLowerCase()}</button>
+                  <p className="lab-sim-note">{hzKind === 'mystery' ? 'Reset scene afterwards puts everything back.' : hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Aimed at the selected part, or the biggest thing you have built. Reset scene afterwards puts everything back.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
+                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{hzKind === 'mystery' ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
                   {snap.hazard && !snap.hazard.running && <p className="lab-sim-last">Last run: {snap.hazard.title}. {snap.hazard.damage.broken} broken, {snap.hazard.damage.loose} fixings gone, {snap.hazard.damage.burnt} burnt, {snap.hazard.damage.gone} carried off.</p>}
                 </>
               )}

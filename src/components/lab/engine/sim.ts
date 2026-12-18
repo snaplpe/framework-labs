@@ -40,6 +40,8 @@ export const NS = 24;                 // station intervals along a member
 const CONTACT_HZ = 480;               // stiffness of contacts, as the natural frequency of the lighter body on the contact
 const MAX_V = 25, MAX_W = 40;         // the fastest anything may move or spin, m/s and rad/s (a fall from 30 m ends at 24 m/s)
 const MAX_DV = 0.35;                   // the most speed anything may gain in one physics step, m/s (gravity gives 0.08)
+const FIX = 0.7;                      // fixings as built on site against the catalogue value of the fasteners
+const HIT = 3;                        // an instantaneous force this many times over capacity is a blow, and breaks at once
 const SNAP_HOLD = 0.1;                // a brittle member breaks after this long over its strength, s
 const ROLL = 0.03;                    // rolling resistance of a round bar, as a fraction of its weight
 const FOLLOW = 0.3;                  // how fast the collision shape may move to follow the bend, m/s
@@ -57,7 +59,7 @@ export interface Quat { x: number; y: number; z: number; w: number }
 const QI: Quat = { x: 0, y: 0, z: 0, w: 1 };
 
 export const PLATFORM = { x: 8, z: 6, thick: 0.3 };
-export const FLOOR = 40;              // the lab floor around the platform, metres square
+export const FLOOR = 160;             // the lab floor around the platform, metres square
 
 // ---- small vector helpers (plain arrays) ----
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -86,6 +88,8 @@ interface Common extends Carried {
   ext: Contact[];       // forces put on it this frame from outside the physics: wind, water (a simulation sets these)
   k: { s: number; e: number };   // what is left of its strength and of its stiffness, 0..1 (fire lowers them)
   fire: FireState | null;        // how hot and how burnt it is, once a fire simulation has touched it
+  hits: Hit[];                   // blows it took during this frame (see strike())
+  freed: number;                 // when a fixing on it was last undone or broke
   load: number;         // contact force on it, N
   sigma: number;        // peak stress, Pa
   maxUtil: number;      // peak stress as a share of the material's strength
@@ -94,12 +98,14 @@ export interface Block extends Common {
   kind: SolidKind; shape: 'box' | 'cyl'; dims: Vec3; scale: Vec3;
   checked: boolean;       // made of one material, so its crushing stress means something
   breaks: number;         // a window or door: the force through it that breaks it, N (0: it does not break)
+  hit: number;            // how hard it was last struck, as a multiple of what would break it
   broken: boolean; overT: number;
 }
 interface Seg { c: RAPIER.Collider; xc: number; yo: number; zo: number; q0: Quat | null; y: number; z: number; s: number }
 export interface Member extends Common {
   kind: MemberKind; sec: Section; L: number; piece: boolean;
-  hot: number;                              // how long it has been loaded past its strength, s
+  hot: number;                              // how long it has been loaded past its strength, s (a heavy overload counts for more)
+  blow: number;                             // the force on it this instant as a multiple of its strength, when that is a blow (else 0)
   roll: number;                             // a round bar or tube: its radius, m (0 for every other section)
   scale: [number, number]; fullL: number;   // how the profile was resized (height, width), and the length it was made at
   uo: number;                               // where this piece started along the original member (keeps the grain continuous across a break)
@@ -125,6 +131,8 @@ export type Part = Block | Member;
 export const isMember = (o: Part): o is Member => 'sec' in o;
 
 export interface Contact { p: Vec3; f: Vec3; F: number; other: number }
+// A blow: a contact force far above anything static, on a body whose speed changed sharply in the same physics step.
+export interface Hit { F: number; p: Vec3; f: Vec3; striker: Part | null; vpre: Vec3 }
 // Two parts fixed together (or one part fixed down to the platform, b = null). The fixing is rigid until the force through it
 // passes what its fasteners can take; then it lets go.
 export interface Link {
@@ -139,6 +147,7 @@ export interface Link {
   tension: number; shear: number; moment: number; util: number; overT: number;
 }
 export type SimEvent =
+  | { type: 'strike'; point: Vec3; label: string }
   | { type: 'blast'; point: Vec3; label: string }
   | { type: 'burnt'; point: Vec3; label: string }
   | { type: 'ignite'; point: Vec3; label: string }
@@ -156,6 +165,7 @@ export interface Sim {
   addMember(kind: MemberKind, pos: Vec3, quat?: Quat, L?: number, vel?: { lin: Vec3; ang: Vec3 } | null, uo?: number, scale?: [number, number], fullL?: number): Member;
   remove(obj: Part): void;
   attach(obj: Part, toPlatform?: boolean, reach?: number): Link[];   // fix it to every part it touches or is within `reach` of (or, touching none, to the platform)
+  link(a: Part, b: Part | null, at: Vec3, normal: Vec3, len: number): Link;   // put back a fixing that is known (restoring a saved scene)
   assemble(parts: Part[], reach?: number, founded?: Part[]): void;                     // fix a set of parts just placed to each other wherever they touch, before anything has moved
   detach(obj: Part): number;
   linkPoint(l: Link): Vec3;
@@ -221,24 +231,39 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const byBody = new Map<number, Part>();
   let nextId = 1, acc = 0;
 
-  function register<T extends Part>(obj: T): T { objects.push(obj); byBody.set(obj.body.handle, obj); if (sim.frozen) obj.body.setBodyType(R.RigidBodyType.Fixed, true); return obj; }
+  function register<T extends Part>(obj: T): T {
+    objects.push(obj); byBody.set(obj.body.handle, obj); if (sim.frozen) obj.body.setBodyType(R.RigidBodyType.Fixed, true);
+    // it reports any contact force far beyond its own weight: that is how a blow is noticed in the step it happens
+    for (let i = 0; i < obj.body.numColliders(); i++) { const c = obj.body.collider(i); c.setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS); c.setContactForceEventThreshold(Math.max(2000, 15 * obj.mass * G)); }
+    return obj;
+  }
 
   function bodyDesc(pos: Vec3, quat: Quat) {
     return R.RigidBodyDesc.dynamic().setTranslation(pos[0], pos[1], pos[2]).setRotation(quat)
       .setCanSleep(false).setCcdEnabled(true).setLinearDamping(0.04).setAngularDamping(0.25);
   }
   const qinv = (q: Quat): Quat => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
-  const carried = (): Carried & { pv: Vec3; ext: Contact[]; k: { s: number; e: number }; fire: FireState | null } => ({ pv: [0, 0, 0], ext: [], k: { s: 1, e: 1 }, fire: null,  held: false, ghost: false, releasing: false, lowering: null, relT: 0, target: [0, 0, 0], restY: 0, grabX: 0, released: -1, born: sim.time });
+  const carried = (): Carried & { pv: Vec3; ext: Contact[]; k: { s: number; e: number }; fire: FireState | null; hits: Hit[]; freed: number } => ({ pv: [0, 0, 0], ext: [], k: { s: 1, e: 1 }, fire: null, hits: [], freed: -1,  held: false, ghost: false, releasing: false, lowering: null, relT: 0, target: [0, 0, 0], restY: 0, grabX: 0, released: -1, born: sim.time });
 
   function addBlock(pos: Vec3, quat: Quat = QI, kind: SolidKind = 'block', scale: Vec3 = [1, 1, 1]): Block {
     const K = SOLIDS[kind], d: Vec3 = [K.dims[0] * scale[0], K.dims[1] * scale[1], K.dims[2] * scale[2]];
     const mat: Material = K.material ? MATERIALS[K.material]
       : { name: K.made ?? K.label, E: 0, strength: Infinity, shear: Infinity, limit: '', density: K.density, friction: K.friction ?? 0.5, brittle: false, ductile: false };
-    const body = world.createRigidBody(bodyDesc(pos, quat));
-    const shape = K.shape === 'cyl' ? R.ColliderDesc.cylinder(d[1] / 2, d[0] / 2) : R.ColliderDesc.cuboid(d[0] / 2, d[1] / 2, d[2] / 2);
-    world.createCollider(shape.setDensity(K.density).setFriction(K.friction ?? mat.friction).setRestitution(0.03), body);
-    return register({ ...carried(), id: nextId++, kind, shape: K.shape, dims: d, scale, checked: !!K.material && !K.model, breaks: K.breaks ?? 0, broken: false, overT: 0, label: K.label, mat, body, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0],
-      mass: body.mass(), load: 0, sigma: 0, maxUtil: 0 });
+    let body: RAPIER.RigidBody;
+    if (K.model === 'car') {
+      // A vehicle: its body rides clear of the ground on four wheels, so it mounts a kerb instead of stopping dead against it.
+      // Its mass and inertia are those of the whole box, given to the body directly (see addMember).
+      const m = K.density * d[0] * d[1] * d[2], wheel = Math.min(0.5, d[1] * 0.2), clear = wheel * 0.85, hb = (d[1] - clear) / 2;
+      body = world.createRigidBody(bodyDesc(pos, quat).setAdditionalMassProperties(m, { x: 0, y: -d[1] * 0.12, z: 0 }, { x: m * (d[1] * d[1] + d[2] * d[2]) / 12, y: m * (d[0] * d[0] + d[2] * d[2]) / 12, z: m * (d[0] * d[0] + d[1] * d[1]) / 12 }, QI));
+      world.createCollider(R.ColliderDesc.cuboid(d[0] / 2, hb, d[2] / 2).setTranslation(0, clear / 2, 0).setDensity(0).setFriction(K.friction ?? 0.6).setRestitution(0.05), body);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) world.createCollider(R.ColliderDesc.ball(wheel).setTranslation(sx * (d[0] / 2 - wheel * 1.9), -d[1] / 2 + wheel, sz * (d[2] / 2 - wheel * 0.6)).setDensity(0).setFriction(0.08).setRestitution(0.05), body);
+    } else {
+      body = world.createRigidBody(bodyDesc(pos, quat));
+      const shape = K.shape === 'cyl' ? R.ColliderDesc.cylinder(d[1] / 2, d[0] / 2) : R.ColliderDesc.cuboid(d[0] / 2, d[1] / 2, d[2] / 2);
+      world.createCollider(shape.setDensity(K.density).setFriction(K.friction ?? mat.friction).setRestitution(K.bounce ?? 0.03), body);
+    }
+    return register({ ...carried(), id: nextId++, kind, shape: K.shape, dims: d, scale, checked: !!K.material && !K.model, breaks: K.breaks ?? 0, hit: 0, broken: false, overT: 0, label: K.label, mat, body, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0],
+      mass: K.model === 'car' ? K.density * d[0] * d[1] * d[2] : body.mass(), load: 0, sigma: 0, maxUtil: 0 });
   }
   function addMember(kind: MemberKind, pos: Vec3, quat: Quat = QI, L: number = MEMBERS[kind].L, vel: { lin: Vec3; ang: Vec3 } | null = null, uo = 0,
     scale: [number, number] = [1, 1], fullL: number = L): Member {
@@ -279,7 +304,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (let k = 0; k < n; k++) xs[k] = -L / 2 + L * k / NS;
     return register({ ...carried(), id: nextId++, kind, label: K.label, mat, sec, body, L, xs, segs, half: [L / 2, sec.box[2], sec.box[3]], off: [0, sec.box[0], sec.box[1]],
       Mz: arr(), My: arr(), N: arr(), Vy: arr(), Vz: arr(), v: arr(), w: arr(), kpz: arr(), kpy: arr(), util: arr(),
-      hot: 0, roll: round ? (sec.pieces[0] as ['round', number])[1] : 0, mass: m, load: 0, sigma: 0, cap: mat.strength, maxUtil: 0, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionAt: [0, 0],
+      hot: 0, blow: 0, roll: round ? (sec.pieces[0] as ['round', number])[1] : 0, mass: m, load: 0, sigma: 0, cap: mat.strength, maxUtil: 0, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionAt: [0, 0],
       axial: 0, Pcr: Math.PI * Math.PI * mat.E * sec.Imin / (L * L), overT: 0, buckled: false,
       defl: 0, set: 0, yielded: false, piece: L < fullL - 1e-6, uo, scale, fullL });
   }
@@ -452,10 +477,10 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const ta = a.body.translation(), qa = a.body.rotation(), other = b ? b.body : ground, tb = other.translation(), qb = other.rotation();
     const pa = qrot(qinv(qa), [P[0] - ta.x, P[1] - ta.y, P[2] - ta.z]), pb = qrot(qinv(qb), [P[0] - tb.x, P[1] - tb.y, P[2] - tb.z]);
     const fixing = cat.fixingFor(a.mat, b ? b.mat : null), count = clamp(1 + Math.floor(len / fixing.spacing), 2, fixing.max);
-    const nl = Math.hypot(n[0], n[1], n[2]) || 1, Tcap = count * fixing.tension;
+    const nl = Math.hypot(n[0], n[1], n[2]) || 1, Tcap = FIX * count * fixing.tension;
     const joint = world.createImpulseJoint(R.JointData.fixed({ x: pa[0], y: pa[1], z: pa[2] }, qinv(qa), { x: pb[0], y: pb[1], z: pb[2] }, qinv(qb)), a.body, other, true);
     joint.setContactsEnabled(false);                    // the fixing carries everything between the two, pushing as well as pulling
-    const l: Link = { id: nextId++, a, b, joint, pa, pb, na: qrot(qinv(qa), [n[0] / nl, n[1] / nl, n[2] / nl]), len, fixing, count, Tcap, Vcap: count * fixing.shear, Mcap: Tcap * Math.max(len / 3, 0.04),
+    const l: Link = { id: nextId++, a, b, joint, pa, pb, na: qrot(qinv(qa), [n[0] / nl, n[1] / nl, n[2] / nl]), len, fixing, count, Tcap, Vcap: FIX * count * fixing.shear, Mcap: Tcap * Math.max(len / 3, 0.04),
       F: [0, 0, 0], M: [0, 0, 0], Fi: [0, 0, 0], Mi: [0, 0, 0], tension: 0, shear: 0, moment: 0, util: 0, overT: 0 };
     links.push(l);
     return l;
@@ -472,7 +497,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return byPart.get(obj) ?? NONE;
   }
   const NONE: Link[] = [];
-  function unlink(l: Link) { const i = links.indexOf(l); if (i < 0) return; links.splice(i, 1); world.removeImpulseJoint(l.joint, true); }
+  function unlink(l: Link) {
+    const i = links.indexOf(l); if (i < 0) return; links.splice(i, 1); world.removeImpulseJoint(l.joint, true);
+    // the two can touch again now, and if they overlapped a hair they spring apart: that is not a blow (see strike)
+    l.a.freed = sim.time; if (l.b) l.b.freed = sim.time;
+  }
   function linkPoint(l: Link): Vec3 { const t = l.a.body.translation(), p = qrot(l.a.body.rotation(), l.pa); return [t.x + p[0], t.y + p[1], t.z + p[2]]; }
   function attach(obj: Part, toPlatform = true, reach = REACH): Link[] {
     const made: Link[] = [], near = touching(obj, reach);
@@ -565,7 +594,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     const failed: Link[] = [];
     links.forEach((l, j) => {
-      const carried = l.a.held || !!l.b?.held, fresh = sim.time - l.a.released < 0.3 || (!!l.b && sim.time - l.b.released < 0.3);
+      const carried = l.a.held || !!l.b?.held, fresh = sim.time - l.a.released < 1.2 || (!!l.b && sim.time - l.b.released < 1.2);       // just set down: still settling
       for (let a = 0; a < 3; a++) {
         l.Fi[a] = carried ? 0 : x[6 * j + a]; l.Mi[a] = carried ? 0 : x[6 * j + 3 + a];
         l.F[a] += alpha * (l.Fi[a] - l.F[a]); l.M[a] += alpha * (l.Mi[a] - l.M[a]);
@@ -580,7 +609,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1));      // a fixing is no better than the weaker of the two parts it is in
       l.util = (Math.hypot(l.tension / l.Tcap, l.shear / l.Vcap) + l.moment / l.Mcap) / left;
       // overloads add up: a fixing worked past its capacity again and again (an earthquake, gusts) loosens a little each time
-      l.overT = l.util >= 1 && !carried && !fresh ? l.overT + dt : Math.max(0, l.overT - dt / 2);
+      // A blow: the force this instant, before any smoothing. Well past capacity, it tears the fixing out there and then.
+      const fi = dot(l.Fi, n), raw = (Math.hypot(Math.max(0, fi) / l.Tcap, Math.max(0, Math.hypot(l.Fi[0] - fi * n[0], l.Fi[1] - fi * n[1], l.Fi[2] - fi * n[2]) - GRIP * Math.max(0, -fi)) / l.Vcap)
+        + Math.max(0, Math.hypot(l.Mi[0], l.Mi[1], l.Mi[2]) - Math.max(0, -fi) * 0.4 * l.len) / l.Mcap) / left;
+      const u = l.util; void raw;
+      l.overT = u >= 1 && !carried && !fresh ? l.overT + dt * Math.min(u * u, 80) : Math.max(0, l.overT - dt / 2);
       // how far the two parts have been dragged out of line at the fixing
       const ob = l.b ? l.b.body : ground, tb = ob.translation(), wb = qrot(ob.rotation(), l.pb), Pa = P[j];
       const slip = Math.hypot(tb.x + wb[0] - Pa[0], tb.y + wb[1] - Pa[1], tb.z + wb[2] - Pa[2]);
@@ -689,11 +722,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const Mpz = (mat.hingeAtLimit ? sec.Sz : sec.Zz) * ft, Mpy = (mat.hingeAtLimit ? sec.Sy : sec.Zy) * ft, Np = sec.A * ft;
     const D = sec.Izz * sec.Iyy - sec.Iyz * sec.Iyz, hull = sec.hull;
     const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
-    let maxU = 0, maxK = 0, mode: Mode = 'bending', sig = 0, cap = ft, ten = 0, tenK = 0, tenY = 0, tenZ = 0, nsum = 0;
+    let maxU = 0, maxK = 0, mode: Mode = 'bending', sig = 0, cap = ft, ten = 0, tenK = 0, tenY = 0, tenZ = 0, nsum = 0, blow = 0, blowK = 0;
     for (let k = 0; k < n; k++) {
       const x = xs[k];
       let mz = 0, my = 0, ax = 0, vy = 0, vz = 0;
       for (const p of pts) if (p[0] < x) { const a = x - p[0]; mz += p[2] * a; my += p[3] * a; ax -= p[1]; vy += p[2]; vz += p[3]; }
+      { const b = (Math.abs(mz) / sec.Sz + Math.abs(my) / sec.Sy + Math.abs(ax) / sec.A) / ft; if (b > blow) { blow = b; blowK = k; } }     // this instant, unsmoothed
       obj.Mz[k] += alpha * (mz - obj.Mz[k]); obj.My[k] += alpha * (my - obj.My[k]);
       obj.N[k] += alpha * (ax - obj.N[k]); obj.Vy[k] += alpha * (vy - obj.Vy[k]); obj.Vz[k] += alpha * (vz - obj.Vz[k]);
       const Mz = obj.Mz[k], My = obj.My[k], sa = obj.N[k] / sec.A;
@@ -742,6 +776,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       }
       if (!obj.buckled) { obj.buckled = obj.yielded = true; events.push({ type: 'buckle', point: memberPoint(obj, mid), label: obj.label, force: -obj.axial, Pcr: obj.Pcr, part: obj }); }
     }
+    obj.blow = 0; void blow; void blowK;
     obj.maxUtil = maxU; obj.maxK = maxK; obj.mode = mode; obj.sigma = sig; obj.cap = cap;
     obj.tension = ten; obj.tensionK = tenK; obj.tensionAt = [tenY, tenZ];
     obj.load += alpha * (load - obj.load);
@@ -797,26 +832,36 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return obj.N[k] / s.A - ((Mz * s.Iyy - My * s.Iyz) * y + (My * s.Izz - Mz * s.Iyz) * z) / D;
   }
 
+  // A brittle member breaks. Loaded slowly past its strength it snaps in two at the worst section. Struck (a car, a falling
+  // block, something flung by the wind) it goes into several pieces: a second break along its length, and a panel splits down its width too.
   function fracture(obj: Member) {
-    const { L, xs } = obj, minPiece = 0.3;
+    const { L, xs } = obj, minPiece = 0.3, burst = obj.blow > HIT;
     const xf = clamp(xs[obj.maxK], -L / 2 + minPiece, L / 2 - minPiece);
     const t = obj.body.translation(), q = obj.body.rotation(), lv = obj.body.linvel(), av = obj.body.angvel();
-    const where = memberPoint(obj, obj.maxK), sigma = obj.sigma, mode = obj.mode, cap = obj.cap;
-    const ey = qrot(q, [0, 1, 0]), ex = qrot(q, [1, 0, 0]);
-    const kept = links.filter((l) => l.a === obj || l.b === obj).map((l) => { const P = linkPoint(l); return { other: l.a === obj ? l.b : l.a, P, n: qrot(l.a.body.rotation(), l.na), len: l.len, flip: l.a !== obj, x: dot([P[0] - t.x, P[1] - t.y, P[2] - t.z], ex) }; });
+    const where = memberPoint(obj, obj.maxK), sigma = burst ? obj.blow * obj.mat.strength : obj.sigma, mode = obj.mode, cap = burst ? obj.mat.strength : obj.cap;
+    const ey = qrot(q, [0, 1, 0]), ex = qrot(q, [1, 0, 0]), ez = qrot(q, [0, 0, 1]);
+    const kept = links.filter((l) => l.a === obj || l.b === obj).map((l) => { const P = linkPoint(l), r: Vec3 = [P[0] - t.x, P[1] - t.y, P[2] - t.z]; return { other: l.a === obj ? l.b : l.a, P, n: qrot(l.a.body.rotation(), l.na), len: l.len, flip: l.a !== obj, x: dot(r, ex), z: dot(r, ez) }; });
+    const cuts = [-L / 2, xf, L / 2];
+    if (burst) { const lo = xf + L / 2, hi = L / 2 - xf; if (Math.max(lo, hi) >= 2 * minPiece + 0.3) cuts.push(lo > hi ? (xf - L / 2) / 2 : (xf + L / 2) / 2); cuts.sort((a, b) => a - b); }
+    const wide = burst && 2 * obj.half[2] >= 0.5, rows = wide ? [-1, 1] : [0], sc: [number, number] = wide ? [obj.scale[0], obj.scale[1] / 2] : obj.scale;
     remove(obj);
-    const parts: Member[] = [];
-    for (const [x0, x1, dir] of [[-L / 2, xf, -1], [xf, L / 2, 1]]) {
-      const len = x1 - x0, cx = (x0 + x1) / 2;
-      const r = qrot(q, [cx + dir * 0.004, 0, 0]);
+    const parts: Member[] = [], where2: { x0: number; x1: number; row: number }[] = [];
+    for (let i = 0; i + 1 < cuts.length; i++) for (const row of rows) {
+      const x0 = cuts[i], x1 = cuts[i + 1], len = x1 - x0, cx = (x0 + x1) / 2, dir = cx < xf ? -1 : 1;
+      const r = qrot(q, [cx + dir * 0.004, 0, obj.off[2] + row * obj.half[2] / 2 * 1.01]);
       const lin = cross([av.x, av.y, av.z], r);
-      const spin = qrot(q, [0, 0, dir * 0.9]);          // halves hinge apart at the break
+      const spin = qrot(q, [row * (burst ? 1.2 : 0), 0, dir * 0.9]);          // the pieces hinge apart at the break
       parts.push(addMember(obj.kind, [t.x + r[0], t.y + r[1], t.z + r[2]], q, len,
-        { lin: [lv.x + lin[0] - ey[0] * 0.2, lv.y + lin[1] - ey[1] * 0.2, lv.z + lin[2] - ey[2] * 0.2], ang: [av.x + spin[0], av.y + spin[1], av.z + spin[2]] }, obj.uo + x0 + L / 2, obj.scale, obj.fullL));
+        { lin: [lv.x + lin[0] - ey[0] * 0.2 + ez[0] * row * 0.4, lv.y + lin[1] - ey[1] * 0.2 + ez[1] * row * 0.4, lv.z + lin[2] - ey[2] * 0.2 + ez[2] * row * 0.4], ang: [av.x + spin[0], av.y + spin[1], av.z + spin[2]] }, obj.uo + x0 + L / 2, sc, obj.fullL));
+      where2.push({ x0, x1, row });
     }
     for (const piece of parts) { piece.k = { ...obj.k }; piece.fire = obj.fire ? { ...obj.fire } : null; }                      // as hot and as burnt as what it broke from
-    for (const k of kept) makeLink(parts[k.x < xf ? 0 : 1], k.other, k.P, k.flip ? [-k.n[0], -k.n[1], -k.n[2]] : k.n, k.len);      // a fixing stays on the piece it is in
+    for (const k of kept) {                                                                                                   // a fixing stays on the piece it is in
+      let i = where2.findIndex((w) => k.x >= w.x0 && k.x <= w.x1 && (w.row === 0 || w.row === (k.z >= obj.off[2] ? 1 : -1))); if (i < 0) i = k.x < xf ? 0 : parts.length - 1;
+      makeLink(parts[i], k.other, k.P, k.flip ? [-k.n[0], -k.n[1], -k.n[2]] : k.n, k.len);
+    }
     events.push({ type: 'fracture', point: where, sigma, cap, mode, label: obj.label, mat: obj.mat, parts });
+    return parts;
   }
 
   const ZERO = { x: 0, y: 0, z: 0 };
@@ -834,8 +879,45 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // Nothing on a building site moves at hundreds of metres a second, or picks up more than a metre a second in a hundredth of
   // a second. When the solver is handed something it cannot resolve (thirty tonnes set down on a seven-kilo joist), this keeps
   // the result to parts being knocked aside and broken, not fired into the sky.
-  const before = new Map<Part, number>();
-  function note() { for (const o of objects) { const v = o.body.linvel(); before.set(o, Math.hypot(v.x, v.y, v.z)); } }
+  const before = new Map<Part, number>(), was = new Map<Part, Vec3>();
+  function note() { for (const o of objects) { const v = o.body.linvel(); before.set(o, Math.hypot(v.x, v.y, v.z)); was.set(o, [v.x, v.y, v.z]); } }
+  // Blows. Most of a collision is over within one physics step, so it is caught there: the library reports every contact force
+  // above a threshold, and those on a body whose speed changed by more than a metre a second in that step are kept (a fall of
+  // five centimetres, or anything faster; setting a load down gently is not a blow).
+  const queue = new R.EventQueue(true);
+  function strike() {
+    queue.drainContactForceEvents((ev) => {
+      let F = ev.totalForceMagnitude(); if (!(F > 0)) return;
+      const c1 = world.getCollider(ev.collider1()), c2 = world.getCollider(ev.collider2()); if (!c1 || !c2) return;
+      const b1 = c1.parent(), b2 = c2.parent(), a = b1 ? byBody.get(b1.handle) ?? null : null, b = b2 ? byBody.get(b2.handle) ?? null : null;
+      if ((!a && !b) || a === b || a?.held || b?.held) return;
+      if ((a && sim.time - a.freed < 0.25) || (b && sim.time - b.freed < 0.25)) return;
+      const dv = (o: Part | null) => { if (!o) return 0; const v = o.body.linvel(), w = was.get(o); return w ? Math.hypot(v.x - w[0], v.y - w[1], v.z - w[2]) : 0; };
+      if (Math.max(dv(a), dv(b)) < 1.0) return;
+      // Rigid bodies stop in one step; real ones crush and give for a few hundredths of a second. The force is what would
+      // change the momentum that changed, over 30 ms.
+      F = Math.min(F, Math.max(a ? a.mass * dv(a) : 0, b ? b.mass * dv(b) : 0) / 0.03);
+      const sa = a ? before.get(a) ?? 0 : 0, sb = b ? before.get(b) ?? 0 : 0, striker = sa >= sb ? a : b, d = ev.totalForce();
+      const near = c1.contactCollider(c2, 0.2), p: Vec3 = near ? [near.point1.x, near.point1.y, near.point1.z] : [c1.translation().x, c1.translation().y, c1.translation().z];
+      const hit: Hit = { F, p, f: [d.x, d.y, d.z], striker, vpre: striker ? was.get(striker) ?? [0, 0, 0] : [0, 0, 0] };
+      // something much heavier than what struck it does not notice (a kerb under a wheel, a slab under a falling brick)
+      if (a && a.hits.length < 6 && (!b || b.mass >= a.mass / 4)) a.hits.push(hit);
+      if (b && b.hits.length < 6 && (!a || a.mass >= b.mass / 4)) b.hits.push(hit);
+    });
+  }
+  // How hard the worst blow of this frame bends a member, as a multiple of its strength: the force as a point load on a beam,
+  // between simply supported (fixed in place) and free (it is flung, and only its own inertia resists).
+  function blowOn(obj: Member): { u: number; k: number } {
+    let u = 0, at = 0;
+    const t = obj.body.translation(), q = obj.body.rotation(), ex = qrot(q, [1, 0, 0]), ey = qrot(q, [0, 1, 0]), ez = qrot(q, [0, 0, 1]), ft = obj.mat.strength * obj.k.s, L = obj.L, held = linksOf(obj).length ? 1 : 0.5;
+    for (const h of obj.hits) {
+      const x = clamp(dot([h.p[0] - t.x, h.p[1] - t.y, h.p[2] - t.z], ex), -L / 2 + 0.15 * L, L / 2 - 0.15 * L), lever = (x + L / 2) * (L / 2 - x) / L * held;
+      const n = Math.hypot(h.f[0], h.f[1], h.f[2]) || 1, fy = Math.abs(dot(h.f, ey)) / n * h.F, fz = Math.abs(dot(h.f, ez)) / n * h.F;
+      const v = (fy * lever / obj.sec.Sz + fz * lever / obj.sec.Sy) / ft;
+      if (v > u) { u = v; at = x; }
+    }
+    return { u, k: Math.round((at + L / 2) / L * NS) };
+  }
   function limit() {
     for (const o of objects) {
       if (o.held) continue;
@@ -869,7 +951,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const t = o.body.translation(), g = o.target;
     if (o.releasing && o.lowering == null && Math.hypot(g[0] - t.x, g[1] - t.y, g[2] - t.z) < 0.02) solid(o);
     // lowered like a crane load: gently, because what it will touch first is not always what was under the cursor
-    if (o.lowering != null) g[1] = Math.max(o.restY - 0.08, g[1] - (g[1] - o.restY > 0.03 ? 0.3 : 0.12) * DT);
+    if (o.lowering != null) g[1] = Math.max(o.restY - 0.08, g[1] - (g[1] - o.restY > 0.03 ? 0.3 : 0.08) * DT);
     let v: Vec3 = [(g[0] - t.x) * 16, (g[1] - t.y) * 16, (g[2] - t.z) * 16];
     const sp = Math.hypot(v[0], v[1], v[2]), cap = 12;
     if (sp > cap) v = [v[0] * cap / sp, v[1] * cap / sp, v[2] * cap / sp];
@@ -882,7 +964,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (sim.hazard && !sim.frozen && acc >= DT) sim.hazard.frame(Math.min(frameDt, 0.05));
     while (acc >= DT && steps < 6) {
       if (sim.hazard && !sim.frozen) sim.hazard.step(DT);
-      holdStep(); rolling(); note(); world.step(); limit(); acc -= DT; sim.time += DT; steps++;
+      holdStep(); rolling(); note(); world.step(queue); strike(); limit(); acc -= DT; sim.time += DT; steps++;
       const h = sim.held;
       if (h && h.lowering != null && (sim.time - h.lowering > 1.4 || carry.some((c) => gather(c).length))) finishRelease(h);
       else if (h && h.releasing && h.lowering == null && (h.relT += DT) > 2) solid(h);
@@ -893,7 +975,17 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const all = new Map<Part, Contact[]>();
     for (const obj of objects) { const cs = gather(obj); weigh(obj, cs, dt); for (const c of cs) contacts.push(c); for (const e of obj.ext) cs.push(e); all.set(obj, cs); }
     if (links.length && !sim.frozen) solveLinks(all, alpha, dt);
-    const crushed: Block[] = [];
+    // a blow on a part goes through its fixings, shared between them; well past what they hold, they tear out at once
+    const hadLinks = new Map<Part, number>(), pieces = new Map<Part, Part[]>(), struck = objects.filter((o) => o.hits.length && !sim.frozen);
+    for (const o of struck) {
+      const mine = [...linksOf(o)]; hadLinks.set(o, mine.length); if (!mine.length) continue;
+      let F = 0; for (const h of o.hits) F = Math.max(F, h.F);
+      for (const l of mine) {
+        const left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1)), u = F / mine.length / (Math.min(l.Tcap, l.Vcap) * left);
+        if (u > HIT && links.includes(l)) { events.push({ type: 'unlink', point: linkPoint(l), a: l.a.label, b: l.b ? l.b.label : 'the platform', fixing: l.fixing, count: l.count, how: 'sheared off', force: F / mine.length, cap: l.Vcap }); unlink(l); }
+      }
+    }
+    const crushed: Block[] = [], smashed: Block[] = [];
     const snap: Member[] = [];
     for (const obj of objects) {
       const cs = all.get(obj)!;
@@ -913,22 +1005,65 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
           for (const e of obj.ext) pushed += e.F; through = Math.max(through, pushed);        // wind or water pressing on the glass itself
           const rated = obj.breaks * obj.k.s;
           obj.maxUtil = through / rated;
-          obj.overT = through >= rated && settled ? obj.overT + dt : Math.max(0, obj.overT - dt / 2);
+          let hitF = 0; for (const h of obj.hits) hitF = Math.max(hitF, h.F);
+          const u = Math.max(through, hitF > HIT * rated ? hitF : 0) / rated;
+          obj.overT = u >= 1 && settled ? obj.overT + dt * Math.min(u * u, 80) : Math.max(0, obj.overT - dt / 2);
           if (obj.overT > LINK_HOLD) { obj.broken = true; const t = obj.body.translation(); events.push({ type: 'shatter', point: [t.x, t.y, t.z], label: obj.label, force: through, cap: obj.breaks }); }
         } else if (obj.checked && !obj.mat.ductile && obj.shape === 'box') {
           // a lump of brittle material loaded past its crushing strength splits
           obj.overT = obj.maxUtil >= 1 && settled ? obj.overT + dt : 0;
           if (obj.overT > LINK_HOLD && Math.max(obj.dims[0], obj.dims[2]) > 0.08) crushed.push(obj);
+          else if (settled) {
+            // Struck: stopped or started so sharply that the force needed would snap it across. Its weight times its change of
+            // speed over the frame is that force; it bends as a slab across its longest side.
+            const v = obj.body.linvel(); let F = obj.mass * Math.hypot(v.x - obj.pv[0], v.y - obj.pv[1], v.z - obj.pv[2]) / dt; for (const h of obj.hits) F = Math.max(F, h.F);
+            const srt = [d[0], d[1], d[2]].sort((a, b) => a - b), cap = 4 * obj.mat.strength * obj.k.s * srt[1] * srt[0] * srt[0] / 6 / srt[2];
+            if (F > HIT * cap && srt[2] > 0.16 && srt[2] > 1.6 * srt[0] && !linksOf(obj).some((l) => !l.b)) { obj.hit = F / cap; smashed.push(obj); }
+          }
         }
       } else {
         solveMember(obj, cs, alpha, dt);
         const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
         // it snaps once the overload has lasted: the jolt of something landing on it is over in a few hundredths of a second
-        obj.hot = obj.maxUtil >= 1 && settled ? obj.hot + dt : Math.max(0, obj.hot - dt / 2);
-        if (obj.mat.brittle && obj.hot > SNAP_HOLD && obj.L > 0.7 && (obj.mode !== 'buckling' || obj.overT > BUCKLE_HOLD)) snap.push(obj);
+        if (obj.hits.length && settled) { const b = blowOn(obj); if (b.u > HIT && b.u > obj.blow) { obj.blow = b.u; obj.maxK = clamp(b.k, 1, NS - 1); } }
+        const u = Math.max(obj.maxUtil, obj.blow);
+        obj.hot = u >= 1 && settled ? obj.hot + dt * Math.min(u * u, 80) : Math.max(0, obj.hot - dt / 2);
+        if (obj.mat.brittle && obj.hot > SNAP_HOLD && obj.L > 0.7 && (obj.blow || obj.mode !== 'buckling' || obj.overT > BUCKLE_HOLD)) snap.push(obj);
       }
     }
-    for (const obj of snap) fracture(obj);
+    for (const obj of snap) pieces.set(obj, fracture(obj));
+    for (const obj of smashed) {
+      if (!objects.includes(obj)) continue;
+      // across its longest side, and across the next as well if it was hit hard enough
+      const t = obj.body.translation(), q = obj.body.rotation(), lv = obj.body.linvel(), av = obj.body.angvel(), d = obj.dims, order = [0, 1, 2].sort((a, b) => d[b] - d[a]);
+      const cuts = obj.hit > 3 * HIT && d[order[1]] > 0.3 ? [order[0], order[1]] : [order[0]], sc: Vec3 = [obj.scale[0], obj.scale[1], obj.scale[2]], F = obj.hit;
+      for (const a of cuts) sc[a] /= 2;
+      remove(obj);
+      const parts: Block[] = [];
+      for (const s0 of [-1, 1]) for (const s1 of cuts.length > 1 ? [-1, 1] : [0]) {
+        const l: Vec3 = [0, 0, 0]; l[cuts[0]] = s0 * d[cuts[0]] / 4 * 1.01; if (cuts.length > 1) l[cuts[1]] = s1 * d[cuts[1]] / 4 * 1.01;
+        const o = qrot(q, l), b = addBlock([t.x + o[0], t.y + o[1], t.z + o[2]], q, obj.kind, sc), w = cross([av.x, av.y, av.z], o);
+        b.body.setLinvel({ x: lv.x + w[0] + o[0] * 0.5, y: lv.y + w[1] + o[1] * 0.5, z: lv.z + w[2] + o[2] * 0.5 }, true); b.body.setAngvel({ x: av.x + o[2] * 0.8, y: av.y, z: av.z - o[0] * 0.8 }, true);
+        b.k = { ...obj.k }; b.fire = obj.fire ? { ...obj.fire } : null; parts.push(b);
+      }
+      events.push({ type: 'crush', point: [t.x, t.y, t.z], label: obj.label, sigma: F * (obj.mat.comp ?? obj.mat.strength), mat: obj.mat, parts });
+      pieces.set(obj, parts);
+    }
+    // What was struck has broken or come away: it did not stop what struck it. The two share the striker's momentum, as in any
+    // collision where they leave together (m1 v = (m1 + m2) v'), and go on from there.
+    for (const o of struck) {
+      const bits = pieces.get(o) ?? (objects.includes(o) && (hadLinks.get(o) ?? 0) > 0 && !linksOf(o).length ? [o] : null);
+      if (bits) {
+        let h = o.hits[0]; for (const x of o.hits) if (x.F > h.F) h = x;
+        const st = h.striker;
+        if (st && st !== o && objects.includes(st) && !bits.includes(st)) {
+          const m2 = bits.reduce((m, b) => m + b.mass, 0), k = st.mass / (st.mass + m2), v = { x: h.vpre[0] * k, y: h.vpre[1] * k, z: h.vpre[2] * k };
+          st.body.setLinvel(v, true);
+          for (const b of bits) { const bv = b.body.linvel(); b.body.setLinvel({ x: bv.x * 0.2 + v.x, y: bv.y * 0.2 + v.y + 0.5, z: bv.z * 0.2 + v.z }, true); }
+        }
+      }
+    }
+    for (const o of objects) o.hits.length = 0;
     for (const obj of crushed) {
       const t = obj.body.translation(), q = obj.body.rotation(), ax = obj.dims[0] >= obj.dims[2] ? 0 : 2, sc: Vec3 = [obj.scale[0], obj.scale[1], obj.scale[2]], sigma = obj.sigma, lv = obj.body.linvel();
       sc[ax] /= 2;
@@ -957,7 +1092,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   function burn(obj: Part) { const t = obj.body.translation(); events.push({ type: 'burnt', point: [t.x, t.y, t.z], label: obj.label }); remove(obj); }
   const sim: Sim = {
-    world, objects, links, events, held: null, time: 0, contacts, forceScale, frozen: false, setFrozen, hazard: null, ground, shatter, burn,
+    world, objects, links, events, held: null, time: 0, contacts, forceScale, frozen: false, setFrozen, hazard: null, ground, shatter, burn, link: makeLink,
     moveGround(to) { ground.setNextKinematicTranslation({ x: to[0], y: to[1], z: to[2] }); },
     addBlock, addMember, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },

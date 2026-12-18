@@ -11,6 +11,7 @@ interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: 
 // what the sky and the light do: [sky colour, how far towards it, sunlight left, fog distance]
 const MOOD: Record<string, [number, number, number, number]> = {
   earthquake: [0xb9b2a4, 0.25, 0.9, 400], wind: [0x9aa3ad, 0.7, 0.62, 300], storm: [0x4b5560, 0.92, 0.25, 190], tornado: [0x4a534d, 0.94, 0.24, 170],
+  cars: [0xc9c4ba, 0.15, 1, 500], mystery: [0xbfdcf5, 0.6, 1.05, 500],
   flood: [0x8a9299, 0.8, 0.5, 300], fire: [0x2a2320, 0.86, 0.2, 260], wildfire: [0x6a4026, 0.9, 0.3, 120],
 };
 
@@ -76,44 +77,67 @@ export function createEffects(THREE: T3, env: Env) {
   // ---------- lightning ----------
   const boltGeo = new THREE.BufferGeometry(); boltGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(40 * 3), 3));
   const bolt = new THREE.Line(boltGeo, new THREE.LineBasicMaterial({ color: 0xeaf2ff, transparent: true, opacity: 0.95 })); bolt.frustumCulled = false; bolt.visible = false; scene.add(bolt);
-  let nextFlash = 3, flash = 0;
+  let nextFlash = 3, flash = 0, boltLife = 0;
 
   // ---------- flood water ----------
+  // A surface that moves the way a river in flood does: waves travelling with the current, slower swells across it, boils
+  // welling up, and a skin of ripples, foam and silt carried along at the speed of the water. Where something stands in the
+  // flow the water piles up white against it and leaves a wake. A bore is a breaking wall of foam with rough water behind it.
+  const OBS = 24;
   const waterMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide,
     uniforms: { t: { value: 0 }, floorY: { value: env.floorY }, depth: { value: 0 }, dir: { value: new THREE.Vector2(1, 0) }, mid: { value: new THREE.Vector2() }, front: { value: 0 }, ramp: { value: 0 }, speed: { value: 0 },
-      sky: { value: new THREE.Color(0x8a9299) }, sunDir: { value: new THREE.Vector3(0.45, 0.8, 0.38).normalize() } },
-    vertexShader: `uniform float t, floorY, depth, front, ramp, speed; uniform vec2 dir, mid; varying vec3 vW, vN; varying float vD, vF;
-      // four trains of waves: [along the flow, across it, speed, height]
+      sky: { value: new THREE.Color(0x8a9299) }, sunDir: { value: new THREE.Vector3(0.45, 0.8, 0.38).normalize() }, obs: { value: Array.from({ length: OBS }, () => new THREE.Vector3(0, 0, 0)) }, travel: { value: 0 } },
+    vertexShader: `uniform float t, floorY, depth, front, ramp, speed; uniform vec2 dir, mid; varying vec3 vW, vN; varying float vD, vF; varying vec2 vQ;
       vec3 wave(vec2 q, vec4 k, float amp) { float ph = q.x * k.x + q.y * k.y - t * k.z; return vec3(amp * k.w * sin(ph), amp * k.w * k.x * cos(ph), amp * k.w * k.y * cos(ph)); }
+      float surge(float b) { return b <= 0.0 ? 0.0 : smoothstep(0.0, ramp, b) * (1.0 + 0.28 * exp(-b / 7.0) - 0.12 * exp(-(b - 26.0) * (b - 26.0) / 90.0)); }
       void main() { vec4 w = modelMatrix * vec4(position, 1.0); vec2 q = vec2(dot(w.xz - mid, dir), dot(w.xz - mid, vec2(-dir.y, dir.x)));
-        float behind = front - q.x, f = ramp > 0.0 ? smoothstep(0.0, ramp, behind) : 1.0, d = depth * f;
-        float amp = (0.010 + 0.011 * speed) * min(1.0, d * 3.0), sp = 1.0 + speed;
-        vec3 a = wave(q, vec4(1.3, 0.2, 1.4 * sp, 1.0), amp) + wave(q, vec4(2.9, 1.1, 2.3 * sp, 0.55), amp) + wave(q, vec4(0.4, 2.3, 1.7, 0.45), amp) + wave(q, vec4(5.3, -3.1, 3.9 * sp, 0.25), amp);
-        float crest = ramp > 0.0 ? 0.28 * depth * exp(-behind * behind / (ramp * ramp * 0.18)) * step(0.0, behind) : 0.0;
-        w.y = floorY + d + a.x + crest; vW = w.xyz; vD = d; vF = ramp > 0.0 ? behind / ramp : 9.0;
+        float behind = front - q.x, f = ramp > 0.0 ? surge(behind) : 1.0, d = depth * f;
+        // rougher the faster it runs, and roughest just behind the front of a bore
+        float rough = 1.0 + (ramp > 0.0 ? 1.3 * exp(-max(behind, 0.0) / 9.0) : 0.0);
+        float amp = (0.012 + 0.0075 * min(speed, 8.0)) * min(1.0, d * 2.5) * rough, sp = 0.7 + speed;
+        vec3 a = wave(q, vec4(1.1, 0.25, 1.1 * sp, 1.0), amp) + wave(q, vec4(2.3, -0.9, 1.9 * sp, 0.6), amp) + wave(q, vec4(0.35, 1.9, 1.3, 0.5), amp)
+               + wave(q, vec4(4.1, 2.6, 3.1 * sp, 0.3), amp) + wave(q, vec4(0.55, -0.4, 0.5 * sp, 1.6), amp) + wave(q, vec4(6.7, -4.3, 4.6 * sp, 0.16), amp);
+        // the face of a bore: steep, and leaning forward
+        float crest = ramp > 0.0 ? 0.32 * depth * exp(-(behind - ramp * 0.7) * (behind - ramp * 0.7) / (ramp * ramp * 0.3)) * step(0.0, behind) : 0.0;
+        w.y = floorY + d + a.x + crest; vW = w.xyz; vD = d; vF = ramp > 0.0 ? behind / ramp : 99.0; vQ = q;
         vec2 slope = dir * a.y + vec2(-dir.y, dir.x) * a.z; vN = normalize(vec3(-slope.x, 1.0, -slope.y));
         gl_Position = projectionMatrix * viewMatrix * w; }`,
-    fragmentShader: `uniform vec3 sky, sunDir; uniform vec2 dir; uniform float t, speed; varying vec3 vW, vN; varying float vD, vF;
+    fragmentShader: `uniform vec3 sky, sunDir; uniform vec2 dir, mid; uniform float t, speed, travel, depth, ramp; uniform vec3 obs[${OBS}]; varying vec3 vW, vN; varying float vD, vF; varying vec2 vQ;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
-      float fbm(vec2 p) { return 0.5 * noise(p) + 0.3 * noise(p * 2.1 + 7.0) + 0.2 * noise(p * 4.3 + 13.0); }
-      void main() { if (vD < 0.006) discard;
-        // fine ripples on top of the waves: the slope of two sheets of noise sliding past each other
-        vec2 flow = dir * t * (0.35 + 0.5 * speed), p = vW.xz * 2.6; float e = 0.08;
-        float h0 = fbm(p - flow * 2.6) + fbm(p * 1.7 + flow * 1.1), hx = fbm(p + vec2(e, 0.0) - flow * 2.6) + fbm((p + vec2(e, 0.0)) * 1.7 + flow * 1.1), hz = fbm(p + vec2(0.0, e) - flow * 2.6) + fbm((p + vec2(0.0, e)) * 1.7 + flow * 1.1);
-        vec3 n = normalize(vN + vec3(h0 - hx, 0.0, h0 - hz) * (0.9 + 0.5 * speed));
-        vec3 v = normalize(cameraPosition - vW); float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-        // flood water is opaque with silt: brown where it is shallow, darker where it is deep, streaked along the current
-        vec3 body = mix(vec3(0.46, 0.38, 0.26), vec3(0.27, 0.23, 0.16), smoothstep(0.0, 1.8, vD));
-        body *= 0.9 + 0.2 * fbm(vec2(dot(vW.xz, dir) * 0.25 - t * 0.3 * speed, dot(vW.xz, vec2(-dir.y, dir.x)) * 1.1));
-        body *= 0.55 + 0.45 * max(dot(n, sunDir), 0.0);
-        vec3 col = mix(body, sky * 1.05, clamp(fres, 0.0, 0.75));
-        col += pow(max(dot(reflect(-sunDir, n), v), 0.0), 90.0) * 0.6;
-        float streak = smoothstep(0.66, 0.9, fbm(vec2(dot(vW.xz, dir) * 0.5 - t * speed * 0.5, dot(vW.xz, vec2(-dir.y, dir.x)) * 2.4)));
-        float foam = smoothstep(0.8, 0.0, vF) * 0.9 + smoothstep(0.06, 0.0, vD) * 0.5 + min(0.5, speed * 0.09) * streak;
-        col = mix(col, vec3(0.83, 0.80, 0.72), clamp(foam, 0.0, 0.85));
-        gl_FragColor = vec4(col, mix(0.72, 0.96, smoothstep(0.0, 0.9, vD))); }` });
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(110, 110, 150, 150).rotateX(-Math.PI / 2), waterMat); water.frustumCulled = false; water.renderOrder = 3; water.visible = false; scene.add(water);
+      float fbm(vec2 p) { return 0.5 * noise(p) + 0.27 * noise(p * 2.1 + 7.0) + 0.15 * noise(p * 4.3 + 13.0) + 0.08 * noise(p * 8.7 + 3.0); }
+      void main() { if (vD < 0.008) discard;
+        vec2 q = vQ - vec2(travel, 0.0);                                    // the frame that moves with the water
+        float e = 0.07, s1 = 3.1, s2 = 1.3;
+        float h0 = fbm(q * s1) + 0.7 * fbm(q * s2 * vec2(1.0, 2.2) + t * 0.2), hx = fbm((q + vec2(e, 0.0)) * s1) + 0.7 * fbm((q + vec2(e, 0.0)) * s2 * vec2(1.0, 2.2) + t * 0.2), hz = fbm((q + vec2(0.0, e)) * s1) + 0.7 * fbm((q + vec2(0.0, e)) * s2 * vec2(1.0, 2.2) + t * 0.2);
+        vec2 g = vec2(h0 - hx, h0 - hz) * (1.1 + 0.55 * speed);
+        vec3 n = normalize(vN + vec3(dir.x * g.x - dir.y * g.y, 0.0, dir.y * g.x + dir.x * g.y));
+        vec3 v = normalize(cameraPosition - vW); float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        // silt: brown in the shallows, near black-brown at depth, in streaks along the flow and blooms where it boils up
+        float murk = smoothstep(2.0, 8.0, speed);
+        vec3 shallow = mix(vec3(0.50, 0.41, 0.27), vec3(0.33, 0.29, 0.22), murk), deep = mix(vec3(0.25, 0.21, 0.14), vec3(0.11, 0.10, 0.08), murk);
+        vec3 body = mix(shallow, deep, smoothstep(0.0, 1.6, vD));
+        body *= 0.82 + 0.36 * fbm(q * vec2(0.22, 1.0));
+        float boil = smoothstep(0.55, 0.8, fbm(q * 0.33 + vec2(0.0, t * 0.05))); body = mix(body, shallow * 1.15, boil * 0.35 * min(1.0, speed * 0.4));
+        body *= 0.5 + 0.5 * max(dot(n, sunDir), 0.0);
+        vec3 col = mix(body, sky * 1.05, clamp(fres, 0.0, 0.6) * (1.0 - 0.35 * murk));
+        col += pow(max(dot(reflect(-sunDir, n), v), 0.0), 120.0) * 0.9 + pow(max(dot(reflect(-sunDir, n), v), 0.0), 18.0) * 0.08;
+        // foam: at the front of a bore, at the water's edge, in rafts drifting with the current, and round whatever stands in it
+        float rafts = smoothstep(0.62 - min(0.16, speed * 0.02), 0.82, fbm(q * vec2(0.55, 1.9))) * min(0.7, 0.12 + speed * 0.07);
+        float lace = smoothstep(0.5, 0.75, fbm(q * 5.0)) ;
+        float face = smoothstep(2.6, 0.0, vF) * (0.75 + 0.25 * lace) + smoothstep(9.0, 2.0, vF) * 0.35 * lace;
+        float edge = smoothstep(0.07, 0.0, vD) * 0.6;
+        float wake = 0.0;
+        for (int i = 0; i < ${OBS}; i++) { if (obs[i].z <= 0.0) continue;
+          vec2 r = vW.xz - obs[i].xy; float along = dot(r, dir), across = dot(r, vec2(-dir.y, dir.x)), rad = obs[i].z;
+          float pile = smoothstep(rad + 0.55, rad, length(r)) * smoothstep(rad * 0.2, -rad, along);                 // piled up on the upstream side
+          float tail = smoothstep(0.0, rad, along) * smoothstep(rad * 1.0 + along * 0.22, rad * 0.25, abs(across)) * exp(-along / (1.5 + 2.2 * speed));   // and streaming away behind
+          wake = max(wake, min(1.0, speed * 0.5) * (pile + tail * (0.55 + 0.45 * lace))); }
+        float foam = clamp(face + edge + rafts * (0.5 + 0.5 * lace) + wake, 0.0, 0.92);
+        col = mix(col, vec3(0.88, 0.86, 0.80) * (0.75 + 0.3 * max(dot(n, sunDir), 0.0)), foam);
+        gl_FragColor = vec4(col, mix(0.7, 0.97, smoothstep(0.0, 0.8, vD))); }` });
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(150, 150, 220, 220).rotateX(-Math.PI / 2), waterMat); water.frustumCulled = false; water.renderOrder = 3; water.visible = false; scene.add(water);
+  let travelled = 0;
 
   // ---------- tornado ----------
   const funnelMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { t: { value: 0 }, dark: { value: new THREE.Color(0x35393a) } },
@@ -125,6 +149,7 @@ export function createEffects(THREE: T3, env: Env) {
         float a = (0.22 + 0.5 * n * n) * smoothstep(0.0, 3.0, vH) * smoothstep(46.0, 30.0, vH); gl_FragColor = vec4(dark * (0.7 + 0.6 * n), a); }` });
   const funnel = new THREE.Mesh(new THREE.BufferGeometry(), funnelMat); funnel.frustumCulled = false; funnel.renderOrder = 4; funnel.visible = false; scene.add(funnel);
   let funnelRc = 0;
+  const tall = (rc: number) => 0.55 + 0.45 * Math.min(1, rc / 10);      // a weak tornado is a thin rope from a lower cloud
   const shape = (h: number, rc: number) => rc * (0.34 + 0.012 * h + 0.0009 * h * h);
 
   // ---------- fire ----------
@@ -154,7 +179,7 @@ export function createEffects(THREE: T3, env: Env) {
     clock += dt; step = dt;
     const key = run ? (run.kind === 'fire' && run.flames ? 'wildfire' : run.kind) : moodKey; if (run) moodKey = key;
     mood += ((run && !run.done ? 1 : 0) - mood) * (1 - Math.exp(-dt / 1.6));
-    const [col, amt, light, far] = MOOD[key], m = mood * amt;
+    const [col, amt0, light, far] = MOOD[key], amt = amt0 * (run?.vortex ? 0.55 + 0.45 * Math.min(1, run.vortex.rc / 10) : 1), m = mood * amt;
     sky.copy(env.base()).lerp(tmp.setHex(col), m); (scene.background as THREE_NS.Color).copy(sky);
     fog.color.copy(sky); fog.near = 300 + (far * 0.25 - 300) * m; fog.far = 900 + (far - 900) * m;
     if (mood < 0.005) envBase = scene.environmentIntensity; else scene.environmentIntensity = envBase * (1 - 0.6 * m);
@@ -167,6 +192,14 @@ export function createEffects(THREE: T3, env: Env) {
       if (!e.point) continue;
       if (e.type === 'fracture' || e.type === 'unlink' || e.type === 'crush') dust(e.point, e.type === 'unlink' ? 3 : 9);
       if (e.type === 'shatter') dust(e.point, 6, 0.5, [0.8, 0.86, 0.9]);
+      if (e.type === 'strike') {                              // lightning: the bolt, the flash, and what it throws up
+        flash = 1; boltLife = 0.22;
+        const a = boltGeo.attributes.position as THREE_NS.BufferAttribute; let x = e.point[0] + rr(-6, 6), z = e.point[2] + rr(-4, 4);
+        for (let i = 0; i < 40; i++) { const f = i / 39, y = 48 + (e.point[1] - 48) * f; a.setXYZ(i, x + (e.point[0] - x) * f * f, y, z + (e.point[2] - z) * f * f); x += rr(-1.1, 1.1) * (1 - f); z += rr(-0.8, 0.8) * (1 - f); }
+        a.needsUpdate = true;
+        for (let k = 0; k < 26; k++) glow.add(puff(e.point[0], e.point[1], e.point[2], { vx: rr(-5, 5), vy: rr(0, 7), vz: rr(-5, 5), life: rr(0.2, 0.7), s0: rr(0.2, 0.7), s1: 0.05, c0: [0.8, 0.9, 1], c1: [1, 0.6, 0.2], a: 0.8, lift: -6 }));
+        for (let k = 0; k < 8; k++) smoke(e.point, 0.7, SMOKE2);
+      }
       if (e.type === 'burnt') { for (let k = 0; k < 10; k++) smoke(e.point, 0.8); for (let k = 0; k < 8; k++) glow.add(puff(e.point[0], e.point[1], e.point[2], { vx: rr(-1.5, 1.5), vy: rr(1, 4), vz: rr(-1.5, 1.5), life: rr(0.8, 1.8), s0: 0.09, s1: 0.03, c0: [1, 0.6, 0.2], c1: [0.8, 0.15, 0.02], a: 0.9, lift: -2, wind: 0.3 })); }
       if (e.type === 'blast') { for (let k = 0; k < 60; k++) glow.add(puff(e.point[0], e.point[1], e.point[2], { vx: rr(-7, 7), vy: rr(-1, 9), vz: rr(-7, 7), life: rr(0.3, 0.9), s0: rr(1, 2.4), s1: 0.3, c0: [1, 0.85, 0.5], c1: [0.9, 0.2, 0.03], a: 0.7, lift: 2 })); for (let k = 0; k < 30; k++) smoke(e.point, 1.6); flash = Math.max(flash, 0.6); }
     }
@@ -197,34 +230,55 @@ export function createEffects(THREE: T3, env: Env) {
       }
     }
     // ---- storm: lightning
-    flash *= Math.exp(-dt / 0.09); bolt.visible = flash > 0.25;
-    if (run?.kind === 'storm' && !run.done && (nextFlash -= dt) < 0) {
-      nextFlash = rr(2.5, 8); flash = 1;
-      const a = boltGeo.attributes.position as THREE_NS.BufferAttribute, x0 = c.x + rr(-30, 30), z0 = c.z + rr(-34, -8); let x = x0, z = z0;
-      for (let i = 0; i < 40; i++) { const y = 42 - i * (42 - env.floorY) / 39; a.setXYZ(i, x, y, z); x += rr(-1.4, 1.4); z += rr(-1.0, 1.0); }
-      a.needsUpdate = true;
-    }
+    flash *= Math.exp(-dt / 0.09); boltLife -= dt; bolt.visible = boltLife > 0;
+    if (run?.kind === 'storm' && !run.done && (nextFlash -= dt) < 0) { nextFlash = rr(1.5, 5); flash = Math.max(flash, 0.55); }      // sheet lightning, off in the cloud
     // ---- tornado: the funnel, and what it has picked up
     const vx = run && !run.done ? run.vortex : null; funnel.visible = !!vx;
     if (vx && air) {
-      if (funnelRc !== vx.rc) { funnelRc = vx.rc; const pts: THREE_NS.Vector2[] = []; for (let h = 0; h <= 46; h += 2) pts.push(new THREE.Vector2(shape(h, vx.rc) * 0.8, h)); funnel.geometry.dispose(); funnel.geometry = new THREE.LatheGeometry(pts, 40); }
+      if (funnelRc !== vx.rc) { funnelRc = vx.rc; const pts: THREE_NS.Vector2[] = []; for (let h = 0; h <= 46; h += 2) pts.push(new THREE.Vector2(shape(h, vx.rc) * 0.8, h * tall(vx.rc))); funnel.geometry.dispose(); funnel.geometry = new THREE.LatheGeometry(pts, 40); }
       funnel.position.set(vx.x, env.floorY, vx.z); funnel.rotation.y = -clock * 2.4; funnelMat.uniforms.t.value = clock; funnelMat.uniforms.dark.value.copy(sky).multiplyScalar(0.42);
-      for (let i = due('funnel', 1500); i > 0; i--) {         // condensation and dirt, carried round by the wind itself
-        const h = R() * R() * 40, r = shape(h, vx.rc) * rr(0.75, 1.25), a = R() * 6.283, low = h < 5, g = rr(0.2, 0.34);
+      for (let i = due('funnel', 500 + 130 * vx.rc); i > 0; i--) {         // condensation and dirt, carried round by the wind itself
+        const h = R() * R() * 40 * tall(vx.rc), r = shape(h, vx.rc) * rr(0.75, 1.25), a = R() * 6.283, low = h < 5, g = rr(0.2, 0.34);
         haze.add(puff(vx.x + Math.cos(a) * r, env.floorY + h + 0.2, vx.z + Math.sin(a) * r, { life: rr(1.6, 3), s0: rr(2, 3.6) * (1 + h * 0.05), s1: rr(3.5, 6) * (1 + h * 0.05), c0: low ? [0.4, 0.34, 0.27] : [g, g, g * 1.03], c1: low ? [0.45, 0.4, 0.33] : [g, g, g], a: low ? 0.34 : 0.3, wind: 6 }));
       }
-      for (let i = due('debris', 500); i > 0; i--) { const a = R() * 6.283, r = vx.rc * rr(0.8, 2.6); haze.add(puff(vx.x + Math.cos(a) * r, env.floorY + 0.15, vx.z + Math.sin(a) * r, { life: rr(1.5, 3), s0: rr(0.08, 0.3), s1: rr(0.08, 0.3), c0: [0.3, 0.26, 0.2], c1: [0.3, 0.26, 0.2], a: 0.8, wind: 4 })); }
+      for (let i = due('debris', 120 + 60 * vx.rc); i > 0; i--) { const a = R() * 6.283, r = vx.rc * rr(0.8, 2.6); haze.add(puff(vx.x + Math.cos(a) * r, env.floorY + 0.15, vx.z + Math.sin(a) * r, { life: rr(1.5, 3), s0: rr(0.08, 0.3), s1: rr(0.08, 0.3), c0: [0.3, 0.26, 0.2], c1: [0.3, 0.26, 0.2], a: 0.8, wind: 4 })); }
     }
     // ---- flood
     const wt = run && !run.done ? run.water : null; water.visible = !!wt || waterMat.uniforms.depth.value > 0.01;
     if (wt) {
-      const u = waterMat.uniforms; u.t.value = clock; u.depth.value = wt.depth * wt.rise; u.dir.value.set(wt.dir[0], wt.dir[2]); u.mid.value.set(c.x, c.z); u.speed.value = wt.speed; u.sky.value.copy(sky); u.sunDir.value.copy(sun.position).normalize();
-      // the front is measured from the centre the hazard was given; the mesh follows the camera target
-      u.ramp.value = wt.ramp; u.front.value = wt.front == null ? 1e6 : wt.front - ((c.x - hzMid[0]) * wt.dir[0] + (c.z - hzMid[2]) * wt.dir[2]);
-      water.position.set(c.x, 0, c.z);
-      if (wt.front != null && wt.ramp > 0) for (let i = due('spray', 700); i > 0; i--) {                     // spray off the face of the bore
-        const across = rr(-30, 30), x = hzMid[0] + wt.dir[0] * (wt.front - rr(0, 1.5)) - wt.dir[2] * across, z = hzMid[2] + wt.dir[2] * (wt.front - rr(0, 1.5)) + wt.dir[0] * across;
-        haze.add(puff(x, env.floorY + wt.depth * rr(0.2, 1.1), z, { vx: wt.dir[0] * wt.speed * 1.1, vy: rr(0.5, 2.5), vz: wt.dir[2] * wt.speed * 1.1, life: rr(0.5, 1.1), s0: rr(0.3, 0.7), s1: rr(0.9, 1.6), c0: [0.9, 0.89, 0.85], c1: [0.9, 0.89, 0.85], a: 0.35, lift: -5 }));
+      const u = waterMat.uniforms; u.t.value = clock; u.depth.value = wt.depth * wt.rise; u.dir.value.set(wt.dir[0], wt.dir[2]); u.mid.value.set(hzMid[0], hzMid[2]); u.speed.value = wt.speed; u.sky.value.copy(sky); u.sunDir.value.copy(sun.position).normalize();
+      u.ramp.value = wt.ramp; u.front.value = wt.front == null ? 1e6 : wt.front; travelled += wt.speed * dt * 0.85; u.travel.value = travelled;
+      water.position.set(hzMid[0], 0, hzMid[2]);
+      // what stands in the water, for the foam round it; and spray where the current breaks against it
+      const list: { x: number; z: number; r: number }[] = [];
+      for (const o of sim.objects) {
+        const tr = o.body.translation(), lvl = wt.level(tr.x, tr.z), hh = Math.max(o.half[0], o.half[1], o.half[2]);
+        if (lvl - env.floorY < 0.15 || tr.y - hh > lvl || tr.y + hh < lvl - 0.05) continue;
+        const v = o.body.linvel(); if (Math.hypot(v.x - wt.dir[0] * wt.speed, v.z - wt.dir[2] * wt.speed) < wt.speed * 0.45) continue;      // drifting with it: no wake
+        list.push({ x: tr.x, z: tr.z, r: Math.min(2.2, Math.max(0.3, Math.hypot(o.half[0], o.half[2]) * 0.75)) });
+      }
+      list.sort((a, b) => b.r - a.r);
+      const arr = u.obs.value as THREE_NS.Vector3[]; for (let i = 0; i < OBS; i++) { const e = list[i]; if (e) arr[i].set(e.x, e.z, e.r); else arr[i].set(0, 0, 0); }
+      const WHITE = [0.92, 0.91, 0.87];
+      for (let i = list.length && wt.speed > 1.2 ? due('splash', Math.min(500, list.length * 14 * wt.speed)) : 0; i > 0; i--) {
+        const e = list[Math.floor(R() * Math.min(list.length, OBS))], a = Math.atan2(-wt.dir[2], -wt.dir[0]) + rr(-1.1, 1.1), y = wt.level(e.x, e.z);
+        haze.add(puff(e.x + Math.cos(a) * e.r, y + 0.05, e.z + Math.sin(a) * e.r, { vx: -wt.dir[0] * rr(0, 1.5) + rr(-0.8, 0.8), vy: rr(0.8, 1.2 + wt.speed * 0.5), vz: -wt.dir[2] * rr(0, 1.5) + rr(-0.8, 0.8), life: rr(0.35, 0.8), s0: rr(0.1, 0.25), s1: rr(0.35, 0.7), c0: WHITE, c1: WHITE, a: 0.32, lift: -9 }));
+      }
+      // flotsam: sticks and scum riding the surface at the speed of the water, so the eye can see it moving
+      for (let i = due('flotsam', 60 + wt.speed * 40); i > 0; i--) {
+        const s = rr(-45, wt.front == null ? 45 : Math.min(45, wt.front - 1)), c2 = rr(-40, 40), x = hzMid[0] + wt.dir[0] * s - wt.dir[2] * c2, z = hzMid[2] + wt.dir[2] * s + wt.dir[0] * c2, y = wt.level(x, z);
+        if (y - env.floorY < 0.1) continue; const dark = R() < 0.6, cc = dark ? [0.2, 0.15, 0.1] : WHITE;
+        haze.add(puff(x, y + 0.03, z, { vx: wt.dir[0] * wt.speed * 0.9, vz: wt.dir[2] * wt.speed * 0.9, life: rr(2.5, 5), s0: dark ? rr(0.08, 0.22) : rr(0.2, 0.5), s1: dark ? rr(0.08, 0.22) : rr(0.4, 0.9), c0: cc, c1: cc, a: dark ? 0.85 : 0.4 }));
+      }
+      if (wt.front != null && wt.ramp > 0) {                                                  // the breaking face of the bore: spray thrown up and forward, and mist hanging behind it
+        for (let i = due('spray', 500 + 260 * wt.speed); i > 0; i--) {
+          const across = rr(-48, 48), back = rr(0.2, wt.ramp * 1.2), x = hzMid[0] + wt.dir[0] * (wt.front - back) - wt.dir[2] * across, z = hzMid[2] + wt.dir[2] * (wt.front - back) + wt.dir[0] * across;
+          haze.add(puff(x, env.floorY + wt.depth * rr(0.1, 1.25), z, { vx: wt.dir[0] * wt.speed * rr(0.9, 1.4), vy: rr(0.5, 2 + wt.speed * 0.45), vz: wt.dir[2] * wt.speed * rr(0.9, 1.4), life: rr(0.5, 1.3), s0: rr(0.3, 0.8), s1: rr(1.0, 2.4), c0: WHITE, c1: WHITE, a: 0.42, lift: -6 }));
+        }
+        for (let i = due('mist', 50 + 14 * wt.speed); i > 0; i--) {
+          const across = rr(-48, 48), x = hzMid[0] + wt.dir[0] * (wt.front - rr(0, 6)) - wt.dir[2] * across, z = hzMid[2] + wt.dir[2] * (wt.front - rr(0, 6)) + wt.dir[0] * across;
+          haze.add(puff(x, env.floorY + wt.depth * rr(0.9, 1.6), z, { vx: wt.dir[0] * wt.speed * 0.5, vy: rr(0.2, 1), vz: wt.dir[2] * wt.speed * 0.5, life: rr(1.5, 3), s0: rr(1.5, 3), s1: rr(4, 7), c0: [0.85, 0.86, 0.86], c1: [0.85, 0.86, 0.86], a: 0.12 }));
+        }
       }
     } else if (water.visible) waterMat.uniforms.depth.value *= Math.exp(-dt / 2.5);
     // ---- fire
@@ -253,7 +307,7 @@ export function createEffects(THREE: T3, env: Env) {
   let hzMid: Vec3 = [0, 0, 0];
   return {
     update,
-    begin(mid: Vec3) { hzMid = mid; nextFlash = 2.5; },
+    begin(mid: Vec3) { hzMid = mid; nextFlash = 2.5; travelled = 0; },
     dispose() { for (const o of [haze.mesh, glow.mesh, rain, bolt, water, funnel]) { scene.remove(o); o.geometry.dispose(); (o.material as THREE_NS.Material).dispose(); } scene.remove(lamp); scene.fog = null; },
   };
 }

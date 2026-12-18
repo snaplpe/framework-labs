@@ -67,20 +67,38 @@ Each one loads the scene the way the real thing loads a building. Nothing is scr
 
 | | What it does to the parts | Settings |
 | --- | --- | --- |
-| Earthquake | Moves the ground (one kinematic body) along a synthetic record: a sum of sines with a Kanai-Tajimi acceleration spectrum, enveloped, scaled so its peak is the peak ground acceleration asked for, with a vertical component. Parts get their forces through friction and their fixings, as in life. | 0.15, 0.35, 0.6, 1.0 g |
-| Wind | Pressure q = ½ρv² on every face, sampled at five points: +0.8 on a face turned into the wind with nothing within 8 m upstream, −0.5 on a face turned away with an open wake, −0.7 on a face the wind runs along that has open air outside and a closed space behind (a roof, a side wall). Speed follows a power law with height and gusts. Once a window or door has gone, everything enclosing the building within 9 m of it gets +0.55 internal pressure. | 90 to 260 km/h sustained |
-| Storm | The same wind arriving in squalls that swing through tens of degrees. | gusts to 80, 120, 170 km/h |
-| Tornado | A Rankine vortex crossing the scene: tangential wind rising to the core radius and falling off beyond it, inflow, updraft, its own forward speed, and half the cyclostrophic pressure drop across anything enclosed. | EF1, EF2, EF3, EF5 |
-| Flood | Archimedes on the submerged share of each part's solid volume, heave damping, and the current's pressure on exposed faces under water. A flash flood or surge arrives as a front. Water is assumed to get inside a building (no pressure difference across a wall from depth alone). | 1.0 to 3.5 m, 0.4 to 7 m/s |
+| Earthquake | Moves the ground (one kinematic body) along a synthetic record: a sum of sines with a Kanai-Tajimi acceleration spectrum, enveloped, scaled so its peak is the peak ground acceleration asked for, with a vertical component. A building shakes harder higher up: each part gets a further force of 2.75 z/h times its mass times the ground acceleration (the first-mode shape, as in ASCE 7's 1 + 2z/h with spectral amplification). Fixings work loose under the reversals (below). | 0.3, 0.6, 1.0, 1.8 g |
+| Wind | Pressure q = ½ρv² on every face, sampled at five points: +0.8 on a face turned into the wind with nothing within 8 m upstream, −0.5 on a face turned away with an open wake, −0.7 on a face the wind runs along that has open air outside and a closed space behind (a roof, a side wall), −0.45 on the top of anything lying on the ground. Speed follows a power law with height and gusts. Once a window or door has gone, everything enclosing the building within 9 m of it gets +0.55 internal pressure. | 90 to 260 km/h sustained |
+| Storm | The same wind in squalls that swing through tens of degrees; downbursts (air dropping and spreading outwards along the ground from a random point); lightning to the highest part near where it lands, which splits timber, breaks glass and throws what is close. | gusts to 120, 180, 240 km/h |
+| Tornado | A Rankine vortex crossing the scene: tangential wind rising to the core radius and falling off beyond it, inflow, updraft, its own forward speed, and half the cyclostrophic pressure drop across anything enclosed. Core radius and forward speed scale with the rating, so a strong one is over a building for longer. | EF1, EF2, EF3, EF5 (to 430 km/h) |
+| Flood | Archimedes on the submerged share of each part's solid volume, heave damping, drag from the current. Water gets into a building slower than it rises outside (time constant 9 s, 14 s for a bore, under a second once glass has gone), and the walls and glass carry ρg times the difference in depth. A flash flood or tsunami arrives as a bore, deepest and fastest just behind its front, with a second surge. | 1.2 to 4 m, 0.6 to 9 m/s |
 | Fire | Each part heats towards the gas round it (as hot as the hottest flame near it, following ISO 834; heat reaches a metre sideways and three up) at a rate set by how thick it is. Timber and board ignite at 300 °C and char at 0.5 to 1.0 mm a minute; what is left carries the load. Steel, aluminium, concrete, masonry, gypsum and glass lose strength and stiffness by the Eurocode curves; glass cracks at about 180 °C; aluminium is gone at 660 °C. Shown 90 times faster than life. | one ignition, several, a wildfire front |
+| Car crashes | Vehicles at kerb weight (hatchback 1.15 t to bus 13 t), driven at speed until they first hit something, then free bodies with brakes on. A suspension model lifts them over kerbs up to knee height. | 1 to 10 vehicles, 50 to 130 km/h |
+| ??? | Press it and see. | |
+
+Blows (`strike` in `sim.ts`). Most of a collision is over inside one physics step, so it is caught there: Rapier reports contact forces above 15 times a part's weight, and those on a body whose speed changed by more than 1 m/s in that step are kept as hits. A hit on a member is a point load on a beam; past three times its strength it breaks at once, into several pieces (a second break along its length; a panel splits down its width as well). A hit on a brittle block breaks it across its longest side, and across the next if it was hard enough. A hit tears out the fixings of the part it lands on if their share of it is past three times their capacity. When what was struck breaks or comes away, it has not stopped what struck it: the two leave with the striker's momentum shared between them (m₁v = (m₁ + m₂)v′). A part much heavier than what hit it (four times) does not notice.
+
+Overloads below that add up as a dose: time over capacity, weighted by the square of the overload, so twice the capacity breaks in a quarter of the time.
+
+Fixings: capacities are 0.7 of the fasteners' catalogue values. In an earthquake, wind, storm or tornado each fixing also loses capacity at a rate set by the square of the changing part of its load (what it carries now against its two-second average), as screws and nails in timber do under reversed loading. The rates are set so that the house as built behaves as described below; they are a calibration, not a measurement.
 
 Forces from wind and water go to the bodies and, as point loads, into the same stress and fixing calculations as contacts (`Part.ext`). Fire lowers each part's `k.s` and `k.e`; fixings are limited by the weaker of the two parts they are in. Overloads accumulate (a fixing loosened by one gust is nearer to going in the next).
 
 A foundation (`founded` in `prebuilt.ts`) is fixed to the ground, and is fixed down again when a carried building is set down. The house's slabs and deck joists are founded.
 
-What the house does, as built (160 mm cross-laminated timber, structural screws at 150 mm): it rides out the strongest earthquake and a category 3 hurricane; a category 5 wind onto its glazed front breaks the glass and the pressure inside takes roof panels; an EF3 tornado takes most of the roof; a fire brings it down in an hour and a half to two hours. A free-standing brick wall goes over in the severe earthquake; a sheet of plywood on trestles leaves in the wind.
+What the house does, as built (160 mm cross-laminated timber, screwed at 150 mm, on founded slabs):
 
-Not modelled: impact (a short jolt does not break anything, only a load that stays, so flying debris does not break what it hits), real flowing water, flame spread through air (fire spreads part to part), soil failure, torsion, local buckling of thin walls (purlins, decking, tubes), lateral-torsional buckling, creep. Reinforced and prestressed concrete parts are treated as one material with an equivalent bending strength. Strengths are typical published values for the named grade, not design values.
+| | Lowest setting | Highest setting |
+| --- | --- | --- |
+| Earthquake | 0.3 g: stands | 1.0 g and over: shaken apart |
+| Wind | to category 1: stands | category 5: gone |
+| Storm | some roof panels | gone |
+| Tornado | EF1: a few fixings; EF2: the roof | EF3 and EF5: nothing standing |
+| Flood | rising water: afloat debris, the glass | tsunami: gone |
+| Fire | down in an hour and a half to two hours | |
+| Cars | one hatchback: a wall panel | derby: wreckage |
+
+Not modelled: crumple zones (a vehicle is rigid, so it stops harder than a real one), real flowing water, flame spread through air (fire spreads part to part), soil failure, torsion, local buckling of thin walls (purlins, decking, tubes), lateral-torsional buckling, creep. Reinforced and prestressed concrete parts are treated as one material with an equivalent bending strength. Strengths are typical published values for the named grade, not design values.
 
 ## Cross-check (starter scene: 3.0 m C24 plank, 2.0 m clear span, 300 kg block at mid-span)
 

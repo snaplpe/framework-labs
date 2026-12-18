@@ -31,7 +31,7 @@ export interface Snapshot {
   weak: { label: string; where: string; pct: number; tone: Tone }[];
   tension: { label: string; where: string; mpa: string; pct: number; tone: Tone }[];
   // the disaster being simulated: what it is, its live readings, and what it has done so far
-  hazard: { kind: HazardKind; title: string; running: boolean; readout: [string, string][]; damage: { broken: number; loose: number; glass: number; burnt: number; gone: number } } | null;
+  hazard: { kind: HazardKind; title: string; canReset: boolean; running: boolean; readout: [string, string][]; damage: { broken: number; loose: number; glass: number; burnt: number; gone: number } } | null;
 }
 export interface LabOptions {
   canvas: HTMLCanvasElement;
@@ -54,7 +54,8 @@ export interface Lab {
   detach(): void;
   setView(mode: ViewMode): void;
   setPins(on: boolean): void;
-  reset(): void;
+  reset(): void;                         // back to how the scene stood before the last simulation
+  restart(): void;                       // the scene the lab opens with
   clear(): void;
   dispose(): void;
 }
@@ -228,8 +229,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const solidGeo = new Map<string, THREE.BufferGeometry>();
   // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
   // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
-  type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar';
-  function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean) {
+  type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck';
+  function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean, style = '') {
     const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
     const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
     const rod = (x: number, y: number, z: number, r: number, len: number, m: number) => { const g = new THREE.CylinderGeometry(r, r, len, 12); g.translate(x, y, z); geos.push(g); mi.push(m); };
@@ -244,8 +245,29 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       frame(cx, cy, w - 2 * sash, h - 2 * sash, 0.008, 0.03, z, 4);
       box(cx, cy, z, w - 2 * sash - 0.012, h - 2 * sash - 0.012, 0.024, 1);
     };
+    const rbox = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number, r = 0.08) => { const g = new RoundedBoxGeometry(sx, sy, sz, 3, Math.min(r, sx / 2.2, sy / 2.2, sz / 2.2)); g.translate(x, y, z); geos.push(g); mi.push(m); };
+    const ball = (x: number, y: number, z: number, rx: number, ry: number, rz: number, m: number) => { const g = new THREE.SphereGeometry(1, 20, 14); g.scale(rx, ry, rz); g.translate(x, y, z); geos.push(g); mi.push(m); };
     const F = model === 'slider' ? 0.07 : 0.06;
-    if (model === 'solar') {                                 // lying flat: a thin aluminium frame, dark glass, and the grid of cells showing through
+    if (model === 'duck') {                                  // a bath duck: body, head, bill, wings, a tail that turns up, two eyes
+      ball(-0.03 * W, -0.17 * H, 0, 0.47 * W, 0.33 * H, 0.48 * D, 7); ball(0.2 * W, 0.24 * H, 0, 0.23 * W, 0.26 * H, 0.3 * D, 7);
+      ball(0.42 * W, 0.2 * H, 0, 0.11 * W, 0.045 * H, 0.17 * D, 9); ball(-0.44 * W, 0.0, 0, 0.12 * W, 0.12 * H, 0.2 * D, 7);
+      for (const sz of [-1, 1]) { ball(-0.06 * W, -0.12 * H, sz * 0.43 * D, 0.26 * W, 0.17 * H, 0.1 * D, 7); ball(0.33 * W, 0.31 * H, sz * 0.19 * D, 0.03 * W, 0.035 * H, 0.03 * W, 4); }
+    } else if (model === 'car') {                            // a vehicle, front towards +x: wheels, body, glasshouse, lights, and what its kind adds
+      const r = Math.min(0.5, H * 0.2), y0 = -H / 2, low = y0 + r * 0.8, big = style === 'truck' || style === 'bus', belt = y0 + (big ? H * 0.4 : style === 'van' ? H * 0.5 : H * 0.57), top = H / 2;
+      const wheel = (x: number) => { for (const sz of [-1, 1]) { const g = new THREE.CylinderGeometry(r, r, 0.26, 20); g.rotateX(Math.PI / 2); g.translate(x, y0 + r, sz * (D / 2 - 0.14)); geos.push(g); mi.push(4); const hgeo = new THREE.CylinderGeometry(r * 0.55, r * 0.55, 0.28, 14); hgeo.rotateX(Math.PI / 2); hgeo.translate(x, y0 + r, sz * (D / 2 - 0.14)); geos.push(hgeo); mi.push(3); } };
+      wheel(W / 2 - r * 1.9); wheel(-W / 2 + r * 1.9); if (style === 'bus' || style === 'truck') wheel(-W / 2 + r * 4.4);
+      const glass = (xa: number, xb: number, ya: number, yb: number) => { rbox((xa + xb) / 2, (ya + yb) / 2, 0, xb - xa, yb - ya, D - 0.16, 10, 0.12); rbox((xa + xb) / 2, yb - 0.03, 0, xb - xa - 0.12, 0.09, D - 0.2, 7, 0.04); for (const x of [xa + 0.05, xb - 0.05]) for (const sz of [-1, 1]) box(x, (ya + yb) / 2, sz * (D / 2 - 0.1), 0.09, yb - ya - 0.02, 0.05, 7); };
+      if (style === 'bus') { rbox(0, (low + top) / 2, 0, W, top - low, D - 0.04, 7, 0.14); rbox(0.1, y0 + H * 0.67, 0, W - 0.5, H * 0.27, D - 0.02, 10, 0.05); box(W / 2 - 0.02, y0 + H * 0.62, 0, 0.05, H * 0.4, D - 0.3, 10); }
+      else if (style === 'truck') { rbox(W / 2 - 1.05, (low + y0 + H * 0.66) / 2, 0, 2.1, y0 + H * 0.66 - low, D - 0.1, 7, 0.12); glass(W / 2 - 1.75, W / 2 - 0.25, y0 + H * 0.42, y0 + H * 0.66); rbox(-1.1, (belt - 0.25 + top) / 2, 0, W - 2.3, top - belt + 0.25, D, 11, 0.04); box(-1.1, belt - 0.35, 0, W - 2.4, 0.22, D - 0.5, 0); }
+      else {
+        rbox(0, (low + belt) / 2, 0, W, belt - low, D - 0.06, 7, 0.16);
+        const cab: Record<string, [number, number]> = { hatch: [-W / 2 + 0.12, W / 2 - 1.2], sedan: [-W / 2 + 1.0, W / 2 - 1.45], suv: [-W / 2 + 0.1, W / 2 - 1.4], pickup: [-0.35, W / 2 - 1.55], van: [-W / 2 + 0.06, W / 2 - 0.85] };
+        const [xa, xb] = cab[style] ?? cab.sedan; glass(xa, xb, belt - 0.02, top);
+        if (style === 'pickup') { for (const sz of [-1, 1]) box((-W / 2 + xa) / 2, belt + 0.12, sz * (D / 2 - 0.08), xa + W / 2 - 0.08, 0.3, 0.07, 7); box(-W / 2 + 0.06, belt + 0.12, 0, 0.07, 0.3, D - 0.12, 7); }
+      }
+      for (const sz of [-1, 1]) { box(W / 2 - 0.02, belt - (big ? 0.5 : 0.2), sz * (D / 2 - 0.32), 0.06, 0.13, 0.36, 3); box(-W / 2 + 0.02, belt - (big ? 0.5 : 0.17), sz * (D / 2 - 0.3), 0.06, 0.12, 0.34, 8); }
+      box(W / 2 - 0.01, low + 0.26, 0, 0.06, 0.2, D * 0.5, 4); box(W / 2 - 0.03, low + 0.1, 0, 0.14, 0.2, D - 0.04, 0); box(-W / 2 + 0.03, low + 0.1, 0, 0.14, 0.2, D - 0.04, 0);
+    } else if (model === 'solar') {                                 // lying flat: a thin aluminium frame, dark glass, and the grid of cells showing through
       const rim = 0.028, top = H / 2 - 0.004;                // an aluminium rim standing a few millimetres proud of the glass
       box(0, -0.004, 0, W - 0.01, H - 0.012, D - 0.01, 0);
       for (const sg of [-1, 1]) { box(sg * (W - rim) / 2, 0, 0, rim, H, D, 3); box(0, 0, sg * (D - rim) / 2, W - 2 * rim, H, rim, 3); }
@@ -286,12 +308,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     // broken: the glass is gone
     const keep = geos.map((_, i) => i).filter((i) => !(broken && mi[i] === 1));
-    const geo = mergeGeometries(keep.map((i) => geos[i]), true);
+    const geo = mergeGeometries(keep.map((i) => (geos[i].index ? geos[i].toNonIndexed() : geos[i])), true);
     geo.groups.forEach((g, i) => { g.materialIndex = mi[keep[i]]; });
     return geo;
   }
-  const unitMats = (ghost: boolean): THREE.Material[] => [plain(0x2c3035, ghost, false), glassMat(ghost, false, 0x9cc3d4), pbr('oak', { relief: 1.3, tint: 0x6f5442, ghost }), plain(0xc9ccd0, ghost, true), plain(0x101112, ghost, false),
-    plain(0x141c33, ghost, true), plain(0x4a4f56, ghost, false)];      // 5 solar glass, 6 garage door sections
+  const paintMat = (color: number, ghost: boolean, gloss: boolean) => {
+    const key = `paint|${color}|${ghost ? 1 : 0}|${gloss ? 1 : 0}`; let m = matCache.get(key);
+    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: gloss ? 0.55 : 0, roughness: gloss ? 0.28 : 0.35, envMapIntensity: 1.4, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
+    return m;
+  };
+  const unitMats = (ghost: boolean, paint = 0x888888, model = ''): THREE.Material[] => [plain(0x2c3035, ghost, false), glassMat(ghost, false, 0x9cc3d4), pbr('oak', { relief: 1.3, tint: 0x6f5442, ghost }), plain(0xc9ccd0, ghost, true), plain(0x101112, ghost, false),
+    plain(0x141c33, ghost, true), plain(0x4a4f56, ghost, false),       // 5 solar glass, 6 garage door sections
+    paintMat(paint, ghost, model === 'car'), plain(0xb3121a, ghost, false), plain(0xff7a00, ghost, false), paintMat(0x11181d, ghost, true), plain(0xf1f1ee, ghost, false)];   // 7 paint, 8 tail lights, 9 a bill, 10 tinted glass, 11 a box body
 
   function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false) {
     const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
@@ -301,7 +329,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const key = `${kind}|${dims.join('|')}|${broken ? 1 : 0}`;
     let geo = solidGeo.get(key);
     const model = (K as { model?: Model }).model;
-    if (model) { if (!geo) solidGeo.set(key, (geo = unitModel(model, dims, broken))); return { geo, mats: unitMats(ghost) }; }
+    if (model) { const sp = K as { style?: string; paint?: number }; if (!geo) solidGeo.set(key, (geo = unitModel(model, dims, broken, sp.style))); return { geo, mats: unitMats(ghost, sp.paint, model) }; }
     if (!geo) {
       const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!'), turned = (n: string) => n.endsWith('^');     // ^: a wall map, drawn with x running up
       if (K.shape === 'cyl') {
@@ -766,7 +794,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         if (ev.type === 'fracture' || ev.type === 'crush') d.broken++; else if (ev.type === 'unlink') d.loose++; else if (ev.type === 'shatter') d.glass++; else if (ev.type === 'burnt') d.burnt++; else if (ev.type === 'lost') d.gone++;
         continue;
       }
-      if (ev.type === 'ignite' || ev.type === 'burnt' || ev.type === 'blast') continue;
+      if (ev.type === 'ignite' || ev.type === 'burnt' || ev.type === 'blast' || ev.type === 'strike') continue;
       if (ev.type === 'shatter') {
         opts.onToast(`${ev.label} broke: ${fmt(ev.force / 1000, 1)} kN was passing through it and it is good for ${fmt(ev.cap / 1000, 1)} kN. Its glass is gone.`, 'bad');
         flash('Broke', ev.point, 'tone-bad');
@@ -810,7 +838,28 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       d.burnt && plural(d.burnt, 'part burnt away', 'parts burnt away'), d.gone && plural(d.gone, 'part was carried off', 'parts were carried off')].filter(Boolean) as string[];
     return out.length ? names(out) + '.' : 'Nothing broke.';
   }
-  function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
+  // The scene as it stood when a simulation was started, so that Reset can put it back: every part, where it was and what
+  // state it was in, and every fixing.
+  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; broken?: boolean }[]; links: { a: number; b: number; at: Vec3; n: Vec3; len: number }[] }
+  let saved: Saved | null = null;
+  function save(): Saved {
+    const index = new Map<Part, number>();
+    const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k } };
+      return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL } : { ...base, scale: [...o.scale], broken: o.broken }; });
+    const links = sim.links.map((l) => { const n = new THREE.Vector3(l.na[0], l.na[1], l.na[2]).applyQuaternion(qa.set(l.a.body.rotation().x, l.a.body.rotation().y, l.a.body.rotation().z, l.a.body.rotation().w));
+      return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: [n.x, n.y, n.z] as Vec3, len: l.len }; });
+    return { parts, links };
+  }
+  function restore(s: Saved) {
+    if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
+    hazard = null; sim.clear(); selected = hovered = null; picked = false;
+    const made = s.parts.map((p) => {
+      if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b as Part; }
+      const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; return m as Part;
+    });
+    for (const l of s.links) sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len);
+  }
+  function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
   function simulate(kind: HazardKind, level: number, heading: number) {
     if (sim.hazard && hazard) { hazard.stop(); sim.hazard = null; }
     if (sim.frozen) sim.setFrozen(false);
@@ -825,6 +874,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (best.length > 1) { at = [0, 0, 0]; for (const p of best) { const t = p.body.translation(); at[0] += t.x / best.length; at[2] += t.z / best.length; } }
     }
     damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
+    saved = save();
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9) });
     sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
   }
@@ -833,7 +883,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!alive) return;
     const dt = Math.min((now - last) / 1000, 0.1); last = now;
     sim.step(dt);
-    if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
+    if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
     effects.update(sim.hazard ? hazard : null, sim, dt);
     const g = hazard && sim.hazard ? hazard.ground : ZERO3;
     platform.position.set(g[0], g[1] - PLATFORM.thick / 2, g[2]); floor.position.set(g[0] - 5, g[1] - PLATFORM.thick, g[2]);
@@ -860,7 +910,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         count: sim.objects.length, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
         weak: [...weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
           ...sim.links.filter((l) => l.util > 0.03).map((l) => ({ label: `${l.count} ${l.fixing.name}`, where: `${l.a.label} to ${l.b ? l.b.label.toLowerCase() : 'the platform'} · ${fmt(Math.max(l.tension, l.shear) / 1000, 2)} kN`, pct: Math.round(l.util * 100), tone: tone(l.util) }))].sort((a, b) => b.pct - a.pct).slice(0, 3),
-        hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].label} · ${hazard.level.name}`, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
+        hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} · ${hazard.level.name}`, canReset: !!saved, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
         tension: tens.map((o) => ({ label: o.label, where: `${faceOf(o)}, ${along(o, o.tensionK)}`, mpa: fmt(o.tension / 1e6, 1), pct: Math.round(o.tension / o.mat.strength * 100), tone: tone(o.tension / o.mat.strength) })),
       });
     }
@@ -879,7 +929,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
-    reset: starter,
+    // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
+    reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
+    restart: () => { saved = null; starter(); opts.onToast('Project restarted.', 'ok'); },
     clear: () => { sim.clear(); selected = hovered = null; },
     dispose() {
       alive = false; cancelAnimationFrame(raf);
