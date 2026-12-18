@@ -26,12 +26,13 @@
 // The parts themselves (materials, cross-sections, sizes) are data in parts.ts and are handed to createSim.
 
 import type RAPIER from '@dimforge/rapier3d-compat';
-import type { Material, MemberKind, MemberSpec, Section, SolidKind, SolidSpec } from './parts';
+import type { Fixing, Material, MemberKind, MemberSpec, Section, SolidKind, SolidSpec } from './parts';
 
 type Rapier = typeof RAPIER;
 export interface Catalogue {
   MEMBERS: Record<MemberKind, MemberSpec>; SOLIDS: Record<SolidKind, SolidSpec>; MATERIALS: Record<string, Material>;
   scaleSection(s: Section, sy: number, sz: number): Section;
+  fixingFor(a: Material, b: Material | null): Fixing;
 }
 
 const G = 9.81;
@@ -40,6 +41,7 @@ const DT = 1 / 120;                   // fixed physics step
 const TAU = 0.09;                     // smoothing time for the force diagrams, seconds
 const PLASTIC_RATE = 0.8;             // hinge rotation speed: curvature per second per unit of overload
 const MAX_SET = 0.3;                  // a hinge stops folding once the member has sagged this far, metres
+const LINK_HOLD = 0.2;                // and a connection this long over its capacity before it lets go, seconds
 const BUCKLE_HOLD = 0.25;             // a strut has to stay over its buckling load this long before it gives way, seconds
 
 export type Vec3 = [number, number, number];
@@ -72,6 +74,7 @@ interface Carried {
 interface Common extends Carried {
   id: number; label: string; mat: Material; body: RAPIER.RigidBody; mass: number;
   half: Vec3; off: Vec3;  // bounding box: half sizes, and its centre measured from the body's origin (the centroid)
+  pv: Vec3;             // its velocity at the last reading (for its acceleration)
   load: number;         // contact force on it, N
   sigma: number;        // peak stress, Pa
   maxUtil: number;      // peak stress as a share of the material's strength
@@ -104,17 +107,34 @@ export type Part = Block | Member;
 export const isMember = (o: Part): o is Member => 'sec' in o;
 
 export interface Contact { p: Vec3; f: Vec3; F: number; other: number }
+// Two parts fixed together (or one part fixed down to the platform, b = null). The fixing is rigid until the force through it
+// passes what its fasteners can take; then it lets go.
+export interface Link {
+  id: number; a: Part; b: Part | null; joint: RAPIER.ImpulseJoint;
+  pa: Vec3; na: Vec3;                 // where it is and which way it faces (from a towards b), in a's own frame
+  len: number;                        // how long the two parts touch, m
+  fixing: Fixing; count: number;      // what it is fixed with, and how many
+  Tcap: number; Vcap: number; Mcap: number;
+  F: Vec3; M: Vec3;                   // force and moment passing through it, on a (world axes, smoothed)
+  Fi: Vec3; Mi: Vec3;                 // the same, at this instant
+  tension: number; shear: number; moment: number; util: number; overT: number;
+}
 export type SimEvent =
+  | { type: 'unlink'; point: Vec3; a: string; b: string; fixing: Fixing; count: number; how: 'pulled out' | 'sheared off' | 'levered off'; force: number; cap: number }
   | { type: 'fracture'; point: Vec3; sigma: number; cap: number; label: string; mode: Mode; mat: Material; parts: Member[] }
   | { type: 'yield'; point: Vec3; label: string; mat: Material; part: Member }
   | { type: 'buckle'; point: Vec3; label: string; force: number; Pcr: number; part: Member }
   | { type: 'lost'; label: string };
 
 export interface Sim {
-  world: RAPIER.World; objects: Part[]; events: SimEvent[]; held: Part | null; time: number; contacts: Contact[]; forceScale: number;
+  world: RAPIER.World; objects: Part[]; links: Link[]; events: SimEvent[]; held: Part | null; time: number; contacts: Contact[]; forceScale: number;
   addBlock(pos: Vec3, quat?: Quat, kind?: SolidKind, scale?: Vec3): Block;
   addMember(kind: MemberKind, pos: Vec3, quat?: Quat, L?: number, vel?: { lin: Vec3; ang: Vec3 } | null, uo?: number, scale?: [number, number], fullL?: number): Member;
   remove(obj: Part): void;
+  attach(obj: Part, toPlatform?: boolean): Link[];       // fix it to every part it touches (or, touching none, to the platform)
+  detach(obj: Part): number;
+  linkPoint(l: Link): Vec3;
+  groupOf(obj: Part): Part[];                             // it and everything fixed to it, directly or through other parts
   clear(): void;
   raycast(o: Vec3, d: Vec3, exclude?: Part | null): { obj: Part | null; point: Vec3; normal: { x: number; y: number; z: number } } | null;
   worldHalfHeight(obj: Part): number;
@@ -156,7 +176,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     w.free();
   }
 
-  const objects: Part[] = [], events: SimEvent[] = [], contacts: Contact[] = [];
+  const objects: Part[] = [], events: SimEvent[] = [], contacts: Contact[] = [], links: Link[] = [];
   const byBody = new Map<number, Part>();
   let nextId = 1, acc = 0;
 
@@ -166,7 +186,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return R.RigidBodyDesc.dynamic().setTranslation(pos[0], pos[1], pos[2]).setRotation(quat)
       .setCanSleep(false).setCcdEnabled(true).setLinearDamping(0.04).setAngularDamping(0.25);
   }
-  const carried = (): Carried => ({ held: false, ghost: false, releasing: false, lowering: null, relT: 0, target: [0, 0, 0], restY: 0, grabX: 0, released: -1, born: sim.time });
+  const qinv = (q: Quat): Quat => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
+  const carried = (): Carried & { pv: Vec3 } => ({ pv: [0, 0, 0],  held: false, ghost: false, releasing: false, lowering: null, relT: 0, target: [0, 0, 0], restY: 0, grabX: 0, released: -1, born: sim.time });
 
   function addBlock(pos: Vec3, quat: Quat = QI, kind: SolidKind = 'block', scale: Vec3 = [1, 1, 1]): Block {
     const K = SOLIDS[kind], d: Vec3 = [K.dims[0] * scale[0], K.dims[1] * scale[1], K.dims[2] * scale[2]];
@@ -225,7 +246,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function remove(obj: Part) {
     const i = objects.indexOf(obj);
     if (i < 0) return;
-    if (sim.held === obj) { sim.held = null; obj.held = false; }
+    if (sim.held === obj) dropCarry();
+    for (const l of links.filter((l) => l.a === obj || l.b === obj)) unlink(l);
+    obj.held = false;
     objects.splice(i, 1); byBody.delete(obj.body.handle); world.removeRigidBody(obj.body);
   }
   function clear() { for (const o of [...objects]) remove(o); }
@@ -244,45 +267,73 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return Math.abs(qrot(q, [h[0], 0, 0])[1]) + Math.abs(qrot(q, [0, h[1], 0])[1]) + Math.abs(qrot(q, [0, 0, h[2]])[1]) - qrot(q, obj.off)[1];
   }
   // Where a part would come to rest if lowered straight down at (cx, cz): sweeps its whole box, so nothing under it is missed.
+  // A part fixed to others is carried with them, so the whole assembly is swept.
   function restHeight(obj: Part, cx: number, cz: number) {
-    const h = obj.half, q = obj.body.rotation(), o = qrot(q, obj.off);
-    const hit = world.castShape({ x: cx + o[0], y: 40 + o[1], z: cz + o[2] }, q, { x: 0, y: -1, z: 0 },
-      new R.Cuboid(h[0], h[1], h[2]), 0, 80, true, undefined, undefined, undefined, obj.body);
-    return hit ? 40 - hit.time_of_impact : null;
+    const t0 = obj.body.translation();
+    let rest: number | null = null;
+    for (const g of sim.held === obj ? carry : [obj]) {
+      const h = g.half, q = g.body.rotation(), o = qrot(q, g.off), t = g.body.translation();
+      const hit = world.castShape({ x: cx + t.x - t0.x + o[0], y: 40 + t.y - t0.y + o[1], z: cz + t.z - t0.z + o[2] }, q, { x: 0, y: -1, z: 0 },
+        new R.Cuboid(h[0], h[1], h[2]), 0, 80, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, g.body);
+      if (hit && (rest == null || 40 - hit.time_of_impact > rest)) rest = 40 - hit.time_of_impact;
+    }
+    return rest;
   }
   function setGhost(o: Part, on: boolean) {
     o.ghost = on;
     for (let i = 0; i < o.body.numColliders(); i++) o.body.collider(i).setSensor(on);
   }
+  // everything fixed to a part, directly or through other parts
+  function groupOf(obj: Part): Part[] {
+    const out = [obj];
+    for (let i = 0; i < out.length; i++) for (const l of links) {
+      const other = l.a === out[i] ? l.b : l.b === out[i] ? l.a : null;
+      if (other && !out.includes(other)) out.push(other);
+    }
+    return out;
+  }
+  let carry: Part[] = [];                  // the held part and everything fixed to it: they travel together
+  function dropCarry() { for (const g of carry) { g.held = false; g.releasing = false; g.lowering = null; } carry = []; sim.held = null; }
   // A carried part is a ghost: it touches nothing and nothing touches it until it is set down.
   function grab(obj: Part, worldPoint: Vec3 | null = null) {
     if (sim.held) finishRelease(sim.held);
-    sim.held = obj; obj.held = true; obj.releasing = false; obj.lowering = null; obj.relT = 0;
+    for (const l of links.filter((l) => !l.b && groupOf(obj).includes(l.a))) unlink(l);       // lifting it pulls it off the platform
+    carry = groupOf(obj);
+    sim.held = obj; obj.releasing = false; obj.lowering = null; obj.relT = 0;
     const t = obj.body.translation();
-    obj.grabX = worldPoint && isMember(obj)
-      ? clamp(dot([worldPoint[0] - t.x, worldPoint[1] - t.y, worldPoint[2] - t.z], qrot(obj.body.rotation(), [1, 0, 0])), -obj.L / 2, obj.L / 2) : 0;
     obj.target = [t.x, t.y, t.z]; obj.restY = t.y;
-    setGhost(obj, true);
-    obj.body.lockRotations(true, true);
-    obj.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    for (const g of carry) {
+      const gt = g.body.translation();
+      g.held = true;
+      g.grabX = g === obj && worldPoint && isMember(g) ? clamp(dot([worldPoint[0] - gt.x, worldPoint[1] - gt.y, worldPoint[2] - gt.z], qrot(g.body.rotation(), [1, 0, 0])), -g.L / 2, g.L / 2) : 0;
+      setGhost(g, true);
+      g.body.lockRotations(true, true);
+      g.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
   }
   function moveHeld(target: Vec3, restY?: number) { const o = sim.held; if (o && !o.releasing) { o.target = target; o.restY = restY ?? target[1]; } }
   // Letting go: the ghost finishes travelling to its spot, turns solid, and is lowered like a crane load until it touches.
   function release() { const o = sim.held; if (o) o.releasing = true; }
   function finishRelease(o: Part) {
-    o.held = false; o.lowering = null; o.releasing = false; o.released = sim.time;
-    if (sim.held === o) sim.held = null;
-    setGhost(o, false);
-    o.body.lockRotations(false, true);
-    o.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    for (const g of carry.length ? carry : [o]) {
+      g.held = false; g.released = sim.time;
+      setGhost(g, false);
+      g.body.lockRotations(false, true);
+      g.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    }
+    o.lowering = null; o.releasing = false;
+    if (sim.held === o) { sim.held = null; carry = []; }
   }
-  // mode: 'yaw' (turn on the spot), 'roll' (flip on edge), 'pitch' (stand up / lay down)
+  // mode: 'yaw' (turn on the spot), 'roll' (flip on edge), 'pitch' (stand up / lay down). Anything fixed to it turns with it.
   function rotateHeld(mode: 'yaw' | 'roll' | 'pitch', angle = Math.PI / 2) {
     const o = sim.held; if (!o) return;
-    const q = o.body.rotation();
-    const nq = mode === 'yaw' ? qmul(qaxis([0, 1, 0], angle), q) : qmul(q, qaxis(mode === 'roll' ? [1, 0, 0] : [0, 0, 1], angle));
-    const l = Math.hypot(nq.x, nq.y, nq.z, nq.w);
-    o.body.setRotation({ x: nq.x / l, y: nq.y / l, z: nq.z / l, w: nq.w / l }, true);
+    const q = o.body.rotation(), c = o.body.translation();
+    const turn = mode === 'yaw' ? qaxis([0, 1, 0], angle) : qmul(qmul(q, qaxis(mode === 'roll' ? [1, 0, 0] : [0, 0, 1], angle)), qinv(q));
+    for (const g of carry) {
+      const t = g.body.translation(), r = qrot(turn, [t.x - c.x, t.y - c.y, t.z - c.z]), nq = qmul(turn, g.body.rotation()), l = Math.hypot(nq.x, nq.y, nq.z, nq.w);
+      g.body.setTranslation({ x: c.x + r[0], y: c.y + r[1], z: c.z + r[2] }, true);
+      g.body.setRotation({ x: nq.x / l, y: nq.y / l, z: nq.z / l, w: nq.w / l }, true);
+    }
   }
 
   // ---- contact forces on one object, world space ----
@@ -311,6 +362,132 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return out;
   }
 
+  // ---- fixing parts together ----
+  // every part (or the platform, handle = the ground's) that `obj` is touching or within a finger's width of:
+  // the closest points between them, and the way from obj to it
+  const REACH = 0.02;
+  function touching(obj: Part) {
+    const out = new Map<number, { pts: Vec3[]; n: Vec3 }>(), near: RAPIER.Collider[] = [];
+    const h = obj.half, q = obj.body.rotation(), t = obj.body.translation(), o = qrot(q, obj.off);
+    world.intersectionsWithShape({ x: t.x + o[0], y: t.y + o[1], z: t.z + o[2] }, q, new R.Cuboid(h[0] + REACH, h[1] + REACH, h[2] + REACH), (c) => { near.push(c); return true; },
+      R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, obj.body);
+    for (let ci = 0; ci < obj.body.numColliders(); ci++) {
+      const c = obj.body.collider(ci);
+      for (const c2 of near) {
+        const op = c2.parent(); if (!op) continue;
+        const hit = c.contactCollider(c2, REACH); if (!hit) continue;
+        let e = out.get(op.handle); if (!e) out.set(op.handle, (e = { pts: [], n: [0, 0, 0] }));
+        e.pts.push([(hit.point1.x + hit.point2.x) / 2, (hit.point1.y + hit.point2.y) / 2, (hit.point1.z + hit.point2.z) / 2]);
+        e.n[0] += hit.normal1.x; e.n[1] += hit.normal1.y; e.n[2] += hit.normal1.z;
+      }
+    }
+    return out;
+  }
+  function makeLink(a: Part, b: Part | null, P: Vec3, n: Vec3, len: number): Link {
+    const ta = a.body.translation(), qa = a.body.rotation(), other = b ? b.body : ground, tb = other.translation(), qb = other.rotation();
+    const pa = qrot(qinv(qa), [P[0] - ta.x, P[1] - ta.y, P[2] - ta.z]), pb = qrot(qinv(qb), [P[0] - tb.x, P[1] - tb.y, P[2] - tb.z]);
+    const joint = world.createImpulseJoint(R.JointData.fixed({ x: pa[0], y: pa[1], z: pa[2] }, qinv(qa), { x: pb[0], y: pb[1], z: pb[2] }, qinv(qb)), a.body, other, true);
+    joint.setContactsEnabled(false);                    // the fixing carries everything between the two, pushing as well as pulling
+    const fixing = cat.fixingFor(a.mat, b ? b.mat : null), count = clamp(1 + Math.floor(len / fixing.spacing), 2, fixing.max);
+    const nl = Math.hypot(n[0], n[1], n[2]) || 1, Tcap = count * fixing.tension;
+    const l: Link = { id: nextId++, a, b, joint, pa, na: qrot(qinv(qa), [n[0] / nl, n[1] / nl, n[2] / nl]), len, fixing, count, Tcap, Vcap: count * fixing.shear, Mcap: Tcap * Math.max(len / 3, 0.04),
+      F: [0, 0, 0], M: [0, 0, 0], Fi: [0, 0, 0], Mi: [0, 0, 0], tension: 0, shear: 0, moment: 0, util: 0, overT: 0 };
+    links.push(l);
+    return l;
+  }
+  function unlink(l: Link) { const i = links.indexOf(l); if (i < 0) return; links.splice(i, 1); world.removeImpulseJoint(l.joint, true); }
+  function linkPoint(l: Link): Vec3 { const t = l.a.body.translation(), p = qrot(l.a.body.rotation(), l.pa); return [t.x + p[0], t.y + p[1], t.z + p[2]]; }
+  function attach(obj: Part, toPlatform = true): Link[] {
+    const made: Link[] = [], near = touching(obj);
+    const add = (b: Part | null, e: { pts: Vec3[]; n: Vec3 }) => {
+      if (links.some((l) => (l.a === obj && l.b === b) || (l.a === b && l.b === obj))) return;
+      const P: Vec3 = [0, 0, 0]; let len = 0;
+      for (const p of e.pts) { P[0] += p[0] / e.pts.length; P[1] += p[1] / e.pts.length; P[2] += p[2] / e.pts.length; }
+      for (const p of e.pts) for (const q of e.pts) len = Math.max(len, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+      const big = (o: Part | null) => (o ? 2 * Math.max(o.half[0], o.half[1], o.half[2]) : 9);
+      len = Math.max(len, 0.5 * Math.min(big(obj), big(b)));          // two blocks face to face give only one closest point: take half the smaller one's length
+      made.push(makeLink(obj, b, P, e.n, len));
+    };
+    near.forEach((e, h) => { const b = byBody.get(h); if (b && !b.held) add(b, e); });
+    if (!made.length && toPlatform && !links.some((l) => l.a === obj || l.b === obj)) { const e = near.get(ground.handle); if (e) add(null, e); }
+    return made;
+  }
+  function detach(obj: Part) { const mine = links.filter((l) => l.a === obj || l.b === obj); mine.forEach(unlink); return mine.length; }
+
+  // What passes through each fixing. Every part must be in balance: its weight, the contact forces on it and its fixings add up to
+  // its mass times its acceleration. That gives six equations per part for the six unknowns (force and moment) of each fixing;
+  // they are solved together by least squares, which is exact for a chain or tree of parts and shares the load evenly round a closed ring.
+  function solveLinks(cs: Map<Part, Contact[]>, alpha: number, dt: number) {
+    const bodies: Part[] = [];
+    for (const l of links) { if (!bodies.includes(l.a)) bodies.push(l.a); if (l.b && !bodies.includes(l.b)) bodies.push(l.b); }
+    const nb = bodies.length, nl = links.length, rhs = new Float64Array(6 * nb), com: Vec3[] = [];
+    bodies.forEach((o, i) => {
+      const t = o.body.translation(), v = o.body.linvel(), c: Vec3 = [t.x, t.y, t.z];
+      com.push(c);
+      rhs[6 * i] = o.mass * (v.x - o.pv[0]) / dt; rhs[6 * i + 1] = o.mass * ((v.y - o.pv[1]) / dt + G); rhs[6 * i + 2] = o.mass * (v.z - o.pv[2]) / dt;
+      for (const k of cs.get(o) ?? []) {
+        const r: Vec3 = [k.p[0] - c[0], k.p[1] - c[1], k.p[2] - c[2]], m = cross(r, k.f);
+        for (let a = 0; a < 3; a++) { rhs[6 * i + a] -= k.f[a]; rhs[6 * i + 3 + a] -= m[a]; }
+      }
+    });
+    const P = links.map(linkPoint), ia = links.map((l) => bodies.indexOf(l.a)), ib = links.map((l) => (l.b ? bodies.indexOf(l.b) : -1));
+    const A = (x: Float64Array, y: Float64Array) => {
+      y.fill(0);
+      for (let j = 0; j < nl; j++) for (const [i, sg] of [[ia[j], 1], [ib[j], -1]]) {
+        if (i < 0) continue;
+        const F: Vec3 = [x[6 * j], x[6 * j + 1], x[6 * j + 2]], m = cross([P[j][0] - com[i][0], P[j][1] - com[i][1], P[j][2] - com[i][2]], F);
+        for (let a = 0; a < 3; a++) { y[6 * i + a] += sg * F[a]; y[6 * i + 3 + a] += sg * (m[a] + x[6 * j + 3 + a]); }
+      }
+    };
+    const At = (y: Float64Array, x: Float64Array) => {
+      x.fill(0);
+      for (let j = 0; j < nl; j++) for (const [i, sg] of [[ia[j], 1], [ib[j], -1]]) {
+        if (i < 0) continue;
+        const yt: Vec3 = [y[6 * i + 3], y[6 * i + 4], y[6 * i + 5]], m = cross(yt, [P[j][0] - com[i][0], P[j][1] - com[i][1], P[j][2] - com[i][2]]);
+        for (let a = 0; a < 3; a++) { x[6 * j + a] += sg * (y[6 * i + a] + m[a]); x[6 * j + 3 + a] += sg * yt[a]; }
+      }
+    };
+    // conjugate gradients on the least-squares problem, from zero (so a ring of fixings gets the smallest set of forces that balances)
+    const x = new Float64Array(6 * nl), r = rhs.slice(), sv = new Float64Array(6 * nl), pv = new Float64Array(6 * nl), q = new Float64Array(6 * nb);
+    At(r, sv); pv.set(sv);
+    let gamma = sv.reduce((a, v) => a + v * v, 0);
+    const tiny = 1e-10 * (gamma + 1e-9);
+    for (let it = 0; it < 60 && gamma > tiny; it++) {
+      A(pv, q);
+      const qq = q.reduce((a, v) => a + v * v, 0); if (!(qq > 0)) break;
+      const al = gamma / qq;
+      for (let k = 0; k < x.length; k++) x[k] += al * pv[k];
+      for (let k = 0; k < r.length; k++) r[k] -= al * q[k];
+      At(r, sv);
+      const g2 = sv.reduce((a, v) => a + v * v, 0);
+      for (let k = 0; k < pv.length; k++) pv[k] = sv[k] + g2 / gamma * pv[k];
+      gamma = g2;
+    }
+    const failed: Link[] = [];
+    links.forEach((l, j) => {
+      const carried = l.a.held || !!l.b?.held, fresh = sim.time - l.a.released < 0.3 || (!!l.b && sim.time - l.b.released < 0.3);
+      for (let a = 0; a < 3; a++) {
+        l.Fi[a] = carried ? 0 : x[6 * j + a]; l.Mi[a] = carried ? 0 : x[6 * j + 3 + a];
+        l.F[a] += alpha * (l.Fi[a] - l.F[a]); l.M[a] += alpha * (l.Mi[a] - l.M[a]);
+      }
+      const n = qrot(l.a.body.rotation(), l.na), fn = dot(l.F, n);
+      l.tension = Math.max(0, fn);                          // pulling the two apart; pushing them together is carried by bearing, not by the fasteners
+      l.shear = Math.hypot(l.F[0] - fn * n[0], l.F[1] - fn * n[1], l.F[2] - fn * n[2]);
+      l.moment = Math.hypot(l.M[0], l.M[1], l.M[2]);
+      l.util = Math.hypot(l.tension / l.Tcap, l.shear / l.Vcap) + l.moment / l.Mcap;
+      l.overT = l.util >= 1 && !carried && !fresh ? l.overT + dt : 0;
+      if (l.overT > LINK_HOLD) failed.push(l);
+    });
+    for (const l of failed) {
+      const mt = l.moment / l.Mcap, tt = l.tension / l.Tcap, st = l.shear / l.Vcap;
+      const how = mt > tt && mt > st ? 'levered off' : tt >= st ? 'pulled out' : 'sheared off';
+      events.push({ type: 'unlink', point: linkPoint(l), a: l.a.label, b: l.b ? l.b.label : 'the platform', fixing: l.fixing, count: l.count, how,
+        force: how === 'sheared off' ? l.shear : how === 'pulled out' ? l.tension : l.moment, cap: how === 'sheared off' ? l.Vcap : how === 'pulled out' ? l.Tcap : l.Mcap });
+      unlink(l);
+    }
+    for (const o of bodies) { const v = o.body.linvel(); o.pv = [v.x, v.y, v.z]; }
+  }
+
   // ---- internal forces, stress and shape of one member ----
   // A point force on the member: [position along it, Fx, Fy, Fz, source body (null = own weight and inertia, -1 = the hand)]
   type Pt = [number, number, number, number, number | null];
@@ -336,7 +513,21 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return d;
   }
 
+  // the stretch of a member's length that another part (or the platform) lies along: [middle, length]
+  function lapAlong(m: Member, other: Part | null): [number, number] {
+    if (!other) return [0, m.L];
+    const t = m.body.translation(), ex = qrot(m.body.rotation(), [1, 0, 0]), ot = other.body.translation(), oq = other.body.rotation();
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      const c = qrot(oq, [other.off[0] + (i & 1 ? 1 : -1) * other.half[0], other.off[1] + (i & 2 ? 1 : -1) * other.half[1], other.off[2] + (i & 4 ? 1 : -1) * other.half[2]]);
+      const x = dot([ot.x + c[0] - t.x, ot.y + c[1] - t.y, ot.z + c[2] - t.z], ex);
+      lo = Math.min(lo, x); hi = Math.max(hi, x);
+    }
+    lo = Math.max(lo, -m.L / 2); hi = Math.min(hi, m.L / 2);
+    return hi > lo ? [(lo + hi) / 2, hi - lo] : [clamp((lo + hi) / 2, -m.L / 2, m.L / 2), 0];
+  }
   function solveMember(obj: Member, cs: Contact[], alpha: number, dt: number) {
+    const mine = links.filter((l) => l.a === obj || l.b === obj);
     const { L, xs, sec, mat } = obj, t = obj.body.translation(), q = obj.body.rotation();
     const ex = qrot(q, [1, 0, 0]), ey = qrot(q, [0, 1, 0]), ez = qrot(q, [0, 0, 1]);
     const pts: Pt[] = [];
@@ -347,6 +538,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       load += c.F;
     }
     if (obj.held) { const f: Vec3 = [0, obj.mass * G, 0]; pts.push([obj.grabX, dot(f, ex), dot(f, ey), dot(f, ez), -1]); }   // the hand carrying it
+    // fixings: each passes a force and a moment into the member where it is fixed. The moment goes in as a pair of forces at the two ends
+    // of the length the parts overlap, the way a beam built into a wall levers against the near and far edges of its pocket.
+    for (const l of mine) {
+      const sg = l.a === obj ? 1 : -1, P = linkPoint(l), r: Vec3 = [P[0] - t.x, P[1] - t.y, P[2] - t.z], lap = lapAlong(obj, l.a === obj ? l.b : l.a), d = clamp(lap[1], 0.06, L / 2);
+      const x = clamp(lap[0], -L / 2 + d / 2, L / 2 - d / 2), F: Vec3 = [sg * l.Fi[0], sg * l.Fi[1], sg * l.Fi[2]];
+      const m = cross([r[0] - x * ex[0], r[1] - x * ex[1], r[2] - x * ex[2]], F), M: Vec3 = [sg * l.Mi[0] + m[0], sg * l.Mi[1] + m[1], sg * l.Mi[2] + m[2]];
+      const mz = dot(M, ez) / d, my = dot(M, ey) / d;
+      pts.push([x, dot(F, ex), dot(F, ey), dot(F, ez), -1], [x + d / 2, 0, mz, -my, -1], [x - d / 2, 0, -mz, my, -1]);
+      load += Math.hypot(F[0], F[1], F[2]);
+    }
     let Fx = 0, Fy = 0, Fz = 0, My1 = 0, Mz1 = 0;
     for (const p of pts) { Fx += p[1]; Fy += p[2]; Fz += p[3]; My1 += p[2] * p[0]; Mz1 += p[3] * p[0]; }
     // weight + inertia as station loads that exactly balance the contact forces on a rigid bar (d'Alembert)
@@ -481,7 +682,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const xf = clamp(xs[obj.maxK], -L / 2 + minPiece, L / 2 - minPiece);
     const t = obj.body.translation(), q = obj.body.rotation(), lv = obj.body.linvel(), av = obj.body.angvel();
     const where = memberPoint(obj, obj.maxK), sigma = obj.sigma, mode = obj.mode, cap = obj.cap;
-    const ey = qrot(q, [0, 1, 0]);
+    const ey = qrot(q, [0, 1, 0]), ex = qrot(q, [1, 0, 0]);
+    const kept = links.filter((l) => l.a === obj || l.b === obj).map((l) => { const P = linkPoint(l); return { other: l.a === obj ? l.b : l.a, P, n: qrot(l.a.body.rotation(), l.na), len: l.len, flip: l.a !== obj, x: dot([P[0] - t.x, P[1] - t.y, P[2] - t.z], ex) }; });
     remove(obj);
     const parts: Member[] = [];
     for (const [x0, x1, dir] of [[-L / 2, xf, -1], [xf, L / 2, 1]]) {
@@ -492,19 +694,19 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       parts.push(addMember(obj.kind, [t.x + r[0], t.y + r[1], t.z + r[2]], q, len,
         { lin: [lv.x + lin[0] - ey[0] * 0.2, lv.y + lin[1] - ey[1] * 0.2, lv.z + lin[2] - ey[2] * 0.2], ang: [av.x + spin[0], av.y + spin[1], av.z + spin[2]] }, obj.uo + x0 + L / 2, obj.scale, obj.fullL));
     }
+    for (const k of kept) makeLink(parts[k.x < xf ? 0 : 1], k.other, k.P, k.flip ? [-k.n[0], -k.n[1], -k.n[2]] : k.n, k.len);      // a fixing stays on the piece it is in
     events.push({ type: 'fracture', point: where, sigma, cap, mode, label: obj.label, mat: obj.mat, parts });
   }
 
   function holdStep() {
     const o = sim.held; if (!o) return;
     const t = o.body.translation(), g = o.target;
-    if (o.releasing && o.lowering == null && Math.hypot(g[0] - t.x, g[1] - t.y, g[2] - t.z) < 0.02) { setGhost(o, false); o.lowering = sim.time; }
+    if (o.releasing && o.lowering == null && Math.hypot(g[0] - t.x, g[1] - t.y, g[2] - t.z) < 0.02) { carry.forEach((c) => setGhost(c, false)); o.lowering = sim.time; }
     if (o.lowering != null) g[1] = Math.max(o.restY - 0.08, g[1] - (g[1] - o.restY > 0.03 ? 0.9 : 0.2) * DT);
     let v: Vec3 = [(g[0] - t.x) * 16, (g[1] - t.y) * 16, (g[2] - t.z) * 16];
     const sp = Math.hypot(v[0], v[1], v[2]), cap = 12;
     if (sp > cap) v = [v[0] * cap / sp, v[1] * cap / sp, v[2] * cap / sp];
-    o.body.setLinvel({ x: v[0], y: v[1], z: v[2] }, true);
-    o.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    for (const c of carry) { c.body.setLinvel({ x: v[0], y: v[1], z: v[2] }, true); c.body.setAngvel({ x: 0, y: 0, z: 0 }, true); }
   }
 
   function step(frameDt: number) {
@@ -513,16 +715,18 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     while (acc >= DT && steps < 6) {
       holdStep(); world.step(); acc -= DT; sim.time += DT; steps++;
       const h = sim.held;
-      if (h && h.lowering != null && (sim.time - h.lowering > 1.4 || gather(h).length)) finishRelease(h);
-      else if (h && h.releasing && h.lowering == null && (h.relT += DT) > 2) { setGhost(h, false); h.lowering = sim.time; }
+      if (h && h.lowering != null && (sim.time - h.lowering > 1.4 || carry.some((c) => gather(c).length))) finishRelease(h);
+      else if (h && h.releasing && h.lowering == null && (h.relT += DT) > 2) { carry.forEach((c) => setGhost(c, false)); h.lowering = sim.time; }
     }
     if (!steps) return;
     const dt = steps * DT, alpha = 1 - Math.exp(-dt / TAU);
     contacts.length = 0;
+    const all = new Map<Part, Contact[]>();
+    for (const obj of objects) { const cs = gather(obj); all.set(obj, cs); for (const c of cs) contacts.push(c); }
+    if (links.length) solveLinks(all, alpha, dt);
     const snap: Member[] = [];
     for (const obj of objects) {
-      const cs = gather(obj);
-      for (const c of cs) contacts.push(c);
+      const cs = all.get(obj)!;
       if (!isMember(obj)) {
         let load = 0; for (const c of cs) load += c.F;
         obj.load += alpha * (load / 2 - obj.load);              // force passing through the block
@@ -543,8 +747,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
 
   const sim: Sim = {
-    world, objects, events, held: null, time: 0, contacts, forceScale,
-    addBlock, addMember, remove, clear, raycast, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
+    world, objects, links, events, held: null, time: 0, contacts, forceScale,
+    addBlock, addMember, remove, attach, detach, linkPoint, groupOf, clear, raycast, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };
   return sim;

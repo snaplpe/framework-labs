@@ -89,7 +89,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { count: 0, selected: null, inspector: null, weak: [], tension: [] };
+const EMPTY: Snapshot = { count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [] };
 
 export default function Lab() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -238,7 +238,7 @@ export default function Lab() {
             </div>
             <input className="lab-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search parts or materials" aria-label="Search parts" />
             {partList}
-            <p className="lab-pal-foot">Drag a part onto the platform. The gear changes its size first. Drop a part back here to remove it.</p>
+            <p className="lab-pal-foot">Drag a part onto the platform. The gear changes its size first. Select a part and press Attach to fix it to what it touches. Drop a part back here to remove it.</p>
           </>
         ) : (
           <div className="lab-empty">
@@ -321,6 +321,8 @@ export default function Lab() {
           {TURNS.map((t) => (
             <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
           ))}
+          <button type="button" className="is-attach" title="Fix it to every part it is touching (or, touching none, to the platform), the way it would be fixed on site" disabled={!snap.selected} onClick={() => engine.current?.attach()}>Attach <kbd>L</kbd></button>
+          <button type="button" title="Undo its fixings" disabled={!snap.fixed} onClick={() => engine.current?.detach()}>Detach{snap.fixed ? ` (${snap.fixed})` : ''} <kbd>U</kbd></button>
           <button type="button" className="is-remove" title="Remove this part" disabled={!snap.selected} onClick={() => engine.current?.removeSelected()}>Remove <kbd>Del</kbd></button>
         </div>
 

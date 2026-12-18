@@ -2,7 +2,7 @@
 // Run:  node tools/lab/tests/physics.test.mjs     (Node 22.18+, which runs the TypeScript engine file directly)
 import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember } from '../../../src/components/lab/engine/sim.ts';
-import { MATERIALS, MEMBERS, SOLIDS, scaleSection } from '../../../src/components/lab/engine/parts.ts';
+import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '../../../src/components/lab/engine/parts.ts';
 const KINDS = MEMBERS;
 import { cabin } from '../../../src/components/lab/engine/prebuilt.ts';
 
@@ -15,7 +15,7 @@ const check = (name, got, want, tol) => {
 };
 const yes = (name, cond, note = '') => { if (!cond) failed++; console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${note ? ': ' + note : ''}`); };
 const run = (sim, seconds) => { for (let i = 0; i < seconds * 60; i++) sim.step(1 / 60); };
-const fresh = () => createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection });
+const fresh = () => createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor });
 const g = 9.81;
 
 // 1. a block at rest carries its own weight
@@ -267,6 +267,59 @@ const strut = (kind) => {
   yes('it stands: nothing has moved after 40 seconds', drift < 0.01 && made.every((o) => sim.objects.includes(o)) && !sim.events.length, `largest movement ${(drift * 1000).toFixed(1)} mm (${worst}), events ${sim.events.map((e) => e.type)}`);
   yes('the roof is still up on the walls', roof.every((o) => o.body.translation().y > 1.5), roof.map((o) => o.body.translation().y.toFixed(2)).join(' '));
   yes('no piece is working hard', used < 0.5, `most loaded piece at ${(used * 100).toFixed(0)}%`);
+}
+
+// 16. fixing parts together. A plank screwed down to one block and left overhanging is a cantilever.
+{
+  const sim = fresh();
+  const b1 = sim.addBlock([-1.25, 0.25, 0]), b2 = sim.addBlock([1.25, 0.25, 0]), p = sim.addMember('plank', [0, 0.53, 0]);
+  run(sim, 2);
+  const made = sim.attach(p);
+  yes('Attach fixes the plank to both blocks it rests on', made.length === 2 && made.every((l) => l.fixing.name.includes('screws') && l.count >= 2), made.map((l) => `${l.count} ${l.fixing.name}`).join('; '));
+  sim.detach(p); sim.attach(b1);
+  yes('fixing from the block side makes the same single joint', sim.links.length === 1 && sim.links[0].b === p);
+  sim.remove(b2); run(sim, 5);
+  const w = p.mass * g / 3, a = 2.5, M = w * a * a / 2, sig = M / MEMBERS.plank.section.Sz, tip = sim.memberPoint(p, 24)[1], l = sim.links[0];
+  yes('with the other block taken away the plank stays up, as a cantilever', Math.abs(p.body.translation().y - 0.525) < 0.01 && Math.abs(tip - 0.525) < 0.02 && sim.objects.includes(p), `tip at ${tip.toFixed(3)} m`);
+  check('cantilever: stress at the support vs w a^2 / 2 S, MPa', p.sigma / 1e6, sig / 1e6, 0.03 * sig / 1e6);
+  yes('the peak is at the support, tension on top', Math.abs(p.xs[p.maxK] + 1.0) < 0.2 && p.tensionAt[0] > 0, `at x = ${p.xs[p.maxK].toFixed(2)} m`);
+  console.log(`     fixing: ${l.count} ${l.fixing.name}, tension ${(l.tension / 1000).toFixed(2)} kN, shear ${(l.shear / 1000).toFixed(2)} kN, moment ${l.moment.toFixed(0)} N m, ${(l.util * 100).toFixed(0)}% used`);
+  yes('the fixing is carrying it and is within capacity', l.util > 0.01 && l.util < 0.5);
+  // carrying one of them carries both
+  sim.grab(b1);
+  for (let i = 0; i < 120; i++) { sim.moveHeld([-1.25 + i * 0.01, 1.2, 1.0]); sim.step(1 / 60); }
+  const tb = b1.body.translation(), tp = p.body.translation();
+  yes('picking up the block carries the plank with it', Math.abs(tp.x - tb.x - 1.25) < 0.01 && Math.abs(tp.y - tb.y - 0.275) < 0.02 && Math.abs(tp.z - tb.z) < 0.01 && p.ghost, `plank is ${(tp.x - tb.x).toFixed(3)}, ${(tp.y - tb.y).toFixed(3)} from the block`);
+}
+// 17. a weight fixed to the side of a concrete barrier hangs on its fixings; a much heavier one tears them off
+for (const [kind, holds] of [['weight50', true], ['steel_tonne', false]]) {
+  const sim = fresh(), d = SOLIDS[kind].dims;
+  const wall = sim.addBlock([0, 0.375, 0], undefined, 'barrier'), wgt = sim.addBlock([0, 0.4, 0.375 + d[2] / 2 + 0.0005], undefined, kind);
+  sim.step(1 / 60);
+  const made = sim.attach(wgt); run(sim, 4);
+  const W = wgt.mass * g, l = sim.links[0], ev = sim.events.find((e) => e.type === 'unlink');
+  if (holds) {
+    yes(`${SOLIDS[kind].label} fixed to the side of the barrier hangs there`, made.length === 1 && made[0].b === wall && !!l && Math.abs(wgt.body.translation().y - 0.4) < 0.01, `${l.count} ${l.fixing.name}, ${(l.util * 100).toFixed(0)}% used`);
+    check('hanging weight: shear in the fixing / its weight', l.shear / W, 1, 0.03);
+    check('hanging weight: moment in the fixing / (weight x half its depth)', l.moment / (W * d[2] / 2), 1, 0.05);
+  } else {
+    yes(`${SOLIDS[kind].label} is too much for the same fixing: it tears off and falls`, !!ev && !sim.links.length && wgt.body.translation().y < 0.3, ev ? `${ev.count} ${ev.fixing.name} ${ev.how}` : `still on, ${l ? (l.util * 100).toFixed(0) + '%' : ''}`);
+  }
+}
+// 18. the cabin with every joint fixed: one assembly, still standing, no fixing overloaded
+{
+  const sim = fresh(), made = [];
+  for (const p of cabin([0, 0, 0])) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
+  run(sim, 2);
+  for (const o of made) sim.attach(o, false);
+  const grp = sim.groupOf(made[0]);
+  run(sim, 15);
+  const worst = Math.max(...sim.links.map((l) => l.util));
+  yes('the fixed cabin is one assembly of twelve parts', grp.length === 12, `${grp.length} parts, ${sim.links.length} joints`);
+  yes('no fixing in it is overloaded, and nothing lets go', worst < 0.6 && !sim.events.length && made.every((o) => o.maxUtil < 0.5), `hardest-working joint ${(worst * 100).toFixed(0)}%`);
+  const y0 = made[7].body.translation().y; sim.grab(made[0]);
+  for (let i = 0; i < 90; i++) { sim.moveHeld([2, 1.2, -0.925]); sim.step(1 / 60); }
+  yes('and it can be carried as one', Math.abs(made[0].body.translation().x - 2) < 0.05 && Math.abs(made[7].body.translation().x - 2 - cabin([0, 0, 0])[7].pos[0]) < 0.05 && made[7].body.translation().y > y0, `wall at x ${made[0].body.translation().x.toFixed(2)}`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

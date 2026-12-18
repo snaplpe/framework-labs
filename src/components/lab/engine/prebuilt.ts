@@ -38,7 +38,7 @@ export function cabin(at: [number, number, number]): Placed[] {
     { kind: 'clt', L: 0.9, scale: wall(front), pos: p(-(W - 0.9) / 2, front / 2, zf), quat: alongX },
     { kind: 'clt', L: 0.9, scale: wall(front), pos: p((W - 0.9) / 2, front / 2, zf), quat: alongX },
     { kind: 'post', L: W, scale: [1, 1, T / 0.1], pos: p(0, front + plate / 2, zf), quat: basis([1, 0, 0], [0, 1, 0]) },
-    { kind: 'flag', pos: p(0, 0.025, D / 2 + 0.32), quat: basis([1, 0, 0], [0, 1, 0]) },
+    { kind: 'flag', pos: p(0, 0.025, D / 2 + 0.38), quat: basis([1, 0, 0], [0, 1, 0]) },
   ];
   for (const x of [-1, 0, 1]) {
     parts.push({ kind: 'osb22', L: 2.4, scale: [1, 1, 0.995 / 1.2], pos: p(x, midY + 0.011 / c + 0.003, 0), quat: slope });

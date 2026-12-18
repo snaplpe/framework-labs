@@ -722,6 +722,33 @@ export function scaleSection(s: Section, sy: number, sz: number): Section {
     hull: s.hull.map(pt), pieces, outer: s.outer.map(pt), holes: s.holes.map((h) => h.map(pt)) };
 }
 
+// Attaching two parts: what a builder would fix them together with, chosen by the weaker of the two materials.
+// Strengths are per fastener (typical working values); how many go in depends on how long the two parts touch.
+export interface Fixing { name: string; one: string; tension: number; shear: number; spacing: number; max: number }
+const FIXINGS = {
+  foam:    { name: 'dabs of foam adhesive', one: 'dab of adhesive', tension: 150, shear: 150, spacing: 0.3, max: 12 },
+  board:   { name: 'drywall screws', one: 'drywall screw', tension: 250, shear: 400, spacing: 0.2, max: 16 },
+  gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16 },
+  sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8 },
+  wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.15, max: 20 },
+  mineral: { name: 'resin anchors (M10)', one: 'resin anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10 },
+  metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6 },
+  strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2 },
+} satisfies Record<string, Fixing>;
+const RANK = ['foam', 'board', 'gauge', 'sheet', 'wood', 'mineral', 'metal'] as const;
+const CLASS: Record<string, (typeof RANK)[number]> = {
+  xps: 'foam', gypsum: 'board', galv: 'gauge', glass: 'sheet', acrylic: 'sheet', polycarb: 'sheet', pvc: 'sheet', gfrp: 'sheet', cfrp: 'sheet', wpc: 'sheet',
+  timber: 'wood', plywood: 'wood', softply: 'wood', oak: 'wood', glulam: 'wood', lvl: 'wood', clt: 'wood', osb: 'wood', bamboo: 'wood', mdf: 'wood', chipboard: 'wood', hardboard: 'wood',
+  concrete: 'mineral', precast: 'mineral', rc: 'mineral', sandstone: 'mineral', granite: 'mineral', brick: 'mineral', fibrecem: 'mineral',
+};
+const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIALS).map(([k, m]) => [m, CLASS[k] ?? 'metal']));
+// `b` is null for the platform (concrete). A load that is not one solid material (a bag, a drum) can only be strapped down.
+export function fixingFor(a: Material, b: Material | null): Fixing {
+  const ca = classOf.get(a), cb = b ? classOf.get(b) : 'mineral';
+  if (!ca || !cb) return FIXINGS.strap;
+  return FIXINGS[RANK[Math.min(RANK.indexOf(ca), RANK.indexOf(cb))]];
+}
+
 // The parts panel: tabs, and within a tab the parts grouped by what they are for.
 export const CATALOGUE: { tab: string; note: string; groups: { name: string; kinds: PartKind[] }[] }[] = [
   { tab: 'Structure', note: 'carries load', groups: [

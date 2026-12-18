@@ -34,6 +34,10 @@ Checked by `npm run test:lab`: every part's mass and rest state, reported stress
 
 Parts resized from the gear button have their profile stretched in height and width (`scaleSection`): every section property follows exactly from the stretch, with wall thicknesses stretching too. Loads are rigid; those made of one material report their bearing stress against its crushing strength.
 
+Fixings (Attach): two touching parts are joined rigidly, with fasteners chosen by the weaker material (`fixingFor` in `parts.ts`) and counted from how long the parts touch. Each frame the force and moment through every fixing are found from the balance of each part (weight, contact forces, acceleration), solved together by least squares; a fixing lets go when tension and shear against its fasteners, plus its moment, pass capacity. Fixing forces feed the member stress solver, so a plank fixed at one end is a cantilever. Checked in `npm run test:lab` against a cantilever and a hanging weight. Fastener strengths are typical working values, not design values for a particular product.
+
+The cabin in the starter scene (`engine/prebuilt.ts`) is a list of catalogue parts, fixed together with Attach.
+
 Not modelled: torsion, local buckling of thin walls (purlins, decking, tubes), lateral-torsional buckling, creep. Reinforced and prestressed concrete parts are treated as one material with an equivalent bending strength. Strengths are typical published values for the named grade, not design values.
 
 ## Cross-check (starter scene: 3.0 m C24 plank, 2.0 m clear span, 300 kg block at mid-span)

@@ -13,7 +13,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
-import { KINDS, MATERIALS, MEMBERS, SOLIDS, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
+import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
 import { cabin } from './prebuilt';
 
@@ -23,6 +23,7 @@ export interface Row { label: string; value: string }
 export interface Snapshot {
   count: number;
   selected: string | null;               // label of the selected part (the rotate bar acts on it)
+  fixed: number;                         // how many fixings the selected part has
   inspector: { eyebrow: string; name: string; status: string; tone: Tone; used: number; rows: Row[] } | null;
   weak: { label: string; where: string; pct: number; tone: Tone }[];
   tension: { label: string; where: string; mpa: string; pct: number; tone: Tone }[];
@@ -40,6 +41,8 @@ export interface Lab {
   spawn(kind: PartKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }, size?: Custom): void;
   turn(mode: 'yaw' | 'roll' | 'pitch', deg: number): void;
   removeSelected(): void;
+  attach(): void;                        // fix the selected part to whatever it is touching
+  detach(): void;
   setView(mode: ViewMode): void;
   setPins(on: boolean): void;
   reset(): void;
@@ -54,7 +57,7 @@ const tone = (u: number): Tone => (u < 0.5 ? 'ok' : u < 0.85 ? 'warn' : 'bad');
 export async function createLab(opts: LabOptions): Promise<Lab> {
   const { canvas } = opts;
   await RAPIER.init();
-  const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection });
+  const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor });
 
   // ---------- renderer, camera, light ----------
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -391,6 +394,33 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     new THREE.MeshBasicMaterial({ color: 0xb5179e, depthTest: false, transparent: true, opacity: 0.92 }), MAXA);
   arrows.renderOrder = 6; arrows.frustumCulled = false; arrows.visible = false; scene.add(arrows);
   const m4 = new THREE.Matrix4(), qa = new THREE.Quaternion(), va = new THREE.Vector3(), vb = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+  // every fixing shows as a small stud where the two parts meet, coloured by how hard it is working
+  const MAXL = 256;
+  const studs = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.034, 1), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.95 }), MAXL);
+  studs.renderOrder = 7; studs.frustumCulled = false; studs.count = 0; scene.add(studs);
+  const IDLE = new THREE.Color('#2563eb');
+  function updateStuds() {
+    let n = 0;
+    for (const l of sim.links) {
+      if (n >= MAXL) break;
+      const p = sim.linkPoint(l);
+      studs.setMatrixAt(n, m4.makeTranslation(p[0], p[1], p[2]));
+      studs.setColorAt(n++, l.util < 0.05 ? IDLE : ramp(l.util));
+    }
+    studs.count = n; studs.instanceMatrix.needsUpdate = true; if (studs.instanceColor) studs.instanceColor.needsUpdate = true;
+  }
+  const names = (list: string[]) => list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+  function attach() {
+    const o = selected; if (!o || !sim.objects.includes(o) || o.held) return;
+    const made = sim.attach(o);
+    if (!made.length) { opts.onToast(sim.links.some((l) => l.a === o || l.b === o) ? `${o.label} is already fixed to everything it touches.` : `${o.label} is not touching anything. Set it against another part, or down on the platform, then attach it.`, 'ok'); return; }
+    opts.onToast(`${o.label} fixed to ${names(made.map((l) => `${l.b ? l.b.label.toLowerCase() : 'the platform'} (${l.count} ${l.fixing.name})`))}. It will hold until the force through a fixing passes what it can take.`, 'ok');
+  }
+  function detach() {
+    const o = selected; if (!o || !sim.objects.includes(o)) return;
+    const n = sim.detach(o);
+    opts.onToast(n ? `${o.label} is loose again: ${n} ${n === 1 ? 'fixing' : 'fixings'} undone.` : `${o.label} is not fixed to anything.`, 'ok');
+  }
   function updateArrows() {
     arrows.visible = viewMode !== 'material'; if (!arrows.visible) return;
     let n = 0;
@@ -495,6 +525,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const t = e.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (k === 'l') { attach(); return; }
+    if (k === 'u') { detach(); return; }
     const rot = ({ q: ['yaw', 15], e: ['yaw', -15], r: ['yaw', 90], f: ['roll', 90], t: ['pitch', 90] } as const)[k as 'q' | 'e' | 'r' | 'f' | 't'];
     if (rot) turn(rot[0], rot[1]);
     else if (k === 'delete' || k === 'backspace') { const o = (dragging && sim.held) || selected || hovered; if (o) { removePart(o); e.preventDefault(); } }
@@ -506,6 +538,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // ---------- starter scene ----------
   const yaw = (a: number): Quat => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
+  let toFix: Part[] = [], fixAt = 0;
   function starter() {
     sim.clear();
     sim.addBlock([-1.25, 0.25, 0.5]); sim.addBlock([1.25, 0.25, 0.5]);
@@ -515,10 +548,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     sim.addBlock([2.7, 0.25, -1.5], yaw(0.4));
     sim.addMember('tube', [1.7, 0.03, 2.3], yaw(0.12));
     sim.addMember('sheet', [-2.2, 0.01, 2.05], yaw(-0.08));
-    // a small cabin on the lab floor beside the platform, built from catalogue parts: every piece of it can be picked up and moved
+    // a small cabin on the lab floor beside the platform, built from catalogue parts and then fixed together the way Attach does it,
+    // so it carries as one. Detach a piece to take it apart.
+    toFix = []; fixAt = sim.time + 0.6;
     for (const p of cabin([-6.3, -PLATFORM.thick, -1.6])) {
-      if (isSolidKind(p.kind)) sim.addBlock(p.pos, p.quat, p.kind, p.scale);
-      else sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined);
+      if (isSolidKind(p.kind)) toFix.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
+      else toFix.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
     }
   }
   starter();
@@ -567,6 +602,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (o.set > 0.0005) rows.push({ label: 'Permanent bend', value: fmt(o.set * 1000, 1) + ' mm' });
       rows.push({ label: 'Contact forces', value: kn(o.load) });
     }
+    const mine = sim.links.filter((l) => l.a === o || l.b === o);
+    if (mine.length) {
+      const w = mine.reduce((a, l) => (l.util > a.util ? l : a));
+      rows.push({ label: 'Fixed to', value: mine.length === 1 ? (w.a === o ? (w.b ? w.b.label : 'the platform') : w.a.label) : `${mine.length} parts` },
+        { label: 'Hardest-working fixing', value: `${w.count} ${w.fixing.name} · ${fmt(w.util * 100, 0)}%` });
+    }
     return { eyebrow: o === sim.held ? 'Carrying' : o === hovered ? 'Under the cursor' : 'Selected part', name: o.label + (isMember(o) ? ` · ${fmt(o.L, 2)} m` : ''),
       status: statusOf(o), tone: isMember(o) && o.set > 0.002 ? 'bad' : tone(u), used: clamp(u, 0, 1), rows };
   }
@@ -608,7 +649,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   function handleEvents() {
     for (const ev of sim.events.splice(0)) {
-      if (ev.type === 'fracture') {
+      if (ev.type === 'unlink') {
+        const unit = ev.how === 'levered off' ? 'kN m' : 'kN';
+        opts.onToast(`${ev.a} came away from ${ev.b.toLowerCase()}: its ${ev.count} ${ev.fixing.name} were ${ev.how} at ${fmt(ev.force / 1000, 1)} ${unit}. Together they hold ${fmt(ev.cap / 1000, 1)} ${unit}.`, 'bad');
+        flash('Tore off', ev.point, 'tone-bad');
+      } else if (ev.type === 'fracture') {
         if (ev.parts[0]) selected = ev.parts[0];
         const at = fmt(ev.sigma / 1e6, 1), cap = fmt(ev.cap / 1e6, ev.cap < 2e7 ? 1 : 0);
         opts.onToast(ev.mode === 'buckling' ? `${ev.label} buckled and snapped. A strut this slender bows sideways at ${cap} MPa, long before the material itself gives out.`
@@ -638,7 +683,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     sim.step(dt);
     handleEvents();
     syncViews();
+    if (toFix.length && sim.time > fixAt) { for (const o of toFix) if (sim.objects.includes(o) && !o.held) sim.attach(o, false); toFix = []; }
     updateArrows();
+    updateStuds();
     const h = sim.held && sim.held.ghost ? sim.held : null;
     const f = h || (hovered && sim.objects.includes(hovered) ? hovered : selected && sim.objects.includes(selected) ? selected : null);
     frameBox.visible = !!f && !(h && !landing);
@@ -655,8 +702,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (tick++ % 6 === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
-        count: sim.objects.length, selected: sp ? sp.label : null, inspector: inspect(),
-        weak: weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
+        count: sim.objects.length, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
+        weak: [...weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
+          ...sim.links.filter((l) => l.util > 0.03).map((l) => ({ label: `${l.count} ${l.fixing.name}`, where: `${l.a.label} to ${l.b ? l.b.label.toLowerCase() : 'the platform'} · ${fmt(Math.max(l.tension, l.shear) / 1000, 2)} kN`, pct: Math.round(l.util * 100), tone: tone(l.util) }))].sort((a, b) => b.pct - a.pct).slice(0, 3),
         tension: tens.map((o) => ({ label: o.label, where: `${faceOf(o)}, ${along(o, o.tensionK)}`, mpa: fmt(o.tension / 1e6, 1), pct: Math.round(o.tension / o.mat.strength * 100), tone: tone(o.tension / o.mat.strength) })),
       });
     }
@@ -671,6 +719,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   return {
     spawn, turn,
     removeSelected: () => removePart(selected),
+    attach, detach,
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
     reset: starter,

@@ -118,7 +118,8 @@ npm run test:lab     # Physics and stress checks for the 3D Lab (Node 22.18+)
 (Rapier) and a beam-theory solver that shows bending, shear and tension, deflection, buckling,
 yielding and fracture. The catalogue has 101 parts in three tabs (structure, sheets, loads); each can be resized from
 its gear button before it is dragged out. The parts panel is docked beside the scene and the
-divider between them drags. A small cabin stands beside the platform as scenery. It runs entirely in the browser and is open without signing in while it is being built;
+divider between them drags. Parts can be fixed to each other (Attach): the fixing carries force until it is overloaded, then lets go.
+A small cabin built from catalogue parts stands beside the platform. It runs entirely in the browser and is open without signing in while it is being built;
 the start page has a "Testing" shortcut to it.
 
 - `src/components/lab/engine/parts.ts`: the catalogue: materials, cross-sections (generated), parts.
