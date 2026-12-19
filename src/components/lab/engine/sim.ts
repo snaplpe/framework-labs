@@ -39,6 +39,8 @@ const G = 9.81;
 export const NS = 24;                 // station intervals along a member
 const CONTACT_HZ = 480;               // stiffness of contacts, as the natural frequency of the lighter body on the contact
 const MAX_V = 25, MAX_W = 40;         // the fastest anything may move or spin, m/s and rad/s (a fall from 30 m ends at 24 m/s)
+const MAX_TIP = 30;                    // the fastest the far end of a tumbling part may sweep, m/s: long things turn slowly
+const U_MAX = 5;                      // the highest utilisation reported: past this a part is breaking, not carrying
 const MAX_DV = 0.35;                   // the most speed anything may gain in one physics step, m/s (gravity gives 0.08)
 const FIX = 0.7;                      // fixings as built on site against the catalogue value of the fasteners
 const HIT = 3;                        // an instantaneous force this many times over capacity is a blow, and breaks at once
@@ -48,7 +50,6 @@ const FOLLOW = 0.3;                  // how fast the collision shape may move to
 const DT = 1 / 120;                   // fixed physics step
 const TAU = 0.09;                     // smoothing time for the force diagrams, seconds
 const PLASTIC_RATE = 0.8;             // hinge rotation speed: curvature per second per unit of overload
-const MAX_SET = 0.3;                  // a hinge stops folding once the member has sagged this far, metres
 const GRIP = 0.4;                     // friction between two parts pressed together at a fixing
 const LINK_SLIP = 0.012;              // fasteners that have been dragged this far out of line have failed, whatever the sums say, metres
 const LINK_HOLD = 0.2;                // and a connection this long over its capacity before it lets go, seconds
@@ -105,6 +106,7 @@ interface Seg { c: RAPIER.Collider; xc: number; yo: number; zo: number; q0: Quat
 export interface Member extends Common {
   kind: MemberKind; sec: Section; L: number; piece: boolean;
   hot: number;                              // how long it has been loaded past its strength, s (a heavy overload counts for more)
+  tearK: number;                            // the station where a hinge has folded as far as the metal will stretch (-1: none)
   blow: number;                             // the force on it this instant as a multiple of its strength, when that is a blow (else 0)
   roll: number;                             // a round bar or tube: its radius, m (0 for every other section)
   scale: [number, number]; fullL: number;   // how the profile was resized (height, width), and the length it was made at
@@ -257,6 +259,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       body = world.createRigidBody(bodyDesc(pos, quat).setAdditionalMassProperties(m, { x: 0, y: -d[1] * 0.12, z: 0 }, { x: m * (d[1] * d[1] + d[2] * d[2]) / 12, y: m * (d[0] * d[0] + d[2] * d[2]) / 12, z: m * (d[0] * d[0] + d[1] * d[1]) / 12 }, QI));
       world.createCollider(R.ColliderDesc.cuboid(d[0] / 2, hb, d[2] / 2).setTranslation(0, clear / 2, 0).setDensity(0).setFriction(K.friction ?? 0.6).setRestitution(0.05), body);
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) world.createCollider(R.ColliderDesc.ball(wheel).setTranslation(sx * (d[0] / 2 - wheel * 1.9), -d[1] / 2 + wheel, sz * (d[2] / 2 - wheel * 0.6)).setDensity(0).setFriction(0.08).setRestitution(0.05), body);
+    } else if (K.model === 'boulder') {
+      body = world.createRigidBody(bodyDesc(pos, quat).setAngularDamping(0.6));
+      world.createCollider(R.ColliderDesc.ball(d[0] / 2).setDensity(K.density / 0.5236).setFriction(K.friction ?? 0.7).setRestitution(K.bounce ?? 0.1), body);
     } else {
       body = world.createRigidBody(bodyDesc(pos, quat));
       const shape = K.shape === 'cyl' ? R.ColliderDesc.cylinder(d[1] / 2, d[0] / 2) : R.ColliderDesc.cuboid(d[0] / 2, d[1] / 2, d[2] / 2);
@@ -304,7 +309,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (let k = 0; k < n; k++) xs[k] = -L / 2 + L * k / NS;
     return register({ ...carried(), id: nextId++, kind, label: K.label, mat, sec, body, L, xs, segs, half: [L / 2, sec.box[2], sec.box[3]], off: [0, sec.box[0], sec.box[1]],
       Mz: arr(), My: arr(), N: arr(), Vy: arr(), Vz: arr(), v: arr(), w: arr(), kpz: arr(), kpy: arr(), util: arr(),
-      hot: 0, blow: 0, roll: round ? (sec.pieces[0] as ['round', number])[1] : 0, mass: m, load: 0, sigma: 0, cap: mat.strength, maxUtil: 0, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionAt: [0, 0],
+      hot: 0, blow: 0, tearK: -1, roll: round ? (sec.pieces[0] as ['round', number])[1] : 0, mass: m, load: 0, sigma: 0, cap: mat.strength, maxUtil: 0, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionAt: [0, 0],
       axial: 0, Pcr: Math.PI * Math.PI * mat.E * sec.Imin / (L * L), overT: 0, buckled: false,
       defl: 0, set: 0, yielded: false, piece: L < fullL - 1e-6, uo, scale, fullL });
   }
@@ -719,6 +724,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
 
     const ft = mat.strength * obj.k.s, fc = (mat.comp ?? mat.strength) * obj.k.s, fv = mat.shear * obj.k.s, Pcr = obj.Pcr * obj.k.e;
+    // how far a hinge can fold before it tears: the outer fibre reaches its elongation at break over a hinge about as long as the
+    // section is deep, which is a rotation of about four times that strain (0.8 rad for mild steel, 0.4 for aluminium)
+    const kmax = 4 * (mat.elong ?? 0.15) / dx; let tearK = -1;
     const Mpz = (mat.hingeAtLimit ? sec.Sz : sec.Zz) * ft, Mpy = (mat.hingeAtLimit ? sec.Sy : sec.Zy) * ft, Np = sec.A * ft;
     const D = sec.Izz * sec.Iyy - sec.Iyz * sec.Iyz, hull = sec.hull;
     const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
@@ -752,13 +760,17 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       }
       if (st > ten) { ten = st; tenK = k; const bend = st - sa > 0.02 * st; tenY = bend ? py : 0; tenZ = bend ? pz : 0; }
       // ductile members: once the whole section has yielded a hinge forms and keeps folding while the overload lasts
-      if (mat.ductile && settled && obj.set < MAX_SET) {
+      if (mat.ductile && settled) {
         const rz = Math.abs(Mz) / Mpz, ry = Math.abs(My) / Mpy, r = rz + ry + Math.abs(obj.N[k]) / Np;
         if (r > 1 && rz + ry > 0) {
-          const dk = PLASTIC_RATE * Math.min(r - 1, 1) * dt / (rz + ry);
-          obj.kpz[k] = clamp(obj.kpz[k] + dk * rz * Math.sign(Mz), -1.5, 1.5);
-          obj.kpy[k] = clamp(obj.kpy[k] + dk * ry * Math.sign(My), -1.5, 1.5);
+          // the more it is overloaded the faster it folds, until the metal at the outside of the bend has stretched all it can
+          const dk = PLASTIC_RATE * Math.min(r - 1, 4) * dt / (rz + ry);
+          obj.kpz[k] = clamp(obj.kpz[k] + dk * rz * Math.sign(Mz), -kmax, kmax);
+          obj.kpy[k] = clamp(obj.kpy[k] + dk * ry * Math.sign(My), -kmax, kmax);
+          if (Math.hypot(obj.kpz[k], obj.kpy[k]) >= 0.98 * kmax && k > 0 && k < NS) tearK = k;
         }
+        // a section that has yielded carries its plastic moment and no more: what the load asks beyond that goes into folding it
+        if (obj.util[k] > 1.15) obj.util[k] = 1.15;
       }
     }
     // Buckling: a pin-ended strut gives way sideways at its Euler load, however strong the material is.
@@ -767,16 +779,23 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     obj.overT = ubk >= 1 && settled ? obj.overT + dt : 0;
     if (ubk > maxU) { maxU = ubk; maxK = mid; mode = 'buckling'; sig = -obj.axial / sec.A; cap = Pcr / sec.A; }
     if (ubk > 0.02) for (let k = 0; k < n; k++) if (obj.util[k] < ubk) obj.util[k] = ubk;
-    if (mat.ductile && obj.overT > BUCKLE_HOLD && obj.set < MAX_SET) {
+    if (mat.ductile && obj.overT > BUCKLE_HOLD) {
       // it kinks at mid-height, about its weak axis, and keeps folding while the load stays on
       const bd = sec.bd, way = Math.sign((obj.v[mid] - (obj.v[0] + obj.v[NS]) / 2) * bd[0] + (obj.w[mid] - (obj.w[0] + obj.w[NS]) / 2) * bd[1]) || -1;
       const dk = PLASTIC_RATE * Math.min(ubk - 1 + 0.25, 1) * dt * 2;
       for (let k = mid - 1; k <= mid + 1; k++) {
-        obj.kpz[k] = clamp(obj.kpz[k] - way * dk * bd[0], -1.5, 1.5); obj.kpy[k] = clamp(obj.kpy[k] - way * dk * bd[1], -1.5, 1.5);
+        obj.kpz[k] = clamp(obj.kpz[k] - way * dk * bd[0], -kmax, kmax); obj.kpy[k] = clamp(obj.kpy[k] - way * dk * bd[1], -kmax, kmax);
+        if (Math.hypot(obj.kpz[k], obj.kpy[k]) >= 0.98 * kmax) tearK = k;
       }
       if (!obj.buckled) { obj.buckled = obj.yielded = true; events.push({ type: 'buckle', point: memberPoint(obj, mid), label: obj.label, force: -obj.axial, Pcr: obj.Pcr, part: obj }); }
     }
     obj.blow = 0; void blow; void blowK;
+    obj.tearK = tearK;
+    // Nothing carries more than it can: a ductile section tops out at its plastic capacity plus a little strain hardening, and the
+    // rest of the demand goes into folding it. A brittle one over its strength is already breaking, so the figure stops at U_MAX.
+    const most = mat.ductile ? 1.15 : U_MAX;
+    if (maxU > most) { sig *= most / maxU; maxU = most; }
+    for (let k = 0; k < n; k++) if (obj.util[k] > most) obj.util[k] = most;
     obj.maxUtil = maxU; obj.maxK = maxK; obj.mode = mode; obj.sigma = sig; obj.cap = cap;
     obj.tension = ten; obj.tensionK = tenK; obj.tensionAt = [tenY, tenZ];
     obj.load += alpha * (load - obj.load);
@@ -907,16 +926,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   // How hard the worst blow of this frame bends a member, as a multiple of its strength: the force as a point load on a beam,
   // between simply supported (fixed in place) and free (it is flung, and only its own inertia resists).
-  function blowOn(obj: Member): { u: number; k: number } {
-    let u = 0, at = 0;
+  function blowOn(obj: Member): { u: number; k: number; sy: number; sz: number } {
+    let u = 0, at = 0, sy = 0, sz = 0;
     const t = obj.body.translation(), q = obj.body.rotation(), ex = qrot(q, [1, 0, 0]), ey = qrot(q, [0, 1, 0]), ez = qrot(q, [0, 0, 1]), ft = obj.mat.strength * obj.k.s, L = obj.L, held = linksOf(obj).length ? 1 : 0.5;
     for (const h of obj.hits) {
       const x = clamp(dot([h.p[0] - t.x, h.p[1] - t.y, h.p[2] - t.z], ex), -L / 2 + 0.15 * L, L / 2 - 0.15 * L), lever = (x + L / 2) * (L / 2 - x) / L * held;
       const n = Math.hypot(h.f[0], h.f[1], h.f[2]) || 1, fy = Math.abs(dot(h.f, ey)) / n * h.F, fz = Math.abs(dot(h.f, ez)) / n * h.F;
       const v = (fy * lever / obj.sec.Sz + fz * lever / obj.sec.Sy) / ft;
-      if (v > u) { u = v; at = x; }
+      if (v > u) { u = v; at = x; const side = h.striker === obj ? -1 : 1, tot = fy + fz || 1; sy = side * Math.sign(dot(h.f, ey)) * fy / tot; sz = side * Math.sign(dot(h.f, ez)) * fz / tot; }
     }
-    return { u, k: Math.round((at + L / 2) / L * NS) };
+    return { u, k: Math.round((at + L / 2) / L * NS), sy, sz };
   }
   function limit() {
     for (const o of objects) {
@@ -924,7 +943,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const v = o.body.linvel(), w = o.body.angvel(), sv = Math.hypot(v.x, v.y, v.z), sw = Math.hypot(w.x, w.y, w.z);
       const top = Math.min(MAX_V, (before.get(o) ?? 0) + MAX_DV);
       if (sv > top) o.body.setLinvel({ x: v.x * top / sv, y: v.y * top / sv, z: v.z * top / sv }, false);
-      if (sw > MAX_W) o.body.setAngvel({ x: w.x * MAX_W / sw, y: w.y * MAX_W / sw, z: w.z * MAX_W / sw }, false);
+      const reach = Math.max(o.half[0], o.half[1], o.half[2]), spin = Math.min(MAX_W, MAX_TIP / Math.max(reach, 0.05));
+      if (sw > spin) o.body.setAngvel({ x: w.x * spin / sw, y: w.y * spin / sw, z: w.z * spin / sw }, false);
     }
   }
   // Is any carried part inside something that is not being carried? A ghost can be carried through anything, but it must not
@@ -997,14 +1017,14 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         const ax = up[0] > up[1] && up[0] > up[2] ? 0 : up[1] >= up[2] ? 1 : 2;
         const area = obj.shape === 'cyl' ? (ax === 1 ? Math.PI * d[0] * d[0] / 4 : d[0] * d[1] * 0.2) : d[0] * d[1] * d[2] / d[ax];
         obj.sigma = obj.load / area;
-        obj.maxUtil = obj.sigma / ((obj.mat.comp ?? obj.mat.strength) * obj.k.s);
+        obj.maxUtil = Math.min(U_MAX, obj.sigma / ((obj.mat.comp ?? obj.mat.strength) * obj.k.s));
         const settled = !obj.held && !sim.frozen && sim.time - obj.released > 0.3 && sim.time - obj.born > 0.3;
         // a window or door breaks when more force passes through it (from what rests on it, or through its fixings) than its frame and glass can take
         if (obj.breaks && !obj.broken) {
           let through = obj.load, pushed = 0; for (const l of linksOf(obj)) through = Math.max(through, Math.hypot(l.F[0], l.F[1], l.F[2]));
           for (const e of obj.ext) pushed += e.F; through = Math.max(through, pushed);        // wind or water pressing on the glass itself
           const rated = obj.breaks * obj.k.s;
-          obj.maxUtil = through / rated;
+          obj.maxUtil = Math.min(U_MAX, through / rated);
           let hitF = 0; for (const h of obj.hits) hitF = Math.max(hitF, h.F);
           const u = Math.max(through, hitF > HIT * rated ? hitF : 0) / rated;
           obj.overT = u >= 1 && settled ? obj.overT + dt * Math.min(u * u, 80) : Math.max(0, obj.overT - dt / 2);
@@ -1025,7 +1045,17 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         solveMember(obj, cs, alpha, dt);
         const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
         // it snaps once the overload has lasted: the jolt of something landing on it is over in a few hundredths of a second
-        if (obj.hits.length && settled) { const b = blowOn(obj); if (b.u > HIT && b.u > obj.blow) { obj.blow = b.u; obj.maxK = clamp(b.k, 1, NS - 1); } }
+        if (obj.hits.length && settled) {
+          const b = blowOn(obj);
+          if (b.u > HIT && b.u > obj.blow) { obj.blow = b.u; obj.maxK = clamp(b.k, 1, NS - 1); }
+          if (obj.mat.ductile && b.u > 1.5) {
+            // metal struck hard is bent on the spot, away from the blow: the harder, the further
+            const k = clamp(b.k, 1, NS - 1), kmax = 4 * (obj.mat.elong ?? 0.15) / (obj.L / NS), add = Math.min(1.1, 0.1 * (b.u - 1)) / (obj.L / NS);
+            obj.kpz[k] = clamp(obj.kpz[k] - b.sy * add, -kmax, kmax); obj.kpy[k] = clamp(obj.kpy[k] - b.sz * add, -kmax, kmax);
+            if (Math.hypot(obj.kpz[k], obj.kpy[k]) >= 0.98 * kmax) obj.tearK = k;
+          }
+        }
+        if (obj.tearK > 0 && obj.L > 0.7 && settled) { obj.maxK = obj.tearK; obj.mode = 'bending'; obj.sigma = obj.mat.strength; obj.cap = obj.mat.strength; snap.push(obj); continue; }
         const u = Math.max(obj.maxUtil, obj.blow);
         obj.hot = u >= 1 && settled ? obj.hot + dt * Math.min(u * u, 80) : Math.max(0, obj.hot - dt / 2);
         if (obj.mat.brittle && obj.hot > SNAP_HOLD && obj.L > 0.7 && (obj.blow || obj.mode !== 'buckling' || obj.overT > BUCKLE_HOLD)) snap.push(obj);

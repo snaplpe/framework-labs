@@ -229,7 +229,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const solidGeo = new Map<string, THREE.BufferGeometry>();
   // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
   // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
-  type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck';
+  type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck' | 'boulder';
   function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean, style = '') {
     const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
     const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
@@ -248,7 +248,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const rbox = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number, r = 0.08) => { const g = new RoundedBoxGeometry(sx, sy, sz, 3, Math.min(r, sx / 2.2, sy / 2.2, sz / 2.2)); g.translate(x, y, z); geos.push(g); mi.push(m); };
     const ball = (x: number, y: number, z: number, rx: number, ry: number, rz: number, m: number) => { const g = new THREE.SphereGeometry(1, 20, 14); g.scale(rx, ry, rz); g.translate(x, y, z); geos.push(g); mi.push(m); };
     const F = model === 'slider' ? 0.07 : 0.06;
-    if (model === 'duck') {                                  // a bath duck: body, head, bill, wings, a tail that turns up, two eyes
+    if (model === 'boulder') {                               // a lump of rock: a ball knocked out of round, with flat broken faces
+      const g = new THREE.IcosahedronGeometry(W / 2, 2), p = g.attributes.position, v = new THREE.Vector3();
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const n = v.clone().normalize(), k = 0.9 + 0.1 * Math.sin(n.x * 5.1 + n.y * 3.3) * Math.cos(n.z * 4.7 + n.x * 2.1) + 0.06 * Math.sin(n.y * 9.0 + n.z * 7.0); v.multiplyScalar(Math.min(1, k)); p.setXYZ(i, v.x, v.y, v.z); }
+      g.computeVertexNormals(); geos.push(g); mi.push(7);
+    } else if (model === 'duck') {                                  // a bath duck: body, head, bill, wings, a tail that turns up, two eyes
       ball(-0.03 * W, -0.17 * H, 0, 0.47 * W, 0.33 * H, 0.48 * D, 7); ball(0.2 * W, 0.24 * H, 0, 0.23 * W, 0.26 * H, 0.3 * D, 7);
       ball(0.42 * W, 0.2 * H, 0, 0.11 * W, 0.045 * H, 0.17 * D, 9); ball(-0.44 * W, 0.0, 0, 0.12 * W, 0.12 * H, 0.2 * D, 7);
       for (const sz of [-1, 1]) { ball(-0.06 * W, -0.12 * H, sz * 0.43 * D, 0.26 * W, 0.17 * H, 0.1 * D, 7); ball(0.33 * W, 0.31 * H, sz * 0.19 * D, 0.03 * W, 0.035 * H, 0.03 * W, 4); }

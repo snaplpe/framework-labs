@@ -93,7 +93,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
 
 const EMPTY: Snapshot = { count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], hazard: null };
 
-const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'fire', 'cars', 'mystery'];
+const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
   earthquake: 'M3 13h3l2-6 3 12 3-16 3 14 2-4h2',
   wind: 'M3 9h10a3 3 0 1 0-3-3M3 13h14a3 3 0 1 1-3 3M3 17h7',
@@ -103,6 +103,8 @@ const HAZARD_ICON: Record<HazardKind, string> = {
   fire: 'M12 3c1 3.5 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4.5.5 1.5 1 2 2 2C12 8 11 6 12 3z',
   cars: 'M3 15v-3l2.2-4.5h9.6L17 12l3.5 1v2.5M3 15.5h1.5M9.5 15.5h5M7 15.5a1.8 1.8 0 1 0 0 .1M17 15.5a1.8 1.8 0 1 0 0 .1M6 12h10',
   mystery: 'M9 9a3 3 0 1 1 4.2 2.8c-.8.4-1.2 1-1.2 2.2M12 17.5v.5',
+  mystery2: 'M9 9a3 3 0 1 1 4.2 2.8c-.8.4-1.2 1-1.2 2.2M12 17.5v.5',
+  landslide: 'M3 19 10 6l4 5 2-2 5 10zM6.5 15.5h.1M11 13.5h.1M15 16h.1M9 17.5h.1',
 };
 // which way something is travelling, as seen from the usual camera
 const toward = (deg: number) => ['right', 'front right', 'the front', 'front left', 'left', 'back left', 'the back', 'back right'][Math.round(deg / 45) % 8];
@@ -362,8 +364,8 @@ export default function Lab() {
                       <input type="range" min={0} max={345} step={15} value={hzDir} onChange={(e) => setHzDir(+e.target.value)} aria-label="Direction of travel" />
                     </label>
                   )}
-                  <p className="lab-sim-note">{hzKind === 'mystery' ? 'Reset scene afterwards puts everything back.' : hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Aimed at the selected part, or the biggest thing you have built. Reset scene afterwards puts everything back.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
-                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{hzKind === 'mystery' ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
+                  <p className="lab-sim-note">{!!hz.reveal ? 'Reset scene afterwards puts everything back.' : hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Aimed at the selected part, or the biggest thing you have built. Reset scene afterwards puts everything back.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
+                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{!!hz.reveal ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
                   {snap.hazard && !snap.hazard.running && <p className="lab-sim-last">Last run: {snap.hazard.title}. {snap.hazard.damage.broken} broken, {snap.hazard.damage.loose} fixings gone, {snap.hazard.damage.burnt} burnt, {snap.hazard.damage.gone} carried off.</p>}
                 </>
               )}

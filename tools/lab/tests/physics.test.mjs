@@ -153,6 +153,7 @@ for (const kind of kinds) {
         const t = sa + Math.max(-Mz * top, Mz * bot) / sec.Izz + Math.max(-My * zt, My * zb) / sec.Iyy, c = -sa + Math.max(Mz * top, -Mz * bot) / sec.Izz + Math.max(My * zt, -My * zb) / sec.Iyy;
         want = Math.max(want, t / mat.strength, c / (mat.comp ?? mat.strength));
       }
+      want = Math.min(want, mat.ductile ? 1.15 : 5);                    // a part reports no more than it can carry
       // corners carry both bending stresses at once only on box-like sections; on round and tapered ones this is an upper bound
       const boxy = sec.hull.some((p) => Math.abs(p[0] - top) < 1e-6 && Math.abs(Math.abs(p[1] - sec.box[1]) - sec.box[3]) < 1e-6);
       const ok = boxy ? Math.abs(m.maxUtil - want) <= Math.max(0.02 * want, 2e-4) : m.maxUtil <= want * 1.005 + 2e-4 && m.maxUtil >= 0.6 * want;
@@ -505,6 +506,53 @@ const HOME = [-10.6, 0, -0.6];
   const sim = fresh(), made = builtHouse(sim), h = hazard(sim, 'mystery', 3, 0, HOME); for (let i = 0; i < 60 * 25 && !h.done; i++) sim.step(1 / 60);
   const ducks = sim.objects.filter((o) => o.kind === 'duck');
   yes('it does what it says', ducks.length >= 20 && Math.max(...ducks.map((d) => d.mass)) > 40000 && roofOn(sim, made) === 0, `${ducks.length}, the heaviest ${(Math.max(...ducks.map((d) => d.mass)) / 1000).toFixed(0)} t`);
+}
+
+// 33. a landslide: boulders at their real weight, a mudflow a house survives and a rock avalanche it does not, and it sets where it stops
+{
+  let sim = fresh(), made = builtHouse(sim), h = hazard(sim, 'landslide', 0, 0, HOME); for (let i = 0; i < 60 * 40 && !h.done; i++) sim.step(1 / 60);
+  const rocks = sim.objects.filter((o) => o.kind === 'boulder'), d = rocks[0].dims[0];
+  check('boulder: mass against a granite ball of its size, kg', rocks[0].mass, 2700 * Math.PI / 6 * d ** 3, 0.02 * rocks[0].mass);
+  yes('a mudflow leaves the roof on and comes to rest', h.done && roofOn(sim, made) === 8 && h.water.speed === 0, `${roofOn(sim, made)} of 8 roof panels, speed ${h.water.speed}`);
+  sim = fresh(); made = builtHouse(sim); h = hazard(sim, 'landslide', 3, 0, HOME); for (let i = 0; i < 60 * 30 && !h.done; i++) sim.step(1 / 60);
+  yes('a rock avalanche takes the house apart', roofOn(sim, made) <= 2 && sim.links.length < 80, `${roofOn(sim, made)} of 8 roof panels, ${sim.links.length} fixings left`);
+}
+
+// 34. the other other one
+{
+  const sim = fresh(), made = builtHouse(sim), h = hazard(sim, 'mystery2', 2, 0, HOME); let seen = 0, top = 0;
+  for (let i = 0; i < 60 * 60 && !h.done; i++) { sim.step(1 / 60); seen = Math.max(seen, h.ufos.length); if (i % 10 === 0) for (const o of sim.objects) top = Math.max(top, o.body.translation().y); }
+  yes('it also does what it says', seen === 5 && top > 10 && roofOn(sim, made) === 0, `${seen} of them, things got ${top.toFixed(0)} m up, ${roofOn(sim, made)} roof panels left`);
+}
+
+// 35. nothing reports carrying more than it can, long things turn slowly, and metal and plastic fold and tear instead of snapping clean
+{
+  const sim = fresh(), made = builtHouse(sim), h = hazard(sim, 'tornado', 1, 0, HOME); let ductile = 0, any = 0, tip = 0, bad = 0;
+  for (let i = 0; i < 60 * 25 && !h.done; i++) {
+    sim.step(1 / 60);
+    for (const o of sim.objects) {
+      if (!(o.maxUtil === o.maxUtil)) bad++;
+      any = Math.max(any, o.maxUtil || 0); if (o.mat.ductile && o.sec) ductile = Math.max(ductile, o.maxUtil);
+      const w = o.body.angvel(); tip = Math.max(tip, Math.hypot(w.x, w.y, w.z) * Math.max(...o.half));
+    }
+    for (const l of sim.links) if (!(l.util === l.util)) bad++;
+  }
+  check('tornado: the most any gutter or downpipe reports, share of its strength', ductile, 1.15, 0.001);
+  yes('tornado: no part reports more than five times its strength, and no figure is ever not a number', any <= 5 && bad === 0, `${any.toFixed(2)}, ${bad} bad`);
+  yes('tornado: the end of the longest thing tumbling never sweeps faster than 30 m/s', tip <= 30.5, `${tip.toFixed(1)} m/s`);
+  const torn = sim.events.filter((e) => e.type === 'fracture' && /Gutter|downpipe/.test(e.label)).length, bent = sim.events.filter((e) => e.type === 'yield' && /Gutter|downpipe/.test(e.label)).length;
+  yes('tornado: the gutters fold before they tear', bent > 0 && torn > 0, `${bent} folded, ${torn} torn`);
+}
+
+// 36. weights: a finished wall panel weighs what its timber and its finish weigh; a tornado that flies plywood leaves a concrete block where it is
+{
+  const sim = fresh(), wall = sim.addMember('wall_brick', [0, 0.2, 0]);
+  check('brick-faced CLT wall panel: mass, kg', wall.mass, 0.14 * 1.2 * 2.4 * 470 + 1.2 * 2.4 * 45, 3);
+  const s2 = fresh(), block = s2.addBlock([-9, -0.3 + 0.26, 2], undefined, 'block'), ply = s2.addMember('ply12', [-13, -0.3 + 0.02, -2]); for (let i = 0; i < 90; i++) s2.step(1 / 60);
+  const b0 = block.body.translation(), p0 = ply.body.translation(), at = [b0.x, p0.x, b0.z, p0.z], h = hazard(s2, 'tornado', 0, 0, [-11, 0, 0]); let far = 0;
+  for (let i = 0; i < 60 * 14 && !h.done; i++) { s2.step(1 / 60); if (!s2.objects.includes(ply)) { far = 99; continue; } const p = ply.body.translation(); far = Math.max(far, Math.hypot(p.x - at[1], p.z - at[3])); }
+  const b1 = block.body.translation();
+  yes('EF1 tornado: a 300 kg concrete block stays put and a plywood sheet does not', Math.hypot(b1.x - at[0], b1.z - at[2]) < 0.05 && far > 2, `block ${(Math.hypot(b1.x - at[0], b1.z - at[2]) * 1000).toFixed(0)} mm, sheet ${far === 99 ? 'broken up and gone' : far.toFixed(1) + ' m'}`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

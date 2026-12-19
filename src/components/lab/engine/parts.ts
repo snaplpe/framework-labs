@@ -22,34 +22,41 @@ export interface Material {
   friction: number;
   brittle: boolean;     // snaps at its limit
   ductile: boolean;     // yields and bends permanently instead
+  elong?: number;       // how far it stretches before it tears, as a fraction (elongation at break). Sets how far a hinge can fold.
   hingeAtLimit?: boolean;   // the hinge forms as soon as the limit is reached (reinforced concrete: the limit already is the steel yielding)
 }
 
 export const MATERIALS = {
-  steel:     { name: 'Steel S235',        E: 200e9, strength: 235e6, shear: 135.7e6, limit: 'yield strength',   density: 7850, friction: 0.45, brittle: false, ductile: true },
-  aluminium: { name: 'Aluminium 6061-T6', E: 69e9,  strength: 240e6, shear: 138.6e6, limit: 'yield strength',   density: 2700, friction: 0.40, brittle: false, ductile: true },
+  steel:     { name: 'Steel S235',        E: 200e9, strength: 235e6, shear: 135.7e6, limit: 'yield strength',   density: 7850, friction: 0.45, brittle: false, ductile: true, elong: 0.2 },
+  aluminium: { name: 'Aluminium 6061-T6', E: 69e9,  strength: 240e6, shear: 138.6e6, limit: 'yield strength',   density: 2700, friction: 0.40, brittle: false, ductile: true, elong: 0.1 },
   timber:    { name: 'Softwood C24',      E: 11e9,  strength: 24e6,  shear: 4.0e6,   limit: 'bending strength', density: 450,  friction: 0.50, brittle: true,  ductile: false },
   plywood:   { name: 'Birch plywood',     E: 9e9,   strength: 40e6,  shear: 2.8e6,   limit: 'bending strength', density: 680,  friction: 0.50, brittle: true,  ductile: false },
   gypsum:    { name: 'Plasterboard',      E: 2.5e9, strength: 6e6,   shear: 1.0e6,   limit: 'bending strength', density: 720,  friction: 0.50, brittle: true,  ductile: false },
   concrete:  { name: 'Concrete C30',      E: 33e9,  strength: 30e6,  shear: 3.0e6,   limit: 'crushing strength', density: 2400, friction: 0.60, brittle: false, ductile: false },
 
-  s355:      { name: 'Steel S355',                 E: 210e9, strength: 355e6, shear: 205e6, limit: 'yield strength', density: 7850, friction: 0.45, brittle: false, ductile: true },
-  galv:      { name: 'Galvanised steel S350GD',    E: 210e9, strength: 350e6, shear: 202e6, limit: 'yield strength', density: 7850, friction: 0.40, brittle: false, ductile: true },
-  stainless: { name: 'Stainless steel 1.4301',     E: 200e9, strength: 210e6, shear: 121e6, limit: 'proof strength', density: 7900, friction: 0.40, brittle: false, ductile: true },
-  rebar:     { name: 'Reinforcing steel B500B',    E: 200e9, strength: 500e6, shear: 289e6, limit: 'yield strength', density: 7850, friction: 0.55, brittle: false, ductile: true },
-  railsteel: { name: 'Rail steel R260',            E: 210e9, strength: 460e6, shear: 266e6, limit: 'proof strength', density: 7850, friction: 0.45, brittle: false, ductile: true },
+  s355:      { name: 'Steel S355',                 E: 210e9, strength: 355e6, shear: 205e6, limit: 'yield strength', density: 7850, friction: 0.45, brittle: false, ductile: true, elong: 0.2 },
+  galv:      { name: 'Galvanised steel S350GD',    E: 210e9, strength: 350e6, shear: 202e6, limit: 'yield strength', density: 7850, friction: 0.40, brittle: false, ductile: true, elong: 0.16 },
+  stainless: { name: 'Stainless steel 1.4301',     E: 200e9, strength: 210e6, shear: 121e6, limit: 'proof strength', density: 7900, friction: 0.40, brittle: false, ductile: true, elong: 0.4 },
+  rebar:     { name: 'Reinforcing steel B500B',    E: 200e9, strength: 500e6, shear: 289e6, limit: 'yield strength', density: 7850, friction: 0.55, brittle: false, ductile: true, elong: 0.12 },
+  railsteel: { name: 'Rail steel R260',            E: 210e9, strength: 460e6, shear: 266e6, limit: 'proof strength', density: 7850, friction: 0.45, brittle: false, ductile: true, elong: 0.1 },
   castiron:  { name: 'Grey cast iron',             E: 100e9, strength: 150e6, comp: 600e6, shear: 170e6, limit: 'tensile strength', density: 7200, friction: 0.50, brittle: true, ductile: false },
-  alu6063:   { name: 'Aluminium 6063-T6',          E: 69e9,  strength: 160e6, shear: 92e6,  limit: 'proof strength', density: 2700, friction: 0.40, brittle: false, ductile: true },
+  alu6063:   { name: 'Aluminium 6063-T6',          E: 69e9,  strength: 160e6, shear: 92e6,  limit: 'proof strength', density: 2700, friction: 0.40, brittle: false, ductile: true, elong: 0.1 },
   oak:       { name: 'Oak D30',                    E: 11e9,  strength: 30e6,  shear: 3.9e6, limit: 'bending strength', density: 640, friction: 0.50, brittle: true, ductile: false },
   glulam:    { name: 'Glulam GL24h',               E: 11.5e9, strength: 24e6, shear: 3.5e6, limit: 'bending strength', density: 420, friction: 0.50, brittle: true, ductile: false },
   lvl:       { name: 'Laminated veneer lumber',    E: 13.8e9, strength: 44e6, shear: 4.2e6, limit: 'bending strength', density: 510, friction: 0.50, brittle: true, ductile: false },
   clt:       { name: 'Cross-laminated timber',     E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 470, friction: 0.50, brittle: true, ductile: false },
+  // CLT panels with their finish on: the timber does the work, the finish only adds weight (render 20 mm 36 kg/m2, brick slips 25 mm
+  // 45 kg/m2, cladding on battens 12 kg/m2, concrete tiles on battens 55 kg/m2), spread over the panel's thickness
+  clt_render: { name: 'CLT, rendered', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 730, friction: 0.50, brittle: true, ductile: false },
+  clt_brick: { name: 'CLT, brick-faced', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 790, friction: 0.50, brittle: true, ductile: false },
+  clt_clad: { name: 'CLT, timber-clad', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 555, friction: 0.50, brittle: true, ductile: false },
+  clt_tiles: { name: 'CLT, tiled', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 815, friction: 0.50, brittle: true, ductile: false },
   osb:       { name: 'OSB/3',                      E: 4.9e9, strength: 16.4e6, shear: 1.0e6, limit: 'bending strength', density: 600, friction: 0.55, brittle: true, ductile: false },
   bamboo:    { name: 'Bamboo culm',                E: 17e9,  strength: 60e6,  shear: 6e6,   limit: 'bending strength', density: 700, friction: 0.45, brittle: true, ductile: false },
   wpc:       { name: 'Wood-plastic composite',     E: 3.5e9, strength: 22e6,  shear: 8e6,   limit: 'bending strength', density: 1250, friction: 0.50, brittle: true, ductile: false },
   gfrp:      { name: 'Pultruded glass fibre (E23)', E: 23e9, strength: 240e6, shear: 25e6,  limit: 'bending strength', density: 1850, friction: 0.40, brittle: true, ductile: false },
   cfrp:      { name: 'Carbon-fibre composite',     E: 110e9, strength: 700e6, shear: 60e6,  limit: 'bending strength', density: 1550, friction: 0.35, brittle: true, ductile: false },
-  pvc:       { name: 'PVC-U',                      E: 3.0e9, strength: 45e6,  shear: 26e6,  limit: 'yield strength', density: 1400, friction: 0.35, brittle: false, ductile: true },
+  pvc:       { name: 'PVC-U',                      E: 3.0e9, strength: 45e6,  shear: 26e6,  limit: 'yield strength', density: 1400, friction: 0.35, brittle: false, ductile: true, elong: 0.12 },
   glass:     { name: 'Toughened glass',            E: 70e9,  strength: 120e6, comp: 1000e6, shear: 50e6, limit: 'bending strength', density: 2500, friction: 0.30, brittle: true, ductile: false },
   precast:   { name: 'Precast concrete C40',       E: 35e9,  strength: 5e6,   comp: 40e6, shear: 2.5e6, limit: 'flexural strength', density: 2400, friction: 0.60, brittle: true, ductile: false },
   rc:        { name: 'Reinforced concrete C40',    E: 35e9,  strength: 15e6,  comp: 40e6, shear: 2.0e6, limit: 'equivalent bending strength', density: 2500, friction: 0.60, brittle: false, ductile: true, hingeAtLimit: true },
@@ -60,12 +67,12 @@ export const MATERIALS = {
   chipboard: { name: 'Chipboard P5',               E: 2.4e9, strength: 14e6,  shear: 1.2e6, limit: 'bending strength', density: 680, friction: 0.45, brittle: true, ductile: false },
   hardboard: { name: 'Hardboard',                  E: 4.5e9, strength: 35e6,  shear: 2.0e6, limit: 'bending strength', density: 950, friction: 0.40, brittle: true, ductile: false },
   fibrecem:  { name: 'Fibre cement',               E: 12e9,  strength: 14e6,  comp: 40e6, shear: 3.0e6, limit: 'bending strength', density: 1350, friction: 0.55, brittle: true, ductile: false },
-  polycarb:  { name: 'Polycarbonate',              E: 2.35e9, strength: 62e6, shear: 36e6,  limit: 'yield strength', density: 1200, friction: 0.35, brittle: false, ductile: true },
+  polycarb:  { name: 'Polycarbonate',              E: 2.35e9, strength: 62e6, shear: 36e6,  limit: 'yield strength', density: 1200, friction: 0.35, brittle: false, ductile: true, elong: 0.5 },
   acrylic:   { name: 'Cast acrylic',               E: 3.2e9, strength: 100e6, shear: 40e6,  limit: 'bending strength', density: 1190, friction: 0.35, brittle: true, ductile: false },
   xps:       { name: 'Extruded polystyrene',       E: 20e6,  strength: 0.45e6, shear: 0.15e6, limit: 'bending strength', density: 33, friction: 0.50, brittle: true, ductile: false },
   granite:   { name: 'Granite',                    E: 50e9,  strength: 130e6, shear: 15e6,  limit: 'crushing strength', density: 2700, friction: 0.60, brittle: true, ductile: false },
   brick:     { name: 'Clay brick',                 E: 12e9,  strength: 30e6,  shear: 3e6,   limit: 'crushing strength', density: 2000, friction: 0.60, brittle: true, ductile: false },
-  lead:      { name: 'Lead',                       E: 16e9,  strength: 12e6,  shear: 7e6,   limit: 'yield strength', density: 11340, friction: 0.45, brittle: false, ductile: true },
+  lead:      { name: 'Lead',                       E: 16e9,  strength: 12e6,  shear: 7e6,   limit: 'yield strength', density: 11340, friction: 0.45, brittle: false, ductile: true, elong: 0.3 },
 } satisfies Record<string, Material>;
 export type MaterialKey = keyof typeof MATERIALS;
 
@@ -709,12 +716,12 @@ export const MEMBERS = {
   xps:           { label: 'Insulation board (XPS)',   size: '50 mm',   material: 'xps',       L: 2.4, section: S.xps,           skin: { face: 'foam', panel: { edge: 'foam' }, cap: 'foam', tint: 0x9cc7e6 } },
 
   // ---- building: wall and roof panels are cross-laminated timber with the finish on the outside face and bare timber inside
-  wall_render: { label: 'Wall panel, white render',  size: '140 mm', material: 'clt', L: 2.4, section: S.wall, skin: { face: 'render', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
-  wall_clad:   { label: 'Wall panel, timber-clad',   size: '140 mm', material: 'clt', L: 2.4, section: S.wall, skin: { face: 'cladding', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
-  wall_brick:  { label: 'Wall panel, brick-faced',   size: '140 mm', material: 'clt', L: 2.4, section: S.wall, skin: { face: 'brickwork', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  wall_render: { label: 'Wall panel, white render',  size: '140 mm', material: 'clt_render', L: 2.4, section: S.wall, skin: { face: 'render', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  wall_clad:   { label: 'Wall panel, timber-clad',   size: '140 mm', material: 'clt_clad', L: 2.4, section: S.wall, skin: { face: 'cladding', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  wall_brick:  { label: 'Wall panel, brick-faced',   size: '140 mm', material: 'clt_brick', L: 2.4, section: S.wall, skin: { face: 'brickwork', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
   roof_panel:  { label: 'Flat roof panel',           size: '160 mm', material: 'clt', L: 4.8, section: S.roof_panel, skin: { face: 'membrane', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
-  roof_tiles:  { label: 'Tiled roof panel',          size: '160 mm', material: 'clt', L: 3.0, section: S.roof_tiles, skin: { face: 'rooftile', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.3 } },
-  gable:       { label: 'Gable-end wall panel',      size: '4.8 m wide, 1.2 m high', material: 'clt', L: 0.14, section: S.gable, skin: { face: 'clt_edge', cap: 'render' } },
+  roof_tiles:  { label: 'Tiled roof panel',          size: '160 mm', material: 'clt_tiles', L: 3.0, section: S.roof_tiles, skin: { face: 'rooftile', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.3 } },
+  gable:       { label: 'Gable-end wall panel',      size: '4.8 m wide, 1.2 m high', material: 'clt_render', L: 0.14, section: S.gable, skin: { face: 'clt_edge', cap: 'render' } },
   partition:   { label: 'Partition wall panel',      size: '100 mm', material: 'gypsum', L: 2.4, section: S.partition, skin: { face: '#f3f2ee', panel: { edge: 'drywall' }, cap: 'drywall_core' } },
   ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: '#474b53', cap: 0x474b53 } },
   gutter:      { label: 'Gutter',                    size: '112 half-round', material: 'pvc', L: 3.0, section: S.gutter, skin: { face: '#26282b', cap: 0x26282b } },
@@ -738,7 +745,7 @@ export interface SolidSpec {
   material?: MaterialKey;          // what it is made of, when it is one solid material (then its crushing stress is checked)
   made?: string;                   // otherwise, what it is
   friction?: number; round?: number;
-  model?: 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck';
+  model?: 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck' | 'boulder';
   style?: 'hatch' | 'sedan' | 'suv' | 'pickup' | 'van' | 'truck' | 'bus';   // which kind of vehicle
   paint?: number;         // its colour
   bounce?: number;        // how much of its speed it keeps when it bounces (0.03 unless given)
@@ -786,6 +793,7 @@ export const SOLIDS = {
   car_van:      { label: 'Van',        hidden: true, shape: 'box', dims: [5.4, 2.35, 2.02], density: 2400 / (5.4 * 2.35 * 2.02), made: 'Steel body, 2.4 tonnes', friction: 0.6, model: 'car', style: 'van', paint: 0xf2c200, skin: { top: '#f2c200' } },
   car_truck:    { label: 'Box truck',  hidden: true, shape: 'box', dims: [7.6, 3.3, 2.5], density: 9000 / (7.6 * 3.3 * 2.5), made: 'Steel chassis and box body, 9 tonnes laden', friction: 0.6, model: 'car', style: 'truck', paint: 0x2f6fb3, skin: { top: '#2f6fb3' } },
   car_bus:      { label: 'Bus',        hidden: true, shape: 'box', dims: [11.9, 3.15, 2.55], density: 13000 / (11.9 * 3.15 * 2.55), made: 'Steel-framed coach, 13 tonnes', friction: 0.6, model: 'car', style: 'bus', paint: 0xd9482b, skin: { top: '#d9482b' } },
+  boulder:      { label: 'Boulder', hidden: true, shape: 'box', dims: [1, 1, 1], density: 2700 * 0.5236, made: 'Granite, 2.7 t/m3', friction: 0.7, bounce: 0.15, model: 'boulder', paint: 0x7b756c, skin: { top: 'granite' } },
   duck:         { label: 'Rubber duck', hidden: true, shape: 'box', dims: [0.62, 0.56, 0.5], density: 170, made: 'Rubber. It squeaks.', friction: 0.5, bounce: 0.55, model: 'duck', paint: 0xffd21f, skin: { top: '#ffd21f' } },
   garage:       { label: 'Garage door',            shape: 'box', dims: [2.4, 2.1, 0.12],      density: 110, material: 'alu6063', model: 'garage', breaks: 8000, skin: { top: '#3a3f45' } },
   solar:        { label: 'Solar panel',            shape: 'box', dims: [1.7, 0.035, 1.0],     density: 330, material: 'alu6063', model: 'solar', breaks: 2500, skin: { top: '#1b2540' } },
@@ -829,7 +837,7 @@ const FIXINGS = {
 const RANK = ['foam', 'board', 'gauge', 'sheet', 'wood', 'mineral', 'metal'] as const;
 const CLASS: Record<string, (typeof RANK)[number]> = {
   xps: 'foam', gypsum: 'board', galv: 'gauge', glass: 'sheet', acrylic: 'sheet', polycarb: 'sheet', pvc: 'sheet', gfrp: 'sheet', cfrp: 'sheet', wpc: 'sheet',
-  timber: 'wood', plywood: 'wood', softply: 'wood', oak: 'wood', glulam: 'wood', lvl: 'wood', clt: 'wood', osb: 'wood', bamboo: 'wood', mdf: 'wood', chipboard: 'wood', hardboard: 'wood',
+  timber: 'wood', plywood: 'wood', softply: 'wood', oak: 'wood', glulam: 'wood', lvl: 'wood', clt: 'wood', clt_render: 'wood', clt_brick: 'wood', clt_clad: 'wood', clt_tiles: 'wood', osb: 'wood', bamboo: 'wood', mdf: 'wood', chipboard: 'wood', hardboard: 'wood',
   concrete: 'mineral', precast: 'mineral', rc: 'mineral', sandstone: 'mineral', granite: 'mineral', brick: 'mineral', fibrecem: 'mineral',
 };
 const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIALS).map(([k, m]) => [m, CLASS[k] ?? 'metal']));
