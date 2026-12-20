@@ -180,6 +180,19 @@ def corrugated(pitch=0.0762, depth=0.018, waves=13, t=0.0006, n=12):
 
 # ------------------------------------------------------------------ geometry helpers
 
+def pantile_line(pitch=0.200, roll=0.050, waves=6, n=8):
+    """The line a course of single-roman clay tiles follows across the roof: a flat pan, then a half-round roll, six times over."""
+    pts = []
+    for i in range(waves):
+        z0 = -waves * pitch / 2 + i * pitch
+        pts.append([0.0, z0])
+        c = z0 + pitch - roll
+        for k in range(n):
+            a = math.pi * (1 - k / n)
+            pts.append([roll * math.sin(a), c + roll * math.cos(a)])
+    pts.append([0.0, waves * pitch / 2])
+    return pts
+
 def signed_area(p):
     return 0.5 * sum(p[i][0] * p[(i + 1) % len(p)][1] - p[(i + 1) % len(p)][0] * p[i][1] for i in range(len(p)))
 
@@ -425,6 +438,7 @@ PARTS = {
     'partition':   dict(rect_part(0.100, 1.200, 0, '100 mm partition panel, 1200 wide'), size=0.010),
     'gable':       dict(outer=[[0, -2.4], [0, 2.4], [1.2, 0]], holes=[], size=0.05, shear=(2.88 / 1.5, 2.88 / 1.5), pieces=[('poly', [[0, -2.4], [0, 2.4], [1.2, 0]])], note='gable-end wall panel: a triangle 4.8 m wide and 1.2 m high, 140 mm thick'),
     'ridge':       dict(outer=strip([[0.11 * math.cos(math.radians(a)), 0.11 * math.sin(math.radians(a))] for a in range(-70, 71, 14)], 0.015), holes=[], size=0.005, shear=(0.002, 0.002), note='half-round ridge tile, 220 across'),
+    'pantiles':    dict(outer=strip(pantile_line(), 0.014), holes=[], size=0.004, shear=(0.012, 0.012), note='clay pantiles: six rolls and pans, 1200 wide, 14 mm clay'),
     'gutter':      dict(outer=strip([[-0.056 * math.cos(math.radians(a)), 0.056 * math.sin(math.radians(a))] for a in range(-90, 91, 15)], 0.002), holes=[], size=0.0008, shear=(0.00015, 0.00015), note='half-round gutter, 112 across'),
 
     # ---- rail, piling and kerbs

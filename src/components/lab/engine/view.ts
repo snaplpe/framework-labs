@@ -9,7 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { KITS, FINISH, GLASS } from './kits';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
@@ -229,7 +231,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const solidGeo = new Map<string, THREE.BufferGeometry>();
   // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
   // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
-  type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck' | 'boulder';
+  type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck' | 'boulder' | 'kit';
   function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean, style = '') {
     const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
     const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
@@ -258,19 +260,40 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       for (const sz of [-1, 1]) { ball(-0.06 * W, -0.12 * H, sz * 0.43 * D, 0.26 * W, 0.17 * H, 0.1 * D, 7); ball(0.33 * W, 0.31 * H, sz * 0.19 * D, 0.03 * W, 0.035 * H, 0.03 * W, 4); }
     } else if (model === 'car') {                            // a vehicle, front towards +x: wheels, body, glasshouse, lights, and what its kind adds
       const r = Math.min(0.5, H * 0.2), y0 = -H / 2, low = y0 + r * 0.8, big = style === 'truck' || style === 'bus', belt = y0 + (big ? H * 0.4 : style === 'van' ? H * 0.5 : H * 0.57), top = H / 2;
-      const wheel = (x: number) => { for (const sz of [-1, 1]) { const g = new THREE.CylinderGeometry(r, r, 0.26, 20); g.rotateX(Math.PI / 2); g.translate(x, y0 + r, sz * (D / 2 - 0.14)); geos.push(g); mi.push(4); const hgeo = new THREE.CylinderGeometry(r * 0.55, r * 0.55, 0.28, 14); hgeo.rotateX(Math.PI / 2); hgeo.translate(x, y0 + r, sz * (D / 2 - 0.14)); geos.push(hgeo); mi.push(3); } };
+      const disc = (x: number, z: number, rad: number, wide: number, m: number, seg = 28) => { const g = new THREE.CylinderGeometry(rad, rad, wide, seg); g.rotateX(Math.PI / 2); g.translate(x, y0 + r, z); geos.push(g); mi.push(m); };
+      // a wheel: tyre with a rounded shoulder, a bright rim, five spokes and a hub
+      const wheel = (x: number) => { for (const sz of [-1, 1]) { const z = sz * (D / 2 - 0.15); const t = new THREE.TorusGeometry(r * 0.8, r * 0.2, 10, 28); t.scale(1, 1, 0.24 / (r * 0.4)); t.translate(x, y0 + r, z); geos.push(t); mi.push(4); disc(x, z, r * 0.8, 0.2, 4); disc(x, z, r * 0.62, 0.225, 3); disc(x, z, r * 0.5, 0.232, 0, 20);
+        for (let k = 0; k < 5; k++) { const g = new THREE.BoxGeometry(r * 0.13, r * 1.16, 0.236); g.rotateZ(k * Math.PI / 5); g.translate(x, y0 + r, z); geos.push(g); mi.push(3); } disc(x, z, r * 0.16, 0.25, 3, 14); } };
       wheel(W / 2 - r * 1.9); wheel(-W / 2 + r * 1.9); if (style === 'bus' || style === 'truck') wheel(-W / 2 + r * 4.4);
       const glass = (xa: number, xb: number, ya: number, yb: number) => { rbox((xa + xb) / 2, (ya + yb) / 2, 0, xb - xa, yb - ya, D - 0.16, 10, 0.12); rbox((xa + xb) / 2, yb - 0.03, 0, xb - xa - 0.12, 0.09, D - 0.2, 7, 0.04); for (const x of [xa + 0.05, xb - 0.05]) for (const sz of [-1, 1]) box(x, (ya + yb) / 2, sz * (D / 2 - 0.1), 0.09, yb - ya - 0.02, 0.05, 7); };
       if (style === 'bus') { rbox(0, (low + top) / 2, 0, W, top - low, D - 0.04, 7, 0.14); rbox(0.1, y0 + H * 0.67, 0, W - 0.5, H * 0.27, D - 0.02, 10, 0.05); box(W / 2 - 0.02, y0 + H * 0.62, 0, 0.05, H * 0.4, D - 0.3, 10); }
       else if (style === 'truck') { rbox(W / 2 - 1.05, (low + y0 + H * 0.66) / 2, 0, 2.1, y0 + H * 0.66 - low, D - 0.1, 7, 0.12); glass(W / 2 - 1.75, W / 2 - 0.25, y0 + H * 0.42, y0 + H * 0.66); rbox(-1.1, (belt - 0.25 + top) / 2, 0, W - 2.3, top - belt + 0.25, D, 11, 0.04); box(-1.1, belt - 0.35, 0, W - 2.4, 0.22, D - 0.5, 0); }
       else {
-        rbox(0, (low + belt) / 2, 0, W, belt - low, D - 0.06, 7, 0.16);
-        const cab: Record<string, [number, number]> = { hatch: [-W / 2 + 0.12, W / 2 - 1.2], sedan: [-W / 2 + 1.0, W / 2 - 1.45], suv: [-W / 2 + 0.1, W / 2 - 1.4], pickup: [-0.35, W / 2 - 1.55], van: [-W / 2 + 0.06, W / 2 - 0.85] };
-        const [xa, xb] = cab[style] ?? cab.sedan; glass(xa, xb, belt - 0.02, top);
+        // The body is its side view pushed through the car's width, wheel arches and all; the glasshouse, roof and pillars sit on it.
+        const ext = (pts: number[][], depth: number, m: number, bevel = 0.05, z = 0) => { const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: Math.max(0.004, depth - 2 * bevel), bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3 }); g.translate(0, 0, z - Math.max(0.004, depth - 2 * bevel) / 2); geos.push(g); mi.push(m); };
+        const xr = -W / 2 + r * 1.9, xf = W / 2 - r * 1.9, ra = r * 1.16, yc = y0 + r, arch = (xc: number) => { const a: number[][] = []; for (let k = 0; k <= 10; k++) { const t = Math.PI * (1 - k / 10); a.push([xc + ra * Math.cos(t), Math.max(low, yc + ra * Math.sin(t))]); } return a; };
+        const boxy = style === 'van' || style === 'suv' || style === 'hatch', tail = style === 'sedan' ? belt : belt - 0.02;
+        ext([[-W / 2 + 0.07, low], ...arch(xr), ...arch(xf), [W / 2 - 0.1, low], [W / 2 - 0.01, low + 0.2], [W / 2 - 0.03, belt - 0.3], [W / 2 - 0.2, belt - 0.14], [W / 2 - 0.9, belt], [-W / 2 + 0.16, tail], [-W / 2 + 0.03, belt - 0.14], [-W / 2, low + 0.24]], D - 0.06, 7, 0.07);
+        const cab: Record<string, [number, number, number, number]> = { hatch: [-W / 2 + 0.1, W / 2 - 1.15, 0.28, 0.62], sedan: [-W / 2 + 0.95, W / 2 - 1.35, 0.62, 0.72], suv: [-W / 2 + 0.08, W / 2 - 1.3, 0.22, 0.6], pickup: [-0.4, W / 2 - 1.5, 0.1, 0.6], van: [-W / 2 + 0.05, W / 2 - 0.8, 0.06, 0.5] };
+        const [xa, xb, rs, ws] = cab[style] ?? cab.sedan, gt = top - 0.045, zs = D / 2 - 0.115;
+        ext([[xa, belt - 0.03], [xb, belt - 0.03], [xb - ws, gt], [xa + rs, gt]], D - 0.24, 10, 0.05);                       // the glass
+        ext([[xa + rs - 0.06, gt - 0.03], [xb - ws + 0.06, gt - 0.03], [xb - ws - 0.04, top], [xa + rs + 0.04, top]], D - 0.3, 7, 0.03);   // roof
+        for (const sz of [-1, 1]) {
+          ext([[xb - 0.03, belt - 0.02], [xb + 0.06, belt - 0.02], [xb - ws + 0.07, gt], [xb - ws - 0.02, gt]], 0.05, 7, 0, sz * zs);       // A pillar
+          ext([[xa - 0.06, belt - 0.02], [xa + 0.05, belt - 0.02], [xa + rs + 0.02, gt], [xa + rs - 0.09, gt]], 0.05, 7, 0, sz * zs);       // C pillar
+          const xm = (xa + rs + xb - ws) / 2 - 0.1; box(xm, (belt + gt) / 2, sz * zs, 0.08, gt - belt + 0.02, 0.05, 7);                      // B pillar
+          box((xa + rs + xb - ws) / 2, gt - 0.012, sz * zs, xb - ws - xa - rs + 0.1, 0.035, 0.05, 7);                                        // cant rail
+          for (const x of [xm, xb + 0.02, boxy ? xa + 0.3 : xm - 1.0]) box(x, (low + belt) / 2 + 0.06, sz * (D / 2 - 0.028), 0.012, belt - low - 0.2, 0.012, 0);   // door shut lines
+          for (const x of [xm + 0.16, xm - 0.86]) box(x, belt - 0.11, sz * (D / 2 - 0.02), 0.13, 0.022, 0.02, 3);                             // door handles
+          rbox(xb - 0.04, belt + 0.07, sz * (D / 2 + 0.07), 0.1, 0.09, 0.17, 7, 0.03);                                                        // mirror
+          box(0.02, low + 0.03, sz * (D / 2 - 0.04), xf - xr - 2 * ra, 0.07, 0.03, 0);                                                        // sill
+        }
         if (style === 'pickup') { for (const sz of [-1, 1]) box((-W / 2 + xa) / 2, belt + 0.12, sz * (D / 2 - 0.08), xa + W / 2 - 0.08, 0.3, 0.07, 7); box(-W / 2 + 0.06, belt + 0.12, 0, 0.07, 0.3, D - 0.12, 7); }
+        box(W / 2 - 0.005, low + 0.32, 0, 0.03, 0.11, 0.5, 11); box(-W / 2 + 0.005, low + 0.36, 0, 0.03, 0.11, 0.5, 11);                      // number plates
+        box(W / 2 - 0.02, belt - 0.26, 0, 0.05, 0.02, D * 0.42, 3);                                                                           // a bright strip across the grille
       }
-      for (const sz of [-1, 1]) { box(W / 2 - 0.02, belt - (big ? 0.5 : 0.2), sz * (D / 2 - 0.32), 0.06, 0.13, 0.36, 3); box(-W / 2 + 0.02, belt - (big ? 0.5 : 0.17), sz * (D / 2 - 0.3), 0.06, 0.12, 0.34, 8); }
-      box(W / 2 - 0.01, low + 0.26, 0, 0.06, 0.2, D * 0.5, 4); box(W / 2 - 0.03, low + 0.1, 0, 0.14, 0.2, D - 0.04, 0); box(-W / 2 + 0.03, low + 0.1, 0, 0.14, 0.2, D - 0.04, 0);
+      for (const sz of [-1, 1]) { rbox(W / 2 - 0.05, belt - (big ? 0.5 : 0.22), sz * (D / 2 - 0.3), 0.1, 0.1, 0.38, 3, 0.03); rbox(-W / 2 + 0.04, belt - (big ? 0.5 : 0.18), sz * (D / 2 - 0.28), 0.08, 0.1, 0.36, 8, 0.03); }
+      box(W / 2 - 0.01, low + 0.3, 0, 0.05, 0.16, D * 0.46, 4); rbox(W / 2 - 0.04, low + 0.1, 0, 0.16, 0.2, D - 0.08, 0, 0.05); rbox(-W / 2 + 0.04, low + 0.1, 0, 0.16, 0.2, D - 0.08, 0, 0.05);
     } else if (model === 'solar') {                                 // lying flat: a thin aluminium frame, dark glass, and the grid of cells showing through
       const rim = 0.028, top = H / 2 - 0.004;                // an aluminium rim standing a few millimetres proud of the glass
       box(0, -0.004, 0, W - 0.01, H - 0.012, D - 0.01, 0);
@@ -287,6 +310,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         for (const dy of [-0.3, 0.3]) box(0, y + dy * ih / 4, 0.024, iw, 0.01, 0.004, 0);
       }
       box(0, -H / 2 + ih * 0.3, 0.035, 0.16, 0.03, 0.03, 3);
+    } else if (model === 'kit') {                            // a fitting or a piece of furniture, out of simple solids (kits.ts)
+      (KITS[style] ?? (() => undefined))((shape, x, y, z, sx, sy, sz, m) => {
+        let g: THREE.BufferGeometry;
+        if (shape === 'b') g = new THREE.BoxGeometry(sx * W, sy * H, sz * D);
+        else if (shape === 'r') g = new RoundedBoxGeometry(sx * W, sy * H, sz * D, 3, Math.min(0.06, sx * W / 2.3, sy * H / 2.3, sz * D / 2.3));
+        else if (shape === 's') { g = new THREE.SphereGeometry(0.5, 20, 14); g.scale(sx * W, sy * H, sz * D); }
+        else { g = shape === 'k' ? new THREE.ConeGeometry(0.5, 1, 24) : new THREE.CylinderGeometry(0.5, 0.5, 1, 20); if (shape === 'x') g.rotateZ(Math.PI / 2); if (shape === 'z') g.rotateX(Math.PI / 2); g.scale(sx * W, sy * H, sz * D); }
+        g.translate(x * W, y * H, z * D); geos.push(g); mi.push(m);
+      });
     } else frame(0, 0, W, H, F, D, 0, 0);
     if (model === 'window') {
       const two = W >= 0.9, iw = (W - 2 * F - (two ? F : 0)) / (two ? 2 : 1), ih = H - 2 * F;
@@ -312,10 +344,17 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     // broken: the glass is gone
     const keep = geos.map((_, i) => i).filter((i) => !(broken && mi[i] === 1));
+    if (!keep.length) return new THREE.BoxGeometry(W, H, D);
     const geo = mergeGeometries(keep.map((i) => (geos[i].index ? geos[i].toNonIndexed() : geos[i])), true);
     geo.groups.forEach((g, i) => { g.materialIndex = mi[keep[i]]; });
     return geo;
   }
+  const kitMats = (ghost: boolean): THREE.Material[] => FINISH.map(([color, roughness, metalness, glow], i) => {
+    if (i === GLASS) return glassMat(ghost, false, 0x9cc3d4);
+    const key = `kit|${i}|${ghost ? 1 : 0}`; let m = matCache.get(key);
+    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive: glow ? color : 0x000000, emissiveIntensity: glow ?? 0, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
+    return m;
+  });
   const paintMat = (color: number, ghost: boolean, gloss: boolean) => {
     const key = `paint|${color}|${ghost ? 1 : 0}|${gloss ? 1 : 0}`; let m = matCache.get(key);
     if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: gloss ? 0.55 : 0, roughness: gloss ? 0.28 : 0.35, envMapIntensity: 1.4, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
@@ -333,7 +372,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const key = `${kind}|${dims.join('|')}|${broken ? 1 : 0}`;
     let geo = solidGeo.get(key);
     const model = (K as { model?: Model }).model;
-    if (model) { const sp = K as { style?: string; paint?: number }; if (!geo) solidGeo.set(key, (geo = unitModel(model, dims, broken, sp.style))); return { geo, mats: unitMats(ghost, sp.paint, model) }; }
+    if (model) { const sp = K as { style?: string; paint?: number }; if (!geo) solidGeo.set(key, (geo = unitModel(model, dims, broken, sp.style))); return { geo, mats: model === 'kit' ? kitMats(ghost) : unitMats(ghost, sp.paint, model) }; }
     if (!geo) {
       const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!'), turned = (n: string) => n.endsWith('^');     // ^: a wall map, drawn with x running up
       if (K.shape === 'cyl') {
@@ -891,12 +930,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
   }
   let last = performance.now(), tick = 0, raf = 0, alive = true;
+  let manual = false, post: (() => void) | null = null;
   function frame(now: number) {
     if (!alive) return;
     const dt = Math.min((now - last) / 1000, 0.1); last = now;
-    sim.step(dt);
+    if (!manual) advance(dt);
+    raf = requestAnimationFrame(frame);
+  }
+  // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
+  function advance(dt: number, fx = dt) {
+    if (dt > 0) sim.step(dt);
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
-    effects.update(sim.hazard ? hazard : null, sim, dt);
+    effects.update(sim.hazard ? hazard : null, sim, fx);
     const g = hazard && sim.hazard ? hazard.ground : ZERO3;
     platform.position.set(g[0], g[1] - PLATFORM.thick / 2, g[2]); floor.position.set(g[0] - 5, g[1] - PLATFORM.thick, g[2]);
     handleEvents();
@@ -926,13 +971,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         tension: tens.map((o) => ({ label: o.label, where: `${faceOf(o)}, ${along(o, o.tensionK)}`, mpa: fmt(o.tension / 1e6, 1), pct: Math.round(o.tension / o.mat.strength * 100), tone: tone(o.tension / o.mat.strength) })),
       });
     }
+    if (post) post();
     renderer.render(scene, camera);
-    raf = requestAnimationFrame(frame);
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { sim, camera, controls, renderer, scene };
+  (window as unknown as { __lab?: unknown }).__lab = { sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); selected = hovered = null; },
+    mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
     spawn, turn,

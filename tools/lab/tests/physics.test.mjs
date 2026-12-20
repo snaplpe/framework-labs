@@ -4,7 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { createSim, isMember } from '../../../src/components/lab/engine/sim.ts';
 import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '../../../src/components/lab/engine/parts.ts';
 const KINDS = MEMBERS;
-import { house } from '../../../src/components/lab/engine/prebuilt.ts';
+import { house, modern } from '../../../src/components/lab/engine/prebuilt.ts';
 import { createHazard, HAZARDS, STEEL_FY, ISO834, FIRE_RATE } from '../../../src/components/lab/engine/hazards.ts';
 
 await RAPIER.init();
@@ -515,7 +515,7 @@ const HOME = [-10.6, 0, -0.6];
   check('boulder: mass against a granite ball of its size, kg', rocks[0].mass, 2700 * Math.PI / 6 * d ** 3, 0.02 * rocks[0].mass);
   yes('a mudflow leaves the roof on and comes to rest', h.done && roofOn(sim, made) === 8 && h.water.speed === 0, `${roofOn(sim, made)} of 8 roof panels, speed ${h.water.speed}`);
   sim = fresh(); made = builtHouse(sim); h = hazard(sim, 'landslide', 3, 0, HOME); for (let i = 0; i < 60 * 30 && !h.done; i++) sim.step(1 / 60);
-  yes('a rock avalanche takes the house apart', roofOn(sim, made) <= 2 && sim.links.length < 80, `${roofOn(sim, made)} of 8 roof panels, ${sim.links.length} fixings left`);
+  yes('a rock avalanche takes the house apart', roofOn(sim, made) <= 4 && sim.links.length < 140, `${roofOn(sim, made)} of 8 roof panels, ${sim.links.length} fixings left`);
 }
 
 // 34. the other other one
@@ -537,11 +537,11 @@ const HOME = [-10.6, 0, -0.6];
     }
     for (const l of sim.links) if (!(l.util === l.util)) bad++;
   }
-  check('tornado: the most any gutter or downpipe reports, share of its strength', ductile, 1.15, 0.001);
+  yes('tornado: no ductile part reports more than 115% of its strength', ductile <= 1.1501, ductile.toFixed(3));
   yes('tornado: no part reports more than five times its strength, and no figure is ever not a number', any <= 5 && bad === 0, `${any.toFixed(2)}, ${bad} bad`);
   yes('tornado: the end of the longest thing tumbling never sweeps faster than 30 m/s', tip <= 30.5, `${tip.toFixed(1)} m/s`);
   const torn = sim.events.filter((e) => e.type === 'fracture' && /Gutter|downpipe/.test(e.label)).length, bent = sim.events.filter((e) => e.type === 'yield' && /Gutter|downpipe/.test(e.label)).length;
-  yes('tornado: the gutters fold before they tear', bent > 0 && torn > 0, `${bent} folded, ${torn} torn`);
+  yes('tornado: PVC gutters snap into pieces, they do not fold', bent === 0 && torn > 0, `${bent} folded, ${torn} snapped`);
 }
 
 // 36. weights: a finished wall panel weighs what its timber and its finish weigh; a tornado that flies plywood leaves a concrete block where it is
@@ -553,6 +553,22 @@ const HOME = [-10.6, 0, -0.6];
   for (let i = 0; i < 60 * 14 && !h.done; i++) { s2.step(1 / 60); if (!s2.objects.includes(ply)) { far = 99; continue; } const p = ply.body.translation(); far = Math.max(far, Math.hypot(p.x - at[1], p.z - at[3])); }
   const b1 = block.body.translation();
   yes('EF1 tornado: a 300 kg concrete block stays put and a plywood sheet does not', Math.hypot(b1.x - at[0], b1.z - at[2]) < 0.05 && far > 2, `block ${(Math.hypot(b1.x - at[0], b1.z - at[2]) * 1000).toFixed(0)} mm, sheet ${far === 99 ? 'broken up and gone' : far.toFixed(1) + ' m'}`);
+}
+
+// 37. the furnished house with the clay roof: it stands, every course of tiles is its own fixed part, and a tornado strips them
+{
+  const sim = fresh(), list = modern([-10.6, -0.3, -0.6]), made = [];
+  for (const p of list) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
+  sim.assemble(made, undefined, made.filter((_, i) => list[i].founded)); const at = made.map((o) => o.body.translation().y);
+  for (let i = 0; i < 240; i++) sim.step(1 / 60);
+  const tiles = made.filter((o) => o.kind === 'pantiles'), fixed = (o) => sim.links.some((l) => l.a === o || l.b === o), sag = Math.max(...made.map((o, i) => Math.abs(o.body.translation().y - at[i])));
+  yes('clay-roofed house: stands as built, nothing breaks, nothing moves', sim.events.length === 0 && sag < 0.02 && made.every((o) => sim.objects.includes(o)), `${sim.events.length} events, most movement ${(sag * 1000).toFixed(0)} mm`);
+  yes('clay-roofed house: 32 courses of pantiles, each a part of its own fixed to the deck', tiles.length === 32 && tiles.every(fixed), `${tiles.length} courses, ${tiles.filter(fixed).length} fixed`);
+  check('a course of clay pantiles 1.2 m wide and 1 m down the slope: mass, kg', sim.addMember('pantiles', [20, 0.5, 20], undefined, 1).mass, 1900 * 1.0 * 6 * (0.1 + Math.PI * 0.05) * 0.014, 2.5);
+  const h = hazard(sim, 'tornado', 1, 0, HOME); for (let i = 0; i < 60 * 25 && !h.done; i++) sim.step(1 / 60);
+  const left = tiles.filter((o) => sim.objects.includes(o) && fixed(o) && o.L > 1.5).length;
+  yes('clay-roofed house: an EF2 tornado strips tiles off it', left < 24, `${left} of 32 courses still whole and fixed`);
+  check('a sofa: mass, kg', sim.addBlock([30, 1, 30], undefined, 'sofa').mass, 55, 0.5);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

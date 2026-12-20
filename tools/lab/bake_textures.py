@@ -1137,6 +1137,25 @@ def rooftile(g):
     return col, height, rough
 
 
+def claytile(g):
+    """Fired clay pantiles, terracotta. x runs down the slope: a course every 340 mm, each lapping the one below. The rolls and pans are in the
+    part's own shape, so across the roof the map only varies the colour of the clay from tile to tile and weathers it."""
+    course = g.div(g.x, 0.340)
+    tu = g.fract(course)
+    lap = g.step(tu, 0.05, 0.0)                                                              # the shadow under each tile's leading edge
+    cell = g.add(g.mul(g.floor(g.div(g.y, 0.2)), 7.0), g.mul(g.floor(course), 13.0))
+    shade = g.lin(g.noise(g.vec(g.mul(cell, 0.37), 1.0, 0.0), 0), 0.30, -0.15)               # no two tiles come out of the kiln the same
+    grit = g.noise(g.at(700, 700, 2.0), 1)
+    weather = g.noise(g.at(5, 4, 4.0), 3)
+    kiln = g.noise(g.at(30, 14, 3.0), 5)
+    col = g.tint(g.rgb(*srgb(178, 86, 54)), g.add(g.add(0.97, shade), g.add(g.lin(grit, 0.12, -0.06), g.lin(weather, 0.16, -0.08))))
+    col = g.mix(g.step(kiln, 0.62, 0.74), col, g.tint(g.rgb(*srgb(140, 62, 40)), g.add(0.95, shade)))      # darker, harder-fired patches
+    col = g.mix(lap, col, srgb(52, 24, 16))
+    rough = g.sat(g.add(0.74, g.lin(grit, 0.12)))
+    height = g.sat(g.add(g.add(g.lin(tu, -0.5, 0.85), g.lin(lap, -0.35)), g.lin(grit, 0.05, -0.025)))
+    return col, height, rough
+
+
 def blockwork(g):
     """Fair-faced concrete blockwork: 440 x 215 blocks in stretcher bond with flush grey mortar. x runs up the wall."""
     course = g.div(g.x, 0.225)
@@ -1215,6 +1234,7 @@ TEXTURES = {
     'membrane': (membrane, 2.4, 1.2, 1024, 512),
     'rooftile': (rooftile, 2.4, 1.2, 2048, 1024),
     'blockwork': (blockwork, 1.8, 0.9, 2048, 1024),
+    'claytile': (claytile, 2.04, 1.2, 2048, 1024),
 }
 
 

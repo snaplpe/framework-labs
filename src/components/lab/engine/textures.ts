@@ -57,5 +57,6 @@ export const TEXTURES: Record<string, { w: number; h: number; tint: number }> = 
   brickwork: { w: 2.4, h: 1.2, tint: 0x9d6d5e },
   membrane: { w: 2.4, h: 1.2, tint: 0x4e5258 },
   rooftile: { w: 2.4, h: 1.2, tint: 0x484c53 },
+  claytile: { w: 2.04, h: 1.2, tint: 0xad5434 },
   blockwork: { w: 1.8, h: 0.9, tint: 0x959591 },
 };

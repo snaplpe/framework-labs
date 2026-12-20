@@ -124,12 +124,12 @@ export function createEffects(THREE: T3, env: Env) {
         float grit = smoothstep(0.62, 0.7, noise(q * 9.0)) * 0.5 + smoothstep(0.7, 0.76, noise(q * 3.1 + 5.0)) * 0.6;
         body = mix(body, mix(vec3(0.36, 0.29, 0.21), vec3(0.24, 0.20, 0.15), fbm(q * vec2(0.3, 1.2))) * (1.0 + 0.5 * grit), mud); fres *= 1.0 - 0.8 * mud;
         body *= 0.5 + 0.5 * max(dot(n, sunDir), 0.0);
-        vec3 col = mix(body, sky * 1.05, clamp(fres, 0.0, 0.6) * (1.0 - 0.35 * murk));
+        vec3 col = mix(body, sky * 1.05, clamp(fres, 0.0, 0.42) * (1.0 - 0.5 * murk));
         col += pow(max(dot(reflect(-sunDir, n), v), 0.0), 120.0) * 0.9 + pow(max(dot(reflect(-sunDir, n), v), 0.0), 18.0) * 0.08;
         // foam: at the front of a bore, at the water's edge, in rafts drifting with the current, and round whatever stands in it
         float rafts = smoothstep(0.62 - min(0.16, speed * 0.02), 0.82, fbm(q * vec2(0.55, 1.9))) * min(0.7, 0.12 + speed * 0.07);
         float lace = smoothstep(0.5, 0.75, fbm(q * 5.0)) ;
-        float face = smoothstep(2.6, 0.0, vF) * (0.75 + 0.25 * lace) + smoothstep(9.0, 2.0, vF) * 0.35 * lace;
+        float face = smoothstep(1.5, 0.0, vF) * (0.45 + 0.4 * lace) + smoothstep(6.0, 1.5, vF) * 0.22 * lace;
         float edge = smoothstep(0.07, 0.0, vD) * 0.6;
         float wake = 0.0;
         for (int i = 0; i < ${OBS}; i++) { if (obs[i].z <= 0.0) continue;
@@ -137,8 +137,8 @@ export function createEffects(THREE: T3, env: Env) {
           float pile = smoothstep(rad + 0.55, rad, length(r)) * smoothstep(rad * 0.2, -rad, along);                 // piled up on the upstream side
           float tail = smoothstep(0.0, rad, along) * smoothstep(rad * 1.0 + along * 0.22, rad * 0.25, abs(across)) * exp(-along / (1.5 + 2.2 * speed));   // and streaming away behind
           wake = max(wake, min(1.0, speed * 0.5) * (pile + tail * (0.55 + 0.45 * lace))); }
-        float foam = clamp(face + edge + rafts * (0.5 + 0.5 * lace) + wake, 0.0, 0.92) * (1.0 - 0.75 * mud);
-        col = mix(col, mix(vec3(0.88, 0.86, 0.80), vec3(0.5, 0.42, 0.32), mud) * (0.75 + 0.3 * max(dot(n, sunDir), 0.0)), foam);
+        float foam = clamp(face + edge + rafts * (0.3 + 0.4 * lace) + wake * 0.8, 0.0, 0.85) * (1.0 - 0.75 * mud);
+        col = mix(col, mix(vec3(0.84, 0.80, 0.71), vec3(0.5, 0.42, 0.32), mud) * (0.75 + 0.3 * max(dot(n, sunDir), 0.0)), foam);
         gl_FragColor = vec4(col, mix(mix(0.7, 0.97, smoothstep(0.0, 0.8, vD)), 1.0, mud) * smoothstep(0.0, 0.05, vD)); }` });
   const water = new THREE.Mesh(new THREE.PlaneGeometry(170, 170, 440, 150).rotateX(-Math.PI / 2), waterMat); water.frustumCulled = false; water.renderOrder = 3; water.visible = false; scene.add(water);
   let travelled = 0;

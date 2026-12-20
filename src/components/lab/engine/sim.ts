@@ -583,10 +583,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     };
     // conjugate gradients on the least-squares problem, from zero (so a ring of fixings gets the smallest set of forces that balances)
     const x = new Float64Array(6 * nl), r = rhs.slice(), sv = new Float64Array(6 * nl), pv = new Float64Array(6 * nl), q = new Float64Array(6 * nb);
+    // a bigger assembly needs more passes before the forces have found their way through it
+    const ITER = 48;
     At(r, sv); pv.set(sv);
     let gamma = sv.reduce((a, v) => a + v * v, 0);
     const tiny = 1e-7 * (gamma + 1e-12);
-    for (let it = 0; it < 48 && gamma > tiny; it++) {
+    for (let it = 0; it < ITER && gamma > tiny; it++) {
       A(pv, q);
       const qq = q.reduce((a, v) => a + v * v, 0); if (!(qq > 0)) break;
       const al = gamma / qq;

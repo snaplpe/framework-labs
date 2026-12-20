@@ -46,7 +46,8 @@ export const HAZARDS: Record<HazardKind, { label: string; reveal?: string; blurb
     { name: 'Rising water', note: '1.2 m deep · 0.6 m/s', depth: 1.2, u: 0.6, front: 0 },
     { name: 'River flood', note: '2.0 m deep · 2.5 m/s', depth: 2.0, u: 2.5, front: 0 },
     { name: 'Flash flood', note: '2.6 m deep · 5 m/s, arrives as a wall', depth: 2.6, u: 5, front: 1 },
-    { name: 'Tsunami', note: '4 m deep · 9 m/s bore', depth: 4.0, u: 9, front: 1 }] },
+    { name: 'Tsunami', note: '4 m deep · 9 m/s bore', depth: 4.0, u: 9, front: 1 },
+    { name: 'Great tsunami', note: '10 m deep · 12 m/s bore', depth: 10, u: 12, front: 1 }] },
   cars: { label: 'Car crashes', aim: 'path', blurb: 'Vehicles at speed, at their real weights. What they hit takes their momentum: walls go into pieces, fixings tear out, and the lighter thing comes off worse.', levels: [
     { name: 'Fender bender', note: 'one hatchback · 50 km/h', n: 1, v: 14, mix: 'hatch', ring: 0 },
     { name: 'Rush hour', note: 'four cars · 80 km/h', n: 4, v: 22, mix: 'hatch,sedan,suv,sedan', ring: 0 },
@@ -124,7 +125,7 @@ const FIRE: Record<string, Fire> = {
   glulam: wood(0.65), lvl: wood(0.65), clt: wood(0.65), clt_render: wood(0.65), clt_brick: wood(0.65), clt_clad: wood(0.65), clt_tiles: wood(0.65), oak: wood(0.5), wpc: wood(0.8),
   steel, s355: steel, galv: steel, stainless: steel, rebar: steel, railsteel: steel, castiron: steel,
   aluminium: { ks: ALU_FY, ke: ALU_E, melt: 660 }, alu6063: { ks: ALU_FY, ke: ALU_E, melt: 660 }, lead: { ks: SOFT(150), melt: 327 },
-  concrete: mineral, precast: mineral, rc: mineral, brick: { ks: STONE, ke: STONE, tau: 18 }, sandstone: { ks: STONE, ke: STONE, tau: 18 }, granite: { ks: STONE, ke: STONE, tau: 18 },
+  concrete: mineral, precast: mineral, clay: mineral, rc: mineral, brick: { ks: STONE, ke: STONE, tau: 18 }, sandstone: { ks: STONE, ke: STONE, tau: 18 }, granite: { ks: STONE, ke: STONE, tau: 18 },
   fibrecem: { ks: CONC, tau: 3 }, gypsum: { ks: GYPSUM, ke: GYPSUM, tau: 4, melt: 900 }, glass: { ks: curve([[120, 1], [180, 0.05]]), tau: 2 },
   pvc: { ks: SOFT(80), melt: 220, tau: 1 }, polycarb: { ks: SOFT(140), melt: 320, tau: 1 }, acrylic: { ks: SOFT(100), ignites: 300, char: 3, tau: 1 }, xps: { ks: SOFT(90), ignites: 350, char: 20, melt: 500, tau: 0.5 },
   gfrp: { ks: FRP, ke: FRP, tau: 2 }, cfrp: { ks: FRP, ke: FRP, tau: 2 },
@@ -154,7 +155,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   // upstream of it; a face turned away is pulled (Cp -0.5) unless it looks into a closed space; a face the flow runs along, with
   // open air on that side and a closed space behind it (a roof, a side wall), is pulled outwards (Cp -0.7).
   const FR = [-0.8, -0.4, 0, 0.4, 0.8];
-  const seen = new Map<Part, { at: number; flag: Uint8Array }>();
+  const seen = new Map<Part, { at: number; flag: Uint8Array; over?: number }>();
   const ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
   function clear(o: Part, p: Vec3, d: Vec3, reach: number, sign = 1): number {       // distance to the first thing along d from p, or -1
     ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = sign * d[0]; ray.dir.y = sign * d[1]; ray.dir.z = sign * d[2];
@@ -166,10 +167,12 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     o.ext.push({ p, f, F, other: -3 });
     o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true);
   }
-  interface Fluid { gain?: number; rho: number; vel(p: Vec3): Vec3 | null; suction: number; drop?(p: Vec3): number; inside?(p: Vec3): number; head?(p: Vec3): number }
+  interface Fluid { gain?: number; boost?(p: Vec3): number; rho: number; vel(p: Vec3): Vec3 | null; suction: number; drop?(p: Vec3): number; inside?(p: Vec3): number; head?(p: Vec3): number }
   function pressure(o: Part, b: Box, fl: Fluid) {
     let memo = seen.get(o); const fresh = !memo || frameNo - memo.at >= 8 + (o.id % 5);
     if (!memo) seen.set(o, (memo = { at: frameNo, flag: new Uint8Array(30) })); if (fresh) memo.at = frameNo;
+    let lift = 0;
+    const fixedOn = fresh && sim.links.some((l) => l.a === o || l.b === o);                // fixed to something: a covering, not a thing lying about
     for (let i = 0; i < 3; i++) {
       const j = (i + 1) % 3, k = (i + 2) % 3, long = b.h[j] >= b.h[k] ? j : k, dA = 4 * b.h[j] * b.h[k] / 5;
       if (dA < 2e-4) continue;
@@ -180,7 +183,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         const r: Vec3 = [p[0] - b.t[0], p[1] - b.t[1], p[2] - b.t[2]];
         const rel: Vec3 = [u[0] - b.v[0] - (b.w[1] * r[2] - b.w[2] * r[1]), u[1] - b.v[1] - (b.w[2] * r[0] - b.w[0] * r[2]), u[2] - b.v[2] - (b.w[0] * r[1] - b.w[1] * r[0])];
         const U = Math.hypot(rel[0], rel[1], rel[2]); if (U < 0.3) continue;
-        const d: Vec3 = [rel[0] / U, rel[1] / U, rel[2] / U], cos = dot(n, d), q = 0.5 * fl.rho * U * U * (fl.gain ?? 1), start: Vec3 = [p[0] + n[0] * 0.03, p[1] + n[1] * 0.03, p[2] + n[2] * 0.03];
+        const d: Vec3 = [rel[0] / U, rel[1] / U, rel[2] / U], cos = dot(n, d), q = 0.5 * fl.rho * U * U * (fl.gain ?? 1) * (fl.boost ? fl.boost(p) : 1), start: Vec3 = [p[0] + n[0] * 0.03, p[1] + n[1] * 0.03, p[2] + n[2] * 0.03];
         if (fresh) {
           let f = 0;
           if (cos < -0.05 && clear(o, start, d, 8, -1) < 0) f |= 1;                                   // nothing upstream
@@ -189,7 +192,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
             const back: Vec3 = [p[0] - n[0] * (2 * b.h[i] + 0.03), p[1] - n[1] * (2 * b.h[i] + 0.03), p[2] - n[2] * (2 * b.h[i] + 0.03)], behind = clear(o, back, n, 4.5, -1);
             const open = clear(o, start, n, 6) < 0;
             if (open && behind > 0.06) f |= 4;                                                         // open on this side, a closed space on the other
-            else if (open && behind >= 0 && n[1] > 0.5) f |= 8;                                        // lying on something, the flow passing over it
+            else if (open && behind >= 0 && n[1] > 0.5) f |= fixedOn && p[1] > opts.floorY + 1.2 ? 16 : 8;   // lying on something, the flow passing over it: loose on the ground (8), or a roof's covering (16)
           }
           memo.flag[idx] = f;
         }
@@ -201,10 +204,22 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         // flow over the top of something lying on the ground lifts it, as it lifts a roof, though less (the pressure under it leaks away)
         // (a sheet flies when half rho U2 CF passes its weight per square metre, CF about 0.3: Wills, Lee and Wyatt 2002)
         if (f & 8 && fl.suction > 0) { cp += 0.3 * (1 - Math.abs(cos)) * (1 - Math.abs(cos)); if (fl.drop) cp += 0.15 * fl.drop(p) / q; }
+        // Tiles, slates and panels fixed down over a roof are cladding: the suction on them is the local peak, not the roof's average
+        // (ASCE 7 components and cladding, a roof pitched over 27 degrees: GCp about -1.0 to -1.2). Of a tornado's pressure drop they take
+        // 0.7, the rest leaking through the laps. Once they have gone the deck under them is bare and takes the wind itself.
+        if (f & 16) cp += 1.1 * (1 - Math.abs(cos)) * (1 - Math.abs(cos)) + 0.7 * (fl.drop ? fl.drop(p) / q : 0) + (fl.inside ? fl.inside(p) : 0);
         let P = cp * q;
         if (f & 4 && fl.head) P -= fl.head(p);                                                          // deeper water outside than in
         if (P) push(o, p, [n[0] * P * dA, n[1] * P * dA, n[2] * P * dA]);
+        if (f & 16 && P > 0) lift += P * dA;
       }
+    }
+    // A covering comes off when the lift on it beats its own weight and the nails holding it down to what is under it, and keeps
+    // beating them for a quarter of a second (a gust that is over sooner only rattles it).
+    if (lift > 0) {
+      let cap = 0; for (const l of sim.links) if (l.a === o || l.b === o) { const other = l.a === o ? l.b : l.a; if (other && other.mat !== o.mat) cap += l.Tcap; }
+      memo.over = lift > 0.85 * o.mass * G + cap ? (memo.over ?? 0) + 1 : 0;
+      if (memo.over > 14) { memo.over = 0; sim.detach(o); }
     }
   }
 
@@ -229,7 +244,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       let a = slow.get(l); if (!a) slow.set(l, (a = { f: [l.F[0], l.F[1], l.F[2]], m: [l.M[0], l.M[1], l.M[2]], age: 0 }));
       a.age += dt; const kk = a.age < 2.5 ? 1 - Math.exp(-dt / 0.25) : k0;            // a fixing just made is still taking up its load: that is not a reversal
       for (let i = 0; i < 3; i++) { a.f[i] += (l.F[i] - a.f[i]) * kk; a.m[i] += (l.M[i] - a.m[i]) * kk; }
-      if (a.age < 2.5) continue;
+      if (a.age < 2.5 || l.fixing.one === 'tile nail') continue;        // (a tile hangs on its nibs: sway does not work its nail, only lift pulls it)
       const u = Math.hypot(l.F[0] - a.f[0], l.F[1] - a.f[1], l.F[2] - a.f[2]) / l.Vcap + Math.hypot(l.M[0] - a.m[0], l.M[1] - a.m[1], l.M[2] - a.m[2]) / l.Mcap;
       const k = Math.exp(-rate * Math.min(u * u, 0.04) * dt);
       // worked right out, it holds next to nothing, and whatever load is on it then pulls it out
@@ -254,7 +269,13 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       for (const s of c) s.a *= scale * pga / peak;
       return (t: number) => { let d = 0; for (const s of c) d += s.a * Math.sin(s.w * t + s.ph); return d * env(t); };
     };
-    const dx = axis(1, 1), dz = axis(0.85, 1.1), dy = axis(0.55, 1.6);
+    // The P wave arrives first and is mostly up and down; the S waves, which do the damage, come a few seconds behind it and shake
+    // sideways. Peak vertical acceleration is taken as two thirds of the horizontal (Newmark and Hall). Right on the fault the
+    // ground also lurches once, out and back, at around a metre a second: the long pulse that brings down what the shaking loosened.
+    const lag = 0.07 * dur, hx = axis(1, 1), hz = axis(0.85, 1.1), dy = axis(0.67, 1.6);
+    const Tp = 2.0, t0 = lag + 0.3 * dur, lurch = pga >= 1.5 * G ? 0.5 : pga >= 0.95 * G ? 0.25 : 0;
+    const pulse = (t: number) => { const k = (t - t0) / Tp; return k <= 0 || k >= 1 ? 0 : lurch * Math.sin(Math.PI * k) * Math.sin(Math.PI * k); };
+    const dx = (t: number) => hx(t - lag) + pulse(t), dz = (t: number) => hz(t - lag) + 0.35 * pulse(t);
     let t = 0, acc = 0, peak = 0, slide = 0; const v0: Vec3 = [0, 0, 0];
     run.step = (dt) => {
       t += dt; const g: Vec3 = [dx(t), dy(t), dz(t)], v: Vec3 = [(g[0] - run.ground[0]) / dt, (g[1] - run.ground[1]) / dt, (g[2] - run.ground[2]) / dt];
@@ -262,7 +283,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       acc = Math.max(Math.abs(v[0] - v0[0]), Math.abs(v[2] - v0[2])) / dt / G; if (t > 2 * dt) peak = Math.max(peak, acc);
       v0[0] = v[0]; v0[1] = v[1]; v0[2] = v[2]; slide = Math.max(slide, Math.hypot(g[0], g[2]));
       run.ground = g; sim.moveGround(g);
-      if (t > dur + 0.5) run.done = true;
+      if (t > dur + lag + 0.5) run.done = true;
     };
     // A building is not rigid: it sways, and the shaking is stronger up it than at its foot. Design codes take the
     // acceleration at height z in a structure h tall as (1 + 2 z/h) times the ground's (ASCE 7); the extra goes on as a force.
@@ -361,7 +382,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   if (opts.kind === 'flood' || opts.kind === 'landslide') {
     // A debris flow is the same thing with different numbers: bulk density about 2000 kg/m3, and a dynamic pressure on what it
     // hits of alpha rho v2 with alpha about 1.5 (Hungr 1984; Hong Kong GEO TGN 52), against 0.65 rho v2 for clean water here.
-    const mud = opts.kind === 'landslide', RHO = mud ? 2000 : WATER;
+    const mud = opts.kind === 'landslide', RHO = mud ? 2000 : num('front') > 0 ? 1100 : WATER;      // a flood surge carries silt: 1100 kg/m3 (ASCE 7 ch. 6)
     const D = num('depth'), U = num('u'), bore = mud || num('front') > 0, rampLen = bore ? Math.max(4, 1.6 * D) : 0, riseT = bore ? 6 : 22;
     const reach = (p: Vec3 | number[]) => (p[0] - centre[0]) * dir[0] + (p[2] - centre[2]) * dir[2];
     let front = -38, rise = 0, afloat = 0, inside = 0, holes = 0, lean = 0;
@@ -375,6 +396,8 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     run.water = { dir, floor, depth: D, front: bore ? front : null, ramp: rampLen, rise: 0, speed: U, mud, level };
     const water: Fluid = {
       rho: RHO, gain: mud ? 2.3 : 1, suction: 0,
+      // the leading edge of a bore hits half as hard again as the steady flow behind it (ASCE 7 6.10.2: impulsive force 1.5 times drag)
+      boost: bore && !mud ? (p) => (front - reach(p) < 1.5 * rampLen ? 1.5 : 1) : undefined,
       vel: (p) => {
         const d = depthAt(p[0], p[2]); if (p[1] > floor + d) return null;
         // fastest just behind the front of a bore; over the whole depth otherwise, slower near the bed (1/7 power law)

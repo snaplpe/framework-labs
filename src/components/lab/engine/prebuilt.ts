@@ -81,8 +81,71 @@ export function house(at: [number, number, number]): Placed[] {
   return parts;
 }
 
+// A modern single-storey house, 9.6 m by 5.4 m. One palette throughout: white render, a dark timber-clad entrance bay, charcoal frames,
+// a clay pantile roof. Every piece is a catalogue part and a separate body:
+//   roof       four deck panels carry thirty-two courses of clay pantiles (each its own part, fixed to the deck), clay ridge tiles on top
+//   outside    a brick chimney stack on the gable, a glass canopy and steps at the door, wall lights, planters, a heat pump, a deck
+//   inside     a sofa and table by the glass doors, a dining table and chairs
+export function modern(at: [number, number, number]): Placed[] {
+  const S = 0.2, T = 0.14, H = 2.4, W = 9.6, D = 5.4, R = 0.16, up = [0, 1, 0], X = [1, 0, 0];
+  const parts: Placed[] = [];
+  const p = (x: number, y: number, z: number): [number, number, number] => [at[0] + x, at[1] + y, at[2] + z];
+  type Wall = { n: number[]; at(s: number): [number, number] };
+  const front: Wall = { n: [0, 0, 1], at: (s) => [-W / 2 + s, D / 2 - T / 2] }, back: Wall = { n: [0, 0, -1], at: (s) => [-W / 2 + s, -D / 2 + T / 2] };
+  const left: Wall = { n: [-1, 0, 0], at: (s) => [-W / 2 + T / 2, -D / 2 + T + s] }, right: Wall = { n: [1, 0, 0], at: (s) => [W / 2 - T / 2, -D / 2 + T + s] };
+  const panel = (w: Wall, kind: string, s0: number, s1: number) => { const [x, z] = w.at((s0 + s1) / 2); parts.push({ kind, L: H, scale: [1, 1, (s1 - s0) / 1.2], pos: p(x, S + H / 2, z), quat: basis(up, w.n) }); };
+  const across = (w: Wall, kind: string, s0: number, s1: number, y0: number, y1: number) => { const [x, z] = w.at((s0 + s1) / 2); parts.push({ kind, L: s1 - s0, scale: [1, 1, (y1 - y0) / 1.2], pos: p(x, S + (y0 + y1) / 2, z), quat: basis(cross(up, w.n), w.n) }); };
+  const unit = (w: Wall, kind: string, s0: number, s1: number, y0: number, size: [number, number, number]) => { const [x, z] = w.at((s0 + s1) / 2); parts.push({ kind, scale: [(s1 - s0) / size[0], 1, 1], pos: p(x, S + y0 + size[1] / 2, z), quat: basis(cross(up, w.n), up) }); };
+  const windowBay = (w: Wall, kind: string, s0: number) => { across(w, kind, s0, s0 + 1.2, 0, 0.9); unit(w, 'window', s0, s0 + 1.2, 0.9, [1.2, 1.2, 0.12]); across(w, kind, s0, s0 + 1.2, 2.1, H); };
+  // a fitting or a piece of furniture standing at (x, z) with its foot at height y, facing the way `face` points
+  const thing = (kind: string, size: [number, number, number], x: number, y: number, z: number, face = [0, 0, 1], scale?: [number, number, number]) =>
+    parts.push({ kind, scale, pos: p(x, y + size[1] * (scale ? scale[1] : 1) / 2, z), quat: basis(cross(up, face), up) });
+
+  for (const x of [-W / 4, W / 4]) parts.push({ founded: true, kind: 'floor_slab', scale: [W / 2 / 4.0, 1, D / 2.7], pos: p(x, S / 2, 0), quat: basis(X, up) });
+  // front: render, a window, the clad entrance bay with the door in it, the glass doors
+  panel(front, 'wall_render', 0, 1.2); windowBay(front, 'wall_render', 1.2); panel(front, 'wall_render', 2.4, 3.6);
+  panel(front, 'wall_clad', 3.6, 4.2); unit(front, 'door', 4.2, 5.4, 0, [1.2, 2.1, 0.12]); across(front, 'wall_clad', 4.2, 5.4, 2.1, H); panel(front, 'wall_clad', 5.4, 6.0);
+  unit(front, 'slider', 6.0, 8.4, 0, [2.4, 2.1, 0.14]); across(front, 'wall_render', 6.0, 8.4, 2.1, H); panel(front, 'wall_render', 8.4, 9.6);
+  panel(back, 'wall_render', 0, 2.4); windowBay(back, 'wall_render', 2.4); panel(back, 'wall_render', 3.6, 6.0); windowBay(back, 'wall_render', 6.0); panel(back, 'wall_render', 7.2, 9.6);
+  const side = D - 2 * T;
+  panel(left, 'wall_render', 0, side / 2); panel(left, 'wall_render', side / 2, side);
+  panel(right, 'wall_render', 0, (side - 1.2) / 2); windowBay(right, 'wall_render', (side - 1.2) / 2); panel(right, 'wall_render', (side + 1.2) / 2, side);
+  // roof at 32 degrees: deck panels, then the tiles on them
+  const pitch = 32 * Math.PI / 180, c = Math.cos(pitch), sn = Math.sin(pitch), rise = D / 2 * Math.tan(pitch), over = 0.45, len = (D / 2 + over) / c, top = S + H;
+  for (const x of [-W / 2 + T / 2, W / 2 - T / 2]) parts.push({ kind: 'gable', scale: [1, rise / 1.2, D / 4.8], pos: p(x, top + rise / 3, 0), quat: basis(X, up) });
+  const foot = -0.0261, cols = 8;          // (how far the underside of a course of pantiles is below its own middle)
+  const rows = 2, tw = (W + 0.5) / cols, run = len / rows;
+  for (const sg of [1, -1]) {
+    const n = [0, c, sg * sn], down = [0, -sn, sg * c], mid = (D / 2 + over) / 2;
+    const on = (off: number, along = 0): [number, number, number] => [0, top + rise - mid * Math.tan(pitch) + n[1] * off + down[1] * along, sg * mid + n[2] * off + down[2] * along];
+    for (let i = 0; i < 2; i++) { const q = on(R / 2 + 0.002); parts.push({ kind: 'roof_panel', L: len, scale: [1, 1, (W + 0.5) / 2 / 1.2], pos: p(-(W + 0.5) / 4 + (W + 0.5) / 2 * i, q[1], q[2]), quat: basis(down, n) }); }
+    for (let r = 0; r < rows; r++) for (let i = 0; i < cols; i++) { const q = on(R + 0.005 - foot, (r + 0.5 - rows / 2) * run); parts.push({ kind: 'pantiles', L: run - 0.004, scale: [1, 1, (tw - 0.004) / 1.2], pos: p(-(W + 0.5) / 2 + tw * (i + 0.5), q[1], q[2]), quat: basis(down, n) }); }
+    for (const x of [-1, 1]) parts.push({ kind: 'gutter', L: (W + 0.5) / 2 - 0.004, pos: p(x * (W + 0.5) / 4, top - over * Math.tan(pitch) - 0.02, sg * (D / 2 + over + 0.05)), quat: basis(X, up) });
+    if (sg > 0) for (const x of [-3.3, -1.5]) { const q = on(R + 0.075 + 0.035 / 2, -0.2); parts.push({ kind: 'solar', pos: p(x, q[1], q[2]), quat: basis(X, n) }); }
+  }
+  for (let i = 0; i < 4; i++) parts.push({ kind: 'ridge_clay', L: (W + 0.5) / 4 - 0.004, pos: p(-(W + 0.5) / 2 + (W + 0.5) / 4 * (i + 0.5), top + rise + R / c + 0.012, 0), quat: basis(X, up) });
+  for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) parts.push({ kind: 'downpipe', L: H, pos: p(x, S + H / 2, -D / 2 - 0.036), quat: basis(up, [0, 0, -1]) });
+  // outside
+  thing('chimney', [0.6, 1.4, 0.6], -W / 2 - 0.3, 0, -0.9, [-1, 0, 0], [1, (S + H + rise + 0.7) / 1.4, 1]);
+  thing('steps', [1.2, 0.45, 0.9], 0, 0, D / 2 + 0.3, [0, 0, 1], [1.3, 0.2 / 0.45, 0.66]);
+  for (const x of [-0.9, 0.9]) thing('wall_light', [0.12, 0.25, 0.14], x, S + 1.65, D / 2 + 0.07);
+  for (const x of [-4.1, -2.9]) thing('planter', [0.8, 0.9, 0.4], x, 0, D / 2 + 0.25);
+  thing('heat_pump', [1.0, 0.9, 0.4], 3.2, 0, -D / 2 - 0.25, [0, 0, -1]);
+  // the deck in front of the glass doors
+  const dx0 = 1.0, dx1 = 4.8, dz = D / 2 + 0.02, nj = 6;
+  for (let i = 0; i < nj; i++) parts.push({ founded: true, kind: 'joist', L: 2.2, pos: p(dx0 + 0.075 + (dx1 - dx0 - 0.15) * i / (nj - 1), 0.1, dz + 1.1), quat: basis([0, 0, 1], up) });
+  for (let i = 0; i < 14; i++) parts.push({ kind: 'decking', L: dx1 - dx0, pos: p((dx0 + dx1) / 2, 0.2 + 0.0145, dz + 0.085 + i * 0.157), quat: basis(X, up) });
+  thing('bench', [1.5, 0.85, 0.55], 3.6, 0.23, dz + 1.75, [0, 0, -1]);
+  // inside
+  thing('sofa', [2.1, 0.8, 0.9], 2.4, S, -0.6);
+  thing('coffee_table', [1.1, 0.4, 0.6], 2.4, S, 0.8);
+  thing('dining_table', [1.8, 0.75, 0.9], -2.4, S, 0.3);
+  for (const z of [-0.55, 1.15]) thing('dining_chair', [0.45, 0.9, 0.5], -2.4, S, z, [0, 0, z < 0 ? 1 : -1]);
+  return parts;
+}
+
 // What the Prebuilt tab offers.
 export const PREBUILT = {
-  house: { label: 'Modern house', note: '7.2 × 4.8 m · pitched tiled roof · deck', build: house },
+  house: { label: 'Modern house', note: '9.6 × 5.4 m · clay tile roof · deck · furnished', build: modern },
 } satisfies Record<string, { label: string; note: string; build(at: [number, number, number]): Placed[] }>;
 export type PrebuiltKind = keyof typeof PREBUILT;

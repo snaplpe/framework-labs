@@ -78,6 +78,12 @@ Each one loads the scene the way the real thing loads a building. Nothing is scr
 | ??? | Press it and see. | |
 | ??? | Press this one and see, too. | |
 
+Roof coverings. Clay pantiles are a section of their own (six rolls and pans, meshed by Gmsh like every other profile) with a baked clay map; the starter house carries 32 courses of them on four deck panels, each course a separate part held by tile nails and clips (360 N each in tension). A covering fixed over a roof takes the local peak suction (ASCE 7 components and cladding, GCp about -1.1 over 27 degrees) and 0.7 of a tornado's pressure drop, and comes off when that lift beats its weight and its nails for a quarter of a second. Checked on the house: a thunderstorm and a category 1 hurricane leave the roof alone, category 3 strips the tiles and leaves the walls, an EF1 tornado takes most of the tiles, EF2 the tiles and most walls. PVC gutters and downpipes are brittle: they snap into lengths, they do not fold.
+
+Fittings and furniture (51 of them, `kits.ts`) are rigid boxes at their real masses, drawn from simple solids; glass ones break at a set force.
+
+Earthquake: the P wave arrives first, mostly vertical; the S waves follow 7% of the duration later; vertical peak is two thirds of horizontal (Newmark and Hall); the two strongest levels add a single out-and-back lurch of 0.25 or 0.5 m over 2 s, the near-fault pulse. Flood: a surge carries silt at 1100 kg/m³ and its leading edge hits 1.5 times as hard as the steady flow behind it (ASCE 7 chapter 6); a fifth level, Great tsunami, is 10 m deep at 12 m/s.
+
 Reported utilisation stops at what a part can carry: 115% for a ductile member (plastic capacity plus strain hardening; what the load asks beyond that goes into folding it) and 500% for anything else (past that it is breaking, not carrying). The far end of a tumbling part never sweeps faster than 30 m/s, so long things turn slowly.
 
 Loose things and the wind. A sheet lying flat is lifted by ½ρU²·0.3 plus 15% of a tornado's pressure drop, which puts take-off where Wills, Lee and Wyatt (2002) put it: when ½ρU²·C_F passes its weight per square metre. Checked: 12 mm plywood flies in a gale's gusts, a 300 kg concrete block does not move in an EF1 tornado, paving flags stay down below EF3, a 5 t slab goes only at EF5. Wall and roof panels carry the weight of their finish (render 36, brick slips 45, cladding 12, tiles 55 kg/m²) on top of their timber.
