@@ -126,21 +126,21 @@ export function modern(at: [number, number, number]): Placed[] {
   for (let i = 0; i < 4; i++) parts.push({ kind: 'ridge_clay', L: (W + 0.5) / 4 - 0.004, pos: p(-(W + 0.5) / 2 + (W + 0.5) / 4 * (i + 0.5), top + rise + R / c + 0.012, 0), quat: basis(X, up) });
   for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) parts.push({ kind: 'downpipe', L: H, pos: p(x, S + H / 2, -D / 2 - 0.036), quat: basis(up, [0, 0, -1]) });
   // outside
-  thing('chimney', [0.6, 1.4, 0.6], -W / 2 - 0.3, 0, -0.9, [-1, 0, 0], [1, (S + H + rise + 0.7) / 1.4, 1]);
-  thing('steps', [1.2, 0.45, 0.9], 0, 0, D / 2 + 0.3, [0, 0, 1], [1.3, 0.2 / 0.45, 0.66]);
-  for (const x of [-0.9, 0.9]) thing('wall_light', [0.12, 0.25, 0.14], x, S + 1.65, D / 2 + 0.07);
-  for (const x of [-4.1, -2.9]) thing('planter', [0.8, 0.9, 0.4], x, 0, D / 2 + 0.25);
-  thing('heat_pump', [1.0, 0.9, 0.4], 3.2, 0, -D / 2 - 0.25, [0, 0, -1]);
+  thing('chimney', [0.64, 1.505, 0.64], -W / 2 - 0.32, 0, -0.9, [-1, 0, 0], [1, (S + H + rise + 0.7) / 1.505, 1]);
+  thing('steps', [1.2, 0.456, 0.9], 0, 0, D / 2 + 0.3, [0, 0, 1], [1.3, 0.2 / 0.456, 0.66]);
+  for (const x of [-0.9, 0.9]) thing('wall_light', [0.11, 0.242, 0.143], x, S + 1.65, D / 2 + 0.0715);
+  for (const x of [-4.1, -2.9]) thing('planter', [0.83, 0.942, 0.456], x, 0, D / 2 + 0.27);
+  thing('heat_pump', [1.06, 0.89, 0.44], 3.2, 0, -D / 2 - 0.27, [0, 0, -1]);
   // the deck in front of the glass doors
   const dx0 = 1.0, dx1 = 4.8, dz = D / 2 + 0.02, nj = 6;
   for (let i = 0; i < nj; i++) parts.push({ founded: true, kind: 'joist', L: 2.2, pos: p(dx0 + 0.075 + (dx1 - dx0 - 0.15) * i / (nj - 1), 0.1, dz + 1.1), quat: basis([0, 0, 1], up) });
   for (let i = 0; i < 14; i++) parts.push({ kind: 'decking', L: dx1 - dx0, pos: p((dx0 + dx1) / 2, 0.2 + 0.0145, dz + 0.085 + i * 0.157), quat: basis(X, up) });
-  thing('bench', [1.5, 0.85, 0.55], 3.6, 0.23, dz + 1.75, [0, 0, -1]);
+  thing('bench', [1.5, 0.885, 0.564], 3.6, 0.23, dz + 1.75, [0, 0, -1]);
   // inside
-  thing('sofa', [2.1, 0.8, 0.9], 2.4, S, -0.6);
-  thing('coffee_table', [1.1, 0.4, 0.6], 2.4, S, 0.8);
-  thing('dining_table', [1.8, 0.75, 0.9], -2.4, S, 0.3);
-  for (const z of [-0.55, 1.15]) thing('dining_chair', [0.45, 0.9, 0.5], -2.4, S, z, [0, 0, z < 0 ? 1 : -1]);
+  thing('sofa', [2.1, 0.78, 0.9], 2.4, S, -0.6);
+  thing('coffee_table', [1.1, 0.468, 0.6], 2.4, S, 0.8);
+  thing('dining_table', [1.8, 0.832, 0.9], -2.4, S, 0.3);
+  for (const z of [-0.55, 1.15]) thing('dining_chair', [0.43, 0.903, 0.475], -2.4, S, z, [0, 0, z < 0 ? 1 : -1]);
   return parts;
 }
 

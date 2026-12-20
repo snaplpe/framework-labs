@@ -259,6 +259,13 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       body = world.createRigidBody(bodyDesc(pos, quat).setAdditionalMassProperties(m, { x: 0, y: -d[1] * 0.12, z: 0 }, { x: m * (d[1] * d[1] + d[2] * d[2]) / 12, y: m * (d[0] * d[0] + d[2] * d[2]) / 12, z: m * (d[0] * d[0] + d[1] * d[1]) / 12 }, QI));
       world.createCollider(R.ColliderDesc.cuboid(d[0] / 2, hb, d[2] / 2).setTranslation(0, clear / 2, 0).setDensity(0).setFriction(K.friction ?? 0.6).setRestitution(0.05), body);
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) world.createCollider(R.ColliderDesc.ball(wheel).setTranslation(sx * (d[0] / 2 - wheel * 1.9), -d[1] / 2 + wheel, sz * (d[2] / 2 - wheel * 0.6)).setDensity(0).setFriction(0.08).setRestitution(0.05), body);
+    } else if ((K as { hit?: number[][] }).hit?.length) {
+      // A fitting or a piece of furniture that is not simply a box: a table is a top on four legs, a parasol a base, a pole and a
+      // canopy. Other things bump into those boxes, not into the space between them. Mass and inertia are the whole thing's.
+      const hit = (K as { hit?: number[][] }).hit!.map(h => { const o = h.slice(); for (let k = 0; k < 3; k++) { const lo = Math.max(-0.5, h[k] - h[k + 3] / 2), hi = Math.min(0.5, h[k] + h[k + 3] / 2); o[k] = (lo + hi) / 2; o[k + 3] = hi - lo; } return o; }), m = K.density * d[0] * d[1] * d[2]; let vol = 0, cy = 0;
+      for (const h of hit) { const v = h[3] * h[4] * h[5]; vol += v; cy += v * h[1]; }
+      body = world.createRigidBody(bodyDesc(pos, quat).setAdditionalMassProperties(m, { x: 0, y: Math.min(0, cy / vol) * d[1], z: 0 }, { x: m * (d[1] * d[1] + d[2] * d[2]) / 12, y: m * (d[0] * d[0] + d[2] * d[2]) / 12, z: m * (d[0] * d[0] + d[1] * d[1]) / 12 }, QI));
+      for (const h of hit) world.createCollider(R.ColliderDesc.cuboid(Math.max(0.005, h[3] * d[0] / 2), Math.max(0.005, h[4] * d[1] / 2), Math.max(0.005, h[5] * d[2] / 2)).setTranslation(h[0] * d[0], h[1] * d[1], h[2] * d[2]).setDensity(0).setFriction(K.friction ?? 0.5).setRestitution(K.bounce ?? 0.03), body);
     } else if (K.model === 'boulder') {
       body = world.createRigidBody(bodyDesc(pos, quat).setAngularDamping(0.6));
       world.createCollider(R.ColliderDesc.ball(d[0] / 2).setDensity(K.density / 0.5236).setFriction(K.friction ?? 0.7).setRestitution(K.bounce ?? 0.1), body);
@@ -268,7 +275,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       world.createCollider(shape.setDensity(K.density).setFriction(K.friction ?? mat.friction).setRestitution(K.bounce ?? 0.03), body);
     }
     return register({ ...carried(), id: nextId++, kind, shape: K.shape, dims: d, scale, checked: !!K.material && !K.model, breaks: K.breaks ?? 0, hit: 0, broken: false, overT: 0, label: K.label, mat, body, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0],
-      mass: K.model === 'car' ? K.density * d[0] * d[1] * d[2] : body.mass(), load: 0, sigma: 0, maxUtil: 0 });
+      mass: K.model === 'car' || (K as { hit?: number[][] }).hit?.length ? K.density * d[0] * d[1] * d[2] : body.mass(), load: 0, sigma: 0, maxUtil: 0 });
   }
   function addMember(kind: MemberKind, pos: Vec3, quat: Quat = QI, L: number = MEMBERS[kind].L, vel: { lin: Vec3; ang: Vec3 } | null = null, uo = 0,
     scale: [number, number] = [1, 1], fullL: number = L): Member {
@@ -688,9 +695,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (obj.held) { const f: Vec3 = [0, obj.mass * G, 0]; pts.push([obj.grabX, dot(f, ex), dot(f, ey), dot(f, ez), -1]); }   // the hand carrying it
     // fixings: each passes a force and a moment into the member where it is fixed. The moment goes in as a pair of forces at the two ends
     // of the length the parts overlap, the way a beam built into a wall levers against the near and far edges of its pocket.
+    let runLo = Infinity, runHi = -Infinity;
     for (const l of mine) {
       const sg = l.a === obj ? 1 : -1, P = linkPoint(l), r: Vec3 = [P[0] - t.x, P[1] - t.y, P[2] - t.z], lap = lapAlong(obj, l.a === obj ? l.b : l.a), d = clamp(lap[1], 0.06, L / 2);
       const x = clamp(lap[0], -L / 2 + d / 2, L / 2 - d / 2), F: Vec3 = [sg * l.Fi[0], sg * l.Fi[1], sg * l.Fi[2]];
+      runLo = Math.min(runLo, x - d / 2); runHi = Math.max(runHi, x + d / 2);
       const m = cross([r[0] - x * ex[0], r[1] - x * ex[1], r[2] - x * ex[2]], F), M: Vec3 = [sg * l.Mi[0] + m[0], sg * l.Mi[1] + m[1], sg * l.Mi[2] + m[2]];
       const mz = dot(M, ez) / d, my = dot(M, ey) / d;
       pts.push([x, dot(F, ex), dot(F, ey), dot(F, ez), -1], [x + d / 2, 0, mz, -my, -1], [x - d / 2, 0, -mz, my, -1]);
@@ -733,10 +742,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const D = sec.Izz * sec.Iyy - sec.Iyz * sec.Iyz, hull = sec.hull;
     const settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
     let maxU = 0, maxK = 0, mode: Mode = 'bending', sig = 0, cap = ft, ten = 0, tenK = 0, tenY = 0, tenZ = 0, nsum = 0, blow = 0, blowK = 0;
+    // a run fixed on brackets (a gutter on its fascia) spans from bracket to bracket, not from one end of the run to the other: while it
+    // is still fixed, its bending is that of the short span, which is less by the square of the ratio
+    const clips = (MEMBERS[obj.kind] as { clips?: number } | undefined)?.clips ?? 0;
+    const run = clips > 0 && runHi > runLo ? Math.min(1, (clips / Math.max(clips, runHi - runLo)) ** 2) : 1;
     for (let k = 0; k < n; k++) {
       const x = xs[k];
       let mz = 0, my = 0, ax = 0, vy = 0, vz = 0;
       for (const p of pts) if (p[0] < x) { const a = x - p[0]; mz += p[2] * a; my += p[3] * a; ax -= p[1]; vy += p[2]; vz += p[3]; }
+      mz *= run; my *= run;
       { const b = (Math.abs(mz) / sec.Sz + Math.abs(my) / sec.Sy + Math.abs(ax) / sec.A) / ft; if (b > blow) { blow = b; blowK = k; } }     // this instant, unsmoothed
       obj.Mz[k] += alpha * (mz - obj.Mz[k]); obj.My[k] += alpha * (my - obj.My[k]);
       obj.N[k] += alpha * (ax - obj.N[k]); obj.Vy[k] += alpha * (vy - obj.Vy[k]); obj.Vz[k] += alpha * (vz - obj.Vz[k]);

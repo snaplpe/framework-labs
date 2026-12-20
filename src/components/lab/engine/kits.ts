@@ -7,11 +7,12 @@ export type Put = (shape: 'b' | 'r' | 'c' | 'x' | 'z' | 's' | 'k', x: number, y:
 // finishes, by number: [colour, roughness, metalness, glow]
 export const GLASS = 1;
 export const FINISH: [number, number, number, number?][] = [
-  [0xf2f1ec, 0.5, 0], [0x9cc3d4, 0.05, 0], [0x2c3035, 0.55, 0.2], [0xc9ccd0, 0.25, 1], [0x101112, 0.9, 0],            // 0 white, 1 glass, 2 charcoal, 3 chrome, 4 rubber
+  [0xf2f1ec, 0.5, 0], [0x9cc3d4, 0.05, 0], [0x2c3035, 0.55, 0.2], [0xdcdee1, 0.22, 0.75], [0x101112, 0.9, 0],            // 0 white, 1 glass, 2 charcoal, 3 chrome, 4 rubber
   [0xb08a5a, 0.6, 0], [0x5a3d2b, 0.55, 0], [0x8a8f96, 0.95, 0], [0x2f3e5c, 0.95, 0], [0xf7f7f5, 0.12, 0],             // 5 oak, 6 walnut, 7 grey cloth, 8 navy cloth, 9 glazed ceramic
   [0xa9aaa6, 0.85, 0], [0xb5603c, 0.8, 0], [0x3f6b3a, 0.9, 0], [0xb08d57, 0.3, 1], [0x0b0d10, 0.08, 0.3],             // 10 concrete, 11 terracotta, 12 leaf, 13 brass, 14 screen
-  [0x8e4a3a, 0.85, 0], [0xffe2a8, 0.4, 0, 1.6], [0x3a2a1e, 1, 0], [0xb7bcc2, 0.35, 0.9], [0xd9d0c0, 0.8, 0],          // 15 brick, 16 lit lamp, 17 soil, 18 brushed steel, 19 linen
+  [0x8e4a3a, 0.85, 0], [0xffe2a8, 0.4, 0, 1.6], [0x3a2a1e, 1, 0], [0xc6cace, 0.4, 0.5], [0xd9d0c0, 0.8, 0],          // 15 brick, 16 lit lamp, 17 soil, 18 brushed steel, 19 linen
   [0x5b9bb5, 0.1, 0], [0x7d8f7a, 0.6, 0], [0xd8b98a, 0.6, 0], [0x23402a, 0.6, 0], [0xb3121a, 0.4, 0.2],               // 20 water, 21 sage paint, 22 birch, 23 dark green, 24 red
+  [0xeceae4, 0.95, 0], [0x3a3d42, 0.55, 0.3], [0xd5d7da, 0.5, 0], [0xc8c4ba, 0.9, 0], [0xc59a3a, 0.95, 0], [0x5f8f45, 0.85, 0],  // 25 mattress, 26 dark metal, 27 plastic, 28 stone, 29 mustard cloth, 30 young leaf
 ];
 
 const legs = (p: Put, top: number, inset: number, t: number, m: number) => { for (const x of [-1, 1]) for (const z of [-1, 1]) p('b', x * (0.5 - inset), (top - 0.5) / 2, z * (0.5 - inset), t, top + 0.5, t * 1.6, m); };

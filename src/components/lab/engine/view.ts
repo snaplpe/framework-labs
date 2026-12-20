@@ -10,6 +10,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { KITS, FINISH, GLASS } from './kits';
+import { loadKits, type BakedKit } from './kitmesh';
+import { createMeadow } from './meadow';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -232,7 +234,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
   // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
   type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck' | 'boulder' | 'kit';
+  let baked: Map<string, BakedKit> | null = null;           // the Blender-made fittings, once they have loaded
   function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean, style = '') {
+    const b = model === 'kit' && baked ? baked.get(style) : null;
+    if (b) {
+      const g = b.geo.clone(); g.scale(W / b.dims[0], H / b.dims[1], D / b.dims[2]);
+      if (broken) { const keep = g.groups.filter((q) => q.materialIndex !== GLASS); g.clearGroups(); for (const q of keep) g.addGroup(q.start, q.count, q.materialIndex); }
+      return g;
+    }
     const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
     const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
     const rod = (x: number, y: number, z: number, r: number, len: number, m: number) => { const g = new THREE.CylinderGeometry(r, r, len, 12); g.translate(x, y, z); geos.push(g); mi.push(m); };
@@ -349,12 +358,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     geo.groups.forEach((g, i) => { g.materialIndex = mi[keep[i]]; });
     return geo;
   }
-  const kitMats = (ghost: boolean): THREE.Material[] => FINISH.map(([color, roughness, metalness, glow], i) => {
-    if (i === GLASS) return glassMat(ghost, false, 0x9cc3d4);
-    const key = `kit|${i}|${ghost ? 1 : 0}`; let m = matCache.get(key);
-    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive: glow ? color : 0x000000, emissiveIntensity: glow ?? 0, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
-    return m;
-  });
+  const kitSets = new Map<string, THREE.Material[]>();
+  const kitMats = (ghost: boolean): THREE.Material[] => {
+    const lit = !!baked, key = `${ghost ? 1 : 0}${lit ? 1 : 0}`; let set = kitSets.get(key);
+    if (!set) kitSets.set(key, (set = FINISH.map(([color, roughness, metalness, glow], i) => i === GLASS ? glassMat(ghost, false, 0x9cc3d4)
+      : new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive: glow ? color : 0x000000, emissiveIntensity: glow ?? 0, envMapIntensity: 1.1, vertexColors: lit, transparent: ghost, opacity: ghost ? 0.5 : 1 }))));
+    return set;
+  };
   const paintMat = (color: number, ghost: boolean, gloss: boolean) => {
     const key = `paint|${color}|${ghost ? 1 : 0}|${gloss ? 1 : 0}`; let m = matCache.get(key);
     if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: gloss ? 0.55 : 0, roughness: gloss ? 0.28 : 0.35, envMapIntensity: 1.4, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
@@ -697,6 +707,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const t = e.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (k.length === 1) { typed = (typed + k).slice(-5); if (typed === 'apple') { typed = ''; toMeadow(); } }
     if (k === 'l') { attach(); return; }
     if (k === 'u') { detach(); return; }
     const rot = ({ q: ['yaw', 15], e: ['yaw', -15], r: ['yaw', 90], f: ['roll', 90], t: ['pitch', 90] } as const)[k as 'q' | 'e' | 'r' | 'f' | 't'];
@@ -881,6 +892,21 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const sizeWatch = new ResizeObserver(resize); sizeWatch.observe(canvas); resize();
   // ---------- simulated disasters ----------
   const ZERO3: Vec3 = [0, 0, 0];
+  // ---------- the hidden hill: type "apple" ----------
+  const meadow = createMeadow(THREE, { scene, renderer, sun, hemi, floor, floorY: -PLATFORM.thick, centre: [-5, 0] });
+  let typed = '';
+  const toMeadow = () => {
+    // grass grows everywhere except under what stands on the ground
+    const off: [number, number, number, number][] = [[-PLATFORM.x / 2 - 0.05, PLATFORM.x / 2 + 0.05, -PLATFORM.z / 2 - 0.05, PLATFORM.z / 2 + 0.05]];
+    for (const p of sim.objects) { const t = p.body.translation(), q = p.body.rotation(), Q = new THREE.Quaternion(q.x, q.y, q.z, q.w), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      for (let c = 0; c < 8; c++) { const v = new THREE.Vector3((c & 1 ? 1 : -1) * p.half[0], (c & 2 ? 1 : -1) * p.half[1], (c & 4 ? 1 : -1) * p.half[2]).applyQuaternion(Q); [v.x + t.x, v.y + t.y, v.z + t.z].forEach((w, a) => { lo[a] = Math.min(lo[a], w); hi[a] = Math.max(hi[a], w); }); }
+      if (lo[1] < -PLATFORM.thick + 0.3 && hi[0] - lo[0] > 0.15 && hi[2] - lo[2] > 0.15) off.push([lo[0] - 0.04, hi[0] + 0.04, lo[2] - 0.04, hi[2] + 0.04]); }
+    const on = meadow.toggle(off); opts.onToast(on ? 'You found the hill.' : 'Back in the lab.', 'ok');
+  };
+  loadKits(THREE).then((m) => { if (!alive) return; baked = m;
+    for (const k of Array.from(solidGeo.keys())) if ((SOLIDS[k.split('|')[0] as SolidKind] as { model?: string }).model === 'kit') solidGeo.delete(k);
+    for (const p of sim.objects) { const v = views.get(p.id); if (v && !isMember(p) && (SOLIDS[p.kind] as { model?: string }).model === 'kit') v.mesh.geometry = solidLook(p.kind, p.dims, false, !!p.broken).geo; }
+  }).catch(() => { /* the simple versions stay */ });
   const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick });
   let damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -942,6 +968,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (dt > 0) sim.step(dt);
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
     effects.update(sim.hazard ? hazard : null, sim, fx);
+    meadow.update(fx, hazard && sim.hazard ? hazard.ground : ZERO3, camera);
     const g = hazard && sim.hazard ? hazard.ground : ZERO3;
     platform.position.set(g[0], g[1] - PLATFORM.thick / 2, g[2]); floor.position.set(g[0] - 5, g[1] - PLATFORM.thick, g[2]);
     handleEvents();
@@ -999,7 +1026,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      effects.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      meadow.dispose(); effects.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
