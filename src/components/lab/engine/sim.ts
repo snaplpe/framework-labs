@@ -59,7 +59,8 @@ export type Vec3 = [number, number, number];
 export interface Quat { x: number; y: number; z: number; w: number }
 const QI: Quat = { x: 0, y: 0, z: 0, w: 1 };
 
-export const PLATFORM = { x: 8, z: 6, thick: 0.3 };
+export const PLATFORM = { x: 32, z: 20, thick: 0 };   // the work slab is flush with the lab floor: it is a painted surface, not a step,
+                                                      // so hiding it during a simulation or a scene change moves nothing and breaks nothing
 export const FLOOR = 160;             // the lab floor around the platform, metres square
 
 // ---- small vector helpers (plain arrays) ----
@@ -209,10 +210,14 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   world.integrationParameters.contact_natural_frequency = CONTACT_HZ;
 
   const ground = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
-  world.createCollider(R.ColliderDesc.cuboid(PLATFORM.x / 2, PLATFORM.thick / 2, PLATFORM.z / 2)
-    .setTranslation(0, -PLATFORM.thick / 2, 0).setFriction(0.7).setRestitution(0.02), ground);
-  world.createCollider(R.ColliderDesc.cuboid(FLOOR / 2, 0.5, FLOOR / 2)            // the lab floor the platform stands on
-    .setTranslation(0, -PLATFORM.thick - 0.5, 0).setFriction(0.8).setRestitution(0.02), ground);
+  // The slab and the lab floor around it: one flush surface at y = 0. It is laid as a grid of 8 x 6 m flags rather than one
+  // big cuboid, because Rapier against a face tens of metres across goes quietly wrong twice over: contactCollider (which
+  // attach() and anchor() lean on) stops reporting resting contact, and the contact manifold under a small foot collapses
+  // toward a point, so a strut that should stand clamped stands pinned. Flags the size of the old 8 x 6 platform behave.
+  // A tile is centred on the origin, so nothing in the middle of the work slab stands on a seam.
+  for (let gx = -10; gx <= 10; gx++) for (let gz = -13; gz <= 13; gz++)
+    world.createCollider(R.ColliderDesc.cuboid(4, 0.15, 3)
+      .setTranslation(gx * 8, -0.15, gz * 6).setFriction(0.75).setRestitution(0.02), ground);
 
   // Rapier's stored contact impulse is slightly larger than force x dt (solver sub-stepping),
   // so measure the ratio once on a 1 kg cube at rest and divide it out.

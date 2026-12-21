@@ -92,7 +92,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   sun.position.set(5.5, 10, 4.5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(4096, 4096);
-  Object.assign(sun.shadow.camera, { left: -19, right: 9, top: 12, bottom: -10, near: 1, far: 44 });      // wide enough for the house beside the platform
+  Object.assign(sun.shadow.camera, { left: -24, right: 18, top: 16, bottom: -13, near: 1, far: 54 });      // wide enough for the whole slab, house included
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4;
   scene.add(sun);
 
@@ -149,7 +149,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // ---------- the platform and the lab floor ----------
   // Platform top: trowelled concrete with a painted survey grid, drawn once on a canvas.
-  const PX = 200;                                         // texture pixels per metre
+  const PX = 100;                                         // texture pixels per metre
   const platformTop = (() => {
     const w = PLATFORM.x * PX, h = PLATFORM.z * PX, c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d')!;
@@ -173,16 +173,17 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     g.strokeStyle = 'rgba(37,99,235,.7)'; g.lineWidth = 8; g.strokeRect(4, 4, w - 8, h - 8);
     g.fillStyle = g.strokeStyle = 'rgba(30,64,150,.85)'; g.lineWidth = 3;
     g.font = '600 27px Inter, ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif';
-    g.fillText('Framework Labs  ·  platform 8 × 6 m  ·  grid 0.5 m', 30, h - 26);
+    g.fillText('Framework Labs  ·  work slab 32 × 20 m  ·  grid 0.5 m', 30, h - 26);
     g.beginPath(); g.moveTo(30, h - 78); g.lineTo(30 + PX, h - 78); g.moveTo(30, h - 88); g.lineTo(30, h - 68); g.moveTo(30 + PX, h - 88); g.lineTo(30 + PX, h - 68); g.stroke();
     g.fillText('1 m', 30 + PX + 12, h - 68);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso;
     return t;
   })();
-  const sideMat = new THREE.MeshStandardMaterial({ color: 0xa7adb6, roughness: 0.95 });
-  const platform = new THREE.Mesh(new THREE.BoxGeometry(PLATFORM.x, PLATFORM.thick, PLATFORM.z),
-    [sideMat, sideMat, new THREE.MeshStandardMaterial({ map: platformTop, roughness: 0.9 }), sideMat, sideMat, sideMat]);
-  platform.position.y = -PLATFORM.thick / 2; platform.receiveShadow = true; platform.castShadow = true;
+  // The slab is flush with the lab floor — paint on concrete, not a raised deck — so it can vanish under a simulation or another
+  // scene without anything on it moving: the ground the physics stands on is the same with it or without it.
+  const platform = new THREE.Mesh(new THREE.PlaneGeometry(PLATFORM.x, PLATFORM.z),
+    new THREE.MeshStandardMaterial({ map: platformTop, roughness: 0.9 }));
+  platform.rotation.x = -Math.PI / 2; platform.position.y = 0.0015; platform.receiveShadow = true;
   scene.add(platform);
   // The floor the platform stands on: catches shadows and anything that falls off, and fades out into the page.
   const fade = (() => {
@@ -194,7 +195,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   })();
   const floorMat = new THREE.MeshStandardMaterial({ roughness: 0.96, transparent: true, alphaMap: fade });
   const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 64), floorMat);
-  floor.rotation.x = -Math.PI / 2; floor.position.set(-5, -PLATFORM.thick, 0); floor.receiveShadow = true;
+  floor.rotation.x = -Math.PI / 2; floor.position.set(-5, -0.001, 0); floor.receiveShadow = true;
   scene.add(floor);
 
   // The scene sits on the page's own background colour and follows the light / dark theme.
@@ -897,7 +898,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let typed = '';
   const toMeadow = () => {
     // grass grows everywhere except under what stands on the ground
-    const off: [number, number, number, number][] = [[-PLATFORM.x / 2 - 0.05, PLATFORM.x / 2 + 0.05, -PLATFORM.z / 2 - 0.05, PLATFORM.z / 2 + 0.05]];
+    const off: [number, number, number, number][] = [];   // the slab is hidden on the hill, so grass grows there too
     for (const p of sim.objects) { const t = p.body.translation(), q = p.body.rotation(), Q = new THREE.Quaternion(q.x, q.y, q.z, q.w), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
       for (let c = 0; c < 8; c++) { const v = new THREE.Vector3((c & 1 ? 1 : -1) * p.half[0], (c & 2 ? 1 : -1) * p.half[1], (c & 4 ? 1 : -1) * p.half[2]).applyQuaternion(Q); [v.x + t.x, v.y + t.y, v.z + t.z].forEach((w, a) => { lo[a] = Math.min(lo[a], w); hi[a] = Math.max(hi[a], w); }); }
       if (lo[1] < -PLATFORM.thick + 0.3 && hi[0] - lo[0] > 0.15 && hi[2] - lo[2] > 0.15) off.push([lo[0] - 0.04, hi[0] + 0.04, lo[2] - 0.04, hi[2] + 0.04]); }
@@ -970,7 +971,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     effects.update(sim.hazard ? hazard : null, sim, fx);
     meadow.update(fx, hazard && sim.hazard ? hazard.ground : ZERO3, camera);
     const g = hazard && sim.hazard ? hazard.ground : ZERO3;
-    platform.position.set(g[0], g[1] - PLATFORM.thick / 2, g[2]); floor.position.set(g[0] - 5, g[1] - PLATFORM.thick, g[2]);
+    platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
+    platform.visible = !sim.hazard && !meadow.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
     handleEvents();
     syncViews();
     updateArrows();
