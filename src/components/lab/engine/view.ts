@@ -23,6 +23,7 @@ import { cutMesh, isHollow, noise, rod, roughMesh, stub, zonesOf, type Bar, type
 import { bitOf, BITS, createDebris } from './debris';
 import { createTorrent } from './torrent';
 import { createSkyLight } from './sky';
+import { FORMS } from './forms';
 import { createPost } from './post';
 import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
@@ -432,17 +433,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   type Edge = { m: number; uv(p: number[], run: number, x: number): UV };
   interface Look { name: string; mats: THREE.Material[]; ghost: THREE.Material[]; shards: THREE.Material[]; edge(a: number[], b: number[], perimeter: number): Edge; cap: { m: number; uv(p: number[]): UV } }
   const looks = new Map<MemberKind, Look>();
+  const railhead = (ghost: boolean, own: string) => { const key = `railhead|${ghost ? 1 : 0}|${own}`; let m = matCache.get(key); if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color: 0xc3c7cc, metalness: 1, roughness: 0.2, envMapIntensity: 1.25, transparent: ghost, opacity: ghost ? 0.5 : 1, shadowSide: THREE.DoubleSide }))); return m; };
   function lookOf(kind: MemberKind): Look {
     let look = looks.get(kind);
     if (look) return look;
     const sk = KINDS[kind].skin, around = sk.panel || sk.paper ? 'true' : sk.around ?? 'mirror', mirror = around === 'mirror';
     const size = (n: string) => TEXTURES[n] ?? { w: 1, h: 1 };
     const make = (ghost: boolean, own = ''): THREE.Material[] => {
-      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3, own), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86, own); return [pane, rim, rim, pane]; }
+      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3, own), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86, own); return [pane, rim, rim, pane, rim]; }
       const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint, own });
       const cap = typeof sk.cap === 'number' ? plain(sk.cap, ghost, true, own) : pbr(sk.cap, { relief: sk.relief, ghost, own });
       const edge = sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint, own }) : face;
-      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost, own }) : face];
+      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost, own }) : face, kind === 'rail' ? railhead(ghost, own) : kind === 'scaffold_board' ? pbr('galv', { ghost, own, shine: 1.2 }) : face];
     };
     const f = size(sk.face), c = typeof sk.cap === 'string' ? size(sk.cap) : { w: 1, h: 1 }, at = sk.capAt ?? [0, 0], v0 = sk.v0 ?? 0;
     let edge: Look['edge'];
@@ -450,11 +452,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1 ? { m: 0, uv: (p, _r, x) => [x / 2.4, (a[0] > 0 ? 0 : 0.5) + (p[1] + 0.6) / 2.4] } : { m: 0, uv: (_p, _r, x) => [x / 2.4, 0.25] };
     else if (sk.panel) {
       const e = size(sk.panel.edge), bk = sk.panel.back ? size(sk.panel.back) : f;
-      edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1
+      edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1 || (kind === 'wall_clad' && a[0] > 0.02 && b[0] > 0.02)      // the gaps between the boards belong to the cladding
         ? (a[0] < 0 && sk.panel!.back ? { m: 3, uv: (p, _r, x) => [x / bk.w, p[1] / bk.h + 0.5] } : { m: 0, uv: (p, _r, x) => [x / f.w, p[1] / f.h + 0.5] })
         : { m: 2, uv: (p, _r, x) => [x / e.w, p[0] / e.h + 0.5] };
     } else if (around === 'true') edge = () => ({ m: 0, uv: (_p, run, x) => [x / f.w, (run + v0) / f.h] });
     else if (around === 'fit') edge = (_a, _b, P) => ({ m: 0, uv: (_p, run, x) => [x / f.w, run / P] });
+    else if (kind === 'rail') { const top = Math.max(...KINDS.rail.section.outer.map((p) => p[0])); edge = (a, b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: a[0] > top - 0.0042 && b[0] > top - 0.0042 ? 4 : 0, uv: (_p, run, x) => [x / f.w, run * k] }; }; }     // where the wheels run it is worn bright
     else edge = (_a, _b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: 0, uv: (_p, run, x) => [x / f.w, run * k] }; };   // whole mirror periods round the profile: no seam anywhere
     look = { name: sk.face, mats: make(false), ghost: make(true), shards: make(false, 'shard'), edge, cap: { m: 1, uv: (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
     looks.set(kind, look);
@@ -556,7 +559,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   interface PartView {
     o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
-    geo?: THREE.BufferGeometry; vk?: Uint8Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
+    geo?: THREE.BufferGeometry; vk?: Uint8Array; vf?: Float32Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
   }
 
   // How ragged the end of a snapped member is: how far the break stands out from a straight cut at every point of the section. Both pieces ask
@@ -577,15 +580,58 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // A member is its cross-section swept along its length; each station's ring of vertices is moved every frame to show the bend.
   function buildMember(o: Member, every = quality === 'max' ? 1 : 2) {
-    const style = lookOf(o.kind), loops = [o.sec.outer, ...o.sec.holes], n = NS + 1;
+    const style = lookOf(o.kind), form = every === 1 && !(o.kind === 'rebar' && sim.objects.filter((q) => q.kind === 'rebar').length > 12) ? FORMS[o.kind] : undefined, loops = [form?.outline ? form.outline(o.sec.outer as [number, number][], o.scale) : o.sec.outer, ...o.sec.holes], vf: number[] = [];
     const [sy, sz] = o.scale, raw = (p: number[]) => [p[0] / sy, p[1] / sz];        // maps are laid on the profile as designed, then stretch with it
     const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], bx: number[] = [], by: number[] = [], bz: number[] = [];
-    const idx: number[][] = [[], [], [], []];
-    const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV, x = 0) => { pos.push(o.xs[k] + x, y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); bx.push(x); by.push(y); bz.push(z); return pos.length / 3 - 1; };
+    const idx: number[][] = [[], [], [], [], []];
+    const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV, x = 0, f = 0) => { vf.push(f); pos.push(o.xs[k] + x, y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); bx.push(x); by.push(y); bz.push(z); return pos.length / 3 - 1; };
     // Where it has snapped off, the end is as ragged as its material leaves it: the regular rings of points stop short of that, at `from` and `to`.
     const torn = o.ends.map((e) => (e ? raggedness(o, e) : null)), dx = o.L / NS, from = torn[0] ? Math.min(NS >> 1, Math.ceil(torn[0].most / dx + 0.2)) : 0, to = torn[1] ? NS - Math.min((NS >> 1) - 1, Math.ceil(torn[1].most / dx + 0.2)) : NS;
+    // ---- parts with a shape of their own along their length: rings of points where it changes, joined to the two stations each lies between
+    const X0 = o.uo + o.L / 2, Lw = o.fullL, r0 = Math.hypot(o.sec.outer[0][0], o.sec.outer[0][1]);
+    const stand = (X: number, y: number, z: number, side = 0): [number, number] => { if (form?.out) { const l = Math.hypot(y, z) || 1, d = form.out(X, (Math.atan2(z, y) / (2 * Math.PI) + 1) % 1, Lw, r0, side); return [y + y / l * d, z + z / l * d]; } return form?.lift ? [y + form.lift(X, y, side), z] : [y, z]; };
+    interface Ring { X: number; k: number; x: number; f: number; side: number }
+    function ringsOf(): Ring[] {
+      const a = X0 + o.xs[from], b = X0 + o.xs[to], at: [number, number][] = []; for (let k = from; k <= to; k++) at.push([X0 + o.xs[k], 0]); for (const X of form!.rings?.(Lw) ?? []) if (X > a + 1e-6 && X < b - 1e-6) at.push([X, 0]); for (const X of form!.steps?.(Lw) ?? []) if (X > a + 1e-6 && X < b - 1e-6) at.push([X, -1], [X, 1]);
+      at.sort((p, q) => p[0] - q[0] || p[1] - q[1]); const jumps = at.filter((p) => p[1]); return at.filter(([X, s], i) => s || (!jumps.some((p) => Math.abs(p[0] - X) < 2e-4) && (!i || X - at[i - 1][0] > 2e-4))).map(([X, s]): [number, number] => [X, s || (X < 1e-5 ? 1 : X > Lw - 1e-5 ? -1 : 0)]).map(([X, side]) => { const t = (X - X0 - o.xs[0]) / dx, k = Math.min(NS - 1, Math.max(0, Math.floor(t + 1e-6))), f = Math.min(1, Math.max(0, t - k)); return f > 0.9999 ? { X, k: k + 1, x: 0, f: 0, side } : { X, k, x: f * dx, f, side }; });
+    }
+    function shaped(pts: number[][]) {
+      const E = pts.length, base = pts.map(raw), runs = [0]; for (let j = 0; j < E; j++) { const a = base[j], b = base[(j + 1) % E]; runs.push(runs[j] + Math.hypot(b[0] - a[0], b[1] - a[1])); } const P = runs[E], rs = ringsOf(), h = 4e-4;
+      if (form!.out) {                                       // round ones: one skin, its slopes taken from the shape itself
+        const st = style.edge(base[0], base[1], P); let prev = -1; for (const q of rs) {
+          let first = -1; for (let j = 0; j <= E; j++) {
+            const p = pts[j % E], l = Math.hypot(p[0], p[1]) || 1, c = p[0] / l, s = p[1] / l, at = stand(q.X, p[0], p[1]), u = stand(q.X + h, p[0], p[1]), v = stand(q.X - h, p[0], p[1]), w1 = stand(q.X, p[0] - s * h, p[1] + c * h), w0 = stand(q.X, p[0] + s * h, p[1] - c * h);
+            const R = Math.hypot(at[0], at[1]), sx = (Math.hypot(u[0], u[1]) - Math.hypot(v[0], v[1])) / (2 * h), sa = (Math.hypot(w1[0], w1[1]) - Math.hypot(w0[0], w0[1])) / (2 * h) * l / R, m = Math.hypot(1, sx, sa);
+            const i = push(q.k, at[0], at[1], -sx / m, (c + s * sa) / m, (s - c * sa) / m, st.uv(base[j % E], runs[j], q.X), q.x, q.f); if (!j) first = i; else if (prev >= 0) idx[st.m].push(prev + j - 1, prev + j, first + j - 1, prev + j, first + j, first + j - 1);
+          } prev = first;
+        } return;
+      }
+      for (let j = 0; j < E; j++) {                          // flat ones: side by side, with a riser at every step
+        const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], st = style.edge(ua, ub, P), dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz), ny = dz / l, nz = -dy / l; let prev = -1, was: Ring | null = null;
+        for (const q of rs) {
+          const pa = stand(q.X, a[0], a[1], q.side), pb = stand(q.X, b[0], b[1], q.side), X1 = q.X + (q.side < 0 ? -h : h), sl = (stand(X1, a[0], a[1], q.side)[0] - pa[0]) / (X1 - q.X), up = ny > 0.7 ? sl : 0, m = Math.hypot(1, up);
+          if (was && q.side > 0 && was.side < 0) { const oa = stand(was.X, a[0], a[1], -1), ob = stand(was.X, b[0], b[1], -1); if (Math.abs(oa[0] - pa[0]) + Math.abs(ob[0] - pb[0]) > 1e-5 && Math.abs(dz) > 1e-4) { const e = 0.004, i = push(q.k, oa[0], oa[1], 1, 0, 0, st.uv(ua, runs[j], q.X - e), q.x, q.f); push(q.k, ob[0], ob[1], 1, 0, 0, st.uv(ub, runs[j + 1], q.X - e), q.x, q.f); push(q.k, pa[0], pa[1], 1, 0, 0, st.uv(ua, runs[j], q.X + e), q.x, q.f); push(q.k, pb[0], pb[1], 1, 0, 0, st.uv(ub, runs[j + 1], q.X + e), q.x, q.f); idx[st.m].push(i, i + 1, i + 2, i + 1, i + 3, i + 2); } prev = -1; }
+          const i = push(q.k, pa[0], pa[1], -up / m, ny / m, nz / m, st.uv(ua, runs[j], q.X), q.x, q.f); push(q.k, pb[0], pb[1], -up / m, ny / m, nz / m, st.uv(ub, runs[j + 1], q.X), q.x, q.f); if (prev >= 0) idx[st.m].push(prev, prev + 1, i, prev + 1, i + 1, i); prev = i; was = q;
+        }
+      }
+    }
+    // rings standing out from the outline: sockets, clips, hoops
+    function banded(pts: number[][]) {
+      const E = pts.length, en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz) || 1; return [dz / l, -dy / l]; }), mit = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j], d = 1 + p[0] * q[0] + p[1] * q[1]; return d < 0.3 ? q : [(p[0] + q[0]) / d, (p[1] + q[1]) / d]; }), base = pts.map(raw);
+      for (const bd of form!.bands!(Lw)) {
+        const x0 = bd.at - X0; if (x0 + bd.shape[0][0] < o.xs[from] || x0 + bd.shape[bd.shape.length - 1][0] > o.xs[to]) continue; let run = 0;
+        for (let j = 0; j < E; j++) {
+          const a = pts[j], b = pts[(j + 1) % E], na = mit[j], nb = mit[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, 1), smooth = (n: number[], e: number[]) => (n[0] * e[0] + n[1] * e[1] > 0.95 ? n : e);
+          for (let s = 1; s < bd.shape.length; s++) {
+            const [xa, da] = bd.shape[s - 1], [xb, db] = bd.shape[s], l = Math.hypot(xb - xa, db - da) || 1, nx = -(db - da) / l, nr = (xb - xa) / l, i0 = pos.length / 3; for (const [x, d] of [[xa, da], [xb, db]]) { const t = (x0 + x - o.xs[0]) / dx, k = Math.min(NS - 1, Math.max(0, Math.floor(t))), f = t - k, X = bd.at + x; for (const [p, n, u, r] of [[a, na, ua, run], [b, nb, ub, run + len]] as [number[], number[], number[], number][]) { const m = smooth(n, en[j]); push(k, p[0] + n[0] * d, p[1] + n[1] * d, nx, m[0] * nr, m[1] * nr, bd.trim ? [X * 4, r * 4] : st.uv(u, r, X), f * dx, f); } }
+            idx[bd.trim ? 4 : st.m].push(i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2);
+          } run += len;
+        }
+      }
+    }
+    if (form?.bands) banded(loops[0]);
     for (const pts of loops) {
-      const E = pts.length;
+      const E = pts.length, own = pts === loops[0] && !!(form?.out || form?.lift); if (own) shaped(pts);
       const en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz); return [dz / l, -dy / l]; });   // outward normal of each edge
       // corners gentler than about 50 degrees are shaded as one rounded surface (fillets, eased arrises)
       const vn = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j]; if (p[0] * q[0] + p[1] * q[1] < 0.64) return null; const l = Math.hypot(p[0] + q[0], p[1] + q[1]); return [(p[0] + q[0]) / l, (p[1] + q[1]) / l]; });
@@ -596,7 +642,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, perimeter);
         const na = vn[j] ?? en[j], nb = vn[(j + 1) % E] ?? en[j];
         let prev = -1;
-        for (let k = from; k <= to; k += every) {
+        if (!own) for (let k = from; k <= to; k += every) {
           const x = o.uo + o.xs[k] + o.L / 2;               // position along the original, unbroken member, so the grain carries across a break
           const ia = push(k, a[0], a[1], 0, na[0], na[1], st.uv(ua, run, x)); push(k, b[0], b[1], 0, nb[0], nb[1], st.uv(ub, run + len, x));
           if (prev >= 0) idx[st.m].push(prev, prev + 1, ia, prev + 1, ia + 1, ia);
@@ -606,7 +652,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         for (const side of [0, 1]) {
           const h = torn[side]; if (!h) continue; const l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.round(l / h.step)), k0 = side ? to : from, ke = side ? NS : 0; let p0 = -1, p1 = -1;
           for (let i = 0; i <= m; i++) {
-            const t = i / m, y = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, r = raw([y, z]), ny = na[0] + (nb[0] - na[0]) * t, nz = na[1] + (nb[1] - na[1]) * t, off = h.at(y, z), q0 = push(k0, y, z, 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[k0] + o.L / 2)), q1 = push(ke, y, z, 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[ke] + o.L / 2 + off), off);
+            const t = i / m, y = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, r = raw([y, z]), ny = na[0] + (nb[0] - na[0]) * t, nz = na[1] + (nb[1] - na[1]) * t, off = h.at(y, z), s0 = own ? stand(X0 + o.xs[k0], y, z) : [y, z], q0 = push(k0, s0[0], s0[1], 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[k0] + o.L / 2)), q1 = push(ke, y, z, 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[ke] + o.L / 2 + off), off);
             if (i) { if (side) idx[st.m].push(p0, q0, p1, q0, q1, p1); else idx[st.m].push(p1, q1, p0, q1, q0, p0); } p0 = q0; p1 = q1;
           }
         }
@@ -638,7 +684,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (const [k, nx] of [[0, -1], [NS, 1]]) {
       const h = torn[k ? 1 : 0]; if (h) { brokenEnd(h, k, nx); continue; }
       const base = pos.length / 3;
-      for (const p of flat) push(k, p[0], p[1], nx, 0, 0, style.cap.uv(raw(p)));
+      flat.forEach((p, i) => { const q = form && i < loops[0].length ? stand(X0 + o.xs[k], p[0], p[1], k ? -1 : 1) : p; push(k, q[0], q[1], nx, 0, 0, style.cap.uv(raw(p))); });
       for (const [a, b, c] of tris) {
         const s = (flat[b][0] - flat[a][0]) * (flat[c][1] - flat[a][1]) - (flat[b][1] - flat[a][1]) * (flat[c][0] - flat[a][0]);
         if ((s > 0) === (nx > 0)) idx[style.cap.m].push(base + a, base + b, base + c); else idx[style.cap.m].push(base + a, base + c, base + b);
@@ -651,10 +697,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.length).fill(1), 3));
     geo.setIndex(idx.flat());
     for (let m = 0, at = 0; m < idx.length; at += idx[m++].length) if (idx[m].length) geo.addGroup(at, idx[m].length, m);
-    return { geo, vk: Uint8Array.from(vk), bx: Float32Array.from(bx), by: Float32Array.from(by), bz: Float32Array.from(bz), n0: Float32Array.from(nor) };
+    return { geo, vf: vf.some((f) => f > 0) ? Float32Array.from(vf) : undefined, vk: Uint8Array.from(vk), bx: Float32Array.from(bx), by: Float32Array.from(by), bz: Float32Array.from(bz), n0: Float32Array.from(nor) };
   }
   function updateMember(o: Member, v: PartView) {
-    const geo = v.geo!, vk = v.vk!, bx = v.bx!, by = v.by!, bz = v.bz!, pos = geo.attributes.position.array as Float32Array, col = geo.attributes.color.array as Float32Array;
+    const geo = v.geo!, vk = v.vk!, vf = v.vf, step = o.L / NS, bx = v.bx!, by = v.by!, bz = v.bz!, pos = geo.attributes.position.array as Float32Array, col = geo.attributes.color.array as Float32Array;
     const ft = o.mat.strength, fc = o.mat.comp ?? ft, nor = geo.attributes.normal.array as Float32Array, n0 = v.n0!, turned = o.defl > 0.012 || v.turned; v.turned = o.defl > 0.012;
     // which way the member runs at each station: the turn that takes its own x axis there, as three columns
     for (let k = 0; k <= NS; k++) {
@@ -664,6 +710,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (let i = 0, n = vk.length; i < n; i++) {
       const k = vk[i], r = 9 * k, x = bx[i], y = by[i], z = bz[i], j = 3 * i;
       pos[j] = o.xs[k] + o.u[k] + rot[r] * x + rot[r + 3] * y + rot[r + 6] * z; pos[j + 1] = o.v[k] + rot[r + 1] * x + rot[r + 4] * y + rot[r + 7] * z; pos[j + 2] = o.w[k] + rot[r + 2] * x + rot[r + 5] * y + rot[r + 8] * z;
+      if (vf && vf[i] > 0) { const f = vf[i], q = k + 1, r = 9 * q, X = x - step, a = 1 - f; pos[j] = a * pos[j] + f * (o.xs[q] + o.u[q] + rot[r] * X + rot[r + 3] * y + rot[r + 6] * z); pos[j + 1] = a * pos[j + 1] + f * (o.v[q] + rot[r + 1] * X + rot[r + 4] * y + rot[r + 7] * z); pos[j + 2] = a * pos[j + 2] + f * (o.w[q] + rot[r + 2] * X + rot[r + 5] * y + rot[r + 8] * z); }
       if (turned) { const p = n0[j], q = n0[j + 1], t = n0[j + 2]; nor[j] = rot[r] * p + rot[r + 3] * q + rot[r + 6] * t; nor[j + 1] = rot[r + 1] * p + rot[r + 4] * q + rot[r + 7] * t; nor[j + 2] = rot[r + 2] * p + rot[r + 5] * q + rot[r + 8] * t; }
       if (viewMode === 'material') continue;
       if (viewMode === 'util') ramp(o.util[k]); else { const f = sim.fibreStress(o, k, by[i], bz[i]); diverge(f > 0 ? f / ft : f / fc); }
@@ -1259,7 +1306,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { kinds: KINDS, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
