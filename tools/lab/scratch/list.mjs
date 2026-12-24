@@ -1,0 +1,2 @@
+import { SOLIDS, MEMBERS } from '../../../src/components/lab/engine/parts.ts'; import { PIECES } from '../../../src/components/lab/engine/pieces.ts';
+const by = {}; for (const [k, K] of Object.entries(SOLIDS)) { const m = PIECES[k] ? 'kit' : K.model ? 'model:' + K.model : K.shape; (by[m] ??= []).push(k); } console.log(by); const mem = {}; for (const [k, K] of Object.entries(MEMBERS)) (mem[K.group ?? K.family ?? K.material] ??= []).push(k); console.log(mem, Object.keys(MEMBERS).length);

@@ -1,8 +1,9 @@
 // A hidden place to stand the house: a grassy hill at golden hour. The physics does not change (the hilltop is the same flat
 // ground); this is only what is drawn round it. Every blade of grass is its own instance and leans with the wind.
+import { SCREEN, UNPRINT } from './post.ts';
 import type * as THREE_NS from 'three';
 
-export interface Meadow { on: boolean; toggle(keepOff: [number, number, number, number][]): boolean; update(dt: number, ground: number[], camera: THREE_NS.Camera): void; dispose(): void }
+export interface Meadow { on: boolean; sparse: boolean; toggle(keepOff: [number, number, number, number][]): boolean; update(dt: number, ground: number[], camera: THREE_NS.Camera): void; dispose(): void }
 
 export function createMeadow(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene; renderer: THREE_NS.WebGLRenderer; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; floor: THREE_NS.Object3D; floorY: number; centre: [number, number] }): Meadow {
   const { scene, renderer, sun, hemi } = o, [CX, CZ] = o.centre, TOP = 36;            // the hilltop is flat out to TOP metres
@@ -14,9 +15,9 @@ export function createMeadow(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene;
   const SUN = new THREE.Vector3(-0.64, 0.36, 0.68).normalize();
 
   // ---- sky: a dome with the sun low in it
-  const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { sunDir: { value: SUN } },
+  const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { sunDir: { value: SUN }, ...SCREEN },
     vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform vec3 sunDir; varying vec3 vDir;
+    fragmentShader: `${UNPRINT} uniform vec3 sunDir; varying vec3 vDir;
       void main() { vec3 d = normalize(vDir); float h = max(d.y, 0.0), s = max(dot(d, sunDir), 0.0);
         vec3 zenith = vec3(0.20, 0.38, 0.72), mid = vec3(0.55, 0.70, 0.90), low = vec3(1.0, 0.80, 0.58);
         vec3 col = mix(low, mid, smoothstep(0.0, 0.22, h)); col = mix(col, zenith, smoothstep(0.15, 0.85, h));
@@ -25,7 +26,7 @@ export function createMeadow(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene;
         float c = sin(d.x * 9.0 / (h + 0.25) + 1.7) * sin(d.z * 7.0 / (h + 0.25)) + 0.5 * sin(d.x * 21.0 / (h + 0.25) + d.z * 17.0 / (h + 0.25));
         col = mix(col, vec3(1.0, 0.93, 0.85), smoothstep(0.55, 1.4, c) * 0.35 * smoothstep(0.03, 0.3, h));
         if (d.y < 0.0) col = mix(low, vec3(0.42, 0.5, 0.36), smoothstep(0.0, -0.12, d.y));
-        gl_FragColor = vec4(col, 1.0); }` });
+        gl_FragColor = vec4(unprint(col) + hdr * vec3(60.0, 52.0, 40.0) * smoothstep(0.9995, 0.9998, s), 1.0); }` });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), skyMat); sky.frustumCulled = false; sky.renderOrder = -10; group.add(sky);
 
   // ---- the hill
@@ -61,17 +62,17 @@ export function createMeadow(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene;
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float back = pow(max(dot(normalize(vViewPosition), -uSunView), 0.0), 2.5);            // the low sun coming through the blades
         totalEmissiveRadiance += vec3(0.42, 0.50, 0.10) * back * vH * vH * 0.3 * vColor;`); };
-  let grass: THREE_NS.InstancedMesh | null = null;
+  let grass: THREE_NS.InstancedMesh | null = null, sparse = false, kept: [number, number, number, number][] = [];
   function plant(keepOff: [number, number, number, number][]) {
-    if (grass) { group.remove(grass); grass.dispose(); }
-    const N = 190000, m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color(); let n = 0;
+    if (grass) { group.remove(grass); grass.dispose(); } kept = keepOff;
+    const N = sparse ? 60000 : 190000, wide = sparse ? 1.7 : 1, m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color(); let n = 0;
     grass = new THREE.InstancedMesh(blade, grassMat, N); grass.receiveShadow = true; grass.frustumCulled = false;
     let seed = 12345; const R = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
     for (let i = 0; i < N * 3 && n < N; i++) {
       const r = 75 * Math.pow(R(), 0.7), a = R() * 6.2832, x = CX + r * Math.cos(a), z = CZ + r * Math.sin(a);
       if (keepOff.some((k) => x > k[0] && x < k[1] && z > k[2] && z < k[3])) continue;
       const clump = 0.6 + 0.4 * Math.sin(x * 1.7 + 0.3) * Math.sin(z * 1.3 + 1.1), h = (0.16 + 0.3 * R() * R() + 0.1 * clump) * (0.8 + 0.5 * R());
-      e.set((R() - 0.5) * 0.5, R() * 6.2832, (R() - 0.5) * 0.5); q.setFromEuler(e); s.set(0.016 + 0.014 * R(), h, 1); p.set(x, o.floorY + land(x, z) - 0.01, z);
+      e.set((R() - 0.5) * 0.5, R() * 6.2832, (R() - 0.5) * 0.5); q.setFromEuler(e); s.set((0.016 + 0.014 * R()) * wide, h, 1); p.set(x, o.floorY + land(x, z) - 0.01, z);
       grass.setMatrixAt(n, m.compose(p, q, s)); const k = 0.75 + 0.5 * R(); grass.setColorAt(n, c.setRGB(k * (0.95 + 0.25 * R()), k, k * (0.7 + 0.3 * R()))); n++;
     }
     grass.count = n; grass.instanceMatrix.needsUpdate = true; if (grass.instanceColor) grass.instanceColor.needsUpdate = true; group.add(grass);
@@ -82,6 +83,7 @@ export function createMeadow(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene;
   const was = { env: null as THREE_NS.Texture | null, envI: 1, sunPos: new THREE.Vector3(), sunCol: new THREE.Color(), hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), exp: 1, cam: { left: 0, right: 0, top: 0, bottom: 0, far: 0 }, fogNear: 0, fogFar: 0, tgt: new THREE.Vector3() };
   const api: Meadow = {
     on: false,
+    get sparse() { return sparse; }, set sparse(x: boolean) { if (x === sparse) return; sparse = x; if (api.on) plant(kept); },
     toggle(keepOff) {
       api.on = !api.on; group.visible = api.on; o.floor.visible = !api.on;
       const sc = sun.shadow.camera, fog = scene.fog as THREE_NS.Fog | null;

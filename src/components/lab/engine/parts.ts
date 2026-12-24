@@ -51,6 +51,9 @@ export const MATERIALS = {
   clt_brick: { name: 'CLT, brick-faced', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 790, friction: 0.50, brittle: true, ductile: false },
   clt_clad: { name: 'CLT, timber-clad', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 555, friction: 0.50, brittle: true, ductile: false },
   clt_tiles: { name: 'CLT, tiled', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 815, friction: 0.50, brittle: true, ductile: false },
+  // a stud partition: 12.5 mm board each side of 70 mm studs at 600, 26 kg/m2. Figures for the whole thickness taken as solid, giving the bending
+  // strength (2.6 kNm a panel) and stiffness of the studs
+  studwall:  { name: 'Plasterboard on studs',      E: 0.42e9, strength: 1.3e6, comp: 2.2e6, shear: 0.2e6, limit: 'bending strength', density: 260, friction: 0.50, brittle: true, ductile: false },
   osb:       { name: 'OSB/3',                      E: 4.9e9, strength: 16.4e6, shear: 1.0e6, limit: 'bending strength', density: 600, friction: 0.55, brittle: true, ductile: false },
   bamboo:    { name: 'Bamboo culm',                E: 17e9,  strength: 60e6,  shear: 6e6,   limit: 'bending strength', density: 700, friction: 0.45, brittle: true, ductile: false },
   wpc:       { name: 'Wood-plastic composite',     E: 3.5e9, strength: 22e6,  shear: 8e6,   limit: 'bending strength', density: 1250, friction: 0.50, brittle: true, ductile: false },
@@ -58,11 +61,23 @@ export const MATERIALS = {
   cfrp:      { name: 'Carbon-fibre composite',     E: 110e9, strength: 700e6, shear: 60e6,  limit: 'bending strength', density: 1550, friction: 0.35, brittle: true, ductile: false },
   pvc:       { name: 'PVC-U',                      E: 3.0e9, strength: 45e6,  shear: 26e6,  limit: 'breaking strength', density: 1400, friction: 0.35, brittle: true, ductile: false },
   glass:     { name: 'Toughened glass',            E: 70e9,  strength: 120e6, comp: 1000e6, shear: 50e6, limit: 'bending strength', density: 2500, friction: 0.30, brittle: true, ductile: false },
+  float:     { name: 'Float glass',                E: 70e9,  strength: 45e6,  comp: 1000e6, shear: 30e6, limit: 'bending strength', density: 2500, friction: 0.30, brittle: true, ductile: false },
   clay:      { name: 'Fired clay tile',            E: 12e9,  strength: 12e6,  comp: 60e6, shear: 6e6,   limit: 'flexural strength', density: 1900, friction: 0.60, brittle: true, ductile: false },
   precast:   { name: 'Precast concrete C40',       E: 35e9,  strength: 5e6,   comp: 40e6, shear: 2.5e6, limit: 'flexural strength', density: 2400, friction: 0.60, brittle: true, ductile: false },
   rc:        { name: 'Reinforced concrete C40',    E: 35e9,  strength: 15e6,  comp: 40e6, shear: 2.0e6, limit: 'equivalent bending strength', density: 2500, friction: 0.60, brittle: false, ductile: true, hingeAtLimit: true },
   sandstone: { name: 'Sandstone',                  E: 20e9,  strength: 7e6,   comp: 70e6, shear: 4.0e6, limit: 'flexural strength', density: 2300, friction: 0.60, brittle: true, ductile: false },
 
+// what furniture and fittings are made of besides
+  ceramic:   { name: 'Glazed ceramic',             E: 60e9,  strength: 45e6,  comp: 400e6, shear: 25e6, limit: 'flexural strength', density: 2400, friction: 0.45, brittle: true, ductile: false },
+  brass:     { name: 'Brass',                      E: 100e9, strength: 200e6, shear: 115e6, limit: 'yield strength', density: 8500, friction: 0.40, brittle: false, ductile: true, elong: 0.25 },
+  copper:    { name: 'Copper',                     E: 120e9, strength: 200e6, shear: 115e6, limit: 'yield strength', density: 8900, friction: 0.40, brittle: false, ductile: true, elong: 0.2 },
+  foam:      { name: 'Foam and cloth',             E: 0.2e6, strength: 0.1e6, shear: 0.1e6, limit: 'tearing strength', density: 40, friction: 0.70, brittle: false, ductile: false },
+  cloth:     { name: 'Cloth',                      E: 100e6, strength: 20e6,  shear: 10e6,  limit: 'tearing strength', density: 300, friction: 0.60, brittle: false, ductile: false },
+  leather:   { name: 'Leather',                    E: 100e6, strength: 20e6,  shear: 10e6,  limit: 'tearing strength', density: 860, friction: 0.60, brittle: false, ductile: false },
+  rubber:    { name: 'Rubber',                     E: 5e6,   strength: 15e6,  shear: 5e6,   limit: 'tearing strength', density: 1150, friction: 0.85, brittle: false, ductile: false },
+  paper:     { name: 'Books and paper',            E: 50e6,  strength: 2e6,   shear: 1e6,   limit: 'tearing strength', density: 750, friction: 0.45, brittle: false, ductile: false },
+  leaf:      { name: 'Leaves and twigs',           E: 50e6,  strength: 2e6,   shear: 1e6,   limit: 'tearing strength', density: 120, friction: 0.70, brittle: false, ductile: false },
+  soil:      { name: 'Earth',                      E: 20e6,  strength: 0.05e6, shear: 0.03e6, limit: 'shear strength', density: 1300, friction: 0.70, brittle: false, ductile: false },
   softply:   { name: 'Spruce plywood',             E: 8e9,   strength: 21e6,  shear: 1.6e6, limit: 'bending strength', density: 460, friction: 0.50, brittle: true, ductile: false },
   mdf:       { name: 'MDF',                        E: 3.0e9, strength: 22e6,  shear: 1.5e6, limit: 'bending strength', density: 730, friction: 0.45, brittle: true, ductile: false },
   chipboard: { name: 'Chipboard P5',               E: 2.4e9, strength: 14e6,  shear: 1.2e6, limit: 'bending strength', density: 680, friction: 0.45, brittle: true, ductile: false },
@@ -626,7 +641,7 @@ export interface Skin {
   glass?: boolean;                        // see-through: `tint` is the colour of the pane
 }
 
-export interface MemberSpec { label: string; size: string; material: MaterialKey; L: number; section: Section; skin: Skin; clips?: number }   // clips: spacing of the brackets a run of it is fixed on, m
+export interface MemberSpec { label: string; size: string; material: MaterialKey; L: number; section: Section; skin: Skin; clips?: number; fix?: FixingKey }   // clips: spacing of the brackets a run of it is fixed on, m; fix: what it is always fixed with, when that is not decided by what it is made of
 
 const BARE_STEEL = 0xb4bac2, BARE_ALU = 0xd4d8dd, CUT_ZINC = 0xc3c8cc;
 const S = SECTIONS;
@@ -729,16 +744,16 @@ export const MEMBERS = {
   roof_panel:  { label: 'Flat roof panel',           size: '160 mm', material: 'clt', L: 4.8, section: S.roof_panel, skin: { face: 'membrane', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
   roof_tiles:  { label: 'Tiled roof panel',          size: '160 mm', material: 'clt_tiles', L: 3.0, section: S.roof_tiles, skin: { face: 'rooftile', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.3 } },
   gable:       { label: 'Gable-end wall panel',      size: '4.8 m wide, 1.2 m high', material: 'clt_render', L: 0.14, section: S.gable, skin: { face: 'clt_edge', cap: 'render' } },
-  partition:   { label: 'Partition wall panel',      size: '100 mm', material: 'gypsum', L: 2.4, section: S.partition, skin: { face: '#f3f2ee', panel: { edge: 'drywall' }, cap: 'drywall_core' } },
-  ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: '#474b53', cap: 0x474b53 } },
+  partition:   { label: 'Partition wall panel',      size: '100 mm', material: 'studwall', L: 2.4, section: S.partition, skin: { face: '#f3f2ee', panel: { edge: 'drywall' }, cap: 'drywall_core' } },
+  ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: 'precast', cap: 0x474b53, tint: 0x565b64 }, clips: 0.45, fix: 'tile' },
   pantiles:    { label: 'Clay pantiles',             size: '1.2 m wide, six rolls', material: 'clay', L: 1.02, section: S.pantiles, skin: { face: 'claytile', around: 'true', cap: 0x8f4329, relief: 1.2 } },
-  ridge_clay:  { label: 'Clay ridge tile',           size: '220 across', material: 'clay', L: 0.45, section: S.ridge, skin: { face: '#a9502f', cap: 0x8f4329 } },
-  gutter:      { label: 'Gutter',                    size: '112 half-round', material: 'pvc', L: 3.0, section: S.gutter, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9 },
+  ridge_clay:  { label: 'Clay ridge tile',           size: '220 across', material: 'clay', L: 0.45, section: S.ridge, skin: { face: 'terracotta', cap: 0x8f4329, tint: 0xffd9cc }, clips: 0.45, fix: 'tile' },
+  gutter:      { label: 'Gutter',                    size: '112 half-round', material: 'pvc', L: 3.0, section: S.gutter, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9, fix: 'bracket' },
   fascia:      { label: 'Roof-edge fascia',          size: '220 deep', material: 'alu6063', L: 3.0, section: S.fascia, skin: { face: '#2c3035', cap: 0x2c3035 } },
-  downpipe:    { label: 'Rainwater downpipe',        size: 'Ø68',    material: 'pvc', L: 2.4, section: S.downpipe, skin: { face: '#26282b', cap: 0x26282b } },
+  downpipe:    { label: 'Rainwater downpipe',        size: 'Ø68',    material: 'pvc', L: 2.4, section: S.downpipe, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9, fix: 'bracket' },
 
   // ---- rail, piling and kerbs
-  rail:       { label: 'Railway rail',     size: '54 kg/m',      material: 'railsteel', L: 3.0,   section: S.rail,       skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
+  rail:       { label: 'Railway rail',     size: '54 kg/m',      material: 'railsteel', L: 3.0,   section: S.rail,       skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 0.8, tint: 0xffc49a } },
   sheet_pile: { label: 'Steel sheet pile', size: 'U 600 × 9.5',  material: 's355',      L: 3.0,   section: S.sheet_pile, skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   kerb:       { label: 'Concrete kerb',    size: '125 × 255',    material: 'precast',   L: 0.915, section: S.kerb,       skin: { face: 'concrete', cap: 'concrete' } },
 } satisfies Record<string, MemberSpec>;
@@ -761,6 +776,8 @@ export interface SolidSpec {
   hidden?: boolean;       // not in the parts list: it arrives with a simulation
     // a made-up unit (frame, glass, leaf) drawn in detail; it behaves as one rigid piece
   breaks?: number;                 // the force through such a unit that breaks it, N
+  cast?: boolean;                  // a slab that is cast where it lies: fixed to the ground, it has footings in it
+  fix?: FixingKey;                 // what it is always fixed with, when that is not decided by what it is made of
   hit?: number[][];                // what other things bump into, when it is not simply its box: boxes [cx, cy, cz, sx, sy, sz] as fractions of it
   skin: { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
 }
@@ -771,9 +788,9 @@ export const SOLIDS = {
   barrier:      { label: 'Concrete barrier block', shape: 'box', dims: [1.5, 0.75, 0.75],     density: 2400, material: 'concrete', round: 0.02, skin: { top: 'precast' } },
   cylinder:     { label: 'Concrete test cylinder', shape: 'cyl', dims: [0.15, 0.3, 0.15],     density: 2400, material: 'concrete', skin: { top: 'concrete' } },
   blockwork:    { label: 'Dense concrete block',   shape: 'box', dims: [0.44, 0.215, 0.1],    density: 2000, material: 'precast', round: 0.003, skin: { top: 'concrete' } },
-  slab_stack:   { label: 'Stack of paving slabs',  shape: 'box', dims: [0.6, 0.5, 0.6],       density: 2400, material: 'precast', round: 0.003, skin: { top: 'precast', side: 'slabstack!' } },
+  slab_stack:   { label: 'Stack of paving slabs',  shape: 'box', dims: [0.6, 0.5, 0.6],       density: 2400, made: 'Ten pressed slabs, banded', material: 'precast', model: 'kit', style: 'slab_stack', skin: { top: '#bdb8ac' } },
   brick:        { label: 'Brick',                  shape: 'box', dims: [0.215, 0.065, 0.1025], density: 2000, material: 'brick', round: 0.002, skin: { top: 'brick' } },
-  brick_pack:   { label: 'Pack of bricks',         shape: 'box', dims: [0.9, 0.78, 0.65],     density: 1750, material: 'brick', round: 0.003, skin: { top: 'brickpack!' } },
+  brick_pack:   { label: 'Pack of bricks',         shape: 'box', dims: [0.9, 0.78, 0.65],     density: 1811, made: 'Facing bricks, banded', material: 'brick', model: 'kit', style: 'brick_pack', skin: { top: '#a4583f' } },
   granite:      { label: 'Granite block',          shape: 'box', dims: [0.5, 0.5, 0.5],       density: 2700, material: 'granite', round: 0.004, skin: { top: 'granite' } },
   stone_block:  { label: 'Sandstone block',        shape: 'box', dims: [0.6, 0.4, 0.4],       density: 2300, material: 'sandstone', round: 0.004, skin: { top: 'sandstone' } },
   steel_tonne:  { label: 'Steel test block',       shape: 'box', dims: [0.5, 0.5, 0.5],       density: 7850, material: 's355', round: 0.006, skin: { top: 'steel', relief: 1.6, shine: 1.1 } },
@@ -789,77 +806,78 @@ export const SOLIDS = {
   cement_bag:   { label: 'Bag of cement',          shape: 'box', dims: [0.5, 0.1, 0.3],       density: 1670, made: 'Cement in a paper sack', friction: 0.7, round: 0.035, skin: { top: 'kraft!', side: 'kraft', end: 'kraft' } },
   bulk_bag:     { label: 'Bulk bag of sand',       shape: 'box', dims: [0.9, 0.9, 0.9],       density: 1500, made: 'Sand in a woven bulk bag', friction: 0.8, round: 0.07, skin: { top: 'wovenpp' } },
   water_tank:   { label: 'Water tank (IBC), full', shape: 'box', dims: [1.2, 1.16, 1.0],      density: 761, made: '1000 litre tank of water in a steel cage', round: 0.02, skin: { top: '#e3e8e8', side: 'ibc!', end: 'ibc!' } },
-  timber_pack:  { label: 'Pack of timber',         shape: 'box', dims: [2.4, 0.75, 1.2],      density: 450, made: 'Banded pack of softwood', friction: 0.5, round: 0.003, skin: { top: 'clt', side: 'clt', end: 'packend!' } },
-  ply_pack:     { label: 'Stack of plywood',       shape: 'box', dims: [2.4, 0.3, 1.2],       density: 680, made: 'Stack of 18 mm birch plywood', friction: 0.5, round: 0.002, skin: { top: 'plywood', side: 'plywood_edge', end: 'plywood_edge' } },
-  floor_slab:   { label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
-  window:       { label: 'Window',                 shape: 'box', dims: [1.2, 1.2, 0.12],      density: 260, material: 'alu6063', model: 'window', breaks: 4000, skin: { top: '#2c3035' } },
-  door:         { label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 230, material: 'alu6063', model: 'door', breaks: 10000, skin: { top: '#2c3035' } },
-  slider:       { label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 270, material: 'alu6063', model: 'slider', breaks: 6000, skin: { top: '#2c3035' } },
+  timber_pack:  { label: 'Pack of timber',         shape: 'box', dims: [2.4, 0.75, 1.2],      density: 450, made: 'Banded pack of softwood', material: 'timber', model: 'kit', style: 'timber_pack', friction: 0.5, skin: { top: '#dcbf8e' } },
+  ply_pack:     { label: 'Stack of plywood',       shape: 'box', dims: [2.4, 0.3, 1.2],       density: 679.6, made: 'Sixteen sheets of 18 mm birch plywood, banded', material: 'plywood', model: 'kit', style: 'ply_pack', friction: 0.5, skin: { top: '#dfc596' } },
+  floor_slab:   { cast: true, label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
+  window:       { fix: 'frame', label: 'Window',                 shape: 'box', dims: [1.2, 1.2, 0.12],      density: 213.1, material: 'alu6063', model: 'window', skin: { top: '#2c3035' } },
+  door:         { fix: 'frame', label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 247.9, material: 'alu6063', model: 'door', skin: { top: '#2c3035' } },
+  slider:       { fix: 'frame', label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 204.2, material: 'alu6063', model: 'slider', skin: { top: '#2c3035' } },
   // vehicles: length x height x width, and a density that gives the kerb weight
-  car_hatch:    { label: 'Hatchback',  hidden: true, shape: 'box', dims: [3.95, 1.45, 1.72], density: 1150 / (3.95 * 1.45 * 1.72), made: 'Steel body, 1.15 tonnes', friction: 0.6, model: 'car', style: 'hatch', paint: 0xc8102e, skin: { top: '#c8102e' } },
-  car_sedan:    { label: 'Saloon car', hidden: true, shape: 'box', dims: [4.75, 1.44, 1.85], density: 1550 / (4.75 * 1.44 * 1.85), made: 'Steel body, 1.55 tonnes', friction: 0.6, model: 'car', style: 'sedan', paint: 0x1f3a5f, skin: { top: '#1f3a5f' } },
-  car_suv:      { label: 'SUV',        hidden: true, shape: 'box', dims: [4.85, 1.78, 1.96], density: 2200 / (4.85 * 1.78 * 1.96), made: 'Steel body, 2.2 tonnes', friction: 0.6, model: 'car', style: 'suv', paint: 0xe9e9e6, skin: { top: '#e9e9e6' } },
-  car_pickup:   { label: 'Pickup truck', hidden: true, shape: 'box', dims: [5.85, 1.92, 2.03], density: 2600 / (5.85 * 1.92 * 2.03), made: 'Steel body on a ladder frame, 2.6 tonnes', friction: 0.6, model: 'car', style: 'pickup', paint: 0x2b2d30, skin: { top: '#2b2d30' } },
-  car_van:      { label: 'Van',        hidden: true, shape: 'box', dims: [5.4, 2.35, 2.02], density: 2400 / (5.4 * 2.35 * 2.02), made: 'Steel body, 2.4 tonnes', friction: 0.6, model: 'car', style: 'van', paint: 0xf2c200, skin: { top: '#f2c200' } },
-  car_truck:    { label: 'Box truck',  hidden: true, shape: 'box', dims: [7.6, 3.3, 2.5], density: 9000 / (7.6 * 3.3 * 2.5), made: 'Steel chassis and box body, 9 tonnes laden', friction: 0.6, model: 'car', style: 'truck', paint: 0x2f6fb3, skin: { top: '#2f6fb3' } },
-  car_bus:      { label: 'Bus',        hidden: true, shape: 'box', dims: [11.9, 3.15, 2.55], density: 13000 / (11.9 * 3.15 * 2.55), made: 'Steel-framed coach, 13 tonnes', friction: 0.6, model: 'car', style: 'bus', paint: 0xd9482b, skin: { top: '#d9482b' } },
-  // KITS:BEGIN  (generated by tools/lab/kits_bake.py: sizes are the models' own, collision boxes as fractions of them)
-  chimney: { label: 'Chimney stack', shape: 'box', dims: [0.640, 1.505, 0.640], density: 519.1, made: 'Brick, two clay pots', material: 'brick', model: 'kit', style: 'chimney', skin: { top: '#8e4a3a' } },
-  skylight: { label: 'Roof window', shape: 'box', dims: [0.860, 0.114, 1.260], density: 283.3, made: 'Aluminium-clad timber, double glazed', material: 'alu6063', model: 'kit', style: 'skylight', breaks: 3000, skin: { top: '#2c3035' } },
-  roof_vent: { label: 'Roof vent', shape: 'box', dims: [0.300, 0.250, 0.300], density: 177.8, made: 'Steel cowl', material: 'alu6063', model: 'kit', style: 'roof_vent', skin: { top: '#2c3035' } },
-  dish: { label: 'Satellite dish', shape: 'box', dims: [0.670, 0.670, 0.551], density: 24.3, made: 'Steel dish on a wall bracket', material: 'alu6063', model: 'kit', style: 'dish', skin: { top: '#f2f1ec' } },
-  heat_pump: { label: 'Heat pump', shape: 'box', dims: [1.060, 0.890, 0.440], density: 216.9, made: 'Air-source outdoor unit', material: 'alu6063', model: 'kit', style: 'heat_pump', skin: { top: '#f2f1ec' } },
-  ac_unit: { label: 'Air-conditioning unit', shape: 'box', dims: [0.860, 0.550, 0.350], density: 211.5, made: 'Split-system outdoor unit', material: 'alu6063', model: 'kit', style: 'ac_unit', skin: { top: '#f2f1ec' } },
-  water_butt: { label: 'Water butt', shape: 'box', dims: [0.620, 0.960, 0.665], density: 543.2, made: '210 litres, full', model: 'kit', style: 'water_butt', skin: { top: '#23402a' } },
-  wall_light: { label: 'Outside wall light', shape: 'box', dims: [0.110, 0.242, 0.143], density: 394.0, made: 'Die-cast aluminium', material: 'alu6063', model: 'kit', style: 'wall_light', skin: { top: '#2c3035' } },
-  mailbox: { label: 'Letterbox on a post', shape: 'box', dims: [0.320, 1.105, 0.220], density: 102.8, made: 'Powder-coated steel', material: 'alu6063', model: 'kit', style: 'mailbox', skin: { top: '#2c3035' }, hit: [[0.0,-0.138,-0.045,0.625,0.724,0.909],[0.0,0.36,-0.045,1.0,0.29,1.0]] },
-  canopy: { label: 'Glass door canopy', shape: 'box', dims: [1.600, 0.107, 0.900], density: 292.1, made: 'Toughened glass on steel arms', material: 'alu6063', model: 'kit', style: 'canopy', breaks: 9000, skin: { top: '#b7bcc2' } },
-  steps: { label: 'Concrete steps', shape: 'box', dims: [1.200, 0.456, 0.900], density: 1258.9, made: 'Three precast treads', material: 'precast', model: 'kit', style: 'steps', skin: { top: '#a9aaa6' }, hit: [[0.0,-0.336,0.0,1.0,0.329,1.0],[0.0,-0.007,-0.167,1.0,0.329,0.667],[0.0,0.322,-0.333,1.0,0.329,0.333]] },
-  glass_rail: { label: 'Glass balustrade', shape: 'box', dims: [1.500, 1.053, 0.070], density: 362.0, made: 'Toughened glass, steel rail', material: 'alu6063', model: 'kit', style: 'glass_rail', breaks: 2500, skin: { top: '#b7bcc2' } },
-  fence: { label: 'Fence panel', shape: 'box', dims: [1.810, 1.540, 0.090], density: 119.6, made: 'Slatted softwood', material: 'timber', model: 'kit', style: 'fence', skin: { top: '#b08a5a' } },
-  gate: { label: 'Garden gate', shape: 'box', dims: [1.010, 1.229, 0.076], density: 190.0, made: 'Softwood, braced', material: 'timber', model: 'kit', style: 'gate', skin: { top: '#b08a5a' } },
-  planter: { label: 'Planter with shrubs', shape: 'box', dims: [0.830, 0.942, 0.456], density: 196.2, made: 'Steel trough, soil, box shrubs', model: 'kit', style: 'planter', skin: { top: '#3f6b3a' }, hit: [[0.0,-0.288,-0.029,0.964,0.425,0.877],[0.0,0.179,-0.029,0.843,0.467,0.789]] },
-  potted_tree: { label: 'Potted bay tree', shape: 'box', dims: [0.541, 1.634, 0.551], density: 82.2, made: 'Terracotta pot', model: 'kit', style: 'potted_tree', skin: { top: '#3f6b3a' }, hit: [[0.01,-0.408,-0.007,0.776,0.184,0.763],[0.01,0.296,-0.007,0.85,0.306,0.836],[0.01,-0.072,-0.007,0.111,0.49,0.109]] },
-  hedge: { label: 'Hedge', shape: 'box', dims: [1.589, 0.995, 0.599], density: 63.4, made: 'Clipped box', model: 'kit', style: 'hedge', skin: { top: '#23402a' } },
-  bench: { label: 'Garden bench', shape: 'box', dims: [1.500, 0.885, 0.564], density: 40.1, made: 'Oak slats, steel frame', material: 'timber', model: 'kit', style: 'bench', skin: { top: '#b08a5a' }, hit: [[0.0,-0.24,0.07,1.0,0.52,0.976],[0.0,0.246,-0.374,1.0,0.452,0.142]] },
-  patio_table: { label: 'Patio table', shape: 'box', dims: [1.400, 0.739, 0.792], density: 34.2, made: 'Oak top, steel legs', material: 'timber', model: 'kit', style: 'patio_table', skin: { top: '#b08a5a' }, hit: [[0.0,0.474,0.0,1.0,0.054,1.01],[-0.443,-0.026,-0.404,0.036,0.947,0.063],[-0.443,-0.026,0.404,0.036,0.947,0.063],[0.443,-0.026,-0.404,0.036,0.947,0.063],[0.443,-0.026,0.404,0.036,0.947,0.063]] },
-  patio_chair: { label: 'Patio chair', shape: 'box', dims: [0.545, 0.853, 0.543], density: 23.8, made: 'Steel frame, cushions', material: 'alu6063', model: 'kit', style: 'patio_chair', skin: { top: '#8a8f96' }, hit: [[0.0,-0.241,0.035,1.009,0.539,0.92],[0.0,0.275,-0.406,0.954,0.469,0.147]] },
-  parasol: { label: 'Parasol', shape: 'box', dims: [2.200, 2.320, 2.200], density: 1.6, made: 'Canvas on an aluminium pole, weighted base', material: 'alu6063', model: 'kit', style: 'parasol', skin: { top: '#d9d0c0' }, hit: [[0.0,-0.466,0.0,0.227,0.069,0.227],[0.0,-0.004,0.0,0.023,0.991,0.023],[0.0,0.397,0.0,0.864,0.129,0.864]] },
-  bbq: { label: 'Kettle barbecue', shape: 'box', dims: [0.680, 1.066, 0.596], density: 57.9, made: 'Enamelled steel', material: 'alu6063', model: 'kit', style: 'bbq', skin: { top: '#101112' }, hit: [[0.0,-0.217,0.0,0.735,0.563,0.839],[0.0,0.27,0.0,0.882,0.45,0.973]] },
-  bin: { label: 'Wheelie bin', shape: 'box', dims: [0.580, 0.980, 0.755], density: 28.0, made: '240 litres, empty', model: 'kit', style: 'bin', skin: { top: '#23402a' }, hit: [[0.0,0.01,-0.003,0.948,1.02,0.927]] },
-  bicycle: { label: 'Bicycle', shape: 'box', dims: [1.720, 0.996, 0.590], density: 12.9, made: 'Aluminium frame', material: 'alu6063', model: 'kit', style: 'bicycle', skin: { top: '#b3121a' }, hit: [[0.0,0.002,0.0,0.988,1.004,0.271],[0.174,0.484,0.0,0.035,0.06,1.017]] },
-  lamp_post: { label: 'Garden lamp post', shape: 'box', dims: [0.250, 2.435, 0.250], density: 131.4, made: 'Steel post, opal lantern', material: 'alu6063', model: 'kit', style: 'lamp_post', skin: { top: '#2c3035' }, hit: [[-0.0,-0.007,-0.0,0.8,0.986,0.8]] },
-  sofa: { label: 'Sofa', shape: 'box', dims: [2.100, 0.780, 0.900], density: 37.3, made: 'Three seats, timber frame', material: 'timber', model: 'kit', style: 'sofa', skin: { top: '#8a8f96' }, hit: [[0.0,-0.218,0.0,1.0,0.564,1.0],[0.0,0.269,-0.367,1.0,0.487,0.267],[-0.462,0.141,0.0,0.076,0.179,1.0],[0.462,0.141,0.0,0.076,0.179,1.0]] },
-  armchair: { label: 'Armchair', shape: 'box', dims: [0.900, 0.780, 0.850], density: 46.9, made: 'Timber frame', material: 'timber', model: 'kit', style: 'armchair', skin: { top: '#2f3e5c' }, hit: [[0.0,-0.218,0.0,1.0,0.564,1.0],[0.0,0.269,-0.359,1.0,0.487,0.282],[-0.411,0.141,0.0,0.178,0.179,1.0],[0.411,0.141,0.0,0.178,0.179,1.0]] },
-  coffee_table: { label: 'Coffee table', shape: 'box', dims: [1.100, 0.468, 0.600], density: 58.3, made: 'Walnut', material: 'timber', model: 'kit', style: 'coffee_table', skin: { top: '#5a3d2b' }, hit: [[0.0,0.313,0.0,1.0,0.086,1.0],[-0.455,-0.115,-0.417,0.036,0.77,0.067],[-0.455,-0.115,0.417,0.036,0.77,0.067],[0.455,-0.115,-0.417,0.036,0.77,0.067],[0.455,-0.115,0.417,0.036,0.77,0.067],[0.0,-0.201,0.0,0.873,0.043,0.8]] },
-  tv: { label: 'Television on a stand', shape: 'box', dims: [1.600, 1.255, 0.414], density: 42.1, made: '55 inch screen, walnut stand', material: 'timber', model: 'kit', style: 'tv', breaks: 1500, skin: { top: '#0b0d10' }, hit: [[0.0,-0.309,-0.017,1.0,0.382,0.966],[0.0,0.217,-0.053,0.769,0.574,0.145]] },
-  bookshelf: { label: 'Bookshelf', shape: 'box', dims: [0.902, 1.901, 0.300], density: 145.8, made: 'Birch, full of books', material: 'timber', model: 'kit', style: 'bookshelf', skin: { top: '#d8b98a' }, hit: [[0.0,-0.0,0.0,0.998,0.999,1.0]] },
-  floor_lamp: { label: 'Floor lamp', shape: 'box', dims: [0.400, 1.570, 0.400], density: 19.9, made: 'Brass stem', material: 'alu6063', model: 'kit', style: 'floor_lamp', skin: { top: '#ffe2a8' }, hit: [[-0.0,-0.49,0.0,0.75,0.02,0.75],[-0.0,-0.08,0.0,0.1,0.828,0.1],[-0.0,0.417,0.0,1.0,0.178,1.0]] },
-  fireplace: { label: 'Wood-burning stove', shape: 'box', dims: [0.800, 1.110, 0.600], density: 206.5, made: 'Cast iron', material: 'alu6063', model: 'kit', style: 'fireplace', skin: { top: '#2c3035' }, hit: [[0.0,-0.14,-0.083,0.75,0.703,0.733],[0.0,0.347,-0.183,0.2,0.306,0.267],[0.0,-0.493,-0.0,1.0,0.014,1.0]] },
-  radiator: { label: 'Radiator', shape: 'box', dims: [1.118, 0.610, 0.097], density: 330.9, made: 'Pressed steel', material: 'alu6063', model: 'kit', style: 'radiator', skin: { top: '#f2f1ec' } },
-  dining_table: { label: 'Dining table', shape: 'box', dims: [1.800, 0.832, 0.900], density: 33.4, made: 'Oak, seats six', material: 'timber', model: 'kit', style: 'dining_table', skin: { top: '#b08a5a' }, hit: [[0.0,0.365,0.0,1.0,0.084,1.0],[-0.444,-0.08,-0.4,0.039,0.841,0.078],[-0.444,-0.08,0.4,0.039,0.841,0.078],[0.444,-0.08,-0.4,0.039,0.841,0.078],[0.444,-0.08,0.4,0.039,0.841,0.078]] },
-  dining_chair: { label: 'Dining chair', shape: 'box', dims: [0.430, 0.903, 0.475], density: 32.6, made: 'Oak', material: 'timber', model: 'kit', style: 'dining_chair', skin: { top: '#b08a5a' }, hit: [[0.0,-0.244,0.037,1.047,0.521,0.969],[0.0,0.254,-0.427,0.977,0.487,0.126]] },
-  base_unit: { label: 'Kitchen base unit', shape: 'box', dims: [0.620, 0.899, 0.630], density: 99.6, made: '600 wide, birch worktop', material: 'timber', model: 'kit', style: 'base_unit', skin: { top: '#7d8f7a' }, hit: [[0.0,0.001,-0.008,1.0,1.001,0.983]] },
-  wall_cabinet: { label: 'Kitchen wall cabinet', shape: 'box', dims: [0.600, 0.720, 0.371], density: 112.5, made: '600 wide', material: 'timber', model: 'kit', style: 'wall_cabinet', skin: { top: '#7d8f7a' } },
-  island: { label: 'Kitchen island', shape: 'box', dims: [1.800, 1.251, 0.900], density: 69.0, made: 'Stone top, sink', material: 'timber', model: 'kit', style: 'island', skin: { top: '#7d8f7a' }, hit: [[0.0,-0.132,-0.0,1.0,0.735,0.999]] },
-  fridge: { label: 'Fridge-freezer', shape: 'box', dims: [0.600, 1.791, 0.664], density: 98.1, made: 'Stainless steel', material: 'alu6063', model: 'kit', style: 'fridge', skin: { top: '#b7bcc2' }, hit: [[0.0,0.003,-0.018,1.0,1.005,0.979]] },
-  cooker: { label: 'Cooker', shape: 'box', dims: [0.600, 1.050, 0.650], density: 122.1, made: 'Oven and hob', material: 'alu6063', model: 'kit', style: 'cooker', skin: { top: '#b7bcc2' }, hit: [[0.0,-0.071,-0.038,1.0,0.857,0.923]] },
-  washer: { label: 'Washing machine', shape: 'box', dims: [0.600, 0.910, 0.617], density: 207.8, made: 'Front loader', material: 'alu6063', model: 'kit', style: 'washer', skin: { top: '#f2f1ec' } },
-  bed: { label: 'Double bed', shape: 'box', dims: [1.680, 0.950, 2.055], density: 22.9, made: 'Walnut frame, mattress', material: 'timber', model: 'kit', style: 'bed', skin: { top: '#2f3e5c' }, hit: [[0.0,-0.205,-0.001,0.988,0.589,0.998],[0.0,0.258,-0.488,0.988,0.484,0.024]] },
-  wardrobe: { label: 'Wardrobe', shape: 'box', dims: [1.220, 2.015, 0.637], density: 51.1, made: 'Two doors, birch', material: 'timber', model: 'kit', style: 'wardrobe', skin: { top: '#d8b98a' }, hit: [[0.0,-0.004,-0.029,0.984,0.993,0.942]] },
-  bedside: { label: 'Bedside table', shape: 'box', dims: [0.470, 0.780, 0.433], density: 56.7, made: 'Birch, two drawers, a lamp', material: 'timber', model: 'kit', style: 'bedside', skin: { top: '#d8b98a' }, hit: [[0.0,-0.179,-0.015,1.0,0.641,0.97],[-0.17,0.321,-0.13,0.34,0.359,0.37]] },
-  desk: { label: 'Desk with a monitor', shape: 'box', dims: [1.400, 1.268, 0.700], density: 24.1, made: 'Birch top, steel frame', material: 'timber', model: 'kit', style: 'desk', skin: { top: '#d8b98a' }, hit: [[0.0,0.082,0.0,1.0,0.032,1.0],[-0.457,-0.214,0.0,0.029,0.568,0.914],[0.457,-0.214,0.0,0.029,0.568,0.914],[0.3,-0.064,0.029,0.257,0.252,0.8],[-0.107,0.291,-0.271,0.443,0.394,0.086]] },
-  bath: { label: 'Bath', shape: 'box', dims: [1.700, 0.764, 0.750], density: 46.2, made: 'Acrylic, empty', model: 'kit', style: 'bath', skin: { top: '#f7f7f5' }, hit: [[0.0,-0.421,0.0,0.941,0.157,0.867],[0.0,-0.107,0.46,1.0,0.733,0.08],[0.0,-0.107,-0.46,1.0,0.733,0.08],[0.479,-0.107,0.0,0.041,0.733,1.0],[-0.479,-0.107,0.0,0.041,0.733,1.0]] },
-  toilet: { label: 'Toilet', shape: 'box', dims: [0.400, 0.826, 0.691], density: 122.7, made: 'Vitreous china', model: 'kit', style: 'toilet', breaks: 400000, skin: { top: '#f7f7f5' }, hit: [[0.0,-0.258,0.072,0.95,0.484,0.84],[0.0,0.226,-0.362,1.0,0.533,0.275]] },
-  basin: { label: 'Basin on a pedestal', shape: 'box', dims: [0.550, 0.961, 0.445], density: 76.5, made: 'Vitreous china', model: 'kit', style: 'basin', breaks: 400000, skin: { top: '#f7f7f5' }, hit: [[0.0,-0.177,-0.129,0.4,0.645,0.494],[0.0,0.27,0.006,1.0,0.25,0.989]] },
-  shower: { label: 'Shower enclosure', shape: 'box', dims: [0.947, 2.111, 0.951], density: 31.6, made: 'Toughened glass, stone tray', material: 'alu6063', model: 'kit', style: 'shower', breaks: 2500, skin: { top: '#b7bcc2' }, hit: [[0.022,-0.488,-0.024,0.95,0.024,0.947],[0.022,-0.012,0.439,0.95,0.928,0.032],[0.487,-0.012,-0.024,0.032,0.928,0.947],[-0.379,0.211,-0.466,0.063,0.568,0.063]] },
-  stairs: { label: 'Staircase', shape: 'box', dims: [0.918, 3.605, 3.300], density: 16.5, made: 'Thirteen oak treads, straight flight', material: 'timber', model: 'kit', style: 'stairs', skin: { top: '#b08a5a' }, hit: [[-0.012,-0.471,0.445,0.981,0.055,0.075],[-0.012,-0.443,0.37,0.981,0.111,0.075],[-0.012,-0.415,0.295,0.981,0.166,0.075],[-0.012,-0.388,0.221,0.981,0.222,0.075],[-0.012,-0.36,0.146,0.981,0.277,0.075],[-0.012,-0.332,0.072,0.981,0.333,0.075],[-0.012,-0.304,-0.003,0.981,0.388,0.075],[-0.012,-0.277,-0.078,0.981,0.444,0.075],[-0.012,-0.249,-0.152,0.981,0.499,0.075],[-0.012,-0.221,-0.227,0.981,0.555,0.075],[-0.012,-0.193,-0.301,0.981,0.61,0.075],[-0.012,-0.166,-0.376,0.981,0.666,0.075],[-0.012,-0.138,-0.451,0.981,0.721,0.075]] },
-  inner_door: { label: 'Internal door', shape: 'box', dims: [0.840, 2.040, 0.148], density: 110.4, made: 'Birch leaf in a painted frame', material: 'timber', model: 'kit', style: 'inner_door', skin: { top: '#d8b98a' } },
+  car_hatch:    { label: 'Hatchback',  hidden: true, shape: 'box', dims: [3.95, 1.45, 1.72], density: 116.7, made: 'Pressed steel, 1.15 tonnes', material: 'steel', model: 'kit', style: 'hatch', paint: 0xc8102e, skin: { top: '#c8102e' } },
+  car_sedan:    { label: 'Saloon car', hidden: true, shape: 'box', dims: [4.75, 1.44, 1.85], density: 122.5, made: 'Pressed steel, 1.55 tonnes', material: 'steel', model: 'kit', style: 'sedan', paint: 0x1f3a5f, skin: { top: '#1f3a5f' } },
+  car_suv:      { label: 'SUV',        hidden: true, shape: 'box', dims: [4.85, 1.78, 1.96], density: 130, made: 'Pressed steel, 2.2 tonnes', material: 'steel', model: 'kit', style: 'suv', paint: 0xe9e9e6, skin: { top: '#e9e9e6' } },
+  car_pickup:   { label: 'Pickup truck', hidden: true, shape: 'box', dims: [5.85, 1.92, 2.03], density: 114, made: 'Pressed steel on a ladder frame, 2.6 tonnes', material: 'steel', model: 'kit', style: 'pickup', paint: 0x2b2d30, skin: { top: '#2b2d30' } },
+  car_van:      { label: 'Van',        hidden: true, shape: 'box', dims: [5.4, 2.35, 2.02], density: 93.63, made: 'Pressed steel, 2.4 tonnes', material: 'steel', model: 'kit', style: 'van', paint: 0xf2c200, skin: { top: '#f2c200' } },
+  car_truck:    { label: 'Box truck',  hidden: true, shape: 'box', dims: [7.6, 3.3, 2.5], density: 143.5, made: 'Steel cab and frame, riveted box, 9 tonnes laden', material: 'steel', model: 'kit', style: 'truck', paint: 0x2f6fb3, skin: { top: '#2f6fb3' } },
+  car_bus:      { label: 'Bus',        hidden: true, shape: 'box', dims: [11.9, 3.15, 2.55], density: 136, made: 'Welded steel ring frames in panels, 13 tonnes', material: 'steel', model: 'kit', style: 'bus', paint: 0xd9482b, skin: { top: '#d9482b' } },
+  // KITS:BEGIN  (weights and descriptions come from the models, tools/lab/kit)
+  chimney: { label: 'Chimney stack', shape: 'box', dims: [0.640, 1.505, 0.640], density: 675, made: 'Laid brick by brick, two clay pots', material: 'brick', model: 'kit', style: 'chimney', skin: { top: '#8e4a3a' } },
+  skylight: { fix: 'frame', label: 'Roof window', shape: 'box', dims: [0.860, 0.114, 1.260], density: 306, made: 'Pine, aluminium cladding, double glazed', material: 'alu6063', model: 'kit', style: 'skylight', skin: { top: '#2c3035' } },
+  roof_vent: { label: 'Roof vent', shape: 'box', dims: [0.300, 0.250, 0.300], density: 151.1, made: 'Powder-coated steel cowl', material: 'alu6063', model: 'kit', style: 'roof_vent', skin: { top: '#2c3035' } },
+  dish: { label: 'Satellite dish', shape: 'box', dims: [0.670, 0.670, 0.551], density: 25.07, made: 'Pressed steel, 65 cm', material: 'alu6063', model: 'kit', style: 'dish', skin: { top: '#f2f1ec' } },
+  heat_pump: { label: 'Heat pump', shape: 'box', dims: [1.060, 0.890, 0.440], density: 227.2, made: 'Air-source outdoor unit, 90 kg', material: 'alu6063', model: 'kit', style: 'heat_pump', skin: { top: '#f2f1ec' } },
+  ac_unit: { label: 'Air-conditioning unit', shape: 'box', dims: [0.860, 0.550, 0.350], density: 247.4, made: 'Split-system outdoor unit, 35 kg', material: 'alu6063', model: 'kit', style: 'ac_unit', skin: { top: '#f2f1ec' } },
+  water_butt: { label: 'Water butt', shape: 'box', dims: [0.620, 0.960, 0.665], density: 552.3, made: '210 litres, full', model: 'kit', style: 'water_butt', skin: { top: '#23402a' } },
+  wall_light: { label: 'Outside wall light', shape: 'box', dims: [0.110, 0.242, 0.143], density: 525.4, made: 'Die-cast aluminium, clear glass', material: 'alu6063', model: 'kit', style: 'wall_light', skin: { top: '#2c3035' } },
+  mailbox: { label: 'Letterbox on a post', shape: 'box', dims: [0.320, 1.105, 0.220], density: 128.8, made: 'Powder-coated steel', material: 'alu6063', model: 'kit', style: 'mailbox', skin: { top: '#2c3035' } },
+  canopy: { label: 'Glass door canopy', shape: 'box', dims: [1.600, 0.107, 0.900], density: 343.3, made: 'Laminated glass on stainless arms', material: 'alu6063', model: 'kit', style: 'canopy', skin: { top: '#b7bcc2' } },
+  steps: { label: 'Concrete steps', shape: 'box', dims: [1.200, 0.456, 0.900], density: 1546, made: 'Three precast treads', material: 'precast', model: 'kit', style: 'steps', skin: { top: '#a9aaa6' } },
+  glass_rail: { label: 'Glass balustrade', shape: 'box', dims: [1.500, 1.053, 0.070], density: 320.2, made: 'Toughened glass, stainless posts', material: 'alu6063', model: 'kit', style: 'glass_rail', skin: { top: '#b7bcc2' } },
+  fence: { label: 'Fence panel', shape: 'box', dims: [1.810, 1.540, 0.090], density: 120.8, made: 'Cedar slats between two posts', material: 'timber', model: 'kit', style: 'fence', skin: { top: '#b08a5a' } },
+  gate: { label: 'Garden gate', shape: 'box', dims: [1.010, 1.229, 0.076], density: 229, made: 'Cedar boards, ledged and braced, iron furniture', material: 'timber', model: 'kit', style: 'gate', skin: { top: '#b08a5a' } },
+  planter: { label: 'Planter with shrubs', shape: 'box', dims: [0.830, 0.942, 0.456], density: 226.6, made: 'Steel trough, soil, box and lavender', model: 'kit', style: 'planter', skin: { top: '#3f6b3a' } },
+  potted_tree: { label: 'Potted bay tree', shape: 'box', dims: [0.541, 1.634, 0.551], density: 61.39, made: 'Clipped bay in a terracotta pot', model: 'kit', style: 'potted_tree', skin: { top: '#3f6b3a' } },
+  hedge: { label: 'Hedge', shape: 'box', dims: [1.589, 0.995, 0.599], density: 77.61, made: 'Clipped box, planted', model: 'kit', style: 'hedge', skin: { top: '#23402a' } },
+  bench: { label: 'Garden bench', shape: 'box', dims: [1.500, 0.885, 0.564], density: 47.01, made: 'Oak slats on cast-iron ends', material: 'timber', model: 'kit', style: 'bench', skin: { top: '#b08a5a' } },
+  patio_table: { label: 'Patio table', shape: 'box', dims: [1.400, 0.739, 0.792], density: 39.54, made: 'Teak slats, powder-coated steel', material: 'timber', model: 'kit', style: 'patio_table', skin: { top: '#b08a5a' } },
+  patio_chair: { label: 'Patio chair', shape: 'box', dims: [0.545, 0.853, 0.543], density: 21.39, made: 'Aluminium frame, rope back, seat pad', material: 'alu6063', model: 'kit', style: 'patio_chair', skin: { top: '#8a8f96' } },
+  parasol: { label: 'Parasol', shape: 'box', dims: [2.200, 2.320, 2.200], density: 3.072, made: 'Canvas on an aluminium pole, concrete base', material: 'alu6063', model: 'kit', style: 'parasol', skin: { top: '#d9d0c0' } },
+  bbq: { label: 'Kettle barbecue', shape: 'box', dims: [0.680, 1.066, 0.596], density: 37.96, made: 'Enamelled steel, charcoal burning', material: 'alu6063', model: 'kit', style: 'bbq', skin: { top: '#101112' } },
+  bin: { label: 'Wheelie bin', shape: 'box', dims: [0.580, 0.980, 0.755], density: 35.19, made: '240 litres, polyethylene', model: 'kit', style: 'bin', skin: { top: '#23402a' } },
+  bicycle: { label: 'Bicycle', shape: 'box', dims: [1.720, 0.996, 0.590], density: 12.27, made: 'Aluminium frame, on its stand', material: 'alu6063', model: 'kit', style: 'bicycle', skin: { top: '#b3121a' } },
+  lamp_post: { label: 'Garden lamp post', shape: 'box', dims: [0.250, 2.435, 0.250], density: 124.2, made: 'Cast base, steel post, glass lantern', material: 'alu6063', model: 'kit', style: 'lamp_post', skin: { top: '#2c3035' } },
+  sofa: { label: 'Sofa', shape: 'box', dims: [2.100, 0.780, 0.900], density: 35.23, made: 'Timber frame, foam and wool', material: 'timber', model: 'kit', style: 'sofa', skin: { top: '#8a8f96' } },
+  armchair: { label: 'Armchair', shape: 'box', dims: [0.900, 0.780, 0.850], density: 49.67, made: 'Timber frame, foam and velvet', material: 'timber', model: 'kit', style: 'armchair', skin: { top: '#2f3e5c' } },
+  coffee_table: { label: 'Coffee table', shape: 'box', dims: [1.100, 0.468, 0.600], density: 83.49, made: 'Walnut on a steel frame', material: 'timber', model: 'kit', style: 'coffee_table', skin: { top: '#5a3d2b' } },
+  tv: { label: 'Television on a stand', shape: 'box', dims: [1.600, 1.255, 0.414], density: 78.41, made: 'Walnut veneer, 65 inch screen', material: 'timber', model: 'kit', style: 'tv', skin: { top: '#0b0d10' } },
+  bookshelf: { label: 'Bookshelf', shape: 'box', dims: [0.902, 1.901, 0.300], density: 227.4, made: 'Birch plywood, with books', material: 'timber', model: 'kit', style: 'bookshelf', skin: { top: '#d8b98a' } },
+  floor_lamp: { label: 'Floor lamp', shape: 'box', dims: [0.400, 1.570, 0.400], density: 26.15, made: 'Brass and linen', material: 'alu6063', model: 'kit', style: 'floor_lamp', skin: { top: '#ffe2a8' } },
+  fireplace: { label: 'Wood-burning stove', shape: 'box', dims: [0.800, 1.110, 0.600], density: 208, made: 'Cast iron and steel, 110 kg', material: 'alu6063', model: 'kit', style: 'fireplace', skin: { top: '#2c3035' } },
+  radiator: { label: 'Radiator', shape: 'box', dims: [1.118, 0.610, 0.097], density: 353.7, made: 'Pressed steel, two panels', material: 'alu6063', model: 'kit', style: 'radiator', skin: { top: '#f2f1ec' } },
+  dining_table: { label: 'Dining table', shape: 'box', dims: [1.800, 0.832, 0.900], density: 42.7, made: 'Solid oak, seats six', material: 'timber', model: 'kit', style: 'dining_table', skin: { top: '#b08a5a' } },
+  dining_chair: { label: 'Dining chair', shape: 'box', dims: [0.430, 0.903, 0.475], density: 43.32, made: 'Oak frame, woven seat pad', material: 'timber', model: 'kit', style: 'dining_chair', skin: { top: '#b08a5a' } },
+  base_unit: { label: 'Kitchen base unit', shape: 'box', dims: [0.620, 0.899, 0.630], density: 106.8, made: '600 wide, painted door, oak worktop', material: 'timber', model: 'kit', style: 'base_unit', skin: { top: '#7d8f7a' } },
+  wall_cabinet: { label: 'Kitchen wall cabinet', shape: 'box', dims: [0.600, 0.720, 0.371], density: 173.3, made: '600 wide, two painted doors', material: 'timber', model: 'kit', style: 'wall_cabinet', skin: { top: '#7d8f7a' } },
+  island: { label: 'Kitchen island', shape: 'box', dims: [1.800, 1.251, 0.900], density: 113.4, made: 'Painted cabinets, stone top, sink', material: 'timber', model: 'kit', style: 'island', skin: { top: '#7d8f7a' } },
+  fridge: { label: 'Fridge-freezer', shape: 'box', dims: [0.600, 1.791, 0.664], density: 104, made: 'Brushed steel, 68 kg', material: 'alu6063', model: 'kit', style: 'fridge', skin: { top: '#b7bcc2' } },
+  cooker: { label: 'Cooker', shape: 'box', dims: [0.600, 1.050, 0.650], density: 150, made: 'Electric oven and ceramic hob, a pan on it', material: 'alu6063', model: 'kit', style: 'cooker', skin: { top: '#b7bcc2' } },
+  washer: { label: 'Washing machine', shape: 'box', dims: [0.600, 0.910, 0.617], density: 176.8, made: 'Front loader, 68 kg', material: 'alu6063', model: 'kit', style: 'washer', skin: { top: '#f2f1ec' } },
+  bed: { label: 'Double bed', shape: 'box', dims: [1.680, 0.950, 2.055], density: 25.18, made: 'Walnut frame, sprung mattress, down duvet', material: 'timber', model: 'kit', style: 'bed', skin: { top: '#2f3e5c' } },
+  wardrobe: { label: 'Wardrobe', shape: 'box', dims: [1.220, 2.015, 0.637], density: 73.96, made: 'Birch, two doors, clothes on a rail', material: 'timber', model: 'kit', style: 'wardrobe', skin: { top: '#d8b98a' } },
+  bedside: { label: 'Bedside table', shape: 'box', dims: [0.470, 0.780, 0.433], density: 90.65, made: 'Birch, two drawers, a lamp and a book', material: 'timber', model: 'kit', style: 'bedside', skin: { top: '#d8b98a' } },
+  desk: { label: 'Desk with a monitor', shape: 'box', dims: [1.400, 1.268, 0.700], density: 45.54, made: 'Birch top, steel frame, 27 inch screen', material: 'timber', model: 'kit', style: 'desk', skin: { top: '#d8b98a' } },
+  bath: { label: 'Bath', shape: 'box', dims: [1.700, 0.764, 0.750], density: 57.89, made: 'Acrylic, panelled, mixer with a hand shower', model: 'kit', style: 'bath', skin: { top: '#f7f7f5' } },
+  toilet: { label: 'Toilet', shape: 'box', dims: [0.400, 0.826, 0.691], density: 173.9, made: 'Vitreous china, close-coupled', model: 'kit', style: 'toilet', skin: { top: '#f7f7f5' } },
+  basin: { label: 'Basin on a pedestal', shape: 'box', dims: [0.550, 0.961, 0.445], density: 116.9, made: 'Vitreous china', model: 'kit', style: 'basin', skin: { top: '#f7f7f5' } },
+  shower: { label: 'Shower enclosure', shape: 'box', dims: [0.947, 2.111, 0.951], density: 44.76, made: 'Toughened glass, stone tray, chrome', material: 'alu6063', model: 'kit', style: 'shower', skin: { top: '#b7bcc2' } },
+  stairs: { label: 'Staircase', shape: 'box', dims: [0.918, 3.605, 3.300], density: 17.03, made: 'Oak treads, painted risers and balusters', material: 'timber', model: 'kit', style: 'stairs', skin: { top: '#b08a5a' } },
+  inner_door: { fix: 'frame', label: 'Internal door', shape: 'box', dims: [0.840, 2.040, 0.148], density: 110.4, made: 'Birch leaf in a painted frame, brass lever', material: 'timber', model: 'kit', style: 'inner_door', skin: { top: '#d8b98a' } },
+  stack: { label: 'Chimney brickwork', hidden: true, shape: 'box', dims: [0.552, 1.200, 0.552], density: 1052, made: 'Laid brick by brick', material: 'brick', model: 'kit', style: 'stack', skin: { top: '#8e4a3a' } },
   // KITS:END
   boulder:      { label: 'Boulder', hidden: true, shape: 'box', dims: [1, 1, 1], density: 2700 * 0.5236, made: 'Granite, 2.7 t/m3', friction: 0.7, bounce: 0.15, model: 'boulder', paint: 0x7b756c, skin: { top: 'granite' } },
   duck:         { label: 'Rubber duck', hidden: true, shape: 'box', dims: [0.62, 0.56, 0.5], density: 170, made: 'Rubber. It squeaks.', friction: 0.5, bounce: 0.55, model: 'duck', paint: 0xffd21f, skin: { top: '#ffd21f' } },
-  garage:       { label: 'Garage door',            shape: 'box', dims: [2.4, 2.1, 0.12],      density: 110, material: 'alu6063', model: 'garage', breaks: 8000, skin: { top: '#3a3f45' } },
-  solar:        { label: 'Solar panel',            shape: 'box', dims: [1.7, 0.035, 1.0],     density: 330, material: 'alu6063', model: 'solar', breaks: 2500, skin: { top: '#1b2540' } },
+  garage:       { fix: 'frame', label: 'Garage door',            shape: 'box', dims: [2.4, 2.1, 0.12],      density: 128.4, material: 'alu6063', model: 'garage', skin: { top: '#3a3f45' } },
+  solar:        { fix: 'hook', label: 'Solar panel',            shape: 'box', dims: [1.7, 0.035, 1.0],     density: 300.8, material: 'alu6063', model: 'solar', skin: { top: '#1b2540' } },
   brick_wall:   { label: 'Brick wall section',     shape: 'box', dims: [1.8, 1.2, 0.215],     density: 1900, material: 'brick', round: 0.003, skin: { top: 'brick', side: 'brickwork^', end: 'brickwork^' } },
   block_wall:   { label: 'Blockwork wall section', shape: 'box', dims: [1.8, 0.9, 0.14],      density: 1900, material: 'precast', round: 0.003, skin: { top: 'concrete', side: 'blockwork^', end: 'blockwork^' } },
 } satisfies Record<string, SolidSpec>;
@@ -886,29 +904,51 @@ export function scaleSection(s: Section, sy: number, sz: number): Section {
 
 // Attaching two parts: what a builder would fix them together with, chosen by the weaker of the two materials.
 // Strengths are per fastener (typical working values); how many go in depends on how long the two parts touch.
-export interface Fixing { name: string; one: string; tension: number; shear: number; spacing: number; max: number }
+// Stiffness and how far each can be dragged before it lets go are per fastener too: slip moduli for screws and nails after Eurocode 5
+// (Kser = rho^1.5 d / 23 across, about twice that along), catalogue displacements for anchors and bolts.
+export interface Fixing { name: string; one: string; tension: number; shear: number; spacing: number; max: number; kn: number; ks: number; give: number }
 const FIXINGS = {
-  foam:    { name: 'dabs of foam adhesive', one: 'dab of adhesive', tension: 150, shear: 150, spacing: 0.3, max: 12 },
-  board:   { name: 'drywall screws', one: 'drywall screw', tension: 250, shear: 400, spacing: 0.2, max: 16 },
-  tile:    { name: 'tile nails and clips', one: 'tile nail', tension: 360, shear: 400, spacing: 0.2, max: 16 },
-  gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16 },
-  sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8 },
-  wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.15, max: 20 },
-  mineral: { name: 'resin anchors (M10)', one: 'resin anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10 },
-  metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6 },
-  strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2 },
+  foam:    { name: 'dabs of foam adhesive', one: 'dab of adhesive', tension: 150, shear: 150, spacing: 0.3, max: 12, kn: 1e5, ks: 0.6e5, give: 0.004 },
+  board:   { name: 'drywall screws', one: 'drywall screw', tension: 250, shear: 400, spacing: 0.2, max: 16, kn: 0.6e6, ks: 0.5e6, give: 0.01 },
+  tile:    { name: 'tile nails and nibs', one: 'tile nail', tension: 110, shear: 95, spacing: 0.2, max: 16, kn: 0.5e6, ks: 0.4e6, give: 0.01 },
+  gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16, kn: 3e6, ks: 2e6, give: 0.012 },
+  sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8, kn: 6e6, ks: 4e6, give: 0.006 },
+  wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.3, max: 16, kn: 5.7e6, ks: 2.5e6, give: 0.02 },
+  // Cross-laminated timber is put together with long screws, and stood on heavy brackets nailed to it (characteristic strengths of 8 mm screws and
+  // of angle brackets as tested on CLT walls: Gavric, Fragiacomo and Ceccotti 2015). Both stretch a long way before they let go.
+  clt:     { name: 'long timber screws (8 × 200)', one: 'long screw', tension: 5400, shear: 3300, spacing: 0.3, max: 16, kn: 9e6, ks: 3.6e6, give: 0.03 },
+  plate:   { name: 'heavy angle brackets', one: 'angle bracket', tension: 11500, shear: 15000, spacing: 0.6, max: 8, kn: 1.1e7, ks: 8e6, give: 0.028 },
+  footing: { name: 'metres of footing cast in the ground', one: 'metre of footing', tension: 40000, shear: 120000, spacing: 1, max: 12, kn: 3e8, ks: 2e8, give: 0.02 },
+  foot:    { name: 'steel angle brackets, anchored', one: 'angle bracket', tension: 9000, shear: 11000, spacing: 0.6, max: 8, kn: 9e6, ks: 6e6, give: 0.022 },
+  mineral: { name: 'resin anchors (M10)', one: 'resin anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 4e7, ks: 2.5e7, give: 0.007 },
+  metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6, kn: 1.5e8, ks: 0.8e8, give: 0.012 },
+  // Things a building must not lean on. A window sits in its opening on packers and foam, held by thin frame fixings, so that the wall can move
+  // without loading the glass; a gutter or a pipe hangs in clips it can slide in.
+  frame:   { name: 'frame fixings and foam', one: 'frame fixing', tension: 1400, shear: 1100, spacing: 0.45, max: 8, kn: 2.5e5, ks: 1.5e5, give: 0.016 },
+  bracket: { name: 'clip-on brackets', one: 'bracket', tension: 450, shear: 350, spacing: 0.9, max: 6, kn: 1.2e5, ks: 0.8e5, give: 0.012 },
+  hook:    { name: 'roof hooks', one: 'roof hook', tension: 1800, shear: 1800, spacing: 0.6, max: 6, kn: 8e5, ks: 6e5, give: 0.012 },
+  flash:   { name: 'strips of lead flashing', one: 'strip of flashing', tension: 700, shear: 700, spacing: 0.3, max: 6, kn: 2e4, ks: 1.2e4, give: 0.08 },      // where a chimney goes through a roof: it keeps the rain out and lets the two move
+  strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;
-const RANK = ['foam', 'board', 'tile', 'gauge', 'sheet', 'wood', 'mineral', 'metal'] as const;
+export type FixingKey = keyof typeof FIXINGS;
+const RANK = ['foam', 'board', 'tile', 'gauge', 'sheet', 'wood', 'clt', 'mineral', 'metal'] as const;
 const CLASS: Record<string, (typeof RANK)[number]> = {
-  xps: 'foam', gypsum: 'board', galv: 'gauge', glass: 'sheet', acrylic: 'sheet', polycarb: 'sheet', pvc: 'sheet', gfrp: 'sheet', cfrp: 'sheet', wpc: 'sheet',
-  timber: 'wood', plywood: 'wood', softply: 'wood', oak: 'wood', glulam: 'wood', lvl: 'wood', clt: 'wood', clt_render: 'wood', clt_brick: 'wood', clt_clad: 'wood', clt_tiles: 'wood', osb: 'wood', bamboo: 'wood', mdf: 'wood', chipboard: 'wood', hardboard: 'wood',
+  xps: 'foam', gypsum: 'board', studwall: 'wood', galv: 'gauge', glass: 'sheet', acrylic: 'sheet', polycarb: 'sheet', pvc: 'sheet', gfrp: 'sheet', cfrp: 'sheet', wpc: 'sheet',
+  timber: 'wood', plywood: 'wood', softply: 'wood', oak: 'wood', glulam: 'wood', lvl: 'wood', clt: 'clt', clt_render: 'clt', clt_brick: 'clt', clt_clad: 'clt', clt_tiles: 'clt', osb: 'wood', bamboo: 'wood', mdf: 'wood', chipboard: 'wood', hardboard: 'wood',
   concrete: 'mineral', precast: 'mineral', clay: 'tile', rc: 'mineral', sandstone: 'mineral', granite: 'mineral', brick: 'mineral', fibrecem: 'mineral',
 };
 const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIALS).map(([k, m]) => [m, CLASS[k] ?? 'metal']));
 // `b` is null for the platform (concrete). A load that is not one solid material (a bag, a drum) can only be strapped down.
-export function fixingFor(a: Material, b: Material | null): Fixing {
+// `cast`: the part is a slab cast on the ground it is fixed to.
+// `ra`, `rb`: what the two parts are always fixed with, if they are such parts; of two, the weaker.
+export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey, cast = false): Fixing {
+  if (cast && !b) return FIXINGS.footing;
+  const tiles = (m: Material | null, r?: FixingKey) => r === 'tile' || (!!m && classOf.get(m) === 'tile'), stone = (m: Material | null) => !!m && classOf.get(m) === 'mineral'; if ((tiles(a, ra) && stone(b)) || (tiles(b, rb) && stone(a))) return FIXINGS.flash;
+  if (ra || rb) { const x = FIXINGS[(ra ?? rb)!], y = FIXINGS[(rb ?? ra)!]; return x.tension <= y.tension ? x : y; }
   const ca = classOf.get(a), cb = b ? classOf.get(b) : 'mineral';
   if (!ca || !cb) return FIXINGS.strap;
+  if ((ca === 'wood' && cb === 'mineral') || (cb === 'wood' && ca === 'mineral')) return FIXINGS.foot;          // timber on concrete stands on brackets
+  if ((ca === 'clt' && cb === 'mineral') || (cb === 'clt' && ca === 'mineral')) return FIXINGS.plate;
   return FIXINGS[RANK[Math.min(RANK.indexOf(ca), RANK.indexOf(cb))]];
 }
 

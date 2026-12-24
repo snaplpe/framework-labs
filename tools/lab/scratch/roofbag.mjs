@@ -1,0 +1,9 @@
+import SIMD from '@dimforge/rapier3d-simd-compat';
+import { createSim } from '../../../src/components/lab/engine/sim.ts'; import { house } from '../../../src/components/lab/engine/prebuilt.ts';
+import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '../../../src/components/lab/engine/parts.ts';
+await SIMD.init(); const G0 = [-10.6, 0, -0.6], s = createSim(SIMD, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), list = house(G0), made = list.map((p) => (p.kind in SOLIDS ? s.addBlock(p.pos, p.quat, p.kind, p.scale) : s.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined)));
+s.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 120; i++) s.step(1 / 60);
+const slope = 24 * Math.PI / 180, top = 2.6, zr = 1.2, yr = top + (2.4 - zr) * Math.tan(slope) + 0.16 / Math.cos(slope), tilt = { x: Math.sin(slope / 2), y: 0, z: 0, w: Math.cos(slope / 2) };
+const bag = s.addBlock([G0[0] - 1.5, yr + 0.47 * Math.cos(slope) + 0.02, G0[2] + zr + 0.47 * Math.sin(slope)], tilt, 'bulk_bag');
+for (let i = 0; i < 360; i++) { s.step(1 / 60); for (const e of s.events.splice(0)) console.log(i, e.type, e.label, e.mat?.name ?? '', e.mode ?? '', (e.force ?? 0).toFixed(0), (e.cap ?? 0).toFixed(0), e.why ?? ''); if (i % 10 === 0 && i < 100 || i % 60 === 0) { const r = made.filter((o) => o.kind === 'roof_tiles' && s.objects.includes(o)); console.log(i, 'bag y', bag.wp[1].toFixed(3), 'v', Math.hypot(...Object.values(bag.body.linvel())).toFixed(2), 'use', r.map((o) => o.maxUtil.toFixed(2)).join(' '), 'defl', r.map((o) => (o.defl * 1000).toFixed(0)).join(' '), 'bag on', bag.cs.map((c) => `${c.other}:${c.F.toFixed(0)}`).join(' ').slice(0, 120)); } }
+process.exit(0);

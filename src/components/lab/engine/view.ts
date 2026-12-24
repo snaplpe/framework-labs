@@ -9,18 +9,26 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { KITS, FINISH, GLASS } from './kits';
-import { loadKits, type BakedKit } from './kitmesh';
+import { createKitView, type KitGeo } from './kitview';
+import type { Car, Dent } from './cars';
+import { LOOKS, PIECES } from './pieces';
 import { createMeadow } from './meadow';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import RAPIER from '@dimforge/rapier3d-compat';
-import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
+import type RAPIER_NS from '@dimforge/rapier3d-compat';
+import { createSim, isChunk, isMember, NS, PLATFORM, type Block, type Break, type Chunk, type Member, type Part, type Quat, type Vec3, type Whole } from './sim';
+import { CRACK, RULES, type Bond, type Cell, type Way } from './fracture.ts';
+import { cutMesh, isHollow, noise, rod, roughMesh, stub, zonesOf, type Bar, type Dress, type Patchwork, type Source } from './shards';
+import { bitOf, BITS, createDebris } from './debris';
+import { createTorrent } from './torrent';
+import { createSkyLight } from './sky';
+import { FORMS } from './forms';
+import { createPost } from './post';
+import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
 
@@ -43,7 +51,11 @@ export interface LabOptions {
   palette: () => HTMLElement | null;     // the parts panel: dropping a part back on it removes the part
   onState: (s: Snapshot) => void;
   onToast: (text: string, tone: Tone) => void;
+  detail?: Detail;                       // what the visitor chose; without it the lab starts with Max, or with Low on a phone or a computer without a graphics card
+  onDetail?: (d: Detail) => void;        // it has gone over to the light version by itself
 }
+// Low and Max are the same lab: the same parts, forces and breaks. They differ in the models, the textures, the light and how many crumbs and drops there are.
+export type Detail = 'low' | 'max';
 // A part resized from its gear button: length in metres, and how much its height and width are stretched (loads: length, height, width).
 export interface Custom { L?: number; scale?: [number, number, number] }
 export interface Lab {
@@ -58,6 +70,8 @@ export interface Lab {
   detach(): void;
   setView(mode: ViewMode): void;
   setPins(on: boolean): void;
+  detail: Detail;
+  setDetail(d: Detail): void;
   reset(): void;                         // back to how the scene stood before the last simulation
   restart(): void;                       // the scene the lab opens with
   clear(): void;
@@ -68,14 +82,20 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const fmt = (v: number, d = 1) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const tone = (u: number): Tone => (u < 0.5 ? 'ok' : u < 0.85 ? 'warn' : 'bad');
 
+// The physics library comes in two builds. The quick one does its sums four at a time, which nearly every browser since 2021 can; the smallest
+// program that uses such a sum says whether this one is among them.
+async function physics(): Promise<typeof RAPIER_NS> {
+  const four = (() => { try { return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])); } catch { return false; } })();
+  const R = ((four ? await import('@dimforge/rapier3d-simd-compat') : await import('@dimforge/rapier3d-compat')) as unknown as { default: typeof RAPIER_NS }).default;
+  await R.init(); return R;
+}
+
 export async function createLab(opts: LabOptions): Promise<Lab> {
-  const { canvas } = opts;
-  await RAPIER.init();
+  const { canvas } = opts, RAPIER = await physics();
   const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor });
 
   // ---------- renderer, camera, light ----------
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -91,21 +111,30 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const sun = new THREE.DirectionalLight(0xfff3e2, 3.0);
   sun.position.set(5.5, 10, 4.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
   Object.assign(sun.shadow.camera, { left: -24, right: 18, top: 16, bottom: -13, near: 1, far: 54 });      // wide enough for the whole slab, house included
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4;
   scene.add(sun);
 
+  const picture = createPost(THREE, renderer, '/textures/lab');
+  // Every material that has no treatment of its own asks how much of the sky it sees; those that have one ask in it.
+  const light = createSkyLight(THREE), untreated = THREE.Material.prototype.onBeforeCompile; THREE.Material.prototype.onBeforeCompile = function (sh) { light.give(sh as never); };
+
   // ---------- materials (maps baked in Blender, see tools/lab) ----------
   // Maps load the first time a part that uses them is put down. Until they arrive the part shows the map's average colour.
+  const weak = (() => {                                      // a phone, or a machine that draws with its processor
+    try { const gl = renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'), name = x ? String(gl.getParameter(x.UNMASKED_RENDERER_WEBGL)) : ''; if (/swiftshader|llvmpipe|software|basic render/i.test(name)) return true; } catch { /* it will not say */ }
+    return window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 820;
+  })();
+  let quality: Detail = opts.detail ?? (weak ? 'low' : 'max');
   const loader = new THREE.TextureLoader();
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const texCache = new Map<string, { t: THREE.Texture; ready: boolean; wait: (() => void)[] }>();
+  const texCache = new Map<string, { t: THREE.Texture; ready: boolean; wait: (() => void)[]; name: string; map: string }>();
+  const mapUrl = (name: string, map: string) => `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${map}.webp`;
   function tex(name: string, map: 'color' | 'normal' | 'orm', mirror: boolean, use: (t: THREE.Texture) => void) {
     const key = `${name}_${map}${mirror ? '~' : ''}`;
     let e = texCache.get(key);
     if (!e) {
-      const made = { ready: false, wait: [] as (() => void)[], t: loader.load(`/textures/lab/${name}_${map}.webp`, () => { made.ready = true; made.wait.splice(0).forEach((f) => f()); }) };
+      const made = { name, map, ready: false, wait: [] as (() => void)[], t: loader.load(mapUrl(name, map), () => { made.ready = true; made.wait.splice(0).forEach((f) => f()); }) };
       if (map === 'color') made.t.colorSpace = THREE.SRGBColorSpace;
       made.t.anisotropy = aniso;
       made.t.wrapS = /^(cfrp|checker|hessian|wovenpp)$/.test(name) ? THREE.RepeatWrapping : THREE.MirroredRepeatWrapping;     // a part made longer than its map mirrors it instead of showing a seam
@@ -117,14 +146,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // red = ambient occlusion, green = roughness, blue = metalness
   const matCache = new Map<string, THREE.MeshStandardMaterial>();
-  function pbr(name: string, o: { relief?: number; shine?: number; mirror?: boolean; ghost?: boolean; tint?: number } = {}): THREE.MeshStandardMaterial {
-    if (name[0] === '#') return plain(parseInt(name.slice(1), 16), !!o.ghost, false);
-    const key = `${name}|${o.relief ?? 1}|${o.shine ?? 1}|${o.mirror ? 1 : 0}|${o.ghost ? 1 : 0}|${o.tint ?? ''}`;
+  function pbr(name: string, o: { relief?: number; shine?: number; mirror?: boolean; ghost?: boolean; tint?: number; own?: string } = {}): THREE.MeshStandardMaterial {
+    if (name[0] === '#') return plain(parseInt(name.slice(1), 16), !!o.ghost, false, o.own);
+    const key = `${name}|${o.relief ?? 1}|${o.shine ?? 1}|${o.mirror ? 1 : 0}|${o.ghost ? 1 : 0}|${o.tint ?? ''}|${o.own ?? ''}`;
     let m = matCache.get(key);
     if (m) return m;
     const relief = o.relief ?? 1, metal = /steel|galv|stainless|alumin|iron|rebar|checker|lead/.test(name), tint = o.tint ?? 0xffffff;
     m = new THREE.MeshStandardMaterial({ color: TEXTURES[name]?.tint ?? 0x999999, roughness: metal ? 0.45 : 0.8, metalness: metal ? 0.9 : 0, envMapIntensity: o.shine ?? 1,
-      transparent: !!o.ghost, opacity: o.ghost ? 0.5 : 1 });
+      transparent: !!o.ghost, opacity: o.ghost ? 0.5 : 1, shadowSide: THREE.DoubleSide });
     const mat = m, mirror = !!o.mirror;
     tex(name, 'color', mirror, (t) => { mat.map = t; mat.color.set(tint); mat.needsUpdate = true; });
     tex(name, 'normal', mirror, (t) => { mat.normalMap = t; mat.normalScale.set(relief, relief); mat.needsUpdate = true; });
@@ -132,20 +161,20 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     matCache.set(key, m);
     return m;
   }
-  const plain = (color: number, ghost: boolean, metal = true) => {
-    const key = `#${color}|${ghost ? 1 : 0}|${metal ? 1 : 0}`;
+  const plain = (color: number, ghost: boolean, metal = true, own = '') => {
+    const key = `#${color}|${ghost ? 1 : 0}|${metal ? 1 : 0}|${own}`;
     let m = matCache.get(key);
     if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: metal ? 1 : 0, roughness: metal ? 0.45 : 0.42, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
     return m;
   };
-  const glassMat = (ghost: boolean, edge: boolean, color: number) => {
-    const key = `glass|${ghost ? 1 : 0}|${edge ? 1 : 0}|${color}`;
+  const glassMat = (ghost: boolean, edge: boolean, color: number, own = '') => {
+    const key = `glass|${ghost ? 1 : 0}|${edge ? 1 : 0}|${color}|${own}`;
     let m = matCache.get(key);
     if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: 0, roughness: 0.03, envMapIntensity: 2.2,
       transparent: true, opacity: (edge ? 0.85 : 0.42) * (ghost ? 0.6 : 1), depthWrite: edge })));
     return m;
   };
-  const stressMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.05 });
+  const stressMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.05 }), stressShard = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.05 });
 
   // ---------- the platform and the lab floor ----------
   // Platform top: trowelled concrete with a painted survey grid, drawn once on a canvas.
@@ -232,158 +261,21 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // ---------- part meshes ----------
   // Loads: a box with eased edges or a cylinder, each face carrying its map at true scale (or stretched to fit, for maps drawn for one face).
   const solidGeo = new Map<string, THREE.BufferGeometry>();
-  // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
-  // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
-  type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck' | 'boulder' | 'kit';
-  let baked: Map<string, BakedKit> | null = null;           // the Blender-made fittings, once they have loaded
-  function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean, style = '') {
-    const b = model === 'kit' && baked ? baked.get(style) : null;
-    if (b) {
-      const g = b.geo.clone(); g.scale(W / b.dims[0], H / b.dims[1], D / b.dims[2]);
-      if (broken) { const keep = g.groups.filter((q) => q.materialIndex !== GLASS); g.clearGroups(); for (const q of keep) g.addGroup(q.start, q.count, q.materialIndex); }
-      return g;
-    }
-    const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
-    const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
-    const rod = (x: number, y: number, z: number, r: number, len: number, m: number) => { const g = new THREE.CylinderGeometry(r, r, len, 12); g.translate(x, y, z); geos.push(g); mi.push(m); };
-    // a rectangular frame of four members round an opening centred at (cx, cy)
-    const frame = (cx: number, cy: number, w: number, h: number, f: number, depth: number, z: number, m: number) => {
-      box(cx, cy + h / 2 - f / 2, z, w, f, depth, m); box(cx, cy - h / 2 + f / 2, z, w, f, depth, m);
-      box(cx - w / 2 + f / 2, cy, z, f, h - 2 * f, depth, m); box(cx + w / 2 - f / 2, cy, z, f, h - 2 * f, depth, m);
-    };
-    // a glazed light: a slim sash, a gasket line and the double-glazed unit
-    const light = (cx: number, cy: number, w: number, h: number, z: number, sash: number) => {
-      if (sash) frame(cx, cy, w, h, sash, 0.05, z, 0);
-      frame(cx, cy, w - 2 * sash, h - 2 * sash, 0.008, 0.03, z, 4);
-      box(cx, cy, z, w - 2 * sash - 0.012, h - 2 * sash - 0.012, 0.024, 1);
-    };
-    const rbox = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number, r = 0.08) => { const g = new RoundedBoxGeometry(sx, sy, sz, 3, Math.min(r, sx / 2.2, sy / 2.2, sz / 2.2)); g.translate(x, y, z); geos.push(g); mi.push(m); };
-    const ball = (x: number, y: number, z: number, rx: number, ry: number, rz: number, m: number) => { const g = new THREE.SphereGeometry(1, 20, 14); g.scale(rx, ry, rz); g.translate(x, y, z); geos.push(g); mi.push(m); };
-    const F = model === 'slider' ? 0.07 : 0.06;
-    if (model === 'boulder') {                               // a lump of rock: a ball knocked out of round, with flat broken faces
-      const g = new THREE.IcosahedronGeometry(W / 2, 2), p = g.attributes.position, v = new THREE.Vector3();
-      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const n = v.clone().normalize(), k = 0.9 + 0.1 * Math.sin(n.x * 5.1 + n.y * 3.3) * Math.cos(n.z * 4.7 + n.x * 2.1) + 0.06 * Math.sin(n.y * 9.0 + n.z * 7.0); v.multiplyScalar(Math.min(1, k)); p.setXYZ(i, v.x, v.y, v.z); }
-      g.computeVertexNormals(); geos.push(g); mi.push(7);
-    } else if (model === 'duck') {                                  // a bath duck: body, head, bill, wings, a tail that turns up, two eyes
-      ball(-0.03 * W, -0.17 * H, 0, 0.47 * W, 0.33 * H, 0.48 * D, 7); ball(0.2 * W, 0.24 * H, 0, 0.23 * W, 0.26 * H, 0.3 * D, 7);
-      ball(0.42 * W, 0.2 * H, 0, 0.11 * W, 0.045 * H, 0.17 * D, 9); ball(-0.44 * W, 0.0, 0, 0.12 * W, 0.12 * H, 0.2 * D, 7);
-      for (const sz of [-1, 1]) { ball(-0.06 * W, -0.12 * H, sz * 0.43 * D, 0.26 * W, 0.17 * H, 0.1 * D, 7); ball(0.33 * W, 0.31 * H, sz * 0.19 * D, 0.03 * W, 0.035 * H, 0.03 * W, 4); }
-    } else if (model === 'car') {                            // a vehicle, front towards +x: wheels, body, glasshouse, lights, and what its kind adds
-      const r = Math.min(0.5, H * 0.2), y0 = -H / 2, low = y0 + r * 0.8, big = style === 'truck' || style === 'bus', belt = y0 + (big ? H * 0.4 : style === 'van' ? H * 0.5 : H * 0.57), top = H / 2;
-      const disc = (x: number, z: number, rad: number, wide: number, m: number, seg = 28) => { const g = new THREE.CylinderGeometry(rad, rad, wide, seg); g.rotateX(Math.PI / 2); g.translate(x, y0 + r, z); geos.push(g); mi.push(m); };
-      // a wheel: tyre with a rounded shoulder, a bright rim, five spokes and a hub
-      const wheel = (x: number) => { for (const sz of [-1, 1]) { const z = sz * (D / 2 - 0.15); const t = new THREE.TorusGeometry(r * 0.8, r * 0.2, 10, 28); t.scale(1, 1, 0.24 / (r * 0.4)); t.translate(x, y0 + r, z); geos.push(t); mi.push(4); disc(x, z, r * 0.8, 0.2, 4); disc(x, z, r * 0.62, 0.225, 3); disc(x, z, r * 0.5, 0.232, 0, 20);
-        for (let k = 0; k < 5; k++) { const g = new THREE.BoxGeometry(r * 0.13, r * 1.16, 0.236); g.rotateZ(k * Math.PI / 5); g.translate(x, y0 + r, z); geos.push(g); mi.push(3); } disc(x, z, r * 0.16, 0.25, 3, 14); } };
-      wheel(W / 2 - r * 1.9); wheel(-W / 2 + r * 1.9); if (style === 'bus' || style === 'truck') wheel(-W / 2 + r * 4.4);
-      const glass = (xa: number, xb: number, ya: number, yb: number) => { rbox((xa + xb) / 2, (ya + yb) / 2, 0, xb - xa, yb - ya, D - 0.16, 10, 0.12); rbox((xa + xb) / 2, yb - 0.03, 0, xb - xa - 0.12, 0.09, D - 0.2, 7, 0.04); for (const x of [xa + 0.05, xb - 0.05]) for (const sz of [-1, 1]) box(x, (ya + yb) / 2, sz * (D / 2 - 0.1), 0.09, yb - ya - 0.02, 0.05, 7); };
-      if (style === 'bus') { rbox(0, (low + top) / 2, 0, W, top - low, D - 0.04, 7, 0.14); rbox(0.1, y0 + H * 0.67, 0, W - 0.5, H * 0.27, D - 0.02, 10, 0.05); box(W / 2 - 0.02, y0 + H * 0.62, 0, 0.05, H * 0.4, D - 0.3, 10); }
-      else if (style === 'truck') { rbox(W / 2 - 1.05, (low + y0 + H * 0.66) / 2, 0, 2.1, y0 + H * 0.66 - low, D - 0.1, 7, 0.12); glass(W / 2 - 1.75, W / 2 - 0.25, y0 + H * 0.42, y0 + H * 0.66); rbox(-1.1, (belt - 0.25 + top) / 2, 0, W - 2.3, top - belt + 0.25, D, 11, 0.04); box(-1.1, belt - 0.35, 0, W - 2.4, 0.22, D - 0.5, 0); }
-      else {
-        // The body is its side view pushed through the car's width, wheel arches and all; the glasshouse, roof and pillars sit on it.
-        const ext = (pts: number[][], depth: number, m: number, bevel = 0.05, z = 0) => { const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: Math.max(0.004, depth - 2 * bevel), bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3 }); g.translate(0, 0, z - Math.max(0.004, depth - 2 * bevel) / 2); geos.push(g); mi.push(m); };
-        const xr = -W / 2 + r * 1.9, xf = W / 2 - r * 1.9, ra = r * 1.16, yc = y0 + r, arch = (xc: number) => { const a: number[][] = []; for (let k = 0; k <= 10; k++) { const t = Math.PI * (1 - k / 10); a.push([xc + ra * Math.cos(t), Math.max(low, yc + ra * Math.sin(t))]); } return a; };
-        const boxy = style === 'van' || style === 'suv' || style === 'hatch', tail = style === 'sedan' ? belt : belt - 0.02;
-        ext([[-W / 2 + 0.07, low], ...arch(xr), ...arch(xf), [W / 2 - 0.1, low], [W / 2 - 0.01, low + 0.2], [W / 2 - 0.03, belt - 0.3], [W / 2 - 0.2, belt - 0.14], [W / 2 - 0.9, belt], [-W / 2 + 0.16, tail], [-W / 2 + 0.03, belt - 0.14], [-W / 2, low + 0.24]], D - 0.06, 7, 0.07);
-        const cab: Record<string, [number, number, number, number]> = { hatch: [-W / 2 + 0.1, W / 2 - 1.15, 0.28, 0.62], sedan: [-W / 2 + 0.95, W / 2 - 1.35, 0.62, 0.72], suv: [-W / 2 + 0.08, W / 2 - 1.3, 0.22, 0.6], pickup: [-0.4, W / 2 - 1.5, 0.1, 0.6], van: [-W / 2 + 0.05, W / 2 - 0.8, 0.06, 0.5] };
-        const [xa, xb, rs, ws] = cab[style] ?? cab.sedan, gt = top - 0.045, zs = D / 2 - 0.115;
-        ext([[xa, belt - 0.03], [xb, belt - 0.03], [xb - ws, gt], [xa + rs, gt]], D - 0.24, 10, 0.05);                       // the glass
-        ext([[xa + rs - 0.06, gt - 0.03], [xb - ws + 0.06, gt - 0.03], [xb - ws - 0.04, top], [xa + rs + 0.04, top]], D - 0.3, 7, 0.03);   // roof
-        for (const sz of [-1, 1]) {
-          ext([[xb - 0.03, belt - 0.02], [xb + 0.06, belt - 0.02], [xb - ws + 0.07, gt], [xb - ws - 0.02, gt]], 0.05, 7, 0, sz * zs);       // A pillar
-          ext([[xa - 0.06, belt - 0.02], [xa + 0.05, belt - 0.02], [xa + rs + 0.02, gt], [xa + rs - 0.09, gt]], 0.05, 7, 0, sz * zs);       // C pillar
-          const xm = (xa + rs + xb - ws) / 2 - 0.1; box(xm, (belt + gt) / 2, sz * zs, 0.08, gt - belt + 0.02, 0.05, 7);                      // B pillar
-          box((xa + rs + xb - ws) / 2, gt - 0.012, sz * zs, xb - ws - xa - rs + 0.1, 0.035, 0.05, 7);                                        // cant rail
-          for (const x of [xm, xb + 0.02, boxy ? xa + 0.3 : xm - 1.0]) box(x, (low + belt) / 2 + 0.06, sz * (D / 2 - 0.028), 0.012, belt - low - 0.2, 0.012, 0);   // door shut lines
-          for (const x of [xm + 0.16, xm - 0.86]) box(x, belt - 0.11, sz * (D / 2 - 0.02), 0.13, 0.022, 0.02, 3);                             // door handles
-          rbox(xb - 0.04, belt + 0.07, sz * (D / 2 + 0.07), 0.1, 0.09, 0.17, 7, 0.03);                                                        // mirror
-          box(0.02, low + 0.03, sz * (D / 2 - 0.04), xf - xr - 2 * ra, 0.07, 0.03, 0);                                                        // sill
-        }
-        if (style === 'pickup') { for (const sz of [-1, 1]) box((-W / 2 + xa) / 2, belt + 0.12, sz * (D / 2 - 0.08), xa + W / 2 - 0.08, 0.3, 0.07, 7); box(-W / 2 + 0.06, belt + 0.12, 0, 0.07, 0.3, D - 0.12, 7); }
-        box(W / 2 - 0.005, low + 0.32, 0, 0.03, 0.11, 0.5, 11); box(-W / 2 + 0.005, low + 0.36, 0, 0.03, 0.11, 0.5, 11);                      // number plates
-        box(W / 2 - 0.02, belt - 0.26, 0, 0.05, 0.02, D * 0.42, 3);                                                                           // a bright strip across the grille
-      }
-      for (const sz of [-1, 1]) { rbox(W / 2 - 0.05, belt - (big ? 0.5 : 0.22), sz * (D / 2 - 0.3), 0.1, 0.1, 0.38, 3, 0.03); rbox(-W / 2 + 0.04, belt - (big ? 0.5 : 0.18), sz * (D / 2 - 0.28), 0.08, 0.1, 0.36, 8, 0.03); }
-      box(W / 2 - 0.01, low + 0.3, 0, 0.05, 0.16, D * 0.46, 4); rbox(W / 2 - 0.04, low + 0.1, 0, 0.16, 0.2, D - 0.08, 0, 0.05); rbox(-W / 2 + 0.04, low + 0.1, 0, 0.16, 0.2, D - 0.08, 0, 0.05);
-    } else if (model === 'solar') {                                 // lying flat: a thin aluminium frame, dark glass, and the grid of cells showing through
-      const rim = 0.028, top = H / 2 - 0.004;                // an aluminium rim standing a few millimetres proud of the glass
-      box(0, -0.004, 0, W - 0.01, H - 0.012, D - 0.01, 0);
-      for (const sg of [-1, 1]) { box(sg * (W - rim) / 2, 0, 0, rim, H, D, 3); box(0, 0, sg * (D - rim) / 2, W - 2 * rim, H, rim, 3); }
-      box(0, top - 0.002, 0, W - 2 * rim, 0.004, D - 2 * rim, 5);
-      for (let i = 1; i < 10; i++) box(-W / 2 + rim + (W - 2 * rim) * i / 10, top + 0.0004, 0, 0.003, 0.0008, D - 2 * rim, 3);
-      for (let j = 1; j < 6; j++) box(0, top + 0.0004, -D / 2 + rim + (D - 2 * rim) * j / 6, W - 2 * rim, 0.0008, 0.003, 3);
-    } else if (model === 'garage') {                         // a sectional door: frame, four ribbed sections, a handle
-      frame(0, 0, W, H, F, D, 0, 0);
-      const ih = H - F, iw = W - 2 * F;
-      for (let i = 0; i < 4; i++) {
-        const y = -H / 2 + ih * (i + 0.5) / 4;
-        box(0, y, 0, iw, ih / 4 - 0.008, 0.045, 6);
-        for (const dy of [-0.3, 0.3]) box(0, y + dy * ih / 4, 0.024, iw, 0.01, 0.004, 0);
-      }
-      box(0, -H / 2 + ih * 0.3, 0.035, 0.16, 0.03, 0.03, 3);
-    } else if (model === 'kit') {                            // a fitting or a piece of furniture, out of simple solids (kits.ts)
-      (KITS[style] ?? (() => undefined))((shape, x, y, z, sx, sy, sz, m) => {
-        let g: THREE.BufferGeometry;
-        if (shape === 'b') g = new THREE.BoxGeometry(sx * W, sy * H, sz * D);
-        else if (shape === 'r') g = new RoundedBoxGeometry(sx * W, sy * H, sz * D, 3, Math.min(0.06, sx * W / 2.3, sy * H / 2.3, sz * D / 2.3));
-        else if (shape === 's') { g = new THREE.SphereGeometry(0.5, 20, 14); g.scale(sx * W, sy * H, sz * D); }
-        else { g = shape === 'k' ? new THREE.ConeGeometry(0.5, 1, 24) : new THREE.CylinderGeometry(0.5, 0.5, 1, 20); if (shape === 'x') g.rotateZ(Math.PI / 2); if (shape === 'z') g.rotateX(Math.PI / 2); g.scale(sx * W, sy * H, sz * D); }
-        g.translate(x * W, y * H, z * D); geos.push(g); mi.push(m);
-      });
-    } else frame(0, 0, W, H, F, D, 0, 0);
-    if (model === 'window') {
-      const two = W >= 0.9, iw = (W - 2 * F - (two ? F : 0)) / (two ? 2 : 1), ih = H - 2 * F;
-      if (two) { box(0, 0, 0, F, ih, D * 0.8, 0); light(-(iw + F) / 2, 0, iw, ih, -0.01, 0); }                      // fixed light
-      const cx = two ? (iw + F) / 2 : 0;
-      light(cx, 0, iw, ih, 0.012, 0.045);                                                                        // opening casement
-      box(cx - iw / 2 + 0.022, 0, -D / 2 + 0.022, 0.014, 0.11, 0.012, 3); box(cx - iw / 2 + 0.022, -0.03, -D / 2 + 0.006, 0.02, 0.03, 0.03, 3);   // handle, inside
-      box(0, -H / 2 + 0.012, D / 2 + 0.03, W + 0.06, 0.024, 0.09, 0);                                             // projecting sill
-    } else if (model === 'slider') {
-      const iw = W - 2 * F, ih = H - 2 * F, pw = iw / 2 + 0.03;
-      light(-iw / 2 + pw / 2, 0, pw, ih, 0.025, 0.045); light(iw / 2 - pw / 2, 0, pw, ih, -0.025, 0.045);          // two panels on separate tracks
-      box(0, -H / 2 + F / 2, 0, iw, 0.012, D, 3);                                                                 // track
-      rod(-0.045, 0, 0.065, 0.011, 0.5, 3); box(-0.045, 0.2, 0.05, 0.02, 0.02, 0.03, 3); box(-0.045, -0.2, 0.05, 0.02, 0.02, 0.03, 3);   // pull handle
-    } else if (model === 'door') {
-      const side = W > 1.05 ? Math.min(0.3, W - 0.9) : 0, lw = W - 2 * F - (side ? side + F : 0), ih = H - 2 * F, lx = -W / 2 + F + lw / 2;
-      box(lx, 0, 0, lw - 0.008, ih - 0.008, 0.05, 2);                                                             // the leaf
-      for (const y of [-0.55, -0.18, 0.18, 0.55]) box(lx, y * ih / 2 * 1.6, 0.026, lw - 0.008, 0.008, 0.004, 0);   // inlaid lines across it
-      rod(lx + lw / 2 - 0.1, 0, 0.075, 0.014, Math.min(1.2, ih * 0.6), 3);                                        // full-height bar handle
-      for (const y of [-0.3, 0.3]) box(lx + lw / 2 - 0.1, y * Math.min(1.2, ih * 0.6), 0.05, 0.022, 0.022, 0.05, 3);
-      box(lx + lw / 2 - 0.1, 0, -0.045, 0.02, 0.13, 0.03, 3);                                                      // lever, inside
-      if (side) { const sx = W / 2 - F - side / 2; box(sx - side / 2 - F / 2, 0, 0, F, ih, D * 0.8, 0); light(sx, 0, side, ih, 0, 0); }
-      box(0, -H / 2 + 0.01, 0, W - 2 * F, 0.02, D, 3);                                                             // threshold
-    }
-    // broken: the glass is gone
-    const keep = geos.map((_, i) => i).filter((i) => !(broken && mi[i] === 1));
-    if (!keep.length) return new THREE.BoxGeometry(W, H, D);
-    const geo = mergeGeometries(keep.map((i) => (geos[i].index ? geos[i].toNonIndexed() : geos[i])), true);
-    geo.groups.forEach((g, i) => { g.materialIndex = mi[keep[i]]; });
-    return geo;
+  const kits = createKitView(THREE, { aniso, ready: (name) => arrived(name), light: light.give });
+  // Until a model has arrived the bodies the physics knows stand in for it.
+  const plainKit = (ghost: boolean) => plain(0xb9bcc0, ghost, false, 'kit');
+  function standIn(kind: string, dims: Vec3): THREE.BufferGeometry {
+    const key = `stand|${kind}|${dims.join('|')}`; let g = solidGeo.get(key); if (g) return g; const S = PIECES[kind], k = dims.map((d, i) => d / S.dims[i]), pos: number[] = []; for (const p of S.pieces) for (const [v, f] of p.h) for (const q of f) for (let i = 1; i + 1 < q.length; i++) for (const a of [q[0], q[i], q[i + 1]]) pos.push(v[3 * a] * k[0], v[3 * a + 1] * k[1], v[3 * a + 2] * k[2]);
+    g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); solidGeo.set(key, g); return g;
   }
-  const kitSets = new Map<string, THREE.Material[]>();
-  const kitMats = (ghost: boolean): THREE.Material[] => {
-    const lit = !!baked, key = `${ghost ? 1 : 0}${lit ? 1 : 0}`; let set = kitSets.get(key);
-    if (!set) kitSets.set(key, (set = FINISH.map(([color, roughness, metalness, glow], i) => i === GLASS ? glassMat(ghost, false, 0x9cc3d4)
-      : new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive: glow ? color : 0x000000, emissiveIntensity: glow ?? 0, envMapIntensity: 1.1, vertexColors: lit, transparent: ghost, opacity: ghost ? 0.5 : 1 }))));
-    return set;
-  };
-  const paintMat = (color: number, ghost: boolean, gloss: boolean) => {
-    const key = `paint|${color}|${ghost ? 1 : 0}|${gloss ? 1 : 0}`; let m = matCache.get(key);
-    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: gloss ? 0.55 : 0, roughness: gloss ? 0.28 : 0.35, envMapIntensity: 1.4, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
-    return m;
-  };
-  const unitMats = (ghost: boolean, paint = 0x888888, model = ''): THREE.Material[] => [plain(0x2c3035, ghost, false), glassMat(ghost, false, 0x9cc3d4), pbr('oak', { relief: 1.3, tint: 0x6f5442, ghost }), plain(0xc9ccd0, ghost, true), plain(0x101112, ghost, false),
-    plain(0x141c33, ghost, true), plain(0x4a4f56, ghost, false),       // 5 solar glass, 6 garage door sections
-    paintMat(paint, ghost, model === 'car'), plain(0xb3121a, ghost, false), plain(0xff7a00, ghost, false), paintMat(0x11181d, ghost, true), plain(0xf1f1ee, ghost, false)];   // 7 paint, 8 tail lights, 9 a bill, 10 tinted glass, 11 a box body
-
-  function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false) {
+  function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false): { geo: THREE.BufferGeometry; mats: THREE.Material[]; kit?: KitGeo } {
+    if (PIECES[kind] || LOOKS[kind]) { const g = kits.geometry(kind, dims); if (g) return { geo: g.geo, mats: kits.materials(g.mats, ghost), kit: g }; if (PIECES[kind]) return { geo: standIn(kind, dims), mats: [plainKit(ghost)] }; }      // (until its model is here a plain load is drawn as its box)
     const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
-    const names = (K as { model?: string }).model ? [] : K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
+    const names = K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
     const bare = (n: string) => n.replace(/[!^]/g, '');
     const mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, ghost }));
     const key = `${kind}|${dims.join('|')}|${broken ? 1 : 0}`;
     let geo = solidGeo.get(key);
-    const model = (K as { model?: Model }).model;
-    if (model) { const sp = K as { style?: string; paint?: number }; if (!geo) solidGeo.set(key, (geo = unitModel(model, dims, broken, sp.style))); return { geo, mats: model === 'kit' ? kitMats(ghost) : unitMats(ghost, sp.paint, model) }; }
     if (!geo) {
       const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!'), turned = (n: string) => n.endsWith('^');     // ^: a wall map, drawn with x running up
       if (K.shape === 'cyl') {
@@ -416,19 +308,20 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // Material slots: 0 the long surfaces, 1 the cut ends, 2 the narrow edges of a sheet, 3 the underside of a sheet.
   type UV = [number, number];
   type Edge = { m: number; uv(p: number[], run: number, x: number): UV };
-  interface Look { mats: THREE.Material[]; ghost: THREE.Material[]; edge(a: number[], b: number[], perimeter: number): Edge; cap: { m: number; uv(p: number[]): UV } }
+  interface Look { name: string; mats: THREE.Material[]; ghost: THREE.Material[]; shards: THREE.Material[]; edge(a: number[], b: number[], perimeter: number): Edge; cap: { m: number; uv(p: number[]): UV } }
   const looks = new Map<MemberKind, Look>();
+  const railhead = (ghost: boolean, own: string) => { const key = `railhead|${ghost ? 1 : 0}|${own}`; let m = matCache.get(key); if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color: 0xc3c7cc, metalness: 1, roughness: 0.2, envMapIntensity: 1.25, transparent: ghost, opacity: ghost ? 0.5 : 1, shadowSide: THREE.DoubleSide }))); return m; };
   function lookOf(kind: MemberKind): Look {
     let look = looks.get(kind);
     if (look) return look;
     const sk = KINDS[kind].skin, around = sk.panel || sk.paper ? 'true' : sk.around ?? 'mirror', mirror = around === 'mirror';
     const size = (n: string) => TEXTURES[n] ?? { w: 1, h: 1 };
-    const make = (ghost: boolean): THREE.Material[] => {
-      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86); return [pane, rim, rim, pane]; }
-      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint });
-      const cap = typeof sk.cap === 'number' ? plain(sk.cap, ghost) : pbr(sk.cap, { relief: sk.relief, ghost });
-      const edge = sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint }) : face;
-      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost }) : face];
+    const make = (ghost: boolean, own = ''): THREE.Material[] => {
+      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3, own), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86, own); return [pane, rim, rim, pane, rim]; }
+      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint, own });
+      const cap = typeof sk.cap === 'number' ? plain(sk.cap, ghost, true, own) : pbr(sk.cap, { relief: sk.relief, ghost, own });
+      const edge = sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint, own }) : face;
+      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost, own }) : face, kind === 'rail' ? railhead(ghost, own) : kind === 'scaffold_board' ? pbr('galv', { ghost, own, shine: 1.2 }) : face];
     };
     const f = size(sk.face), c = typeof sk.cap === 'string' ? size(sk.cap) : { w: 1, h: 1 }, at = sk.capAt ?? [0, 0], v0 = sk.v0 ?? 0;
     let edge: Look['edge'];
@@ -436,31 +329,186 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1 ? { m: 0, uv: (p, _r, x) => [x / 2.4, (a[0] > 0 ? 0 : 0.5) + (p[1] + 0.6) / 2.4] } : { m: 0, uv: (_p, _r, x) => [x / 2.4, 0.25] };
     else if (sk.panel) {
       const e = size(sk.panel.edge), bk = sk.panel.back ? size(sk.panel.back) : f;
-      edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1
+      edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1 || (kind === 'wall_clad' && a[0] > 0.02 && b[0] > 0.02)      // the gaps between the boards belong to the cladding
         ? (a[0] < 0 && sk.panel!.back ? { m: 3, uv: (p, _r, x) => [x / bk.w, p[1] / bk.h + 0.5] } : { m: 0, uv: (p, _r, x) => [x / f.w, p[1] / f.h + 0.5] })
         : { m: 2, uv: (p, _r, x) => [x / e.w, p[0] / e.h + 0.5] };
     } else if (around === 'true') edge = () => ({ m: 0, uv: (_p, run, x) => [x / f.w, (run + v0) / f.h] });
     else if (around === 'fit') edge = (_a, _b, P) => ({ m: 0, uv: (_p, run, x) => [x / f.w, run / P] });
+    else if (kind === 'rail') { const top = Math.max(...KINDS.rail.section.outer.map((p) => p[0])); edge = (a, b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: a[0] > top - 0.0042 && b[0] > top - 0.0042 ? 4 : 0, uv: (_p, run, x) => [x / f.w, run * k] }; }; }     // where the wheels run it is worn bright
     else edge = (_a, _b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: 0, uv: (_p, run, x) => [x / f.w, run * k] }; };   // whole mirror periods round the profile: no seam anywhere
-    look = { mats: make(false), ghost: make(true), edge, cap: { m: 1, uv: (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
+    look = { name: sk.face, mats: make(false), ghost: make(true), shards: make(false, 'shard'), edge, cap: { m: 1, uv: (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
     looks.set(kind, look);
     return look;
   }
 
+  // ---------- broken pieces ----------
+  // What is inside a thing, where it has broken: a map laid on in metres, or a bare colour. `ply`: the map shows the layers across the thickness of a sheet.
+  const CLT_IN = { map: 'clt_edge', relief: 2.6, ply: true }, WOOD_IN = { map: 'wood_broken' }, CONC_IN = { map: 'concrete_broken' };
+  const INSIDE: Record<string, { map: string; relief?: number; tint?: number; ply?: boolean }> = {
+    concrete: CONC_IN, precast: { map: 'concrete_broken', tint: 0xf6f3ee }, rc: CONC_IN, sandstone: { map: 'sandstone_broken' }, granite: { map: 'granite_broken' }, brick: { map: 'brick_broken' }, clay: { map: 'clay_broken' },
+    fibrecem: { map: 'gypsum_broken', tint: 0xb9b7b0 }, gypsum: { map: 'gypsum_broken' }, studwall: { map: 'gypsum_broken' }, castiron: { map: '#6d6f73' },
+    timber: WOOD_IN, oak: { map: 'wood_broken', tint: 0xd9b88c }, glulam: WOOD_IN, lvl: WOOD_IN, bamboo: { map: 'wood_broken', tint: 0xfff0c4 },
+    plywood: { map: 'plywood_edge', relief: 2, ply: true }, softply: { map: 'plywood_edge', relief: 2, ply: true }, clt: CLT_IN, clt_render: CLT_IN, clt_brick: CLT_IN, clt_clad: CLT_IN, clt_tiles: CLT_IN,
+    osb: { map: 'osb', relief: 2.4 }, chipboard: { map: 'chipboard', relief: 2.2 }, mdf: { map: '#b08a5e' }, hardboard: { map: '#6e4d33' }, xps: { map: 'foam_broken', tint: 0x9cc7e6 }, acrylic: { map: '#e8f1f4' }, pvc: { map: '#3a3c3f' }, gfrp: { map: '#c9ccc0' }, cfrp: { map: '#1b1c1f' }, wpc: { map: '#7d5f49' }, glass: { map: '#bfe3d8' },
+  };
+  // The steel in reinforced concrete: where the bars run, in the part's own frame.
+  function barsOf(kind: PartKind, d: readonly number[]): Bar[] {
+    const out: Bar[] = [], [x, y, z] = d;
+    if (kind === 'floor_slab') for (const h of [-y / 2 + 0.035, y / 2 - 0.035]) { const nz = Math.round((z - 0.1) / 0.2), nx = Math.round((x - 0.1) / 0.2); for (let i = 0; i <= nz; i++) out.push({ axis: 0, at: [h, -z / 2 + 0.05 + (z - 0.1) * i / nz], r: 0.006 }); for (let i = 0; i <= nx; i++) out.push({ axis: 2, at: [-x / 2 + 0.05 + (x - 0.1) * i / nx, h + 0.012 * Math.sign(-h)], r: 0.005 }); }
+    else if (kind === 'rc_column') { for (const i of [-1, 1]) for (const j of [-1, 1]) out.push({ axis: 0, at: [i * (y / 2 - 0.05), j * (z / 2 - 0.05)], r: 0.008 }); }
+    else if (kind === 'rc_lintel') { for (const j of [-1, 1]) for (const i of [-1, 1]) out.push({ axis: 0, at: [i * (y / 2 - 0.032), j * (z / 2 - 0.028)], r: i < 0 ? 0.006 : 0.004 }); }
+    else if (kind === 't_beam') out.push({ axis: 0, at: [-0.035, 0.02], r: 0.0045 }, { axis: 0, at: [-0.035, -0.02], r: 0.0045 }, { axis: 0, at: [0.05, 0], r: 0.0035 });
+    else if (kind === 'hollowcore') for (let i = 0; i <= 6; i++) out.push({ axis: 0, at: [-y / 2 + 0.035, (i / 6 - 0.5) * (z - 0.1)], r: 0.0055 });
+    return out;
+  }
+  const matKey = new Map<unknown, string>(); for (const [k, m] of Object.entries(MATERIALS)) matKey.set(m, k);
+  interface Outfit extends Dress { mats: THREE.Material[]; way: Way }
+  const outfits = new Map<string, Outfit>();
+  function outfitOf(w: Whole): Outfit {
+    const key = `${w.kind}|${w.dims.map((d) => d.toFixed(4)).join('|')}|${w.uo.toFixed(4)}|${w.scale.join('|')}`; let f = outfits.get(key); if (f) return f;
+    const mk = matKey.get(w.mat) ?? '', way = (RULES[mk]?.way ?? 'grain') as Way, own = 'shard'; let mats: THREE.Material[], skin: Dress['skin'];
+    if (isSolidKind(w.kind)) {
+      const K = SOLIDS[w.kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number }, names = K.shape === 'cyl' ? [sk.top, sk.top, sk.side ?? sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top], bare = (n: string) => n.replace(/[!^]/g, ''), dims = w.dims;
+      mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, own })); const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 };
+      skin = K.shape === 'cyl' ? (tag, p) => { const r = dims[0] / 2; if (tag < 2) { const t = size(names[0]); return { m: 0, uv: [p[0] / t.w, p[2] / t.h] }; } const n = names[2], t = size(n), a = Math.atan2(p[0], p[2]) / (2 * Math.PI) + 0.5, l = Math.hypot(p[0], p[2]) || 1; return { m: 2, uv: n.endsWith('!') ? [a, p[1] / dims[1] + 0.5] : [a * 2 * Math.PI * r / t.w, (p[1] + dims[1] / 2) / t.h], n: [p[0] / l, 0, p[2] / l] }; }
+        : (face, p) => { const a = face < 2 ? p[2] : p[0], b = face === 2 || face === 3 ? p[2] : p[1], da = face < 2 ? dims[2] : dims[0], db = face === 2 || face === 3 ? dims[2] : dims[1], n = names[face], t = size(n); return { m: face, uv: n.endsWith('!') ? [a / da + 0.5, b / db + 0.5] : n.endsWith('^') ? [(b + db / 2) / t.w, (a + da / 2) / t.h] : [(a + da / 2) / t.w + face * 0.37, (b + db / 2) / t.h + face * 0.23] }; };
+    } else {
+      const kind = w.kind as MemberKind, style = lookOf(kind), sec = scaleSection(MEMBERS[kind].section, w.scale[0], w.scale[1]), [sy, sz] = w.scale, hull = sec.hull, outer = sec.outer; mats = style.shards;
+      const runs = [0]; for (let j = 0; j < outer.length; j++) { const a = outer[j], b = outer[(j + 1) % outer.length]; runs.push(runs[j] + Math.hypot((b[0] - a[0]) / sy, (b[1] - a[1]) / sz)); } const P = runs[outer.length];
+      skin = (tag, p) => {
+        const x = w.uo + p[0] + w.L / 2, raw = [p[1] / sy, p[2] / sz]; if (tag < 2) return { m: style.cap.m, uv: style.cap.uv(raw) };
+        const i = Math.min(hull.length - 1, tag - 2), a = hull[i], b = hull[(i + 1) % hull.length], ua = [a[0] / sy, a[1] / sz], ub = [b[0] / sy, b[1] / sz], e = style.edge(ua, ub, P); let run = 0, best = Infinity;
+        for (let j = 0; j < outer.length; j++) { const c = outer[j], d = outer[(j + 1) % outer.length], ex = d[0] - c[0], ey = d[1] - c[1], l2 = ex * ex + ey * ey || 1, t = Math.max(0, Math.min(1, ((p[1] - c[0]) * ex + (p[2] - c[1]) * ey) / l2)), q = Math.hypot(p[1] - c[0] - t * ex, p[2] - c[1] - t * ey); if (q < best - 1e-7) { best = q; run = runs[j] + t * (runs[j + 1] - runs[j]); } }
+        return { m: e.m, uv: e.uv(raw, run, x) };
+      };
+    }
+    if (way === 'dice') { const g = crazedMat(), t = TEXTURES.dice, thin = w.dims.indexOf(Math.min(...w.dims)), uv = (p: Vec3): UV => [p[(thin + 1) % 3] / t.w, p[(thin + 2) % 3] / t.h]; outfits.set(key, (f = { mats: [g, glassMat(false, true, 0xb5ddd0, own)], way, skin: (tag, p) => { void tag; return { m: 0, uv: uv(p) }; }, core: (p) => ({ m: 1, uv: uv(p) }) })); return f; }
+    const inn = INSIDE[mk] ?? { map: '#9a9a96' }, glass = way === 'glass', at = mats.length; mats = [...mats, glass ? glassMat(false, true, 0x9fd8c8, own) : pbr(inn.map, { relief: inn.relief, tint: inn.tint, own: 'inside' })];
+    const t = TEXTURES[inn.map] ?? { w: 1, h: 1 }, thin = w.dims.indexOf(Math.min(...w.dims)), H = w.dims[thin];
+    const core: Dress['core'] = (p, n) => { if (inn.ply) return { m: at, uv: [(p[(thin + 1) % 3] + p[(thin + 2) % 3]) / t.w, p[thin] / H + 0.5] }; const a = Math.abs(n[0]) > 0.6 ? 0 : Math.abs(n[1]) > Math.abs(n[2]) ? 1 : 2, u = p[(a + 1) % 3], v = p[(a + 2) % 3]; return { m: at, uv: way === 'wood' ? [p[0] / t.w, (p[1] + p[2]) / t.h] : [u / t.w + 0.31 * a, v / t.h] }; };
+    if (w.wall) {                                            // a wall comes apart along its joints: those faces are mortar
+      const inner = core, mo = mats.length, mt = TEXTURES.mortar_broken; mats = [...mats, pbr(mk === 'brick' ? 'mortar_broken' : 'mortar_block', { own: 'inside' })];
+      const joint: Dress['core'] = (p, n) => { const a = Math.abs(n[0]) > 0.985 ? 0 : Math.abs(n[1]) > 0.985 ? 1 : Math.abs(n[2]) > 0.985 ? 2 : -1; if (a < 0) return inner(p, n); return { m: mo, uv: [p[(a + 1) % 3] / mt.w + 0.37 * a, p[(a + 2) % 3] / mt.h + 0.21 * a] }; }; outfits.set(key, (f = { mats, way, skin, core: joint })); return f;
+    }
+    const bars = mk === 'rc' ? barsOf(w.kind, w.dims) : [], steel = mats.length; if (bars.length) mats = [...mats, rusty()]; outfits.set(key, (f = { mats, way, skin, core, bars, steel })); return f;
+  }
+  let bar: THREE.MeshStandardMaterial | null = null;
+  const rusty = () => { if (!bar) { const m = (bar = new THREE.MeshStandardMaterial({ color: 0x7d5a45, roughness: 0.82, metalness: 0.35 })); tex('rebar', 'normal', false, (t) => { m.normalMap = t; m.normalScale.set(1.4, 1.4); m.needsUpdate = true; }); } return bar; };
+  // Toughened glass that has broken but not fallen apart: a white net of cracks round thousands of little blocks
+  let crazed: THREE.MeshStandardMaterial | null = null;
+  const crazedMat = () => {
+    if (crazed) return crazed; const m = (crazed = new THREE.MeshStandardMaterial({ color: 0xdcf0ea, roughness: 0.12, metalness: 0, envMapIntensity: 1.9, transparent: true, opacity: 1 }));
+    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n float net = texture2D( map, vMapUv ).g; diffuseColor.rgb *= mix( 0.8, 1.0, net ); diffuseColor.a *= mix( 0.36, 0.96, net );\n#endif'); light.give(sh as never); };
+    tex('dice', 'color', false, (t) => { m.map = t; m.needsUpdate = true; }); tex('dice', 'normal', false, (t) => { m.normalMap = t; m.needsUpdate = true; }); tex('dice', 'orm', false, (t) => { m.roughnessMap = t; m.roughness = 1; m.needsUpdate = true; }); return m;
+  };
+  const pools = new Map<THREE.Material, Pool>();
+  const poolOf = (m: THREE.Material) => { let p = pools.get(m); if (!p) pools.set(m, (p = new Pool(scene, m, !m.transparent))); return p; };
+  // the mesh a hollow or curved part was drawn with, for cutting its pieces out of
+  const sources = new Map<number, Source>();
+  function sourceOf(w: Whole): Source {
+    let g = sources.get(w.id); if (g) return g; if (sources.size > 40) sources.clear();
+    const m = buildMember({ kind: w.kind as MemberKind, sec: scaleSection(MEMBERS[w.kind as MemberKind].section, w.scale[0], w.scale[1]), scale: w.scale as [number, number], L: w.L, uo: w.uo, xs: Float32Array.from({ length: NS + 1 }, (_, k) => -w.L / 2 + w.L * k / NS), ends: [null, null] } as unknown as Member, 2);
+    g = { pos: m.geo.attributes.position.array, nor: m.geo.attributes.normal.array, uv: m.geo.attributes.uv.array, idx: m.geo.index!.array, groups: m.geo.groups.map((q) => ({ start: q.start, count: q.count, m: q.materialIndex ?? 0 })) }; sources.set(w.id, g); return g;
+  }
+  function buildChunk(o: Chunk, fine: boolean): Slot[] {
+    const f = outfitOf(o.from), parts = isHollow(o.from) ? cutMesh(sourceOf(o.from), zonesOf(o), o.home, f) : roughMesh(o, f.way, f, fine), out: Slot[] = [];
+    parts.forEach((p, m) => { if (p.idx.length) out.push(poolOf(f.mats[m]).add(p)); }); return out;
+  }
+
+  // ---------- crumbs, splinters and dice ----------
+  const diceMat = new THREE.MeshStandardMaterial({ color: 0xcfe8df, roughness: 0.07, metalness: 0, envMapIntensity: 2.6, transparent: true, opacity: 0.66 });
+  const debris = createDebris(THREE, scene, (b) => (b === 'dice' ? diceMat : b === 'glass' ? glassMat(false, true, 0xbfe0d6, 'bit') : b === 'plastic' ? plain(0x3a3c3f, false, false, 'bit') : b === 'metal' ? plain(0x6d6f73, false, true, 'bit')
+    : pbr(({ concrete: 'concrete_broken', sandstone: 'sandstone_broken', granite: 'granite_broken', brick: 'brick_broken', clay: 'clay_broken', plaster: 'gypsum_broken', wood: 'wood_broken', board: 'osb', foam: 'foam_broken' } as Record<string, string>)[b], { own: 'bit' })), 12000);
+  const torrent = createTorrent(THREE, { scene, camera, renderer, base: '/textures/lab', most: 2600 });
+  const groundWas: Vec3 = [0, 0, 0];
+  function scatter(ev: (typeof sim.events)[number]) {
+    const free = Math.max(60, debris.room - debris.count);
+    if (ev.type === 'smash' && !ev.area) return;            // (it came apart at a joint: nothing has broken)
+    if (ev.type === 'smash' || ev.type === 'crush') {
+      const hard = ev.type === 'crush' ? 1.6 : Math.min(8, ev.hard), v: Vec3 = ev.type === 'smash' ? [ev.dir[0] * ev.speed * 0.22, ev.dir[1] * ev.speed * 0.22, ev.dir[2] * ev.speed * 0.22] : [0, 0, 0], b = bitOf(matKey.get(ev.mat) ?? ''); let left = Math.min(1400, 0.35 * free);
+      for (const o of ev.parts) if (isChunk(o) && left > 0) left -= debris.crumbs(o, b, hard, v, Math.min(left, 260));
+    } else if (ev.type === 'crumble') debris.crumble(ev.cells, ev.home, ev.point, ev.rot, ev.vel, ev.spin, Math.min(0.5 * free, quality === 'max' ? 1400 : 260));
+    else if (ev.type === 'fracture') {
+      const o = ev.parts[0]; if (!o) return; const mk = matKey.get(ev.mat) ?? '', b = bitOf(mk); if (ev.mat.ductile && mk !== 'rc') return; const [, hy, hz] = o.half, v = o.body.linvel(), n = Math.min(160, 0.2 * free, BITS[b].many * 4 * hy * hz * 2.2 + 6);
+      debris.burst(b, Math.round(n), ev.point, o.wr, [Math.min(0.12, 2 * Math.min(hy, hz)), hy, hz], [v.x, v.y, v.z], 1.1);
+    } else if (ev.type === 'shatter') { const o = ev.part, d = o.dims, v = o.body.linvel(); debris.burst('glass', Math.round(Math.min(420, 0.3 * free, 190 * d[0] * Math.max(d[1], d[2]))), o.wp, o.wr, [0.44 * d[0], 0.42 * d[1], Math.max(0.02, 0.42 * d[2])], [v.x, v.y, v.z], 0.9, 1.5); }
+  }
+
   interface PartView {
-    o: Part; mesh: THREE.Mesh; stress: THREE.MeshStandardMaterial; broken?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
-    geo?: THREE.BufferGeometry; vk?: Uint8Array; by?: Float32Array; bz?: Float32Array;   // members: station and rest position of every vertex
+    o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    geo?: THREE.BufferGeometry; vk?: Uint8Array; vf?: Float32Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
+  }
+
+  // How ragged the end of a snapped member is: how far the break stands out from a straight cut at every point of the section. Both pieces ask
+  // with the same number, so what sticks out of one is missing from the other. Timber tears in long splinters on the side that was stretched
+  // and crumbles short on the side that was squeezed; sheets go ply by ply; stone and plaster leave a rough face; metal a thin torn lip.
+  interface Ragged { at(y: number, z: number): number; most: number; step: number; wood: boolean; map: { w: number; h: number } }
+  function raggedness(o: Member, e: Break): Ragged {
+    const mk = matKey.get(o.mat) ?? '', way = RULES[mk]?.way, hy = o.sec.box[2], hz = o.sec.box[3], thin = Math.min(hy, hz), s = e.seed * 3.7 % 211, py = e.pull[0], pz = e.pull[1], side = (y: number, z: number) => Math.max(-1, Math.min(1, py * y / hy + pz * z / hz)), map = TEXTURES[lookOf(o.kind).name] ?? { w: 1, h: 1 };
+    const sheet = way === 'layers' || (way === 'flakes' && thin < 0.02);
+    if (way === 'wood') {
+      const A = Math.min(0.11, 0.9 * Math.max(thin, 0.4 * Math.max(hy, hz))) * (0.65 + 0.6 * e.bang), f = 0.55 / Math.max(0.006, 0.16 * thin), g = 2.6 * f;
+      return { at: (y, z) => { const t = (side(y, z) + 1) / 2, a = A * (0.25 + 0.75 * t); return a * (0.75 * noise(y * f + s, z * f, 1.7) + 0.55 * noise(y * g, z * g + s, 4.1) + 0.5 * noise(y * f * 0.25, z * f * 0.25 + s, 9)); }, most: 1.25 * A, step: Math.max(0.004, Math.min(0.012, thin / 6)), wood: true, map };
+    }
+    if (sheet) { const plies = way === 'layers' ? Math.max(3, 2 * Math.round(2 * hy / (hy > 0.03 ? 0.033 : 0.0025) / 2) + 1) : 5, A = Math.min(0.05, 2.2 * hy + 0.012); return { at: (y, z) => { const p = Math.floor((y / (2 * hy) + 0.5) * plies - 1e-6), w = p % 2 ? 0.45 : 1; return A * w * (0.6 * noise(z * 7 + s, p * 2.3, 0) + 0.55 * noise(z * 46, p * 5.1 + s, 3) + 0.35 * noise(z * 130 + s, p * 3.3, 6)); }, most: 1.5 * A, step: Math.max(0.0025, Math.min(0.014, 2 * hy / plies)), wood: false, map }; }
+    if (o.mat.ductile && mk !== 'rc') { const A = Math.min(0.012, 1.5 * thin); return { at: (y, z) => A * (0.6 * noise(y * 60 + s, z * 60, 0) + 0.5 * noise(y * 190, z * 190 + s, 2)), most: 1.2 * A, step: 0.008, wood: false, map }; }
+    const A = Math.min(0.05, 0.45 * Math.max(hy, 0.3 * hz)); return { at: (y, z) => A * (0.8 * noise(y * 9 + s, z * 9, 0) + 0.4 * noise(y * 30, z * 30 + s, 2) + 0.16 * noise(y * 95 + s, z * 95, 5)), most: 1.4 * A, step: Math.max(0.005, Math.min(0.02, thin / 4)), wood: false, map };
   }
 
   // A member is its cross-section swept along its length; each station's ring of vertices is moved every frame to show the bend.
-  function buildMember(o: Member) {
-    const style = lookOf(o.kind), loops = [o.sec.outer, ...o.sec.holes], n = NS + 1;
+  function buildMember(o: Member, every = quality === 'max' ? 1 : 2) {
+    const style = lookOf(o.kind), form = every === 1 && !(o.kind === 'rebar' && sim.objects.filter((q) => q.kind === 'rebar').length > 12) ? FORMS[o.kind] : undefined, loops = [form?.outline ? form.outline(o.sec.outer as [number, number][], o.scale) : o.sec.outer, ...o.sec.holes], vf: number[] = [];
     const [sy, sz] = o.scale, raw = (p: number[]) => [p[0] / sy, p[1] / sz];        // maps are laid on the profile as designed, then stretch with it
-    const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], by: number[] = [], bz: number[] = [];
-    const idx: number[][] = [[], [], [], []];
-    const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV) => { pos.push(o.xs[k], y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); by.push(y); bz.push(z); return pos.length / 3 - 1; };
+    const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], bx: number[] = [], by: number[] = [], bz: number[] = [];
+    const idx: number[][] = [[], [], [], [], []];
+    const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV, x = 0, f = 0) => { vf.push(f); pos.push(o.xs[k] + x, y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); bx.push(x); by.push(y); bz.push(z); return pos.length / 3 - 1; };
+    // Where it has snapped off, the end is as ragged as its material leaves it: the regular rings of points stop short of that, at `from` and `to`.
+    const torn = o.ends.map((e) => (e ? raggedness(o, e) : null)), dx = o.L / NS, from = torn[0] ? Math.min(NS >> 1, Math.ceil(torn[0].most / dx + 0.2)) : 0, to = torn[1] ? NS - Math.min((NS >> 1) - 1, Math.ceil(torn[1].most / dx + 0.2)) : NS;
+    // ---- parts with a shape of their own along their length: rings of points where it changes, joined to the two stations each lies between
+    const X0 = o.uo + o.L / 2, Lw = o.fullL, r0 = Math.hypot(o.sec.outer[0][0], o.sec.outer[0][1]);
+    const stand = (X: number, y: number, z: number, side = 0): [number, number] => { if (form?.out) { const l = Math.hypot(y, z) || 1, d = form.out(X, (Math.atan2(z, y) / (2 * Math.PI) + 1) % 1, Lw, r0, side); return [y + y / l * d, z + z / l * d]; } return form?.lift ? [y + form.lift(X, y, side), z] : [y, z]; };
+    interface Ring { X: number; k: number; x: number; f: number; side: number }
+    function ringsOf(): Ring[] {
+      const a = X0 + o.xs[from], b = X0 + o.xs[to], at: [number, number][] = []; for (let k = from; k <= to; k++) at.push([X0 + o.xs[k], 0]); for (const X of form!.rings?.(Lw) ?? []) if (X > a + 1e-6 && X < b - 1e-6) at.push([X, 0]); for (const X of form!.steps?.(Lw) ?? []) if (X > a + 1e-6 && X < b - 1e-6) at.push([X, -1], [X, 1]);
+      at.sort((p, q) => p[0] - q[0] || p[1] - q[1]); const jumps = at.filter((p) => p[1]); return at.filter(([X, s], i) => s || (!jumps.some((p) => Math.abs(p[0] - X) < 2e-4) && (!i || X - at[i - 1][0] > 2e-4))).map(([X, s]): [number, number] => [X, s || (X < 1e-5 ? 1 : X > Lw - 1e-5 ? -1 : 0)]).map(([X, side]) => { const t = (X - X0 - o.xs[0]) / dx, k = Math.min(NS - 1, Math.max(0, Math.floor(t + 1e-6))), f = Math.min(1, Math.max(0, t - k)); return f > 0.9999 ? { X, k: k + 1, x: 0, f: 0, side } : { X, k, x: f * dx, f, side }; });
+    }
+    function shaped(pts: number[][]) {
+      const E = pts.length, base = pts.map(raw), runs = [0]; for (let j = 0; j < E; j++) { const a = base[j], b = base[(j + 1) % E]; runs.push(runs[j] + Math.hypot(b[0] - a[0], b[1] - a[1])); } const P = runs[E], rs = ringsOf(), h = 4e-4;
+      if (form!.out) {                                       // round ones: one skin, its slopes taken from the shape itself
+        const st = style.edge(base[0], base[1], P); let prev = -1; for (const q of rs) {
+          let first = -1; for (let j = 0; j <= E; j++) {
+            const p = pts[j % E], l = Math.hypot(p[0], p[1]) || 1, c = p[0] / l, s = p[1] / l, at = stand(q.X, p[0], p[1]), u = stand(q.X + h, p[0], p[1]), v = stand(q.X - h, p[0], p[1]), w1 = stand(q.X, p[0] - s * h, p[1] + c * h), w0 = stand(q.X, p[0] + s * h, p[1] - c * h);
+            const R = Math.hypot(at[0], at[1]), sx = (Math.hypot(u[0], u[1]) - Math.hypot(v[0], v[1])) / (2 * h), sa = (Math.hypot(w1[0], w1[1]) - Math.hypot(w0[0], w0[1])) / (2 * h) * l / R, m = Math.hypot(1, sx, sa);
+            const i = push(q.k, at[0], at[1], -sx / m, (c + s * sa) / m, (s - c * sa) / m, st.uv(base[j % E], runs[j], q.X), q.x, q.f); if (!j) first = i; else if (prev >= 0) idx[st.m].push(prev + j - 1, prev + j, first + j - 1, prev + j, first + j, first + j - 1);
+          } prev = first;
+        } return;
+      }
+      for (let j = 0; j < E; j++) {                          // flat ones: side by side, with a riser at every step
+        const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], st = style.edge(ua, ub, P), dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz), ny = dz / l, nz = -dy / l; let prev = -1, was: Ring | null = null;
+        for (const q of rs) {
+          const pa = stand(q.X, a[0], a[1], q.side), pb = stand(q.X, b[0], b[1], q.side), X1 = q.X + (q.side < 0 ? -h : h), sl = (stand(X1, a[0], a[1], q.side)[0] - pa[0]) / (X1 - q.X), up = ny > 0.7 ? sl : 0, m = Math.hypot(1, up);
+          if (was && q.side > 0 && was.side < 0) { const oa = stand(was.X, a[0], a[1], -1), ob = stand(was.X, b[0], b[1], -1); if (Math.abs(oa[0] - pa[0]) + Math.abs(ob[0] - pb[0]) > 1e-5 && Math.abs(dz) > 1e-4) { const e = 0.004, i = push(q.k, oa[0], oa[1], 1, 0, 0, st.uv(ua, runs[j], q.X - e), q.x, q.f); push(q.k, ob[0], ob[1], 1, 0, 0, st.uv(ub, runs[j + 1], q.X - e), q.x, q.f); push(q.k, pa[0], pa[1], 1, 0, 0, st.uv(ua, runs[j], q.X + e), q.x, q.f); push(q.k, pb[0], pb[1], 1, 0, 0, st.uv(ub, runs[j + 1], q.X + e), q.x, q.f); idx[st.m].push(i, i + 1, i + 2, i + 1, i + 3, i + 2); } prev = -1; }
+          const i = push(q.k, pa[0], pa[1], -up / m, ny / m, nz / m, st.uv(ua, runs[j], q.X), q.x, q.f); push(q.k, pb[0], pb[1], -up / m, ny / m, nz / m, st.uv(ub, runs[j + 1], q.X), q.x, q.f); if (prev >= 0) idx[st.m].push(prev, prev + 1, i, prev + 1, i + 1, i); prev = i; was = q;
+        }
+      }
+    }
+    // rings standing out from the outline: sockets, clips, hoops
+    function banded(pts: number[][]) {
+      const E = pts.length, en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz) || 1; return [dz / l, -dy / l]; }), mit = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j], d = 1 + p[0] * q[0] + p[1] * q[1]; return d < 0.3 ? q : [(p[0] + q[0]) / d, (p[1] + q[1]) / d]; }), base = pts.map(raw);
+      for (const bd of form!.bands!(Lw)) {
+        const x0 = bd.at - X0; if (x0 + bd.shape[0][0] < o.xs[from] || x0 + bd.shape[bd.shape.length - 1][0] > o.xs[to]) continue; let run = 0;
+        for (let j = 0; j < E; j++) {
+          const a = pts[j], b = pts[(j + 1) % E], na = mit[j], nb = mit[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, 1), smooth = (n: number[], e: number[]) => (n[0] * e[0] + n[1] * e[1] > 0.95 ? n : e);
+          for (let s = 1; s < bd.shape.length; s++) {
+            const [xa, da] = bd.shape[s - 1], [xb, db] = bd.shape[s], l = Math.hypot(xb - xa, db - da) || 1, nx = -(db - da) / l, nr = (xb - xa) / l, i0 = pos.length / 3; for (const [x, d] of [[xa, da], [xb, db]]) { const t = (x0 + x - o.xs[0]) / dx, k = Math.min(NS - 1, Math.max(0, Math.floor(t))), f = t - k, X = bd.at + x; for (const [p, n, u, r] of [[a, na, ua, run], [b, nb, ub, run + len]] as [number[], number[], number[], number][]) { const m = smooth(n, en[j]); push(k, p[0] + n[0] * d, p[1] + n[1] * d, nx, m[0] * nr, m[1] * nr, bd.trim ? [X * 4, r * 4] : st.uv(u, r, X), f * dx, f); } }
+            idx[bd.trim ? 4 : st.m].push(i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2);
+          } run += len;
+        }
+      }
+    }
+    if (form?.bands) banded(loops[0]);
     for (const pts of loops) {
-      const E = pts.length;
+      const E = pts.length, own = pts === loops[0] && !!(form?.out || form?.lift); if (own) shaped(pts);
       const en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz); return [dz / l, -dy / l]; });   // outward normal of each edge
       // corners gentler than about 50 degrees are shaded as one rounded surface (fillets, eased arrises)
       const vn = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j]; if (p[0] * q[0] + p[1] * q[1] < 0.64) return null; const l = Math.hypot(p[0] + q[0], p[1] + q[1]); return [(p[0] + q[0]) / l, (p[1] + q[1]) / l]; });
@@ -471,21 +519,49 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, perimeter);
         const na = vn[j] ?? en[j], nb = vn[(j + 1) % E] ?? en[j];
         let prev = -1;
-        for (let k = 0; k < n; k++) {
+        if (!own) for (let k = from; k <= to; k += every) {
           const x = o.uo + o.xs[k] + o.L / 2;               // position along the original, unbroken member, so the grain carries across a break
           const ia = push(k, a[0], a[1], 0, na[0], na[1], st.uv(ua, run, x)); push(k, b[0], b[1], 0, nb[0], nb[1], st.uv(ub, run + len, x));
           if (prev >= 0) idx[st.m].push(prev, prev + 1, ia, prev + 1, ia + 1, ia);
           prev = ia;
         }
+        // the last stretch up to a broken end, its edge following the break
+        for (const side of [0, 1]) {
+          const h = torn[side]; if (!h) continue; const l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.round(l / h.step)), k0 = side ? to : from, ke = side ? NS : 0; let p0 = -1, p1 = -1;
+          for (let i = 0; i <= m; i++) {
+            const t = i / m, y = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, r = raw([y, z]), ny = na[0] + (nb[0] - na[0]) * t, nz = na[1] + (nb[1] - na[1]) * t, off = h.at(y, z), s0 = own ? stand(X0 + o.xs[k0], y, z) : [y, z], q0 = push(k0, s0[0], s0[1], 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[k0] + o.L / 2)), q1 = push(ke, y, z, 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[ke] + o.L / 2 + off), off);
+            if (i) { if (side) idx[st.m].push(p0, q0, p1, q0, q1, p1); else idx[st.m].push(p1, q1, p0, q1, q0, p0); } p0 = q0; p1 = q1;
+          }
+        }
         run += len;
       }
+    }
+    // a broken end: the section covered with a surface that follows the break, rings of points from its outline inwards (or just its outline, for thin walls)
+    function brokenEnd(h: Ragged, k: number, nx: number) {
+      const solid = loops.length === 1 && o.sec.A > 0.6 * 4 * o.sec.box[2] * o.sec.box[3], pts: [number, number][] = [], tri: number[] = [], rings: number[][] = [];
+      for (const lp of loops) { const ring: number[] = []; lp.forEach((a, j) => { const b = lp[(j + 1) % lp.length], m = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / h.step)); for (let i = 0; i < m; i++) { ring.push(pts.length); pts.push([a[0] + (b[0] - a[0]) * i / m, a[1] + (b[1] - a[1]) * i / m]); } }); rings.push(ring); }
+      if (solid) {
+        let cy = 0, cz = 0; for (const p of pts) { cy += p[0] / pts.length; cz += p[1] / pts.length; } const outer = pts.slice(), m = outer.length, far = Math.min(o.sec.box[2], o.sec.box[3]), depth = Math.max(1, Math.min(9, Math.round(far / h.step))); let prev = rings[0];
+        for (let r = 1; r < depth; r++) {
+          const f = 1 - r / depth, keep = Math.max(3, Math.round(m * (0.35 + 0.65 * f))), now: number[] = []; for (let i = 0; i < keep; i++) { const g = outer[Math.floor(i * m / keep)]; now.push(pts.length); pts.push([cy + (g[0] - cy) * f, cz + (g[1] - cz) * f]); }
+          let i = 0, j = 0; const a = prev.length, b = now.length; while (i < a || j < b) { if (j >= b || (i < a && (i + 1) / a <= (j + 1) / b)) { tri.push(prev[i % a], prev[(i + 1) % a], now[j % b]); i++; } else { tri.push(prev[i % a], now[(j + 1) % b], now[j % b]); j++; } } prev = now;
+        }
+        const c = pts.length; pts.push([cy, cz]); for (let i = 0; i < prev.length; i++) tri.push(prev[i], prev[(i + 1) % prev.length], c);
+      } else { const v = (r: number[]) => r.map((i) => new THREE.Vector2(pts[i][0], pts[i][1])), flat = rings.flat(); for (const t of THREE.ShapeUtils.triangulateShape(v(rings[0]), rings.slice(1).map(v))) tri.push(flat[t[0]], flat[t[1]], flat[t[2]]); }
+      const off = pts.map((p) => h.at(p[0], p[1])), nn = pts.map(() => [0, 0, 0]), keep: number[] = [];
+      for (let i = 0; i < tri.length; i += 3) {
+        let [a, b, c] = [tri[i], tri[i + 1], tri[i + 2]]; const s0 = (pts[b][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[b][1] - pts[a][1]) * (pts[c][0] - pts[a][0]); if (Math.abs(s0) < 1e-13) continue; if ((s0 > 0) !== (nx > 0)) [b, c] = [c, b]; keep.push(a, b, c);
+        const e = [off[b] - off[a], pts[b][0] - pts[a][0], pts[b][1] - pts[a][1]], f = [off[c] - off[a], pts[c][0] - pts[a][0], pts[c][1] - pts[a][1]], g = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]; for (const q of [a, b, c]) for (let d = 0; d < 3; d++) nn[q][d] += g[d];
+      }
+      const base = pos.length / 3; pts.forEach((p, i) => { const l = Math.hypot(nn[i][0], nn[i][1], nn[i][2]) || 1, r = raw(p); push(k, p[0], p[1], nn[i][0] / l, nn[i][1] / l, nn[i][2] / l, h.wood ? [(o.uo + o.xs[k] + o.L / 2 + off[i]) / h.map.w, (r[0] + r[1]) / h.map.h] : style.cap.uv(r), off[i]); }); for (const q of keep) idx[h.wood ? 0 : style.cap.m].push(base + q);
     }
     // the two cut ends
     const flat = loops.flat();
     const tris = THREE.ShapeUtils.triangulateShape(loops[0].map((p) => new THREE.Vector2(p[0], p[1])), loops.slice(1).map((h) => h.map((p) => new THREE.Vector2(p[0], p[1]))));
     for (const [k, nx] of [[0, -1], [NS, 1]]) {
+      const h = torn[k ? 1 : 0]; if (h) { brokenEnd(h, k, nx); continue; }
       const base = pos.length / 3;
-      for (const p of flat) push(k, p[0], p[1], nx, 0, 0, style.cap.uv(raw(p)));
+      flat.forEach((p, i) => { const q = form && i < loops[0].length ? stand(X0 + o.xs[k], p[0], p[1], k ? -1 : 1) : p; push(k, q[0], q[1], nx, 0, 0, style.cap.uv(raw(p))); });
       for (const [a, b, c] of tris) {
         const s = (flat[b][0] - flat[a][0]) * (flat[c][1] - flat[a][1]) - (flat[b][1] - flat[a][1]) * (flat[c][0] - flat[a][0]);
         if ((s > 0) === (nx > 0)) idx[style.cap.m].push(base + a, base + b, base + c); else idx[style.cap.m].push(base + a, base + c, base + b);
@@ -498,23 +574,56 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.length).fill(1), 3));
     geo.setIndex(idx.flat());
     for (let m = 0, at = 0; m < idx.length; at += idx[m++].length) if (idx[m].length) geo.addGroup(at, idx[m].length, m);
-    return { geo, vk: Uint8Array.from(vk), by: Float32Array.from(by), bz: Float32Array.from(bz) };
+    return { geo, vf: vf.some((f) => f > 0) ? Float32Array.from(vf) : undefined, vk: Uint8Array.from(vk), bx: Float32Array.from(bx), by: Float32Array.from(by), bz: Float32Array.from(bz), n0: Float32Array.from(nor) };
   }
   function updateMember(o: Member, v: PartView) {
-    const geo = v.geo!, vk = v.vk!, by = v.by!, bz = v.bz!, pos = geo.attributes.position.array as Float32Array, col = geo.attributes.color.array as Float32Array;
-    const ft = o.mat.strength, fc = o.mat.comp ?? ft;
+    const geo = v.geo!, vk = v.vk!, vf = v.vf, step = o.L / NS, bx = v.bx!, by = v.by!, bz = v.bz!, pos = geo.attributes.position.array as Float32Array, col = geo.attributes.color.array as Float32Array;
+    const ft = o.mat.strength, fc = o.mat.comp ?? ft, nor = geo.attributes.normal.array as Float32Array, n0 = v.n0!, turned = o.defl > 0.012 || v.turned; v.turned = o.defl > 0.012;
+    // which way the member runs at each station: the turn that takes its own x axis there, as three columns
+    for (let k = 0; k <= NS; k++) {
+      const a = o.a[k], b = o.b[k], th = Math.hypot(a, b), c = Math.cos(th), s = th > 1e-5 ? Math.sin(th) / th : 1, e = th > 1e-3 ? (1 - c) / (th * th) : 0.5, r = 9 * k;
+      rot[r] = c; rot[r + 1] = s * a; rot[r + 2] = s * b; rot[r + 3] = -s * a; rot[r + 4] = 1 - e * a * a; rot[r + 5] = -e * a * b; rot[r + 6] = -s * b; rot[r + 7] = -e * a * b; rot[r + 8] = 1 - e * b * b;
+    }
     for (let i = 0, n = vk.length; i < n; i++) {
-      const k = vk[i];
-      pos[i * 3 + 1] = by[i] + o.v[k]; pos[i * 3 + 2] = bz[i] + o.w[k];
+      const k = vk[i], r = 9 * k, x = bx[i], y = by[i], z = bz[i], j = 3 * i;
+      pos[j] = o.xs[k] + o.u[k] + rot[r] * x + rot[r + 3] * y + rot[r + 6] * z; pos[j + 1] = o.v[k] + rot[r + 1] * x + rot[r + 4] * y + rot[r + 7] * z; pos[j + 2] = o.w[k] + rot[r + 2] * x + rot[r + 5] * y + rot[r + 8] * z;
+      if (vf && vf[i] > 0) { const f = vf[i], q = k + 1, r = 9 * q, X = x - step, a = 1 - f; pos[j] = a * pos[j] + f * (o.xs[q] + o.u[q] + rot[r] * X + rot[r + 3] * y + rot[r + 6] * z); pos[j + 1] = a * pos[j + 1] + f * (o.v[q] + rot[r + 1] * X + rot[r + 4] * y + rot[r + 7] * z); pos[j + 2] = a * pos[j + 2] + f * (o.w[q] + rot[r + 2] * X + rot[r + 5] * y + rot[r + 8] * z); }
+      if (turned) { const p = n0[j], q = n0[j + 1], t = n0[j + 2]; nor[j] = rot[r] * p + rot[r + 3] * q + rot[r + 6] * t; nor[j + 1] = rot[r + 1] * p + rot[r + 4] * q + rot[r + 7] * t; nor[j + 2] = rot[r + 2] * p + rot[r + 5] * q + rot[r + 8] * t; }
       if (viewMode === 'material') continue;
       if (viewMode === 'util') ramp(o.util[k]); else { const f = sim.fibreStress(o, k, by[i], bz[i]); diverge(f > 0 ? f / ft : f / fc); }
       col[i * 3] = tmpC.r; col[i * 3 + 1] = tmpC.g; col[i * 3 + 2] = tmpC.b;
     }
-    geo.attributes.position.needsUpdate = true;
+    geo.attributes.position.needsUpdate = true; if (turned) geo.attributes.normal.needsUpdate = true;
     if (viewMode !== 'material') geo.attributes.color.needsUpdate = true;
   }
+  const rot = new Float32Array(9 * (NS + 1));
 
+  // Pieces show up plain and get their full roughness in the next few frames, so that a whole wall coming down does not stop the clock.
+  const rough: PartView[] = [];
+  function refine() {
+    const t0 = performance.now(); while (rough.length && performance.now() - t0 < 5) { const v = rough.shift()!, o = v.o as Chunk; if (views.get(o.id) !== v) continue; const old = v.slots!; v.slots = buildChunk(o, true); old.forEach((s) => s.pool.remove(s)); v.laid = false; v.shade = undefined; syncChunk(o, v); }
+  }
+  const NOTHING = new THREE.Mesh(), MX = new THREE.Matrix4(), PS = new THREE.Vector3(), QT = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), WHITE = new THREE.Color(1, 1, 1);
+  function syncChunk(o: Chunk, v: PartView) {
+    if (!v.laid || !o.cl.asleep) { MX.compose(PS.set(o.wp[0], o.wp[1], o.wp[2]), QT.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w), ONE); for (const s of v.slots!) s.pool.mesh.setMatrixAt(s.at, MX); v.laid = o.cl.asleep; }
+    // its shade: how hard it is working when that is being shown, or how charred it is
+    const mode = viewMode === 'util' ? `u${Math.round(o.maxUtil * 40)}` : viewMode === 'tension' ? `t${Math.round(o.maxUtil * 40)}` : o.fire && o.fire.char > 0.0004 ? `c${Math.round(Math.min(1, o.fire.char / 0.004) * 12)}` : '';
+    if (mode === (v.shade ?? '')) return; v.shade = mode; const c = mode === '' ? WHITE : viewMode === 'util' ? ramp(o.maxUtil) : viewMode === 'tension' ? diverge(-o.maxUtil) : tmpC.setScalar(1 - 0.93 * Math.min(1, o.fire!.char / 0.004)); for (const s of v.slots!) s.pool.mesh.setColorAt(s.at, c);
+  }
   const views = new Map<number, PartView>();
+  // The shadow of a detailed model is thrown by its light version: the same outline for a tenth of the work, all in one go.
+  const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.DoubleSide });
+  // The sun shines through glass: the panes of a model leave no shadow.
+  const noShade = new THREE.MeshBasicMaterial({ visible: false }), pane = (k: string) => /\|glass/.test(k);
+  function sunThrough(m: THREE.Mesh, keys: string[]) {
+    if (!keys.some(pane)) return; const clear = keys.map(pane); m.onBeforeShadow = (_r, _o, _c, _s, _g, d, group) => { d.colorWrite = d.depthWrite = !(group && clear[(group as unknown as { materialIndex: number }).materialIndex]); }; m.onAfterShadow = (_r, _o, _c, _s, _g, d) => { d.colorWrite = d.depthWrite = true; };
+  }
+  function casts(v: PartView, geo: THREE.BufferGeometry, own = false, keys: string[] = []) { if (v.caster?.geometry === geo) return; if (!v.caster) { v.caster = new THREE.Mesh(geo, unseen); v.caster.castShadow = true; v.caster.renderOrder = -1; v.mesh.add(v.caster); } v.caster.geometry = geo; v.caster.material = keys.some(pane) ? keys.map((k) => (pane(k) ? noShade : unseen)) : unseen; v.caster.userData.own = own; v.mesh.castShadow = false; }
+  function lose(v: PartView, id: number) {
+    if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); if (v.rig) kits.quit(v.rig); views.delete(id);
+  }
+  // a model has come in, or a better version of it: what was drawn without it is drawn again
+  function arrived(name: string) { views.forEach((v, id) => { if (v.home && isChunk(v.o) && v.o.from.kind === name) lose(v, id); }); }
   let viewMode: ViewMode = 'material', pinsOn = true;
   let selected: Part | null = null, hovered: Part | null = null;
   function makeView(o: Part): PartView {
@@ -523,8 +632,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       const m = buildMember(o);
       v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind).mats) };
       v.mesh.frustumCulled = false;
-    } else { const l = solidLook(o.kind, o.dims, false); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
-    v.mesh.castShadow = v.mesh.receiveShadow = true;
+    } else if (isChunk(o) && o.from.kit) {
+      const g = kits.pieces(o), low = g && kits.quality === 'max' ? kits.pieces(o, 'low') : null; v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(g?.geo ?? new THREE.BoxGeometry(...o.dims).translate(...o.home), g ? (o.car || o.dent ? kits.livery(o.car ?? o.dent!, g.mats) : kits.materials(g.mats)) : [plainKit(false)]), home: o.home, own: g?.own ?? true }; v.mats = v.mesh.material as THREE.Material[]; if (low) casts(v, low.geo, low.own, low.mats); else if (g) sunThrough(v.mesh, g.mats);
+    } else if (isChunk(o)) { const v2: PartView = { o, stress: stressMat, mesh: NOTHING, slots: buildChunk(o, false) }; if (!isHollow(o.from)) rough.push(v2); return v2; }
+    else { const l = solidLook(o.kind, o.dims, false); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
+    v.mesh.castShadow = !v.caster; v.mesh.receiveShadow = true; const rig = isMember(o) ? null : o.car ?? o.dent; if (rig) { kits.hire(rig); v.rig = rig; v.mesh.customDepthMaterial = kits.depth(rig); v.mesh.frustumCulled = false; if (v.caster) { v.caster.customDepthMaterial = kits.depth(rig); v.caster.frustumCulled = false; } }
     scene.add(v.mesh);
     return v;
   }
@@ -533,28 +645,35 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (const o of sim.objects) {
       let v = views.get(o.id);
       if (!v) views.set(o.id, (v = makeView(o)));
-      seen.add(o.id);
-      const t = o.body.translation(), q = o.body.rotation();
-      v.mesh.position.set(t.x, t.y, t.z); v.mesh.quaternion.set(q.x, q.y, q.z, q.w);
-      if (!isMember(o) && o.broken && !v.broken) { v.broken = true; v.mesh.geometry = solidLook(o.kind, o.dims, false, true).geo; }
-      v.mesh.material = viewMode !== 'material' && !o.ghost ? v.stress : isMember(o) ? (o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats) : solidLook(o.kind, o.dims, o.ghost).mats;
+      seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
+      v.mesh.position.set(o.wp[0], o.wp[1], o.wp[2]); v.mesh.quaternion.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
+      let mats: THREE.Material | THREE.Material[];
+      if (isMember(o)) mats = o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats; else if (isChunk(o)) mats = v.mats!;
+      else {
+        const l = solidLook(o.kind, o.dims, o.ghost, o.broken); mats = l.mats; if (v.mesh.geometry !== l.geo) { v.mesh.geometry = l.geo; v.burnt?.forEach((m) => m.dispose()); v.burnt = undefined; }
+        if (l.kit?.q === 'max') { const low = kits.geometry(o.kind, o.dims, 'low'); if (low) { casts(v, low.geo, false, low.mats); if (v.rig && v.caster) { v.caster.customDepthMaterial = kits.depth(v.rig); v.caster.frustumCulled = false; } } }
+        else if (l.kit && !v.lets) { v.lets = true; sunThrough(v.mesh, l.kit.mats); }
+        if (v.rig && l.kit) mats = kits.livery(v.rig, l.kit.mats);
+      }
+      if (v.rig) kits.turnOut(v.rig); v.mesh.material = viewMode !== 'material' && !o.ghost && !v.rig ? v.stress : mats;
       // in a fire: charred black, glowing where it is hot enough
       const fs = o.fire;
       if (fs && viewMode === 'material' && !o.ghost && (fs.char > 0.0004 || fs.T > 420)) {
-        if (!v.burnt) { const base = v.mesh.material as THREE.Material | THREE.Material[]; v.burnt = (Array.isArray(base) ? base : [base]).map((m) => { const c = m.clone() as THREE.MeshStandardMaterial; c.userData.base = c.color ? c.color.clone() : null; return c; }); v.burntOne = !Array.isArray(base); }
+        if (!v.burnt) { const base = v.mesh.material as THREE.Material | THREE.Material[]; v.burnt = (Array.isArray(base) ? base : [base]).map((m) => { const c = m.clone() as THREE.MeshStandardMaterial; c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; c.userData.base = c.color ? c.color.clone() : null; return c; }); v.burntOne = !Array.isArray(base); }
         // timber goes black as it chars, with a dull ember glow while it burns; bare metal glows from dull red (550 C) to orange (950 C)
         const black = Math.min(1, fs.char / 0.004), heat = Math.min(1, Math.max(0, (fs.T - 520) / 430)), glowing = fs.burning ? 0.1 + 0.14 * heat : fs.char > 0 ? 0.04 * heat : 0.9 * heat * heat;
         for (const m of v.burnt) { const b = m.userData.base as THREE.Color | null; if (b) m.color.copy(b).multiplyScalar(1 - 0.93 * black); if (m.emissive) { m.emissive.setRGB(1, 0.16 + 0.3 * heat, 0.02); m.emissiveIntensity = glowing; } }
         v.mesh.material = v.burntOne ? v.burnt[0] : v.burnt;
       }
-      v.mesh.castShadow = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass);
+      const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
       if (isMember(o)) updateMember(o, v);
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
       else if (viewMode === 'tension') diverge(-o.maxUtil, v.stress.color);      // a block is only ever squeezed
     }
+    kits.tick(sim.time); refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.material : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
     views.forEach((v, id) => {
       if (seen.has(id)) return;
-      scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o)) v.stress.dispose(); v.burnt?.forEach((m) => m.dispose()); views.delete(id);
+      lose(v, id);
       if (selected === v.o) selected = null; if (hovered === v.o) hovered = null;
     });
   }
@@ -577,7 +696,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const sel = selected && sim.objects.includes(selected) ? selected : null;
     for (const l of sim.links) {
       if (n >= MAXL) break;
-      if (viewMode === 'material' && l.a !== sel && l.b !== sel && l.util < 0.5) continue;      // with the real surfaces showing, only the selected part's fixings and any that are working hard
+      if (viewMode === 'material' && (sim.hazard || (l.a !== sel && l.b !== sel && l.util < 0.5))) continue;      // with the real surfaces showing, only the selected part's fixings and any that are working hard
       const p = sim.linkPoint(l);
       studs.setMatrixAt(n, m4.makeTranslation(p[0], p[1], p[2]));
       studs.setColorAt(n++, l.util < 0.05 ? IDLE : ramp(l.util));
@@ -724,10 +843,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const yaw = (a: number): Quat => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
   let hazard: HazardRun | null = null;               // the disaster being simulated (see further down)
   let picked = false;                                // has the user chosen a part themselves since the scene was set up?
+  const DUSTY: Record<string, number> = { concrete: 1, brick: 1, clay: 0.85, plaster: 1, sandstone: 1, granite: 0.7, wood: 0.4, board: 0.45, foam: 0.12, glass: 0.08, dice: 0.08, plastic: 0.04, metal: 0.03 };       // how much of a cloud it makes when it breaks
+  const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
+  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05 });
   function starter() {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
     hazard = null; picked = false;
-    sim.clear();
+    sim.clear(); debris.clear(); effects.clear();
     sim.addBlock([-1.25, 0.25, 0.5]); sim.addBlock([1.25, 0.25, 0.5]);
     selected = sim.addMember('plank', [0, 0.53, 0.5]);
     sim.addBlock([0, 0.807, 0.5]);
@@ -740,13 +862,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     build(PREBUILT.house.build([-10.6, -PLATFORM.thick, -0.6]));
   }
   // put a list of parts into the scene and fix together the ones that touch
+  let lots = 0;
   function build(list: Placed[]) {
     const made: Part[] = [];
     for (const p of list) {
       if (isSolidKind(p.kind)) made.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
       else made.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
     }
-    sim.assemble(made, undefined, made.filter((_, i) => list[i].founded));
+    sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); lots++; made.forEach((o) => { o.lot = lots; });
     return made;
   }
   // a prebuilt assembly dragged out of the panel: built where the cursor is and carried like a single part
@@ -770,7 +893,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function statusOf(o: Part) {
     const u = o.maxUtil;
     if (sim.frozen) return 'Frozen';
-    if (!isMember(o) && o.broken) return 'Broken';
+    if (isChunk(o)) return o.cells.length > 1 ? 'Cracked' : 'Broken piece'; if (!isMember(o) && o.broken) return 'Broken';
     if (isMember(o)) {
       if (o.piece) return 'Broken piece';
       if (o.buckled) return 'Buckled';
@@ -785,7 +908,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!o) return null;
     const u = o.maxUtil, mat = o.mat, mpa = (v: number, d = 1) => fmt(v / 1e6, d) + ' MPa', kn = (v: number) => fmt(v / 1000, 2) + ' kN';
     const rows: Row[] = [{ label: 'Material', value: mat.name }];
-    if (!isMember(o)) {
+    if (isChunk(o)) {
+      rows.push({ label: 'Size', value: o.dims.map((v) => Math.round(v * 1000)).join(' × ') + ' mm' }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' }, { label: 'Broken off', value: o.from.label }); if (o.cuts.length) rows.push({ label: 'Used', value: fmt(u * 100, 0) + '%' });
+    } else if (!isMember(o)) {
       const d = o.dims.map((v) => Math.round(v * 1000));
       rows.push({ label: 'Size', value: o.shape === 'cyl' ? `Ø${d[0]} × ${d[1]} mm` : `${d[0]} × ${d[1]} × ${d[2]} mm` }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' },
         { label: 'Force passing through', value: kn(o.load) }, { label: 'Bearing pressure', value: o.sigma < 1e5 ? fmt(o.sigma / 1000, 1) + ' kPa' : mpa(o.sigma, 3) });
@@ -852,15 +977,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   function handleEvents() {
     for (const ev of sim.events.splice(0)) {
+      scatter(ev); if (ev.type === 'crumble') continue;
       if (hazard) {                                        // in a disaster things break by the dozen: they are counted, not announced one by one
         const d = damage;
-        if (ev.type === 'fracture' || ev.type === 'crush') d.broken++; else if (ev.type === 'unlink') d.loose++; else if (ev.type === 'shatter') d.glass++; else if (ev.type === 'burnt') d.burnt++; else if (ev.type === 'lost') d.gone++;
+        if (ev.type === 'smash' && ev.area > 0 && /^(glass|float)$/.test(matKey.get(ev.mat) ?? '')) d.glass++; else if (ev.type === 'fracture' || ev.type === 'crush' || (ev.type === 'smash' && ev.first)) d.broken++; else if (ev.type === 'unlink') d.loose++; else if (ev.type === 'shatter') d.glass++; else if (ev.type === 'burnt') d.burnt++; else if (ev.type === 'lost') d.gone++;
         continue;
       }
       if (ev.type === 'ignite' || ev.type === 'burnt' || ev.type === 'blast' || ev.type === 'strike') continue;
       if (ev.type === 'shatter') {
         opts.onToast(`${ev.label} broke: ${fmt(ev.force / 1000, 1)} kN was passing through it and it is good for ${fmt(ev.cap / 1000, 1)} kN. Its glass is gone.`, 'bad');
         flash('Broke', ev.point, 'tone-bad');
+      } else if (ev.type === 'smash') {
+        if (!ev.first) continue; opts.onToast(ev.speed > 0.5 ? `${ev.label} broke: struck at ${fmt(ev.speed, 1)} m/s, ${ev.hard < 1.5 ? 'just past' : `${fmt(ev.hard, 1)} times`} what it can take.` : `${ev.label} cracked through under its load.`, 'bad'); flash('Broke', ev.point, 'tone-bad');
       } else if (ev.type === 'crush') {
         opts.onToast(`${ev.label} was crushed at ${fmt(ev.sigma / 1e6, 1)} MPa and split. It can take ${fmt((ev.mat.comp ?? ev.mat.strength) / 1e6, 0)} MPa.`, 'bad');
         flash('Crushed', ev.point, 'tone-bad');
@@ -888,13 +1016,64 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (let i = flashes.length - 1; i >= 0; i--) { const s = flashes[i]; if (performance.now() > s.until) { s.el.remove(); flashes.splice(i, 1); } else place(s.el, s.point, 70); }
   }
 
+  // ---------- how much detail ----------
+  function settle() {                                        // what goes with the level of detail, apart from the models and the maps
+    const max = quality === 'max', n = max ? 4096 : 2048; renderer.setPixelRatio(Math.min(window.devicePixelRatio, max ? 2 : 1)); kits.quality = quality;
+    if (sun.shadow.mapSize.x !== n) { sun.shadow.mapSize.set(n, n); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+    picture.set({ ao: max ? 1 : 0, steps: max ? 56 : 28, samples: max ? 4 : 2 }); debris.room = max ? 12000 : 3500; torrent.room = max ? 2600 : 900; meadow.sparse = !max; resize();
+  }
+  function setDetail(d: Detail) {
+    if (d === quality) return; quality = d; settle();
+    // everything is drawn afresh from the other models, and the maps are changed under the materials that use them
+    views.forEach((v, id) => { if (!v.slots) lose(v, id); }); kits.shed();
+    texCache.forEach((e) => { if (TEXTURES[e.name]?.max) loader.load(mapUrl(e.name, e.map), (n) => { if (!alive || quality !== d) return; e.t.dispose(); e.t.image = n.image; e.t.needsUpdate = true; }); });
+  }
+  // Max on a machine that cannot keep up with it goes over to Low by itself, once, unless the visitor has said which one it is to be. What counts is the time the drawing takes: the physics is the same in both.
+  const spans = new Float32Array(75); let chosen = !!opts.detail, taken = 0, sums = 0, since = 0;
+  function pace(gap: number, now: number) {
+    if (chosen || quality === 'low' || document.hidden || gap > 600) { since = now; taken = 0; return; } if (!since) since = now; if (now - since < 5000) return;      // (the first seconds go into fetching the models)
+    spans[taken++ % spans.length] = gap; if (taken < spans.length || taken % 15) return; const mid = Float32Array.from(spans).sort()[spans.length >> 1];
+    if (mid > (sim.hazard ? 55 : 42)) { chosen = true; setDetail('low'); opts.onDetail?.('low'); opts.onToast('Switched to Low detail so that it runs smoothly here. The physics is exactly the same, and Max is one click away.', 'ok'); }
+  }
+
+  // ---------- light in rooms ----------
+  // what the light meets: every part as boxes, glass as next to nothing, leaves as half
+  const SEE: Record<string, number> = { glass: 0.12, float: 0.12, acrylic: 0.12, leaf: 0.45, cloth: 0.9 };
+  function shades(): Float32Array {
+    const out: number[] = []; const put = (o: Part, c: ArrayLike<number>, q: Quat | null, h: ArrayLike<number>, op: number) => { PS.set(c[0], c[1], c[2]).applyQuaternion(QT.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w)); out.push(o.wp[0] + PS.x, o.wp[1] + PS.y, o.wp[2] + PS.z); if (q) QT.multiply(qa.set(q.x, q.y, q.z, q.w)); for (let k = 0; k < 3; k++) { va.set(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(QT); out.push(va.x, va.y, va.z); } out.push(h[0], h[1], h[2], op); };
+    const cell = (o: Part, vs: Vec3[], home: Vec3, mat: string) => { const a = [9e9, 9e9, 9e9], b = [-9e9, -9e9, -9e9]; for (const v of vs) for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], v[k]); b[k] = Math.max(b[k], v[k]); } put(o, [(a[0] + b[0]) / 2 - home[0], (a[1] + b[1]) / 2 - home[1], (a[2] + b[2]) / 2 - home[2]], null, [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2], SEE[mat] ?? 1); };
+    for (const o of sim.objects) {
+      if (o.ghost || Math.max(o.half[0], o.half[1], o.half[2]) < 0.12) continue;
+      if (isChunk(o)) for (const c of o.cells) cell(o, c.s.v, o.home, c.mat ?? '');
+      else if (!isMember(o) && o.kit && !o.car) for (const c of o.kit.cells) cell(o, c.s.v, [0, 0, 0], c.mat ?? '');
+      else {
+        const op = isMember(o) && KINDS[o.kind].skin.glass ? 0.12 : 1; for (const f of o.feel) {
+          if (!f.v || f.v.length < 5 || Math.max(f.h[0], f.h[1], f.h[2]) < 0.3) { put(o, f.c, f.q, f.h, op); continue; }
+          // anything that is not a box, such as a gable, goes in as a pile of slices along its middle side
+          const V = f.v, a = [0, 1, 2].map((k) => Math.min(...V.map((v) => v[k]))), b = [0, 1, 2].map((k) => Math.max(...V.map((v) => v[k]))), ax = [0, 1, 2].sort((p, q) => (b[q] - a[q]) - (b[p] - a[p]))[1], n = Math.min(24, Math.ceil((b[ax] - a[ax]) / 0.12));
+          for (let i = 0; i < n; i++) {
+            const y = a[ax] + (b[ax] - a[ax]) * (i + 0.5) / n, lo = [9e9, 9e9, 9e9], hi = [-9e9, -9e9, -9e9]; for (let p = 0; p < V.length; p++) for (let q = p; q < V.length; q++) { const u = V[p][ax] - y, w = V[q][ax] - y; if (u * w > 0 || u === w) continue; const t = u / (u - w); for (let k = 0; k < 3; k++) { const x = V[p][k] + (V[q][k] - V[p][k]) * t; lo[k] = Math.min(lo[k], x); hi[k] = Math.max(hi[k], x); } }
+            if (lo[0] > hi[0]) continue; lo[ax] = y - (b[ax] - a[ax]) / n / 2; hi[ax] = y + (b[ax] - a[ax]) / n / 2; put(o, [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2), null, [0, 1, 2].map((k) => (hi[k] - lo[k]) / 2), op);
+          }
+        }
+      }
+    } return Float32Array.from(out);
+  }
+  function stirred() { let s = sim.objects.length; for (const o of sim.objects) { if (o.ghost || Math.max(o.half[0], o.half[1], o.half[2]) < 0.2) continue; s = (s * 31 + o.id * 7 + Math.round(o.wp[0] * 14) * 3 + Math.round(o.wp[1] * 14) * 5 + Math.round(o.wp[2] * 14) * 11) % 2147483647; } return s; }
+  let used = 1;                                              // how far the eye has opened to the dark of a room
+  function seeRooms(dt: number) {
+    const at = sun.target.position; light.work(stirred(), shades, [sun.position.x - at.x, sun.position.y - at.y, sun.position.z - at.z], performance.now() / 1000, quality === 'max');
+    const e = camera.matrixWorld.elements, [v, here] = light.meter([camera.position.x, camera.position.y, camera.position.z], [-e[8], -e[9], -e[10]], [e[4], e[5], e[6]], 0.72 * Math.tan(camera.fov * Math.PI / 360)); used += (Math.min(quality === 'max' ? 6 : 8, Math.pow(v, -0.3 - (quality === 'max' ? 0.56 : 0.78) * Math.min(1, Math.max(0, (0.95 - here) / 0.3)))) - used) * Math.min(1, dt * 2.6);
+  }
+
   // ---------- frame loop ----------
   function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
-  const sizeWatch = new ResizeObserver(resize); sizeWatch.observe(canvas); resize();
+  const sizeWatch = new ResizeObserver(resize); sizeWatch.observe(canvas);
   // ---------- simulated disasters ----------
   const ZERO3: Vec3 = [0, 0, 0];
   // ---------- the hidden hill: type "apple" ----------
   const meadow = createMeadow(THREE, { scene, renderer, sun, hemi, floor, floorY: -PLATFORM.thick, centre: [-5, 0] });
+  let alive = true; settle();
   let typed = '';
   const toMeadow = () => {
     // grass grows everywhere except under what stands on the ground
@@ -904,11 +1083,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (lo[1] < -PLATFORM.thick + 0.3 && hi[0] - lo[0] > 0.15 && hi[2] - lo[2] > 0.15) off.push([lo[0] - 0.04, hi[0] + 0.04, lo[2] - 0.04, hi[2] + 0.04]); }
     const on = meadow.toggle(off); opts.onToast(on ? 'You found the hill.' : 'Back in the lab.', 'ok');
   };
-  loadKits(THREE).then((m) => { if (!alive) return; baked = m;
-    for (const k of Array.from(solidGeo.keys())) if ((SOLIDS[k.split('|')[0] as SolidKind] as { model?: string }).model === 'kit') solidGeo.delete(k);
-    for (const p of sim.objects) { const v = views.get(p.id); if (v && !isMember(p) && (SOLIDS[p.kind] as { model?: string }).model === 'kit') v.mesh.geometry = solidLook(p.kind, p.dims, false, !!p.broken).geo; }
-  }).catch(() => { /* the simple versions stay */ });
-  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick });
   let damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   function summary() {
@@ -918,27 +1092,28 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // The scene as it stood when a simulation was started, so that Reset can put it back: every part, where it was and what
   // state it was in, and every fixing.
-  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; broken?: boolean }[]; links: { a: number; b: number; at: Vec3; n: Vec3; len: number }[] }
+  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; lot?: number; broken?: boolean; piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null] }[]; links: { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number }[] }
   let saved: Saved | null = null;
   function save(): Saved {
     const index = new Map<Part, number>();
-    const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k } };
-      return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL } : { ...base, scale: [...o.scale], broken: o.broken }; });
-    const links = sim.links.map((l) => { const n = new THREE.Vector3(l.na[0], l.na[1], l.na[2]).applyQuaternion(qa.set(l.a.body.rotation().x, l.a.body.rotation().y, l.a.body.rotation().z, l.a.body.rotation().w));
-      return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: [n.x, n.y, n.z] as Vec3, len: l.len }; });
+    const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot };
+      return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken }; });
+    const links = sim.links.map((l) => { const q = l.a.body.rotation(); qa.set(q.x, q.y, q.z, q.w); const n = new THREE.Vector3(...l.na).applyQuaternion(qa), t = new THREE.Vector3(...l.ta).applyQuaternion(qa);
+      return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: [n.x, n.y, n.z] as Vec3, t: [t.x, t.y, t.z] as Vec3, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap }; });
     return { parts, links };
   }
   function restore(s: Saved) {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
-    hazard = null; sim.clear(); selected = hovered = null; picked = false;
+    hazard = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false;
     const made = s.parts.map((p) => {
+      if (p.piece) { const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat); c.k = { ...p.k }; return c as Part; }
       if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b as Part; }
-      const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; return m as Part;
-    });
-    for (const l of s.links) sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len);
+      const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; if (p.ends) m.ends = p.ends; return m as Part;
+    }); made.forEach((o, i) => { o.lot = s.parts[i].lot; });
+    for (const l of s.links) { const k = sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len, l.t, l.wide); k.Tcap = l.T; k.Vcap = l.V; }
   }
   function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
-  function simulate(kind: HazardKind, level: number, heading: number) {
+  function simulate(kind: HazardKind, level: number, heading = 0) {
     if (sim.hazard && hazard) { hazard.stop(); sim.hazard = null; }
     if (sim.frozen) sim.setFrozen(false);
     // it is aimed at the selected part, or else at the biggest thing that has been built
@@ -956,21 +1131,22 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9) });
     sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
   }
-  let last = performance.now(), tick = 0, raf = 0, alive = true;
+  let last = performance.now(), tick = 0, raf = 0;
   let manual = false, post: (() => void) | null = null;
   function frame(now: number) {
     if (!alive) return;
-    const dt = Math.min((now - last) / 1000, 0.1); last = now;
-    if (!manual) advance(dt);
+    const gap = now - last, dt = Math.min(gap / 1000, 0.1); last = now;
+    if (!manual) { pace(gap - sums, now); advance(dt); }
     raf = requestAnimationFrame(frame);
   }
   // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
   function advance(dt: number, fx = dt) {
-    if (dt > 0) sim.step(dt);
+    const t0 = performance.now(); if (dt > 0) sim.step(dt); sums = performance.now() - t0;
+    { const g = sim.groundAt(); debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
-    effects.update(sim.hazard ? hazard : null, sim, fx);
-    meadow.update(fx, hazard && sim.hazard ? hazard.ground : ZERO3, camera);
-    const g = hazard && sim.hazard ? hazard.ground : ZERO3;
+    effects.update(sim.hazard ? hazard : null, sim, fx); torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
+    meadow.update(fx, sim.groundAt(), camera);
+    const g = sim.groundAt();
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
     platform.visible = !sim.hazard && !meadow.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
     handleEvents();
@@ -981,7 +1157,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const f = h || (hovered && sim.objects.includes(hovered) ? hovered : selected && sim.objects.includes(selected) ? selected : null);
     frameBox.visible = !!f && !(h && !landing);
     if (f) {
-      const v = views.get(f.id)!; frameBox.position.copy(v.mesh.position); frameBox.quaternion.copy(v.mesh.quaternion);
+      frameBox.position.set(f.wp[0], f.wp[1], f.wp[2]); frameBox.quaternion.set(f.wr.x, f.wr.y, f.wr.z, f.wr.w);
       if (h && landing) frameBox.position.set(landing[0], landing[1], landing[2]);     // outline of where it will land
       frameBox.position.add(va.set(f.off[0], f.off[1], f.off[2]).applyQuaternion(frameBox.quaternion));
       frameBox.scale.set(f.half[0] * 2 + 0.03, f.half[1] * 2 + 0.03, f.half[2] * 2 + 0.03);
@@ -1001,12 +1177,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       });
     }
     if (post) post();
-    renderer.render(scene, camera);
+    seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
+    if (effects.plain()) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air());
+    renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); selected = hovered = null; },
+  (window as unknown as { __lab?: unknown }).__lab = { kinds: KINDS, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1016,10 +1194,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
+    get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
     restart: () => { saved = null; starter(); opts.onToast('Project restarted.', 'ok'); },
-    clear: () => { sim.clear(); selected = hovered = null; },
+    clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; },
     dispose() {
       alive = false; cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
@@ -1028,7 +1207,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      meadow.dispose(); effects.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };

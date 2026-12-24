@@ -3,6 +3,7 @@
 
 export interface Placed {
   kind: string;
+  loose?: boolean;        // furniture: it stands where it is put, fixed to nothing
   founded?: boolean;      // a foundation: fixed down to the ground it stands on
   pos: [number, number, number];
   quat: { x: number; y: number; z: number; w: number };
@@ -99,7 +100,7 @@ export function modern(at: [number, number, number]): Placed[] {
   const windowBay = (w: Wall, kind: string, s0: number) => { across(w, kind, s0, s0 + 1.2, 0, 0.9); unit(w, 'window', s0, s0 + 1.2, 0.9, [1.2, 1.2, 0.12]); across(w, kind, s0, s0 + 1.2, 2.1, H); };
   // a fitting or a piece of furniture standing at (x, z) with its foot at height y, facing the way `face` points
   const thing = (kind: string, size: [number, number, number], x: number, y: number, z: number, face = [0, 0, 1], scale?: [number, number, number]) =>
-    parts.push({ kind, scale, pos: p(x, y + size[1] * (scale ? scale[1] : 1) / 2, z), quat: basis(cross(up, face), up) });
+    parts.push({ kind, scale, pos: p(x, y + size[1] * (scale ? scale[1] : 1) / 2, z), quat: basis(cross(up, face), up), loose: /sofa|table|chair|bench|planter/.test(kind) });
 
   for (const x of [-W / 4, W / 4]) parts.push({ founded: true, kind: 'floor_slab', scale: [W / 2 / 4.0, 1, D / 2.7], pos: p(x, S / 2, 0), quat: basis(X, up) });
   // front: render, a window, the clad entrance bay with the door in it, the glass doors
@@ -126,7 +127,7 @@ export function modern(at: [number, number, number]): Placed[] {
   for (let i = 0; i < 4; i++) parts.push({ kind: 'ridge_clay', L: (W + 0.5) / 4 - 0.004, pos: p(-(W + 0.5) / 2 + (W + 0.5) / 4 * (i + 0.5), top + rise + R / c + 0.012, 0), quat: basis(X, up) });
   for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) parts.push({ kind: 'downpipe', L: H, pos: p(x, S + H / 2, -D / 2 - 0.036), quat: basis(up, [0, 0, -1]) });
   // outside
-  thing('chimney', [0.64, 1.505, 0.64], -W / 2 - 0.32, 0, -0.9, [-1, 0, 0], [1, (S + H + rise + 0.7) / 1.505, 1]);
+  for (let i = 0; i < 3; i++) thing('stack', [0.552, 1.2, 0.552], -W / 2 - 0.277, 1.2 * i, -0.9, [-1, 0, 0]); thing('chimney', [0.64, 1.505, 0.64], -W / 2 - 0.32, 3.6, -0.9, [-1, 0, 0]);
   thing('steps', [1.2, 0.456, 0.9], 0, 0, D / 2 + 0.3, [0, 0, 1], [1.3, 0.2 / 0.456, 0.66]);
   for (const x of [-0.9, 0.9]) thing('wall_light', [0.11, 0.242, 0.143], x, S + 1.65, D / 2 + 0.0715);
   for (const x of [-4.1, -2.9]) thing('planter', [0.83, 0.942, 0.456], x, 0, D / 2 + 0.27);
