@@ -20,6 +20,7 @@ import { createSim, isChunk, isMember, NS, PLATFORM, type Block, type Break, typ
 import { CRACK, RULES, type Bond, type Cell, type Way } from './fracture.ts';
 import { cutMesh, isHollow, noise, rod, roughMesh, stub, zonesOf, type Bar, type Dress, type Patchwork, type Source } from './shards';
 import { bitOf, BITS, createDebris } from './debris';
+import { createTorrent } from './torrent';
 import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
@@ -537,6 +538,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const diceMat = new THREE.MeshStandardMaterial({ color: 0xcfe8df, roughness: 0.07, metalness: 0, envMapIntensity: 2.6, transparent: true, opacity: 0.66 });
   const debris = createDebris(THREE, scene, (b) => (b === 'dice' ? diceMat : b === 'glass' ? glassMat(false, true, 0xbfe0d6, 'bit') : b === 'plastic' ? plain(0x3a3c3f, false, false, 'bit') : b === 'metal' ? plain(0x6d6f73, false, true, 'bit')
     : pbr(({ concrete: 'concrete_broken', sandstone: 'sandstone_broken', granite: 'granite_broken', brick: 'brick_broken', clay: 'clay_broken', plaster: 'gypsum_broken', wood: 'wood_broken', board: 'osb', foam: 'foam_broken' } as Record<string, string>)[b], { own: 'bit' })), 12000);
+  const torrent = createTorrent(THREE, { scene, camera, renderer, base: '/textures/lab', most: 2600 });
   const groundWas: Vec3 = [0, 0, 0];
   function scatter(ev: (typeof sim.events)[number]) {
     const free = Math.max(60, debris.room - debris.count);
@@ -1145,7 +1147,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (dt > 0) sim.step(dt);
     { const g = hazard && sim.hazard ? hazard.ground : ZERO3; debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
-    effects.update(sim.hazard ? hazard : null, sim, fx);
+    effects.update(sim.hazard ? hazard : null, sim, fx); torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3);
     meadow.update(fx, hazard && sim.hazard ? hazard.ground : ZERO3, camera);
     const g = hazard && sim.hazard ? hazard.ground : ZERO3;
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
@@ -1205,7 +1207,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      pools.forEach((p) => p.dispose()); debris.dispose(); meadow.dispose(); effects.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      pools.forEach((p) => p.dispose()); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };

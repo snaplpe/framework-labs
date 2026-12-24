@@ -6,13 +6,14 @@
 //   wind        pressure on every exposed face, suction on sheltered and roof faces (q = 1/2 rho v^2 x pressure coefficient)
 //   storm       the same, in squalls that veer
 //   tornado     a Rankine vortex crossing the scene: tangential wind, inflow, updraft and the pressure drop in its core
-//   flood       buoyancy on what is under water and drag from the current, behind a front if the water arrives as one
+//   flood       the water flows round and into everything on its own (water.ts), leans on it, lifts it and drags it along
 //   fire        parts heat up from what burns near them; timber chars, steel and aluminium soften, glass cracks (Eurocode curves)
 // This file is physics only. What it looks like is in effects.ts.
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Block, Contact, FireState, Hazard, Member, Part, Sim } from './sim';
 import type { Material, SolidSpec } from './parts';
 import { QUAKES } from './quakes.ts';
+import { createWater, type Water } from './water.ts';
 
 type Vec3 = [number, number, number];
 type Rapier = typeof RAPIER;
@@ -29,7 +30,7 @@ export const HAZARDS: Record<HazardKind, { label: string; reveal?: string; blurb
     { name: 'Strong', note: 'Kobe 1995 · 0.83 g', rec: 'kobe', times: 1 },
     { name: 'Severe', note: 'Northridge 1994, Rinaldi · 0.87 g, one great lurch', rec: 'rinaldi', times: 1 },
     { name: 'Extreme', note: 'Northridge 1994, Tarzana · 1.8 g', rec: 'tarzana', times: 1 },
-    { name: 'Catastrophic', note: 'Kobe, Takatori, at double strength · 1.2 g, 2.5 m/s', rec: 'takatori', times: 2 }] },
+    { name: 'Catastrophic', note: 'Kobe, Takatori, two and a half times over · 1.5 g, 3 m/s', rec: 'takatori', times: 2.5 }] },
   wind: { label: 'Intense wind', aim: 'from', blurb: 'Steady wind with gusts, on everything in the scene. It pushes on what faces it, pulls on what is behind, lifts roofs and anything it can get under.', levels: [
     { name: 'Gale', note: '90 km/h sustained', v: 25, gust: 0.15, veer: 6 },
     { name: 'Hurricane, category 1', note: '130 km/h sustained', v: 36, gust: 0.18, veer: 8 },
@@ -83,6 +84,7 @@ export interface HazardRun extends Hazard {
   air: ((p: Vec3) => Vec3) | null;               // the wind at a point, m/s
   rain: number;                                  // 0..1
   water: { dir: Vec3; floor: number; depth: number; front: number | null; ramp: number; rise: number; speed: number; mud?: boolean; level(x: number, z: number): number } | null;
+  flow: Water | null;                            // a flood, a tsunami or a mudslide, as it flows
   ufos?: { x: number; y: number; z: number; r: number; on: number }[];   // (the second mystery)
   vortex: { x: number; z: number; rc: number; vmax: number } | null;
   flames: { dir: Vec3; s: number } | null;       // a wildfire front: which way it travels and how far it has come
@@ -226,7 +228,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   }
 
   const run: HazardRun = {
-    kind: opts.kind, level: L, time: 0, done: false, ground: [0, 0, 0], air: null, rain: 0, water: null, vortex: null, flames: null, clock: 0,
+    kind: opts.kind, level: L, time: 0, done: false, ground: [0, 0, 0], air: null, rain: 0, water: null, flow: null, vortex: null, flames: null, clock: 0,
     step() { /* set below */ }, frame() { /* set below */ }, readout: () => [],
     stop() {
       for (const o of sim.objects) { o.ext.length = 0; o.body.resetForces(true); o.body.resetTorques(true); }
@@ -336,80 +338,40 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       : [['Wind speed at 10 m', kmh(speed)], ['Peak gust so far', kmh(peak)], ...(opts.kind === 'storm' ? [['Lightning strikes', `${struck}`], ['Downburst', mb ? 'now' : `in ${fmt(Math.max(0, nextBurst), 0)} s`]] as [string, string][] : []), ['Pressure on a wall facing it', `${fmt(0.5 * AIR * speed * speed * 0.8 / 1000, 2)} kPa`], ['Lift on a flat roof', `${fmt(0.5 * AIR * speed * speed * 0.7 / 1000, 2)} kPa`]]);
   }
 
-  // ================= flood =================
+  // ================= flood, tsunami, landslide =================
   if (opts.kind === 'flood' || opts.kind === 'landslide') {
-    // A debris flow is the same thing with different numbers: bulk density about 2000 kg/m3, and a dynamic pressure on what it
-    // hits of alpha rho v2 with alpha about 1.5 (Hungr 1984; Hong Kong GEO TGN 52), against 0.65 rho v2 for clean water here.
-    const mud = opts.kind === 'landslide', RHO = mud ? 2000 : num('front') > 0 ? 1100 : WATER;      // a flood surge carries silt: 1100 kg/m3 (ASCE 7 ch. 6)
-    const D = num('depth'), U = num('u'), bore = mud || num('front') > 0, rampLen = bore ? Math.max(4, 1.6 * D) : 0, riseT = bore ? 6 : 22;
-    const reach = (p: Vec3 | number[]) => (p[0] - centre[0]) * dir[0] + (p[2] - centre[2]) * dir[2];
-    let front = -38, rise = 0, afloat = 0, inside = 0, holes = 0, lean = 0;
-    // behind the front of a bore the water is deepest and fastest, then settles; a second, smaller surge follows the first
-    const face = (x: number) => 0.12 * smooth(x / 0.25) + 0.88 * smooth((x - 0.1) / 0.9);      // a thin tongue runs ahead of the steep face
-    // (a debris flow is deepest at its bouldery head and thins out behind it)
-    const surge = (b: number) => (b <= 0 ? 0 : face(clamp(b / rampLen, 0, 1)) * (mud ? 0.4 + 0.6 * Math.exp(-b / 14) : 1 + 0.28 * Math.exp(-b / 7) - 0.12 * Math.exp(-(b - 26) * (b - 26) / 90)));
-    let go = 1;                                              // a debris flow slows as it spreads and drains, and sets where it stops
-    const depthAt = (x: number, z: number) => D * rise * (bore ? surge(front - reach([x, 0, z])) : 1);
-    const level = (x: number, z: number) => floor + depthAt(x, z);
-    run.water = { dir, floor, depth: D, front: bore ? front : null, ramp: rampLen, rise: 0, speed: U, mud, level };
-    const water: Fluid = {
-      rho: RHO, gain: mud ? 2.3 : 1, suction: 0,
-      // the leading edge of a bore hits half as hard again as the steady flow behind it (ASCE 7 6.10.2: impulsive force 1.5 times drag)
-      boost: bore && !mud ? (p) => (front - reach(p) < 1.5 * rampLen ? 1.5 : 1) : undefined,
-      vel: (p) => {
-        const d = depthAt(p[0], p[2]); if (p[1] > floor + d) return null;
-        // fastest just behind the front of a bore; over the whole depth otherwise, slower near the bed (1/7 power law)
-        const s = Math.max(0.31, U * (bore ? 0.65 + 0.75 * Math.exp(-Math.max(0, front - reach(p)) / 8) : smooth(run.time / 6)) * Math.pow(clamp((p[1] - floor) / Math.max(d, 0.05), 0.1, 1), 1 / 7) * Math.min(1, d / (0.3 * D)));
-        if (mud) { const sm = U * go * (0.55 + 0.45 * Math.exp(-Math.max(0, front - reach(p)) / 10)) * Math.pow(clamp((p[1] - floor) / Math.max(d, 0.05), 0.1, 1), 1 / 4); return sm < 0.05 ? null : [dir[0] * sm, 0, dir[2] * sm]; }
-        return [dir[0] * s, 0, dir[2] * s];
-      },
-      // Water gets into a building slower than it rises outside, so the walls and the glass carry the difference in depth:
-      // rho g times the difference, more the lower down. Once glass has gone or a wall has come away it floods through and evens out.
-      head: (p) => RHO * G * (Math.max(0, level(p[0], p[2]) - p[1]) - Math.max(0, floor + inside - p[1])),
+    // The water, or the mud, is worked out as it flows (water.ts): what is said here is only how it arrives. A debris flow is twice as dense as water, slides
+    // on its bed, and stops when it has spread out and drained (Voellmy's law, with the friction values used for debris flows: mu 0.1 to 0.2, xi 200 to 500 m/s2).
+    const mud = opts.kind === 'landslide', bore = mud || num('front') > 0, RHO = mud ? 2000 : bore ? 1100 : WATER, D = num('depth'), U = num('u');      // (a surge carries silt: 1100 kg/m3, ASCE 7 chapter 6)
+    // what shuts the water out floats higher than it is heavy: a car or a fridge for a minute or two, until it has filled
+    const sealed: Record<string, number> = { fridge: 0.7, washer: 0.35, cooker: 0.3, drum_empty: 0.97, drum_full: 0.97, water_tank: 0.9, bin: 0.6, water_butt: 0.9, sofa: 0.5, armchair: 0.5, bed: 0.4, gas_cylinder: 0.9 }, soaked = new Map<Part, number>();
+    const volume = (o: Part) => { if (isMember(o) || 'cells' in o) return solidVolume(o); const K = cat.SOLIDS[o.kind] as SolidSpec, box = 8 * o.half[0] * o.half[1] * o.half[2], air = K.model === 'car' ? 0.5 : sealed[o.kind] ?? 0; if (!air) return K.model ? o.mass / (/timber|wood|ply/i.test(K.made ?? '') || K.material === 'timber' ? 520 : 1500) : solidVolume(o); return Math.max(o.mass / 1600, box * air * Math.exp(-(soaked.get(o) ?? 0) / 100)); };
+    const flow = createWater(sim, { centre, dir, floor, rho: RHO, volume, mud: mud ? { turb: 1 / 350, mu: 0.07, plastic: 0.15 } : undefined, up: bore ? 34 : 30 }); run.flow = flow;
+    const bump = (t: number, at: number, w: number) => Math.exp(-(((t - at) / w) ** 2));
+    const now = (t: number) => {
+      if (mud) { const r = smooth(t / 0.9), k = r * (0.42 + 0.58 * Math.exp(-t / 2.2)) * (1 - smooth((t - 7) / 6)); return { h: D * k, u: U * r * (0.55 + 0.45 * Math.exp(-t / 3)) * (1 - 0.8 * smooth((t - 7) / 6)), foam: 0, far: -1, side: -1 }; }
+      if (bore) { const r = smooth(t / 1.1); return { h: D * r * (1 + 0.22 * Math.exp(-t / 6) + 0.25 * bump(t, 15, 2.4) - 0.5 * smooth((t - 24) / 14)), u: U * r * (1 + 0.12 * Math.exp(-t / 6) + 0.2 * bump(t, 15, 2.4) - 0.6 * smooth((t - 24) / 14)), foam: 0.75 * Math.exp(-t / 5) + 0.5 * bump(t, 15, 2) + 0.12, far: -1, side: -1 }; }
+      const r = smooth(t / 22), h = D * r; return { h, u: U * smooth(t / 10), foam: 0.05, far: h, side: h };
     };
+    const rocks: Block[] = []; let still = 0, biggest = 0;
     run.step = () => undefined;
     run.frame = (dt) => {
-      run.time += dt; begin();
-      if (mud) { ease = Math.max(0, ease - (front > 30 ? dt / 6 : 0)); go = smooth(ease); if (go < 0.03) { go = 0; if ((still += dt) > 3) run.done = true; } run.water!.speed = U * go; }
-      if (bore) { front += U * 1.05 * go * dt; rise = 1; } else rise = smooth(run.time / riseT);
-      run.water!.front = bore ? front : null; run.water!.rise = rise; afloat = 0;
-      const out = depthAt(centre[0], centre[2]);
-      holes = sim.objects.filter((o) => !isMember(o) && (o as Block).broken).length;
-      inside += (out - inside) * (1 - Math.exp(-dt / (holes ? 0.8 : bore ? 14 : 9))); lean = Math.max(0, out - inside);
-      for (const o of sim.objects) {
-        if (!loose(o)) continue;
-        const b = boxOf(o), h = level(b.c[0], b.c[2]); if (h <= b.lo) continue;
-        // Archimedes: it is pushed up by the weight of the water it displaces, at the middle of the part of it that is under
-        const part = clamp((h - b.lo) / Math.max(b.hi - b.lo, 1e-4), 0, 1), lift = RHO * G * solidVolume(o) * part;
-        push(o, [b.c[0], b.lo + (Math.min(h, b.hi) - b.lo) / 2, b.c[2]], [0, lift, 0]);
-        if (mud ? part > 0.5 && !rocks.includes(o as Block) : lift > o.mass * G * 0.98 && part < 0.999) afloat++;
-        if (!mud || go > 0) pressure(o, b, water);
-        // A body bobbing at the surface makes waves, and they carry its energy away: heave damping, set against the stiffness of
-        // its own waterplane (rho g A) so that it settles in a bob or two, as floating things do.
-        const plane = 8 * b.h[0] * b.h[1] * b.h[2] / Math.max(b.hi - b.lo, 1e-3);
-        push(o, b.c, [0, -1.4 * Math.sqrt(RHO * G * plane * o.mass) * b.v[1] * (part < 1 ? 1 : 0.3), 0]);
-        // and the water it sits in carries it along (drag on its wetted side, whatever is upstream of it)
-        const u = water.vel([b.c[0], Math.min(b.c[1], h - 0.01), b.c[2]]);
-        if (u) { const rx = u[0] - b.v[0], rz = u[2] - b.v[2], sp = Math.hypot(rx, rz), side = part * 2 * Math.sqrt(b.h[0] * b.h[0] + b.h[2] * b.h[2]) * (b.hi - b.lo), cd = 0.5 * RHO * 0.35 * side; push(o, b.c, [cd * sp * rx, 0, cd * sp * rz]); }
-        // mud is thick: what is in it is held by it, and once it has stopped nothing in it moves again
-        if (mud) { const hold = o.mass * part * (go > 0 ? 1.5 : 9); push(o, b.c, [-hold * (b.v[0] - (u ? u[0] : 0)), -hold * Math.max(0, b.v[1]) * 0.5, -hold * (b.v[2] - (u ? u[2] : 0))]); }
-      }
+      run.time += dt; begin(); if (rocks.length === 0 && mud) launch(); flow.frame(dt, now); for (const o of sim.objects) if (!isMember(o) && !('cells' in o) && o.ext.length) soaked.set(o, (soaked.get(o) ?? 0) + dt);
+      if (bore && run.time > (mud ? 9 : 40)) { let top = 0; for (let k = 0; k < flow.U.length; k += 7) top = Math.max(top, Math.abs(flow.U[k]) + Math.abs(flow.V[k])); still = top < 0.35 ? still + dt : 0; if (still > 2.5 || run.time > 75) run.done = true; }
     };
-    let still = 0, biggest = 0, ease = 1; const rocks: Block[] = [];
-    if (mud) {
-      // the boulders ride at the head of the surge, where the flow sorts them to
+    // the boulders ride at the head of the surge, where the flow sorts them to
+    const launch = () => {
       const n = num('n'), size = num('size');
       for (let i = 0; i < n; i++) {
-        const d = size * (0.55 + 0.75 * rand()), back = -38 - 1 - rand() * 7, across = (i + 0.5 - n / 2) / n * 22 + (rand() - 0.5) * 2;
-        const o = sim.addBlock([centre[0] + dir[0] * back + side[0] * across, floor + d / 2 + 0.05 + rand() * 0.5, centre[2] + dir[2] * back + side[2] * across], undefined, 'boulder' as never, [d, d, d]) as Block;
-        o.body.setLinvel({ x: dir[0] * U, y: 0, z: dir[2] * U }, true); o.body.setAngvel({ x: side[0] * U / d, y: 0, z: side[2] * U / d }, true);
-        rocks.push(o); biggest = Math.max(biggest, o.mass);
+        const d = size * (0.55 + 0.75 * rand()), back = -30 + rand() * 5, across = (i + 0.5 - n / 2) / n * 22 + (rand() - 0.5) * 2, o = sim.addBlock([centre[0] + dir[0] * back + side[0] * across, floor + d / 2 + 0.05 + rand() * 0.5, centre[2] + dir[2] * back + side[2] * across], undefined, 'boulder' as never, [d, d, d]) as Block;
+        o.body.setLinvel({ x: dir[0] * U, y: 0, z: dir[2] * U }, true); o.body.setAngvel({ x: side[0] * U / d, y: 0, z: side[2] * U / d }, true); rocks.push(o); biggest = Math.max(biggest, o.mass);
       }
-      run.readout = () => [['Depth at the head', `${fmt(D, 1)} m`], ['Speed', `${fmt(U * go, 1)} m/s`], ['Density', '2000 kg/m³'], ['Push on what it hits', `${fmt(1.5 * RHO * U * U * go * go / 1000, 0)} kPa`],
-        ['Boulders', `${rocks.length}`], ['Biggest boulder', biggest >= 1000 ? `${fmt(biggest / 1000, 1)} t` : `${fmt(biggest, 0)} kg`], ['Parts buried or carried', `${afloat}`]];
-    } else
-    run.readout = () => [['Depth outside', `${fmt(depthAt(centre[0], centre[2]), 2)} m`], ['Depth inside buildings', `${fmt(inside, 2)} m`], ['Current', `${fmt(U * (bore ? 1 : smooth(run.time / 6)), 1)} m/s`],
-      ['Water leaning on a wall, at its foot', `${fmt(WATER * G * lean / 1000, 1)} kPa`], ['Push of the current on what faces it', `${fmt(0.5 * WATER * U * U * 1.3 / 1000, 1)} kPa`], ['Parts afloat', `${afloat}`]];
+    };
+    const spot = (s: number) => flow.at(centre[0] + dir[0] * s, centre[2] + dir[2] * s);
+    run.readout = () => {
+      const a = spot(-12), v = Math.hypot(a.u, a.v), kN = (x: number) => (x >= 1e6 ? `${fmt(x / 1e6, 2)} MN` : `${fmt(x / 1000, 0)} kN`), base: [string, string][] = [[mud ? 'Depth of the mud' : 'Depth of the water', `${fmt(a.h, 2)} m`], ['Speed', `${fmt(v, 1)} m/s`], ['Standing against a wall', `${fmt(flow.high, 2)} m`], ['Push on what stands in it', kN(flow.push)]];
+      return mud ? [...base, ['Density', '2000 kg/m³'], ['Boulders', `${rocks.length}`], ['Biggest boulder', biggest >= 1000 ? `${fmt(biggest / 1000, 1)} t` : `${fmt(biggest, 0)} kg`], ['Parts carried off', `${flow.afloat}`]] : [...base, ['Depth inside the building', `${fmt(spot(0).h, 2)} m`], ['Parts afloat', `${flow.afloat}`]];
+    };
   }
 
   // ================= car crashes =================
