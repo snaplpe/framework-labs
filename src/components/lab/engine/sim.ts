@@ -1671,7 +1671,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         if (w.gone) return; const hub = add(o.wp, qrot(o.wr, sub(add(w.p, w.push), home))), from = add(hub, scale(up, 0.25)), reach = 0.25 + w.r; if (w.steers) w.turn += clamp(turn - w.turn, -2.5 * DT, 2.5 * DT);
         w.locked = Math.hypot(w.push[0], w.push[2]) > 0.09; const hit = up[1] > 0.12 ? world.castRayAndGetNormal(new R.Ray(xyz(from), { x: -up[0], y: -up[1], z: -up[2] }), reach + 0.12, true, undefined, undefined, undefined, undefined, (c) => owner.get(c.handle)?.cl !== cl && !c.isSensor()) : null;
         if (!hit) { w.on = false; w.up += (-0.11 - w.up) * 0.12; w.rate *= 0.999; w.spin += w.rate * DT; return; }
-        const on = owner.get(hit.collider.handle) ?? null, h = reach - hit.timeOfImpact, Q = add(from, scale(up, -hit.timeOfImpact)), nr: Vec3 = [hit.normal.x, hit.normal.y, hit.normal.z], v = sub(moving(o, Q), moving(on, Q)), k0 = w.m * G / w.give, rise = dot(v, nr), damp = 2 * Math.sqrt(k0 * w.m) * (rise < 0 ? 0.28 : 0.5), F = clamp(k0 * (w.give + h) + (h > 0.07 ? 14 * k0 * (h - 0.07) : 0) - damp * rise, 0, 6.5 * w.m * G);
+        const on = owner.get(hit.collider.handle) ?? null, h = reach - hit.timeOfImpact, Q = add(from, scale(up, -hit.timeOfImpact)), nr: Vec3 = [hit.normal.x, hit.normal.y, hit.normal.z], v = sub(moving(o, Q), moving(on, Q)), k0 = w.m * G / w.give, rise = dot(v, nr), damp = 2 * Math.sqrt(k0 * w.m) * (rise < 0 ? 0.28 : 0.5), F = Math.min(backing(on, rise), clamp(k0 * (w.give + h) + (h > 0.07 ? 14 * k0 * (h - 0.07) : 0) - damp * rise, 0, 6.5 * w.m * G));
         w.on = true; w.up = clamp(h, -0.12, 0.14); if (dot(nr, up) < 0.35) return;
         const d = qrot(qaxis(up, w.turn), ahead), f = unit(sub(d, scale(nr, dot(d, nr)))), side = cross(f, nr), vf = dot(v, f), vs = dot(v, side), most = MU * F * DT;
         let jf = w.locked ? -clamp(0.5 * vf * w.m, -most, most) : car.brake > 0 ? -clamp(0.5 * vf * w.m, -car.brake * most, car.brake * most) : gas / live * DT - clamp(vf * w.m, -0.012 * F * DT, 0.012 * F * DT), js = -clamp(0.35 * vs * w.m, -most, most); const j = Math.hypot(jf, js); if (j > most && j > 0) { jf *= most / j; js *= most / j; }
@@ -1683,6 +1683,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       stands.set(car, list); lean(o, list);
     });
   }
+  // A wheel cannot push a loose board harder than the board can push back: with what holds it from behind, and with its own weight until it moves as fast as the wheel.
+  const backing = (on: Part | null, rise: number) => { if (!on || on.cl.anchored || on.cl.asleep) return Infinity; let held = 0; for (const o of on.cl.parts) o.touch.forEach((p) => { if (p.felt) held += p.F; }); return 1.6 * held + on.cl.m * (Math.max(0, -rise) + 0.3) / DT; };
   function lean(o: Part, l: { on: Part | null; c: Contact; w: number }[]) {
     const put = (p: Part, c: Contact) => { const x = borne.get(p); if (x) x.push(c); else borne.set(p, [c]); };
     for (const { on, c } of l) { put(o, c); if (on) put(on, { ...c, f: scale(c.f, -1), other: o.id }); }
@@ -1901,6 +1903,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (cl.anchored || cl.calm || !cl.touches || cl.parts[0].held) return; let reach = 0.05; for (const o of cl.parts) reach = Math.max(reach, len(o.lp) + o.half[0], len(o.lp) + o.half[1], len(o.lp) + o.half[2]); const u = len(cl.v) + reach * len(cl.w); cl.path += u * DT;
       if (beat % 60 === cl.id % 60) { const d = qmul(qinv(cl.face), cl.r), net = len(sub(cl.t, cl.mark)) + 2 * reach * Math.hypot(d.x, d.y, d.z); cl.restless = cl.path > 1e-3 && net < 0.3 * cl.path ? Math.min(8, cl.restless + 1) : net > 0.02 ? 0 : Math.max(0, cl.restless - 1); cl.mark = [...cl.t]; cl.face = { ...cl.r }; cl.path = 0; }
       if (cl.restless > 1 && u < 0.8 && u > 1e-3) { const k = 1 - 0.035 * cl.restless; cl.v = scale(cl.v, k); cl.w = scale(cl.w, k); cl.body.setLinvel(xyz(cl.v), false); cl.body.setAngvel(xyz(cl.w), false); }
+      // after five seconds of that it is wedged where it is, and stays there until something near it moves
+      if (cl.restless >= 5 && u < 0.8 && !(sim.hazard && cl.parts.some((o) => o.ext.length > 0))) { doze(cl); cl.restless = 3; }
     });
     if (!shaking) {
       clusters.forEach((cl) => {

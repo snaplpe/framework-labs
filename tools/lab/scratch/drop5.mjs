@@ -1,0 +1,6 @@
+// node drop5.mjs height names…: a true drop (flat, from so many metres above the ground) and what comes loose
+import SIMD from '@dimforge/rapier3d-simd-compat'; import { createSim } from '../../../src/components/lab/engine/sim.ts';
+import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '../../../src/components/lab/engine/parts.ts'; import { PIECES } from '../../../src/components/lab/engine/pieces.ts';
+await SIMD.init(); const H = +process.argv[2], want = process.argv.slice(3);
+for (const n of want.length ? want : Object.keys(PIECES)) { if (!SOLIDS[n]) continue; const s = createSim(SIMD, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), h = SOLIDS[n].dims[1] / 2; s.addBlock([0, h + H, 0], undefined, n); let fast = 0; for (let i = 0; i < 180; i++) { s.step(1 / 60); for (const o of s.objects) { const v = o.body.linvel(); fast = Math.max(fast, Math.hypot(v.x, v.y, v.z)); } }
+  const P = PIECES[n].pieces, name = (o) => { if (!o.cells) return '(whole)'; const K = o.from.kit; const set = new Set(o.cells.map((c) => P[K.zones[c.piece].piece].n)); return `${set.size > 4 ? [...set].slice(0, 3).join('+') + '+…' + set.size : [...set].join('+')}`; }; console.log(n.padEnd(13), s.objects.length, 'fastest', fast.toFixed(1), '|', s.objects.map(name).join(' | ').slice(0, 330)); }

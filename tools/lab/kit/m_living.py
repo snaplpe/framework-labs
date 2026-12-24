@@ -71,7 +71,7 @@ def bookshelf(K):
     ys = [0.045, 0.40, 0.755, 1.11, 1.465, 1.80]; pal = ['cloth_navy', 'cloth_rust', 'cloth_cream', 'cloth_green', 'cloth_black', 'cloth_sky', 'cloth_wine', 'cloth_sand']
     for k, y in enumerate(ys):
         sh = K.p(f'shelf_{k}', 'plywood', 2.9); sh.add(box((W - 2 * T, T, D - 0.012), 0.0010, 2, along=0).tex(1, 0, (k * 0.9, k * 0.3)).move(0, y, 0.002), 'birch')
-        for s in side: K.join(sh, side[s], 1100, 1700)
+        for s in side: K.join(sh, side[s], 1500, 2600, n=(s, 0, 0), at=(s * (W / 2 - T), y, 0.002), size=(0.26, 0.10))       # (on pins: they let the shelf bend without a fight)
         if k == 5: continue
         x = -W / 2 + T + 0.004; end = W / 2 - T - 0.01; y1 = y + T / 2; n = 0; stop = [0.30, 0.10, 0.36, -0.02, 0.22][k]; g = None; x0 = x; m = 0; j = 0
         def shut(last=False):                                                       # four or five books that will stay together, and what they weigh
@@ -90,7 +90,7 @@ def bookshelf(K):
         elif k == 3: ob.add(merge(box((0.16, 0.21, 0.012), 0.002).rot('x', -9).move(cx, y1 + 0.105, z)), 'black_metal'); ob.add(plate([(-0.066, -0.09), (0.066, -0.09), (0.066, 0.09), (-0.066, 0.09)], 0.001, bevel=0, axis='z').rot('x', -9).move(cx, y1 + 0.1055, z + 0.0068), 'picture', False)
         else: ob.add(merge(ball(0.045, 36).move(cx, y1 + 0.075, z), cyl(0.03, 0.014, 0.02, 0.003, 28).move(cx, y1 + 0.007, z), cyl(0.008, 0.03, n=16).move(cx, y1 + 0.022, z)), 'brass')
         K.rest(sh, ob, reach=0.02)
-    b = K.p('plinth', 'plywood', 0.6); b.add(box((W - 2 * T, 0.036, 0.016), 0.001, 1).move(0, 0.018, D / 2 - 0.03), 'birch'); K.join(b, 'shelf_0', 500, 800)
+    b = K.p('plinth', 'plywood', 0.6); b.add(box((W - 2 * T, 0.036, 0.016), 0.001, 1).move(0, 0.018, D / 2 - 0.03), 'birch'); K.join(b, 'shelf_0', 1200, 1800); [K.join(b, side[s], 900, 1500) for s in side]
 
 @kit('floor_lamp', (0.4, 1.57, 0.4), label='Floor lamp', made='Brass and linen')
 def floor_lamp(K):

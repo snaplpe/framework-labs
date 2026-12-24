@@ -1,0 +1,7 @@
+// node flier.mjs kind height tip: which piece is thrown, when, and by what
+import SIMD from '@dimforge/rapier3d-simd-compat'; import { createSim } from '../../../src/components/lab/engine/sim.ts';
+import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '../../../src/components/lab/engine/parts.ts'; import { PIECES } from '../../../src/components/lab/engine/pieces.ts';
+await SIMD.init(); const [, , n, H, tip] = process.argv, s = createSim(SIMD, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), h = SOLIDS[n].dims[1] / 2, q = { x: Math.sin(tip / 2), y: 0, z: Math.sin(tip / 3), w: 1 }, l = Math.hypot(q.x, q.z, 1); for (const k of ['x', 'z', 'w']) q[k] /= l; s.addBlock([0, h * 1.2 + +H + 0.1, 0], q, n);
+const P = PIECES[n].pieces, name = (o) => { if (!o.cells) return '(whole)'; const K = o.from.kit; return [...new Set(o.cells.map((c) => P[K.zones[c.piece].piece].n))].slice(0, 5).join('+'); }; const was = new Map(); let shown = 0;
+for (let i = 0; i < 240; i++) { s.step(1 / 60); for (const o of s.objects) { const v = o.body.linvel(), w = o.body.angvel(), sp = Math.hypot(v.x, v.y, v.z), p = was.get(o.id); if (sp > 14 && (!p || p.sp <= 14) && shown++ < 8) console.log(`t ${(i / 60).toFixed(2)} ${name(o)} ${o.mass.toFixed(2)} kg ${sp.toFixed(1)} m/s (was ${p ? p.sp.toFixed(1) : 'new'}) spin ${Math.hypot(w.x, w.y, w.z).toFixed(0)} at ${o.wp.map((x) => x.toFixed(2))} v ${[v.x, v.y, v.z].map((x) => x.toFixed(1))} dims ${o.half.map((x) => (2 * x).toFixed(2))}`); was.set(o.id, { sp }); } }
+console.log(s.objects.length, 'parts');

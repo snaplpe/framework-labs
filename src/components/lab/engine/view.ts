@@ -29,7 +29,6 @@ import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
 
@@ -262,143 +261,21 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // ---------- part meshes ----------
   // Loads: a box with eased edges or a cylinder, each face carrying its map at true scale (or stretched to fit, for maps drawn for one face).
   const solidGeo = new Map<string, THREE.BufferGeometry>();
-  // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
-  // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
-  type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck' | 'boulder' | 'kit';
   const kits = createKitView(THREE, { aniso, ready: (name) => arrived(name), light: light.give });
-  function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean, style = '') {
-    const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
-    const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
-    const rod = (x: number, y: number, z: number, r: number, len: number, m: number) => { const g = new THREE.CylinderGeometry(r, r, len, 12); g.translate(x, y, z); geos.push(g); mi.push(m); };
-    // a rectangular frame of four members round an opening centred at (cx, cy)
-    const frame = (cx: number, cy: number, w: number, h: number, f: number, depth: number, z: number, m: number) => {
-      box(cx, cy + h / 2 - f / 2, z, w, f, depth, m); box(cx, cy - h / 2 + f / 2, z, w, f, depth, m);
-      box(cx - w / 2 + f / 2, cy, z, f, h - 2 * f, depth, m); box(cx + w / 2 - f / 2, cy, z, f, h - 2 * f, depth, m);
-    };
-    // a glazed light: a slim sash, a gasket line and the double-glazed unit
-    const light = (cx: number, cy: number, w: number, h: number, z: number, sash: number) => {
-      if (sash) frame(cx, cy, w, h, sash, 0.05, z, 0);
-      frame(cx, cy, w - 2 * sash, h - 2 * sash, 0.008, 0.03, z, 4);
-      box(cx, cy, z, w - 2 * sash - 0.012, h - 2 * sash - 0.012, 0.024, 1);
-    };
-    const rbox = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number, r = 0.08) => { const g = new RoundedBoxGeometry(sx, sy, sz, 3, Math.min(r, sx / 2.2, sy / 2.2, sz / 2.2)); g.translate(x, y, z); geos.push(g); mi.push(m); };
-    const ball = (x: number, y: number, z: number, rx: number, ry: number, rz: number, m: number) => { const g = new THREE.SphereGeometry(1, 20, 14); g.scale(rx, ry, rz); g.translate(x, y, z); geos.push(g); mi.push(m); };
-    const F = model === 'slider' ? 0.07 : 0.06;
-    if (model === 'boulder') {                               // a lump of rock: a ball knocked out of round, with flat broken faces
-      const g = new THREE.IcosahedronGeometry(W / 2, 2), p = g.attributes.position, v = new THREE.Vector3();
-      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const n = v.clone().normalize(), k = 0.9 + 0.1 * Math.sin(n.x * 5.1 + n.y * 3.3) * Math.cos(n.z * 4.7 + n.x * 2.1) + 0.06 * Math.sin(n.y * 9.0 + n.z * 7.0); v.multiplyScalar(Math.min(1, k)); p.setXYZ(i, v.x, v.y, v.z); }
-      g.computeVertexNormals(); geos.push(g); mi.push(7);
-    } else if (model === 'duck') {                                  // a bath duck: body, head, bill, wings, a tail that turns up, two eyes
-      ball(-0.03 * W, -0.17 * H, 0, 0.47 * W, 0.33 * H, 0.48 * D, 7); ball(0.2 * W, 0.24 * H, 0, 0.23 * W, 0.26 * H, 0.3 * D, 7);
-      ball(0.42 * W, 0.2 * H, 0, 0.11 * W, 0.045 * H, 0.17 * D, 9); ball(-0.44 * W, 0.0, 0, 0.12 * W, 0.12 * H, 0.2 * D, 7);
-      for (const sz of [-1, 1]) { ball(-0.06 * W, -0.12 * H, sz * 0.43 * D, 0.26 * W, 0.17 * H, 0.1 * D, 7); ball(0.33 * W, 0.31 * H, sz * 0.19 * D, 0.03 * W, 0.035 * H, 0.03 * W, 4); }
-    } else if (model === 'car') {                            // a vehicle, front towards +x: wheels, body, glasshouse, lights, and what its kind adds
-      const r = Math.min(0.5, H * 0.2), y0 = -H / 2, low = y0 + r * 0.8, big = style === 'truck' || style === 'bus', belt = y0 + (big ? H * 0.4 : style === 'van' ? H * 0.5 : H * 0.57), top = H / 2;
-      const disc = (x: number, z: number, rad: number, wide: number, m: number, seg = 28) => { const g = new THREE.CylinderGeometry(rad, rad, wide, seg); g.rotateX(Math.PI / 2); g.translate(x, y0 + r, z); geos.push(g); mi.push(m); };
-      // a wheel: tyre with a rounded shoulder, a bright rim, five spokes and a hub
-      const wheel = (x: number) => { for (const sz of [-1, 1]) { const z = sz * (D / 2 - 0.15); const t = new THREE.TorusGeometry(r * 0.8, r * 0.2, 10, 28); t.scale(1, 1, 0.24 / (r * 0.4)); t.translate(x, y0 + r, z); geos.push(t); mi.push(4); disc(x, z, r * 0.8, 0.2, 4); disc(x, z, r * 0.62, 0.225, 3); disc(x, z, r * 0.5, 0.232, 0, 20);
-        for (let k = 0; k < 5; k++) { const g = new THREE.BoxGeometry(r * 0.13, r * 1.16, 0.236); g.rotateZ(k * Math.PI / 5); g.translate(x, y0 + r, z); geos.push(g); mi.push(3); } disc(x, z, r * 0.16, 0.25, 3, 14); } };
-      wheel(W / 2 - r * 1.9); wheel(-W / 2 + r * 1.9); if (style === 'bus' || style === 'truck') wheel(-W / 2 + r * 4.4);
-      const glass = (xa: number, xb: number, ya: number, yb: number) => { rbox((xa + xb) / 2, (ya + yb) / 2, 0, xb - xa, yb - ya, D - 0.16, 10, 0.12); rbox((xa + xb) / 2, yb - 0.03, 0, xb - xa - 0.12, 0.09, D - 0.2, 7, 0.04); for (const x of [xa + 0.05, xb - 0.05]) for (const sz of [-1, 1]) box(x, (ya + yb) / 2, sz * (D / 2 - 0.1), 0.09, yb - ya - 0.02, 0.05, 7); };
-      if (style === 'bus') { rbox(0, (low + top) / 2, 0, W, top - low, D - 0.04, 7, 0.14); rbox(0.1, y0 + H * 0.67, 0, W - 0.5, H * 0.27, D - 0.02, 10, 0.05); box(W / 2 - 0.02, y0 + H * 0.62, 0, 0.05, H * 0.4, D - 0.3, 10); }
-      else if (style === 'truck') { rbox(W / 2 - 1.05, (low + y0 + H * 0.66) / 2, 0, 2.1, y0 + H * 0.66 - low, D - 0.1, 7, 0.12); glass(W / 2 - 1.75, W / 2 - 0.25, y0 + H * 0.42, y0 + H * 0.66); rbox(-1.1, (belt - 0.25 + top) / 2, 0, W - 2.3, top - belt + 0.25, D, 11, 0.04); box(-1.1, belt - 0.35, 0, W - 2.4, 0.22, D - 0.5, 0); }
-      else {
-        // The body is its side view pushed through the car's width, wheel arches and all; the glasshouse, roof and pillars sit on it.
-        const ext = (pts: number[][], depth: number, m: number, bevel = 0.05, z = 0) => { const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: Math.max(0.004, depth - 2 * bevel), bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3 }); g.translate(0, 0, z - Math.max(0.004, depth - 2 * bevel) / 2); geos.push(g); mi.push(m); };
-        const xr = -W / 2 + r * 1.9, xf = W / 2 - r * 1.9, ra = r * 1.16, yc = y0 + r, arch = (xc: number) => { const a: number[][] = []; for (let k = 0; k <= 10; k++) { const t = Math.PI * (1 - k / 10); a.push([xc + ra * Math.cos(t), Math.max(low, yc + ra * Math.sin(t))]); } return a; };
-        const boxy = style === 'van' || style === 'suv' || style === 'hatch', tail = style === 'sedan' ? belt : belt - 0.02;
-        ext([[-W / 2 + 0.07, low], ...arch(xr), ...arch(xf), [W / 2 - 0.1, low], [W / 2 - 0.01, low + 0.2], [W / 2 - 0.03, belt - 0.3], [W / 2 - 0.2, belt - 0.14], [W / 2 - 0.9, belt], [-W / 2 + 0.16, tail], [-W / 2 + 0.03, belt - 0.14], [-W / 2, low + 0.24]], D - 0.06, 7, 0.07);
-        const cab: Record<string, [number, number, number, number]> = { hatch: [-W / 2 + 0.1, W / 2 - 1.15, 0.28, 0.62], sedan: [-W / 2 + 0.95, W / 2 - 1.35, 0.62, 0.72], suv: [-W / 2 + 0.08, W / 2 - 1.3, 0.22, 0.6], pickup: [-0.4, W / 2 - 1.5, 0.1, 0.6], van: [-W / 2 + 0.05, W / 2 - 0.8, 0.06, 0.5] };
-        const [xa, xb, rs, ws] = cab[style] ?? cab.sedan, gt = top - 0.045, zs = D / 2 - 0.115;
-        ext([[xa, belt - 0.03], [xb, belt - 0.03], [xb - ws, gt], [xa + rs, gt]], D - 0.24, 10, 0.05);                       // the glass
-        ext([[xa + rs - 0.06, gt - 0.03], [xb - ws + 0.06, gt - 0.03], [xb - ws - 0.04, top], [xa + rs + 0.04, top]], D - 0.3, 7, 0.03);   // roof
-        for (const sz of [-1, 1]) {
-          ext([[xb - 0.03, belt - 0.02], [xb + 0.06, belt - 0.02], [xb - ws + 0.07, gt], [xb - ws - 0.02, gt]], 0.05, 7, 0, sz * zs);       // A pillar
-          ext([[xa - 0.06, belt - 0.02], [xa + 0.05, belt - 0.02], [xa + rs + 0.02, gt], [xa + rs - 0.09, gt]], 0.05, 7, 0, sz * zs);       // C pillar
-          const xm = (xa + rs + xb - ws) / 2 - 0.1; box(xm, (belt + gt) / 2, sz * zs, 0.08, gt - belt + 0.02, 0.05, 7);                      // B pillar
-          box((xa + rs + xb - ws) / 2, gt - 0.012, sz * zs, xb - ws - xa - rs + 0.1, 0.035, 0.05, 7);                                        // cant rail
-          for (const x of [xm, xb + 0.02, boxy ? xa + 0.3 : xm - 1.0]) box(x, (low + belt) / 2 + 0.06, sz * (D / 2 - 0.028), 0.012, belt - low - 0.2, 0.012, 0);   // door shut lines
-          for (const x of [xm + 0.16, xm - 0.86]) box(x, belt - 0.11, sz * (D / 2 - 0.02), 0.13, 0.022, 0.02, 3);                             // door handles
-          rbox(xb - 0.04, belt + 0.07, sz * (D / 2 + 0.07), 0.1, 0.09, 0.17, 7, 0.03);                                                        // mirror
-          box(0.02, low + 0.03, sz * (D / 2 - 0.04), xf - xr - 2 * ra, 0.07, 0.03, 0);                                                        // sill
-        }
-        if (style === 'pickup') { for (const sz of [-1, 1]) box((-W / 2 + xa) / 2, belt + 0.12, sz * (D / 2 - 0.08), xa + W / 2 - 0.08, 0.3, 0.07, 7); box(-W / 2 + 0.06, belt + 0.12, 0, 0.07, 0.3, D - 0.12, 7); }
-        box(W / 2 - 0.005, low + 0.32, 0, 0.03, 0.11, 0.5, 11); box(-W / 2 + 0.005, low + 0.36, 0, 0.03, 0.11, 0.5, 11);                      // number plates
-        box(W / 2 - 0.02, belt - 0.26, 0, 0.05, 0.02, D * 0.42, 3);                                                                           // a bright strip across the grille
-      }
-      for (const sz of [-1, 1]) { rbox(W / 2 - 0.05, belt - (big ? 0.5 : 0.22), sz * (D / 2 - 0.3), 0.1, 0.1, 0.38, 3, 0.03); rbox(-W / 2 + 0.04, belt - (big ? 0.5 : 0.18), sz * (D / 2 - 0.28), 0.08, 0.1, 0.36, 8, 0.03); }
-      box(W / 2 - 0.01, low + 0.3, 0, 0.05, 0.16, D * 0.46, 4); rbox(W / 2 - 0.04, low + 0.1, 0, 0.16, 0.2, D - 0.08, 0, 0.05); rbox(-W / 2 + 0.04, low + 0.1, 0, 0.16, 0.2, D - 0.08, 0, 0.05);
-    } else if (model === 'solar') {                                 // lying flat: a thin aluminium frame, dark glass, and the grid of cells showing through
-      const rim = 0.028, top = H / 2 - 0.004;                // an aluminium rim standing a few millimetres proud of the glass
-      box(0, -0.004, 0, W - 0.01, H - 0.012, D - 0.01, 0);
-      for (const sg of [-1, 1]) { box(sg * (W - rim) / 2, 0, 0, rim, H, D, 3); box(0, 0, sg * (D - rim) / 2, W - 2 * rim, H, rim, 3); }
-      box(0, top - 0.002, 0, W - 2 * rim, 0.004, D - 2 * rim, 5);
-      for (let i = 1; i < 10; i++) box(-W / 2 + rim + (W - 2 * rim) * i / 10, top + 0.0004, 0, 0.003, 0.0008, D - 2 * rim, 3);
-      for (let j = 1; j < 6; j++) box(0, top + 0.0004, -D / 2 + rim + (D - 2 * rim) * j / 6, W - 2 * rim, 0.0008, 0.003, 3);
-    } else if (model === 'garage') {                         // a sectional door: frame, four ribbed sections, a handle
-      frame(0, 0, W, H, F, D, 0, 0);
-      const ih = H - F, iw = W - 2 * F;
-      for (let i = 0; i < 4; i++) {
-        const y = -H / 2 + ih * (i + 0.5) / 4;
-        box(0, y, 0, iw, ih / 4 - 0.008, 0.045, 6);
-        for (const dy of [-0.3, 0.3]) box(0, y + dy * ih / 4, 0.024, iw, 0.01, 0.004, 0);
-      }
-      box(0, -H / 2 + ih * 0.3, 0.035, 0.16, 0.03, 0.03, 3);
-    } else frame(0, 0, W, H, F, D, 0, 0);
-    if (model === 'window') {
-      const two = W >= 0.9, iw = (W - 2 * F - (two ? F : 0)) / (two ? 2 : 1), ih = H - 2 * F;
-      if (two) { box(0, 0, 0, F, ih, D * 0.8, 0); light(-(iw + F) / 2, 0, iw, ih, -0.01, 0); }                      // fixed light
-      const cx = two ? (iw + F) / 2 : 0;
-      light(cx, 0, iw, ih, 0.012, 0.045);                                                                        // opening casement
-      box(cx - iw / 2 + 0.022, 0, -D / 2 + 0.022, 0.014, 0.11, 0.012, 3); box(cx - iw / 2 + 0.022, -0.03, -D / 2 + 0.006, 0.02, 0.03, 0.03, 3);   // handle, inside
-      box(0, -H / 2 + 0.012, D / 2 + 0.03, W + 0.06, 0.024, 0.09, 0);                                             // projecting sill
-    } else if (model === 'slider') {
-      const iw = W - 2 * F, ih = H - 2 * F, pw = iw / 2 + 0.03;
-      light(-iw / 2 + pw / 2, 0, pw, ih, 0.025, 0.045); light(iw / 2 - pw / 2, 0, pw, ih, -0.025, 0.045);          // two panels on separate tracks
-      box(0, -H / 2 + F / 2, 0, iw, 0.012, D, 3);                                                                 // track
-      rod(-0.045, 0, 0.065, 0.011, 0.5, 3); box(-0.045, 0.2, 0.05, 0.02, 0.02, 0.03, 3); box(-0.045, -0.2, 0.05, 0.02, 0.02, 0.03, 3);   // pull handle
-    } else if (model === 'door') {
-      const side = W > 1.05 ? Math.min(0.3, W - 0.9) : 0, lw = W - 2 * F - (side ? side + F : 0), ih = H - 2 * F, lx = -W / 2 + F + lw / 2;
-      box(lx, 0, 0, lw - 0.008, ih - 0.008, 0.05, 2);                                                             // the leaf
-      for (const y of [-0.55, -0.18, 0.18, 0.55]) box(lx, y * ih / 2 * 1.6, 0.026, lw - 0.008, 0.008, 0.004, 0);   // inlaid lines across it
-      rod(lx + lw / 2 - 0.1, 0, 0.075, 0.014, Math.min(1.2, ih * 0.6), 3);                                        // full-height bar handle
-      for (const y of [-0.3, 0.3]) box(lx + lw / 2 - 0.1, y * Math.min(1.2, ih * 0.6), 0.05, 0.022, 0.022, 0.05, 3);
-      box(lx + lw / 2 - 0.1, 0, -0.045, 0.02, 0.13, 0.03, 3);                                                      // lever, inside
-      if (side) { const sx = W / 2 - F - side / 2; box(sx - side / 2 - F / 2, 0, 0, F, ih, D * 0.8, 0); light(sx, 0, side, ih, 0, 0); }
-      box(0, -H / 2 + 0.01, 0, W - 2 * F, 0.02, D, 3);                                                             // threshold
-    }
-    // broken: the glass is gone
-    const keep = geos.map((_, i) => i).filter((i) => !(broken && mi[i] === 1));
-    if (!keep.length) return new THREE.BoxGeometry(W, H, D);
-    const geo = mergeGeometries(keep.map((i) => (geos[i].index ? geos[i].toNonIndexed() : geos[i])), true);
-    geo.groups.forEach((g, i) => { g.materialIndex = mi[keep[i]]; });
-    return geo;
-  }
   // Until a model has arrived the bodies the physics knows stand in for it.
   const plainKit = (ghost: boolean) => plain(0xb9bcc0, ghost, false, 'kit');
   function standIn(kind: string, dims: Vec3): THREE.BufferGeometry {
     const key = `stand|${kind}|${dims.join('|')}`; let g = solidGeo.get(key); if (g) return g; const S = PIECES[kind], k = dims.map((d, i) => d / S.dims[i]), pos: number[] = []; for (const p of S.pieces) for (const [v, f] of p.h) for (const q of f) for (let i = 1; i + 1 < q.length; i++) for (const a of [q[0], q[i], q[i + 1]]) pos.push(v[3 * a] * k[0], v[3 * a + 1] * k[1], v[3 * a + 2] * k[2]);
     g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); solidGeo.set(key, g); return g;
   }
-  const paintMat = (color: number, ghost: boolean, gloss: boolean) => {
-    const key = `paint|${color}|${ghost ? 1 : 0}|${gloss ? 1 : 0}`; let m = matCache.get(key);
-    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: gloss ? 0.55 : 0, roughness: gloss ? 0.28 : 0.35, envMapIntensity: 1.4, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
-    return m;
-  };
-  const unitMats = (ghost: boolean, paint = 0x888888, model = ''): THREE.Material[] => [plain(0x2c3035, ghost, false), glassMat(ghost, false, 0x9cc3d4), pbr('oak', { relief: 1.3, tint: 0x6f5442, ghost }), plain(0xc9ccd0, ghost, true), plain(0x101112, ghost, false),
-    plain(0x141c33, ghost, true), plain(0x4a4f56, ghost, false),       // 5 solar glass, 6 garage door sections
-    paintMat(paint, ghost, model === 'car'), plain(0xb3121a, ghost, false), plain(0xff7a00, ghost, false), paintMat(0x11181d, ghost, true), plain(0xf1f1ee, ghost, false)];   // 7 paint, 8 tail lights, 9 a bill, 10 tinted glass, 11 a box body
-
   function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false): { geo: THREE.BufferGeometry; mats: THREE.Material[]; kit?: KitGeo } {
     if (PIECES[kind] || LOOKS[kind]) { const g = kits.geometry(kind, dims); if (g) return { geo: g.geo, mats: kits.materials(g.mats, ghost), kit: g }; if (PIECES[kind]) return { geo: standIn(kind, dims), mats: [plainKit(ghost)] }; }      // (until its model is here a plain load is drawn as its box)
     const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
-    const names = (K as { model?: string }).model ? [] : K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
+    const names = K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
     const bare = (n: string) => n.replace(/[!^]/g, '');
     const mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, ghost }));
     const key = `${kind}|${dims.join('|')}|${broken ? 1 : 0}`;
     let geo = solidGeo.get(key);
-    const model = (K as { model?: Model }).model;
-    if (model) { const sp = K as { style?: string; paint?: number }; if (!geo) solidGeo.set(key, (geo = unitModel(model, dims, broken, sp.style))); return { geo, mats: unitMats(ghost, sp.paint, model) }; }
     if (!geo) {
       const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!'), turned = (n: string) => n.endsWith('^');     // ^: a wall map, drawn with x running up
       if (K.shape === 'cyl') {
