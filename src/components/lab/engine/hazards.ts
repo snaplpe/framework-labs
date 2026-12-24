@@ -169,7 +169,8 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       sim.settleGround(); run.ground = [0, 0, 0]; run.done = true;
     },
   };
-  const begin = () => { frameNo++; for (const o of sim.objects) { o.ext.length = 0; o.body.resetForces(false); o.body.resetTorques(false); } };
+  // (single pieces of rubble in the wind are looked at every other frame, and keep the push they had in between)
+  const skips = (o: Part) => 'cells' in o && !o.cl.anchored && o.cl.parts.length === 1 && o.mass < 60 && ((o.id + frameNo) & 1) === 1, begin = (thin = false) => { frameNo++; for (const o of sim.objects) { if (thin && o.ext.length && skips(o)) continue; o.ext.length = 0; o.body.resetForces(false); o.body.resetTorques(false); } };
   const loose = (o: Part) => !o.held && !o.ghost;
   // ================= earthquake =================
   if (opts.kind === 'earthquake') {
@@ -225,12 +226,12 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     // the pressure in a vortex falls towards its centre (cyclostrophic balance of a Rankine vortex)
     const drop = (p: Vec3) => { const r = Math.hypot(p[0] - tx, p[2] - tz), ramp = smooth(run.time / 2); return ramp * AIR * V * V * (r < rc ? 1 - r * r / (2 * rc * rc) : rc * rc / (2 * r * r)); };
     const gusts = createGusts(rand), calm = windAt, turbulent = (p: Vec3): Vec3 => { const u = calm(p), U = Math.hypot(u[0], u[1], u[2]), I = opts.kind === 'tornado' ? 0.13 : 0.17, g = gusts(p, run.time, opts.kind === 'tornado' ? travel : speed, opts.kind === 'tornado' ? dir : [Math.cos(bearing), 0, Math.sin(bearing)]); return [u[0] + I * U * g[0], u[1] + I * U * g[1], u[2] + I * U * g[2]]; };
-    const air = createAir(R, sim, { floor, vel: turbulent, drop: opts.kind === 'tornado' ? drop : undefined });
+    const air = createAir(R, sim, { floor, vel: turbulent, drop: opts.kind === 'tornado' ? drop : undefined, skip: skips });
     run.air = turbulent;
     run.rain = opts.kind === 'storm' ? 1 : opts.kind === 'tornado' ? 0.35 : opts.level >= 1 ? 0.5 : 0;
     run.step = () => undefined;
     run.frame = (dt) => {
-      run.time += dt; begin();
+      run.time += dt; begin(true);
       const t = run.time, turb = (Math.sin(0.9 * t + ph[0]) + 0.7 * Math.sin(2.3 * t + ph[1]) + 0.5 * Math.sin(5.1 * t + ph[2])) / 2.2;
       if (opts.kind === 'tornado') {
         tx += dir[0] * travel * dt; tz += dir[2] * travel * dt; run.vortex = { x: tx, z: tz, rc, vmax: V * smooth(t / 2) };

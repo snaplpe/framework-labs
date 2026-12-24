@@ -11,7 +11,10 @@
 // to give, and one failing passes its share to its neighbours. Implicit Newmark steps; Newton iterations for the fixings that
 // yield; the equations are solved with a block-sparse Cholesky factorisation ordered to keep it small.
 //
-// Pure arithmetic: nothing here knows about the physics library or the page.
+// Pure arithmetic: nothing here knows about the physics library or the page. The heavy loops also exist in C (tools/lab/wasm/frame.c), which every browser with
+// WebAssembly SIMD uses; what is written out here is what it does, and what the others run. The tests hold the two against each other.
+
+import { FRAME_WASM } from './kernels.ts';
 
 export type Vec3 = [number, number, number];
 
@@ -63,11 +66,28 @@ export interface Structure {
   ease(e: number): void;                              // a fixing put in just now, between parts that may already have moved: it carries nothing yet
   step(f: Float64Array): boolean;                     // one step of dt under these loads; true if a fixing let go
   undo(): void;                                       // takes the last step back, to try it with other loads
+  retime(dt: number): void;                           // steps of another length from here on
   // how readily node i gives when it is struck: the change of speed within a step (movement, turn) for a unit of impulse, 6 x 6. With what
   // it is fixed to behind it a heavy panel hardly gives; hanging by one screw it gives as easily as if it were loose.
   gives(i: number): Float64Array;
+  drop(): void;                                       // it is not needed any more
   stats: { blocks: number; factors: number; its: number };
 }
+
+// ---------- the C version, and the memory its assemblies live in: blocks that are handed out, given back and used again ----------
+interface Kern { memory: WebAssembly.Memory; __heap_base: WebAssembly.Global; settle(p: number): void; step(p: number): number; gives(p: number, i: number, C: number): void }
+let kern: Kern | null | undefined, top = 0; const pool = new Map<number, number[]>();
+export const FAST = { on: true };       // (the tests switch it off to compare)
+function kernel(): Kern | null {
+  if (kern !== undefined) return kern; kern = null;
+  try { const s = atob(FRAME_WASM), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); kern = new WebAssembly.Instance(new WebAssembly.Module(b), {}).exports as unknown as Kern; top = (kern.__heap_base.value + 15) & ~15; } catch { /* no SIMD here: the loops below do it */ }
+  return kern;
+}
+function take(size: number): [number, number] {
+  let c = 2048; while (c < size) c *= c & (c - 1) ? 4 / 3 : 1.5; const l = pool.get(c); if (l?.length) return [l.pop()!, c];
+  const p = top; top += c; const short = top - kern!.memory.buffer.byteLength; if (short > 0) kern!.memory.grow(Math.ceil(short / 65536) + 32); return [p, c];
+}
+const back = (p: number, c: number) => { const l = pool.get(c); if (l) l.push(p); else pool.set(c, [p]); };
 
 export function createStructure(nodes: Node[], joints: Joint[], dt: number): Structure {
   const n = nodes.length, m = joints.length;
@@ -133,7 +153,7 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     off[e] = j.b >= 0 ? (pa[e] > pb[e] ? at.get(pa[e] * n + pb[e])! : at.get(pb[e] * n + pa[e])!) : -1;
   });
 
-  const cm = 1 / (BETA * dt * dt) + AIRY * GAMMA / (BETA * dt), ck = 1 + VISCOUS * GAMMA / (BETA * dt);
+  let cm = 0, ck = 0; const pace = () => { cm = 1 / (BETA * dt * dt) + AIRY * GAMMA / (BETA * dt); ck = 1 + VISCOUS * GAMMA / (BETA * dt); }; pace();
   const stats = { blocks: nb + n, factors: 0, its: 0 };
 
   // ---------- assemble and factorise: L Lt = M cm + K ck ----------
@@ -327,8 +347,9 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     let k = 0; for (const o of nodes) { for (let c = 0; c < 6; c++) { o.q[c] = kept[k]; o.v[c] = kept[k + 1]; o.a[c] = kept[k + 2]; k += 3; } }
     for (const j of joints) { for (let r = 0; r < 6; r++) j.p[r] = kept[k++]; j.slip = kept[k++]; j.press = kept[k++]; j.gone = false; }
   }
+  const keep = () => { let k = 0; for (const o of nodes) for (let c = 0; c < 6; c++) { kept[k++] = o.q[c]; kept[k++] = o.v[c]; kept[k++] = o.a[c]; } for (const j of joints) { for (let r = 0; r < 6; r++) kept[k++] = j.p[r]; kept[k++] = j.slip; kept[k++] = j.press; } }
   function step(f: Float64Array): boolean {
-    { let k = 0; for (const o of nodes) for (let c = 0; c < 6; c++) { kept[k++] = o.q[c]; kept[k++] = o.v[c]; kept[k++] = o.a[c]; } for (const j of joints) { for (let r = 0; r < 6; r++) kept[k++] = j.p[r]; kept[k++] = j.slip; kept[k++] = j.press; } }
+    keep();
     load('q', q0); load('v', v0); load('a', acc);
     // where it would get to with no change of acceleration forced on it: the starting guess, and Newmark's history terms
     for (let k = 0; k < q.length; k++) { q0[k] += dt * v0[k] + dt * dt * (0.5 - BETA) * acc[k]; v0[k] += dt * (1 - GAMMA) * acc[k]; }
@@ -366,5 +387,36 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     for (let c = 0; c < 6; c++) { unit.fill(0); unit[6 * i + c] = 1; solve(unit, got); for (let r = 0; r < 6; r++) C[6 * r + c] = got[6 * i + r] * k; }
     return C;
   }
-  return { nodes, joints, dt, settle, ease, step, undo, gives, stats };
+  // ---------- the same in C: everything it needs in one block of its memory ----------
+  const k = FAST.on ? kernel() : null; if (k) {
+    const I32 = ['order', 'colPtr', 'rows', 'updPtr', 'up', 'ia', 'ib', 'pa', 'pb', 'off'], U8 = ['soft', 'inK', 'foot'], F64 = ['Ga', 'Gb', 'D', 'Dt', 'cap', 'Lo', 'Dg', 'Lt', 'mass', 'I', 'q', 'v', 'acc', 'res', 'dq', 'q0', 'v0', 'f', 'y', 'loc', 'set', 'drag', 'p', 'slip', 'press', 'T', 'V', 'grip', 'give', 'left', 'len', 'wide', 'util', 'tension', 'shear', 'moment', 'pull', 'push'];
+    let widest = 1; for (let c = 0; c < n; c++) widest = Math.max(widest, colPtr[c + 1] - colPtr[c]);
+    const size: Record<string, number> = { order: n, colPtr: n + 1, rows: nb, updPtr: n + 1, up: up.length, ia: m, ib: m, pa: m, pb: m, off: m, soft: m, inK: m, foot: m, Ga: 36 * m, Gb: 36 * m, D: 6 * m, Dt: 36 * m, cap: 3 * m, Lo: 36 * nb, Dg: 36 * n, Lt: 36 * widest, mass: n, I: 9 * n, loc: 6 * m, set: 6 * m, p: 6 * m };
+    for (const x of ['q', 'v', 'acc', 'res', 'dq', 'q0', 'v0', 'f', 'y']) size[x] = 6 * n; const len = (x: string) => size[x] ?? m, head = 344, at0: Record<string, number> = {}; let end = head;
+    for (const x of F64) { at0[x] = end; end += 8 * len(x); } for (const x of I32) { at0[x] = end; end += 4 * len(x); } for (const x of U8) { at0[x] = end; end += len(x); } const got36 = (end + 7) & ~7; end = got36 + 288;
+    const [P, room] = take(end); let buf: ArrayBufferLike | null = null, H: Int32Array, W: Float64Array, B: Uint8Array; const F: Record<string, Float64Array> = {};
+    const see = () => { if (buf === k.memory.buffer) return; buf = k.memory.buffer; H = new Int32Array(buf, P, 60); W = new Float64Array(buf, P + 240, 11); B = new Uint8Array(buf, P + at0.inK, m); for (const x of F64) F[x] = new Float64Array(buf, P + at0[x], len(x)); };
+    see(); new Uint8Array(k.memory.buffer, P, end).fill(0); H![0] = n; H![1] = m; H![2] = nb; [...I32, ...U8, ...F64].forEach((x, i) => { H[8 + i] = P + at0[x]; });
+    const ints: Record<string, ArrayLike<number>> = { order, colPtr, rows, updPtr, up, ia: joints.map((j) => j.a), ib: joints.map((j) => j.b), pa, pb, off }; for (const x of I32) new Int32Array(k.memory.buffer, P + at0[x], len(x)).set(ints[x]);
+    B!.fill(255); new Uint8Array(k.memory.buffer, P + at0.foot, m).set(joints.map((j) => +j.foot)); F.Ga.set(Ga); F.Gb.set(Gb); F.D.set(D); F.cap.set(cap); nodes.forEach((o, i) => { F.mass[i] = o.m; for (let c = 0; c < 9; c++) F.I[9 * i + c] = o.I[c]; });
+    joints.forEach((j, e) => { F.give[e] = j.give; F.len[e] = j.len; F.wide[e] = j.wide; });
+    const timing = () => { W[0] = dt; W[1] = cm; W[2] = ck; W[3] = GAMMA; W[4] = BETA; W[5] = VISCOUS; W[6] = AIRY; W[7] = SOFT; W[8] = OPEN; W[9] = EASE; W[10] = G; }; timing();
+    const enter = (f: Float64Array) => { see(); const { q: a, v: b, acc: c } = F; nodes.forEach((o, i) => { const s = 6 * i; for (let r = 0; r < 6; r++) { a[s + r] = o.q[r]; b[s + r] = o.v[r]; c[s + r] = o.a[r]; } }); F.f.set(f); for (let e = 0; e < m; e++) { const j = joints[e]; F.T[e] = j.T; F.V[e] = j.V; F.grip[e] = j.grip; F.left[e] = j.left; F.press[e] = j.press; F.slip[e] = j.slip; for (let r = 0; r < 6; r++) F.p[6 * e + r] = j.p[r]; } };
+    const leave = () => {
+      const { q: a, v: b, acc: c, loc: l } = F; for (let i = 0; i < n; i++) { const o = nodes[i], s = 6 * i; for (let r = 0; r < 6; r++) { o.q[r] = a[s + r]; o.v[r] = b[s + r]; o.a[r] = c[s + r]; } }
+      for (let e = 0; e < m; e++) {
+        const j = joints[e], o = 6 * e, r = 9 * e; for (let x = 0; x < 6; x++) j.p[x] = F.p[o + x]; j.slip = F.slip[e]; j.press = F.press[e]; if (!j.foot) { j.util = F.util[e]; j.tension = F.tension[e]; j.shear = F.shear[e]; j.moment = F.moment[e]; j.pull = F.pull[e]; j.push = F.push[e]; if (j.slip > j.give) j.gone = true; }
+        for (let x = 0; x < 3; x++) { j.F[x] = R[r + x] * l[o] + R[r + 3 + x] * l[o + 1] + R[r + 6 + x] * l[o + 2]; j.Mo[x] = R[r + x] * l[o + 3] + R[r + 3 + x] * l[o + 4] + R[r + 6 + x] * l[o + 5]; }
+      } stats.factors = H[4]; stats.its = H[5];
+    };
+    let live = true; const drop = () => { if (live) { live = false; back(P, room); } };
+    return {
+      nodes, joints, get dt() { return dt; }, ease, undo, stats, drop,
+      settle(f) { enter(f); k.settle(P); see(); leave(); for (const o of nodes) { o.v.fill(0); o.a.fill(0); } },
+      step(f) { keep(); enter(f); const gone = k.step(P); see(); leave(); return !!gone; },
+      retime(d) { if (d === dt) return; dt = d; pace(); see(); timing(); H[3] = 0; B.fill(255); },
+      gives(i) { see(); k.gives(P, i, P + got36); see(); return new Float64Array(k.memory.buffer, P + got36, 36).slice(); },
+    };
+  }
+  return { nodes, joints, get dt() { return dt; }, settle, ease, step, undo, drop() { /* nothing to give back */ }, retime(d) { if (d === dt) return; dt = d; pace(); inK.fill(255); moving = false; }, gives, stats };
 }

@@ -45,7 +45,6 @@ export interface Catalogue {
 
 const G = 9.81;
 export const NS = 24;                 // station intervals along a member
-const DT = 1 / 120;                   // fixed physics step
 const MAX_V = 90, MAX_W = 40;         // the fastest anything may move or spin, m/s and rad/s
 const MAX_TIP = 45;                   // the fastest the far end of a tumbling part may sweep, m/s: long things turn slowly
 const U_MAX = 5;                      // the highest utilisation reported: past this a part is breaking, not carrying
@@ -258,6 +257,7 @@ export interface Hazard { step(dt: number): void; frame(dt: number): void }
 export function createSim(R: Rapier, cat: Catalogue): Sim {
   const { MEMBERS, SOLIDS, MATERIALS } = cat;
   const world = new R.World({ x: 0, y: -G, z: 0 });
+  let DT = 1 / 120;                                        // the physics step: 120 a second, 60 while hundreds of pieces are in motion
   world.timestep = DT;
   // Contacts are springs whose stiffness follows the lighter body, so at the library's own 30 Hz a tonne set on a brick pushes the
   // brick into the floor. They can be as stiff as the solver has sub-steps to follow (a tenth of its rate, measured: past that a block
@@ -265,8 +265,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   let grade = -1;
   function tune() {
     let n = 0; clusters.forEach((cl) => { if (!cl.anchored && !cl.calm) n++; });
-    const g = n <= (grade === 0 ? 50 : 36) ? 0 : n <= (grade === 1 ? 110 : 85) ? 1 : n <= (grade === 2 ? 260 : 210) ? 2 : 3; if (g === grade) return; grade = g;
-    const it = [32, 24, 14, 8][g]; world.numSolverIterations = it; world.integrationParameters.contact_natural_frequency = it * 11;
+    const g = n <= (grade === 0 ? 50 : 36) ? 0 : n <= (grade === 1 ? 110 : 85) ? 1 : n <= (grade === 2 ? 260 : 210) ? 2 : 3, pace = n > (DT > 0.01 ? 130 : 210) ? 1 / 60 : 1 / 120; if (g === grade && pace === DT) return; grade = g;
+    if (pace !== DT) { DT = pace; world.timestep = DT; clusters.forEach((cl) => cl.st?.retime(DT)); }
+    const it = [32, 24, 14, 8][g]; world.numSolverIterations = it; world.integrationParameters.contact_natural_frequency = it * 11 / (120 * DT);
   }
 
   const ground = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
@@ -526,7 +527,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const l of [...o.links]) unlink(l);
     unlay(o); objects.splice(i, 1); o.held = false; if (isChunk(o)) rubble--;
     const cl = o.cl; cl.parts.splice(cl.parts.indexOf(o), 1);
-    if (!cl.parts.length) { touched.delete(cl); clusters.delete(cl); world.removeRigidBody(cl.body); } else touched.add(cl);
+    if (!cl.parts.length) { cl.st?.drop(); cl.st = null; touched.delete(cl); clusters.delete(cl); world.removeRigidBody(cl.body); } else touched.add(cl);
   }
   function clear() { for (const o of [...objects]) remove(o); touched.clear(); resetGround(); }
 
@@ -559,7 +560,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       for (const { g, cl: had } of jobs) {
         const anchored = g.some((o) => o.links.some((l) => !l.b)), one = g.length === 1 && !anchored; let cl = had;
         if (!cl) { const o = g[0], s = was.get(o)!, t = one ? o.wp : s.t, r = one ? o.wr : QI; cl = newCluster(newBody(t, r), t, r); }
-        cl.parts = g; cl.st = null; cl.still = 0; cl.calm = false; const wasUp = cl.anchored || cl.asleep; cl.asleep = false;
+        cl.parts = g; cl.st?.drop(); cl.st = null; cl.still = 0; cl.calm = false; const wasUp = cl.anchored || cl.asleep; cl.asleep = false;
         if (one) {                                           // on its own: the body is the part, where it had got to
           const o = g[0]; cl.t = o.wp; cl.r = qnorm(o.wr); cl.body.setTranslation(xyz(cl.t), true); cl.body.setRotation(cl.r, true);
           const moved = o.cl !== cl; if (moved) unlay(o); o.cl = cl; o.lp = o.dp = [0, 0, 0]; o.lq = o.dq = QI; o.el = null; if (moved) lay(o); else shift(o);
@@ -587,7 +588,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         // and what each part was doing beyond that is its sway in the assembly it is in now
         if (!one) { const inv = qinv(cl.r), c = add(cl.t, qrot(cl.r, cl.com)); for (const o of g) if (o.el) { const s = was.get(o)!, dv = qrot(inv, sub(s.v, add(cl.v, cross(cl.w, sub(add(o.wp, qrot(o.wr, o.cm)), c))))), dw = qrot(inv, sub(s.w, cl.w)); o.el.v.set(dv, 0); o.el.v.set(dw, 3); if (!anchored) o.el.a.fill(0); } }
       }
-      spare.forEach((c) => { clusters.delete(c); world.removeRigidBody(c.body); });
+      spare.forEach((c) => { c.st?.drop(); c.st = null; clusters.delete(c); world.removeRigidBody(c.body); });
     }
   }
   // everything fixed to a part, directly or through other parts: the part itself first
@@ -734,7 +735,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       for (const c of ends) { const j = joint({ a: i, b: -1, ra: sub(c, o.lc), rb: [0, 0, 0], n: down, t: side, kn, ks: kn / 2, len: 0.05, wide: 0.05, T: 1, V: 1, grip: 0.6, give: 1, foot: true }); cl.feet.push(j); js.push(j); }
     });
     for (const o of cl.parts) o.lax = null;
-    cl.st = createStructure(cl.parts.map((o) => o.el!), js, DT); if (!cl.green) for (const e of fresh) cl.st.ease(e);
+    cl.st?.drop(); cl.st = createStructure(cl.parts.map((o) => o.el!), js, DT); if (!cl.green) for (const e of fresh) cl.st.ease(e);
     cl.f = new Float64Array(6 * cl.parts.length).fill(1e30);
   }
   const quiet = (l: Link) => { l.Fi = [0, 0, 0]; l.Mi = [0, 0, 0]; l.F = [0, 0, 0]; l.M = [0, 0, 0]; l.tension = l.shear = l.moment = l.util = 0; };
@@ -1429,7 +1430,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       }
     });
     // or what lies on it has shifted
-    const touchy = new Set<Cluster>(); busy.forEach((m) => { for (const o of [m.a, m.b]) if (o?.cl.asleep) touchy.add(o.cl); }); touchy.forEach((cl) => { const F = pressed(cl); if (Math.abs(F - cl.had) > 0.4 * Math.max(cl.had, cl.m * G) + 20) { wake(cl); awake.add(cl); } });
+    const touchy = new Set<Cluster>(); busy.forEach((m) => { for (const o of [m.a, m.b]) if (o?.cl.asleep) touchy.add(o.cl); }); touchy.forEach((cl) => { const F = pressed(cl); if (Math.abs(F - cl.had) > (cl.parts.length === 1 && isChunk(cl.parts[0]) ? 0.4 : 0.1) * Math.max(cl.had, cl.m * G) + 20) { wake(cl); awake.add(cl); } });
     // What ran into what: more than fifteen times the lighter one's weight, and closing at more than half a metre a second.
     const knocks: Knock[] = [];
     busy.forEach((m) => {
@@ -1462,14 +1463,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       unlink(l);
     }
     // ---- the members and the lumps
-    const snap: Member[] = [], smashes: { o: Part; P: Vec3; n: Vec3; r: number; x: number; v: number; m: Meet | null }[] = [], crushed: Block[] = [], cracked: [Block | Chunk, Cut][] = [];
+    const crowd = work.length > 160, snap: Member[] = [], smashes: { o: Part; P: Vec3; n: Vec3; r: number; x: number; v: number; m: Meet | null }[] = [], crushed: Block[] = [], cracked: [Block | Chunk, Cut][] = [];
     for (const o of work) {
       const age = sim.time - Math.max(o.released, o.born), settled = !o.held && age > 0.15, hit = hitParts.get(o), x = hit && !o.held && age > (isChunk(o) ? 0.04 : 0.15) ? harm(o, hit) : 0;
       if (isMember(o)) {
         // (while nothing on it changes and it has taken its shape there is nothing new to find: it is looked at again now and then all the same)
         let sum = 0, turn = 0; for (const c of o.cs) { sum += c.F; turn += c.F * (c.p[0] + c.p[1] + c.p[2] - o.wp[0] - o.wp[1] - o.wp[2]); } for (const l of o.links) { sum += Math.abs(l.Fi[0]) + Math.abs(l.Fi[1]) + Math.abs(l.Fi[2]); turn += Math.abs(l.Mi[0]) + Math.abs(l.Mi[1]) + Math.abs(l.Mi[2]); }
         const w = o.mass * G, tol = 0.04 * w + 0.02 * o.sum + 2, idle = !hit && settled && o.steady && Math.abs(sum - o.sum) < tol && Math.abs(turn - o.turn) < tol * (0.5 + 0.3 * o.L); if (idle && ++o.skipped < 12) continue;
-        const gap = o.skipped + 1; o.skipped = 0; o.sum = sum; o.turn = turn; solveMember(o, idle ? 1 - Math.exp(-gap * DT / TAU) : alpha, DT); if (!settled) { o.hot = 0; continue; }
+        if (!idle && crowd && !hit && settled && o.maxUtil < 0.4 && !o.skipped) { o.skipped = 1; continue; }          // (with hundreds in motion, one that is far from its strength is worked out every other step)
+        const gap = o.skipped + 1; o.skipped = 0; o.sum = sum; o.turn = turn; solveMember(o, gap > 1 ? 1 - Math.exp(-gap * DT / TAU) : alpha, DT); if (!settled) { o.hot = 0; continue; }
         if (x >= 1) { smashes.push({ o, ...hit!, x }); continue; }
         // A blow is over before the member has had time to bend, so what counts is not how hard it was but how much energy it brought: the member
         // takes that up as a spring, on top of what it is carrying, and breaks if that is more than it can hold at its strength (the sudden-load

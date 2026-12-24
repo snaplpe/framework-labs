@@ -44,20 +44,35 @@ static inline Flux line(f32 el, f32 ul, f32 vl, f32 cl, f32 zl, f32 er, f32 ur, 
 static void speeds(void) { for (int k = 0; k < N; k++) { f32 h = eta[k] - zb[k]; if (h > dry) { f32 h4 = h * h * h * h, d = 1.41421f * h / sq(h4 + maxf(h4, 1e-7f)); U[k] = hu[k] * d; V[k] = hv[k] * d; } else { eta[k] = maxf(eta[k], zb[k]); if (h < 0) eta[k] = zb[k]; U[k] = V[k] = 0; hu[k] = hv[k] = 0; } } }
 // the values just left and right of a line, from the slopes in the cells on both sides
 #define SIDES(q, k, d, L, R, okl, okr) f32 L = q[k - d], R = q[k]; if (okl) L += .5f * lim(q[k - d] - q[k - 2 * d], q[k] - q[k - d]); if (okr) R -= .5f * lim(q[k] - q[k - d], q[k + d] - q[k]);
+// The same for every line of the grid, four lines at a time: every choice is made with masks, so nothing depends on where the four fall.
+typedef f32 f4 __attribute__((vector_size(16))); typedef int i4 __attribute__((vector_size(16)));
+static inline f4 ld(const f32 *p) { return (f4)wasm_v128_load(p); }
+static inline void st(f32 *p, f4 x) { wasm_v128_store(p, (v128_t)x); }
+static inline f4 all(f32 x) { return (f4){x, x, x, x}; }
+static inline f4 pick(i4 m, f4 a, f4 b) { return (f4)wasm_v128_bitselect((v128_t)a, (v128_t)b, (v128_t)m); }
+static inline f4 mx4(f4 a, f4 b) { return (f4)wasm_f32x4_pmax((v128_t)a, (v128_t)b); }
+static inline f4 mn4(f4 a, f4 b) { return (f4)wasm_f32x4_pmin((v128_t)a, (v128_t)b); }
+static inline f4 ab4(f4 a) { return (f4)wasm_f32x4_abs((v128_t)a); }
+static inline f4 sq4(f4 a) { return (f4)wasm_f32x4_sqrt((v128_t)a); }
+static inline f4 lim4(f4 a, f4 b) { f4 c = all(.5f) * (a + b), m = mn4(all(1.3f) * mn4(ab4(a), ab4(b)), ab4(c)); m = pick(c < all(0), -m, m); return pick(a * b <= all(0), all(0), m); }
+static void sweep(int k, int s, i4 first, i4 last, const f32 *Q, const f32 *P, const f32 *bar, const f32 *gap, f32 *Fh, f32 *Fn, f32 *Ft, f32 *Fc, f32 *Pl, f32 *Pr) {        // Q: speed across the line, P: along it
+  const f4 O = all(0), D = all(dry), g = all(G), H = all(.5f), T = all(.02f); f4 e1 = ld(eta + k - s), e2 = ld(eta + k), zl = ld(zb + k - s), zr = ld(zb + k), h1 = e1 - zl, h2 = e2 - zr; i4 live = (h1 > D) | (h2 > D);
+  if (!wasm_v128_any_true((v128_t)live)) { st(Fh + k, O); st(Fn + k, O); st(Ft + k, O); st(Fc + k, O); st(Pl + k, O); st(Pr + k, O); return; }
+  f4 e0_ = ld(eta + k - 2 * s), e3 = ld(eta + k + s), b = ld(bar + k), u1 = ld(Q + k - s), u2 = ld(Q + k), w1 = ld(P + k - s), w2 = ld(P + k), c1 = ld(foam + k - s), c2 = ld(foam + k); i4 deep = (h1 > T) & (h2 > T);
+  i4 a_ = ~first & deep & (e0_ - ld(zb + k - 2 * s) > T) & (b < e2) & (ld(bar + k - s) < e1), b_ = ~last & deep & (e3 - ld(zb + k + s) > T) & (b < e1) & (ld(bar + k + s) < e2);
+  f4 de = e2 - e1, du = u2 - u1, dw = w2 - w1; f4 el = e1 + pick(a_, H * lim4(e1 - e0_, de), O), ul = u1 + pick(a_, H * lim4(u1 - ld(Q + k - 2 * s), du), O), vl = w1 + pick(a_, H * lim4(w1 - ld(P + k - 2 * s), dw), O);
+  f4 er = e2 - pick(b_, H * lim4(de, e3 - e2), O), ur = u2 - pick(b_, H * lim4(du, ld(Q + k + s) - u2), O), vr = w2 - pick(b_, H * lim4(dw, ld(P + k + s) - w2), O); el = mx4(el, zl); er = mx4(er, zr);
+  f4 zz = mx4(zl, zr), z = mx4(zz, b), hl = mx4(O, el - z), hr = mx4(O, er - z), Hl = mx4(O, el - zl), Hr = mx4(O, er - zr); i4 nl = hl <= D, nr = hr <= D;
+  ul = pick(nl, O, ul); vl = pick(nl, O, vl); ur = pick(nr, O, ur); vr = pick(nr, O, vr); f4 a = sq4(g * hl), c = sq4(g * hr), us = H * (ul + ur) + a - c, cs = mx4(O, H * (a + c) + all(.25f) * (ul - ur));
+  f4 s1 = pick(nl, ur - c - c, pick(nr, ul - a, mn4(ul - a, us - cs))), s2 = pick(nl, ur + c, pick(nr, ul + a + a, mx4(ur + c, us + cs))), ql_ = hl * ul, qr_ = hr * ur, ml = ql_ * ul + H * g * hl * hl, mr = qr_ * ur + H * g * hr * hr;
+  f4 d = all(1) / mx4(s2 - s1, all(1e-6f)), fh1 = (s2 * ql_ - s1 * qr_ + s1 * s2 * (hr - hl)) * d, fu1 = (s2 * ml - s1 * mr + s1 * s2 * (qr_ - ql_)) * d; i4 L = s1 >= O, R = s2 <= O; f4 fh_ = pick(L, ql_, pick(R, qr_, fh1)), fu_ = pick(L, ml, pick(R, mr, fu1)); i4 wetl = ~(nl & nr);
+  fh_ = pick(wetl, fh_, O); fu_ = pick(wetl, fu_, O); i4 out = fh_ > O; f4 fv_ = fh_ * pick(out, vl, vr), fc_ = fh_ * pick(out, c1, c2);
+  f4 lk = ld(gap + k), df = el - er, top = mn4(mx4(el, er), b) - zz; i4 leaks = (lk > O) & (b > zz) & (top > D); if (wasm_v128_any_true((v128_t)leaks)) { f4 q = all(.6f) * lk * top * sq4(all(2 * G) * ab4(df)); q = pick(df < O, -q, q); q = pick(leaks, q, O); fh_ += q; fc_ += q * pick(q > O, c1, c2); }
+  f4 pl_ = H * g * (Hl * Hl - hl * hl), pr_ = H * g * (Hr * Hr - hr * hr); st(Fh + k, pick(live, fh_, O)); st(Fn + k, pick(live, fu_, O)); st(Ft + k, pick(live, fv_, O)); st(Fc + k, pick(live, fc_, O)); st(Pl + k, pick(live, pl_, O)); st(Pr + k, pick(live, pr_, O));
+}
 static void fluxes(void) {
-  for (int j = 0; j < ny; j++) for (int i = 1; i < nx; i++) {
-    int k = j * nx + i; f32 h1 = eta[k - 1] - zb[k - 1], h2 = eta[k] - zb[k]; if (h1 <= dry && h2 <= dry) { fh[k] = fu[k] = fv[k] = ff[k] = pl[k] = pr[k] = 0; continue; }
-    // (a slope is only taken where the water next door is really next door: not through a wall, and not over a dry patch)
-    int a = i > 1 && h1 > .02f && h2 > .02f && eta[k - 2] - zb[k - 2] > .02f && bx[k] < eta[k] && bx[k - 1] < eta[k - 1], b = i < nx - 1 && h1 > .02f && h2 > .02f && eta[k + 1] - zb[k + 1] > .02f && bx[k] < eta[k - 1] && bx[k + 1] < eta[k];
-    SIDES(eta, k, 1, el, er, a, b) SIDES(U, k, 1, ul, ur, a, b) SIDES(V, k, 1, vl, vr, a, b) el = maxf(el, zb[k - 1]); er = maxf(er, zb[k]);
-    Flux F = line(el, ul, vl, foam[k - 1], zb[k - 1], er, ur, vr, foam[k], zb[k], bx[k], gx[k]); fh[k] = F.h; fu[k] = F.u; fv[k] = F.v; ff[k] = F.c; pl[k] = F.pl; pr[k] = F.pr;
-  }
-  for (int j = 1; j < ny; j++) for (int i = 0; i < nx; i++) {
-    int k = j * nx + i, s = nx; f32 h1 = eta[k - s] - zb[k - s], h2 = eta[k] - zb[k]; if (h1 <= dry && h2 <= dry) { gh[k] = gu[k] = gv[k] = gf[k] = ql[k] = qr[k] = 0; continue; }
-    int a = j > 1 && h1 > .02f && h2 > .02f && eta[k - 2 * s] - zb[k - 2 * s] > .02f && by[k] < eta[k] && by[k - s] < eta[k - s], b = j < ny - 1 && h1 > .02f && h2 > .02f && eta[k + s] - zb[k + s] > .02f && by[k] < eta[k - s] && by[k + s] < eta[k];
-    SIDES(eta, k, s, el, er, a, b) SIDES(V, k, s, ul, ur, a, b) SIDES(U, k, s, vl, vr, a, b) el = maxf(el, zb[k - s]); er = maxf(er, zb[k]);
-    Flux F = line(el, ul, vl, foam[k - s], zb[k - s], er, ur, vr, foam[k], zb[k], by[k], gy[k]); gh[k] = F.h; gv[k] = F.u; gu[k] = F.v; gf[k] = F.c; ql[k] = F.pl; qr[k] = F.pr;
-  }
+  const i4 no = {0, 0, 0, 0}; for (int j = 0; j < ny; j++) for (int i = 1; i < nx; i += 4) { int t = i > nx - 4 ? nx - 4 : i; i4 at = {t, t + 1, t + 2, t + 3}; sweep(j * nx + t, 1, at <= (i4){1, 1, 1, 1}, at >= (i4){nx - 1, nx - 1, nx - 1, nx - 1}, U, V, bx, gx, fh, fu, fv, ff, pl, pr); }
+  for (int j = 1; j < ny; j++) for (int i = 0; i < nx; i += 4) { int t = i > nx - 4 ? nx - 4 : i; sweep(j * nx + t, nx, j <= 1 ? ~no : no, j >= ny - 1 ? ~no : no, V, U, by, gy, gh, gv, gu, gf, ql, qr); }
 }
 // what comes in and goes out over the edges of the grid. in: depth and speed upstream; hold: a level kept at the far side and the sides (less than nothing: free to run out)
 static f32 inH = 0, inU = 0, inC = 0, holdL = -1, holdS = -1;

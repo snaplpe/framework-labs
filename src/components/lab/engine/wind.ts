@@ -25,7 +25,7 @@ export function createGusts(rand: () => number, L = 32, n = 26): Gusts {
   return (p, t, U, dir) => { const x = p[0] - U * t * dir[0], y = p[1], z = p[2] - U * t * dir[2], o: Vec3 = [0, 0, 0]; for (let i = 0; i < n; i++) { const q = k[i], c = Math.cos(q[0] * x + q[1] * y + q[2] * z + ph[i]), b = a[i]; o[0] += b[0] * c; o[1] += b[1] * c; o[2] += b[2] * c; } return o; };
 }
 
-export interface AirSpec { floor: number; vel(p: Vec3): Vec3; drop?(p: Vec3): number }          // the wind at a point; and how far the pressure has fallen there (a tornado's core), Pa
+export interface AirSpec { floor: number; vel(p: Vec3): Vec3; drop?(p: Vec3): number; skip?(o: Part): boolean }          // the wind at a point; and how far the pressure has fallen there (a tornado's core), Pa
 export interface Air { frame(dt: number): void; cpi: number; open: number; flying: number; peak: number; push: number }
 // what a face sees, found with rays and kept until something near it changes: 0 covered, 1 open air, 2 a room
 interface Memo { at: number; epoch: number; p: Vec3; d: Vec3; see: Uint8Array; calm: Float32Array; edge: Float32Array; over: number; lee: number }
@@ -97,7 +97,7 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
     cpi: 0, open: 0, flying: 0, peak: 0, push: 0,
     frame(dt) {
       frameNo++; if (sim.links.length !== had || sim.objects.length !== last) { epoch++; had = sim.links.length; last = sim.objects.length; } out.flying = 0; rooms(dt); out.cpi = cpi;
-      for (const o of sim.objects) if (!o.held && !o.ghost) load(o, dt); if (memos.size > sim.objects.length + 200) { const alive = new Set(sim.objects); memos.forEach((_, o) => { if (!alive.has(o)) memos.delete(o); }); }
+      for (const o of sim.objects) if (!o.held && !o.ghost && !(w.skip && o.ext.length && w.skip(o))) load(o, dt); if (memos.size > sim.objects.length + 200) { const alive = new Set(sim.objects); memos.forEach((_, o) => { if (!alive.has(o)) memos.delete(o); }); }
     },
   };
   return out;
