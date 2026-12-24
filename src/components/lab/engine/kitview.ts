@@ -6,7 +6,7 @@ import type * as THREE_NS from 'three';
 import { ShapeUtils, Vector2 } from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { FINISHES, PLAIN, type Finish } from './finishes.ts';
-import { PIECES } from './pieces.ts';
+import { LOOKS, PIECES, type KitSpec } from './pieces.ts';
 import { stretch, type KitBody } from './kitbody.ts';
 import { TEXTURES } from './textures.ts';
 import { CRACK } from './fracture.ts';
@@ -65,9 +65,9 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
   }
   // the best version there is at the moment, at this size; asks for a better one if there should be one
   function geometry(name: string, dims: Vec3, want: Quality = quality): KitGeo | null {
-    if (!PIECES[name]) return null; void fetchModel(name, 'low'); if (want === 'max') void fetchModel(name, 'max');
+    if (!PIECES[name] && !LOOKS[name]) return null; void fetchModel(name, 'low'); if (want === 'max') void fetchModel(name, 'max');
     const q: Quality | null = want === 'max' && models.has(`${name}|max`) ? 'max' : models.has(`${name}|low`) ? 'low' : models.has(`${name}|max`) ? 'max' : null; if (!q) return null;
-    const key = `${name}|${q}|${dims.map((d) => d.toFixed(4)).join('|')}`; let g = geos.get(key); if (g) return g; const m = models.get(`${name}|${q}`)!, spec = PIECES[name], pos = new Float32Array(3 * m.nv); let nor: THREE_NS.BufferAttribute = new THREE.BufferAttribute(m.nor, 4, true);
+    const key = `${name}|${q}|${dims.map((d) => d.toFixed(4)).join('|')}`; let g = geos.get(key); if (g) return g; const m = models.get(`${name}|${q}`)!, spec = PIECES[name] ?? (LOOKS[name] as KitSpec), pos = new Float32Array(3 * m.nv); let nor: THREE_NS.BufferAttribute = new THREE.BufferAttribute(m.nor, 4, true);
     const same = dims.every((d, k) => Math.abs(d - m.dims[k]) < 1e-4); if (same) for (let i = 0; i < m.nv; i++) for (let k = 0; k < 3; k++) pos[3 * i + k] = m.pos[3 * i + k] / 32767 * m.reach[k] / 2;
     else {
       const to = [0, 1, 2].map((k) => stretch(spec, k, dims[k])), tab = to.map((f, k) => Float32Array.from({ length: 1025 }, (_, i) => f((i / 512 - 1) * m.reach[k] / 2))), n = new Int16Array(4 * m.nv);

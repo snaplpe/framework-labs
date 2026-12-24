@@ -80,7 +80,9 @@ def make(name, q, only=False):
     elif dims is not None:
         sc = np.array(dims) / size
         if q and (np.abs(sc - 1) > 0.03).any(): print(f'   {name}: made {np.round(size, 3)}, wanted {dims}; furthest out: ' + ' '.join(f'{"-+"[g]}{"xyz"[k]} {max(K.pieces, key=lambda p: (p.mesh().hi()[k] if g else -p.mesh().lo()[k])).name}' for k in range(3) if abs(sc[k] - 1) > 0.03 for g in (0, 1)))
-    if only: json.dump(physics(K, mid, sc, size * sc, note), open(f'{OUT}/{name}.phys.json', 'w')); return 0, 0, [], size * sc
+    if note.get('look'): table = lambda: dict(dims=[round(float(x), 4) for x in size * sc], look=True, rigid=note.get('rigid'))
+    else: table = lambda: physics(K, mid, sc, size * sc, note)
+    if only: json.dump(table(), open(f'{OUT}/{name}.phys.json', 'w')); return 0, 0, [], size * sc
     size = size * sc; P, N, UV, T, FI, PI, n = [], [], [], [], [], [], 0; fins = []
     for i, p in enumerate(K.pieces):
         for m, f, _ in p.parts:
@@ -96,7 +98,7 @@ def make(name, q, only=False):
     Vx = np.zeros(len(P), np.dtype([('p', '<i2', 3), ('a', 'u1'), ('e', 'u1'), ('n', '<i2', 2), ('u', '<i2', 2)])); reach = np.maximum(np.abs(P).max(0) * 2, size); Vx['p'] = np.round(P / (reach / 2) * 32767).clip(-32767, 32767); Vx['a'] = ao; Vx['e'] = np.round(edge * 255); Vx['n'] = np.round(np.stack([ox, oy], 1) * 32767); Vx['u'] = np.round(UV / U * 32767)
     raw = Vx.view('u1').reshape(len(P), 16); who = np.zeros(len(P), np.uint8); who[T.ravel()] = np.repeat(FI, 3) + 1; raw = np.hstack([raw, who[:, None]]).copy(); _, first, inv = np.unique(raw.view('V17'), return_index=True, return_inverse=True); Vq = raw[first][:, :16]; Tq = inv.reshape(-1)[T].astype(np.uint32); base = f"{OUT}/{name}.{'max' if q else 'low'}"
     Vq.tofile(base + '.v'); Tq.tofile(base + '.i'); json.dump(dict(dims=[round(float(x), 4) for x in size], reach=[float(x) for x in reach], uv=float(U), nv=len(Vq), nt=len(Tq), ranges=[[fins[FI[x]], int(x), int(y - x), int(PI[x])] for x, y in zip(a, b)], pieces=[p.name for p in K.pieces]), open(base + '.json', 'w'))
-    if q: json.dump(physics(K, mid, sc, size, note), open(f'{OUT}/{name}.phys.json', 'w'))
+    if q: json.dump(dict(dims=[round(float(x), 4) for x in size], look=True, rigid=note.get('rigid')) if note.get('look') else physics(K, mid, sc, size, note), open(f'{OUT}/{name}.phys.json', 'w'))
     return len(Vq), len(Tq), fins, size
 
 SOFT = ('foam', 'cloth', 'leaf', 'leather', 'paper')

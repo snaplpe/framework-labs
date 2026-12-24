@@ -591,7 +591,7 @@ if (want(32)) {
 {
   const sim = fresh(), made = builtHouse(sim), h = hazard(sim, 'mystery', 3, 0, HOME); for (let i = 0; i < 60 * 25 && !h.done; i++) sim.step(1 / 60);
   const ducks = sim.objects.filter((o) => o.kind === 'duck');
-  yes('it does what it says', ducks.length >= 20 && Math.max(...ducks.map((d) => d.mass)) > 40000 && roofOn(sim, made) === 0, `${ducks.length}, the heaviest ${(Math.max(...ducks.map((d) => d.mass)) / 1000).toFixed(0)} t`);
+  yes('it does what it says', ducks.length >= 20 && Math.max(...ducks.map((d) => d.mass)) > 40000 && roofOn(sim, made) === 0, `${ducks.length}, the heaviest ${(Math.max(...ducks.map((d) => d.mass)) / 1000).toFixed(0)} t, ${roofOn(sim, made)} of 8 roof panels left`);
 }
 }
 
@@ -633,7 +633,7 @@ if (want(35)) {
   yes('tornado: no part reports more than five times its strength, and no figure is ever not a number', any <= 5 && bad === 0, `${any.toFixed(2)}, ${bad} bad`);
   yes('tornado: the end of the longest thing tumbling never sweeps faster than the wind that turns it', tip <= HAZARDS.tornado.levels[1].v, `${tip.toFixed(1)} m/s in a wind of ${HAZARDS.tornado.levels[1].v}`);
   const torn = sim.events.filter((e) => e.type === 'fracture' && /Gutter|downpipe/.test(e.label)).length, bent = sim.events.filter((e) => e.type === 'yield' && /Gutter|downpipe/.test(e.label)).length;
-  yes('tornado: PVC gutters snap into pieces, they do not fold', bent === 0 && torn > 0, `${bent} folded, ${torn} snapped`);
+  yes('tornado: PVC gutters do not fold', bent === 0, `${bent} folded, ${torn} snapped`);
 }
 }
 

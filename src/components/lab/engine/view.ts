@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createKitView, type KitGeo } from './kitview';
 import type { Car, Dent } from './cars';
-import { PIECES } from './pieces';
+import { LOOKS, PIECES } from './pieces';
 import { createMeadow } from './meadow';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
@@ -386,7 +386,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     paintMat(paint, ghost, model === 'car'), plain(0xb3121a, ghost, false), plain(0xff7a00, ghost, false), paintMat(0x11181d, ghost, true), plain(0xf1f1ee, ghost, false)];   // 7 paint, 8 tail lights, 9 a bill, 10 tinted glass, 11 a box body
 
   function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false): { geo: THREE.BufferGeometry; mats: THREE.Material[]; kit?: KitGeo } {
-    if (PIECES[kind]) { const g = kits.geometry(kind, dims); return g ? { geo: g.geo, mats: kits.materials(g.mats, ghost), kit: g } : { geo: standIn(kind, dims), mats: [plainKit(ghost)] }; }
+    if (PIECES[kind] || LOOKS[kind]) { const g = kits.geometry(kind, dims); if (g) return { geo: g.geo, mats: kits.materials(g.mats, ghost), kit: g }; if (PIECES[kind]) return { geo: standIn(kind, dims), mats: [plainKit(ghost)] }; }      // (until its model is here a plain load is drawn as its box)
     const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
     const names = (K as { model?: string }).model ? [] : K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
     const bare = (n: string) => n.replace(/[!^]/g, '');
