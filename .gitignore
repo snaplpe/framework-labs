@@ -49,3 +49,7 @@ supabase/.temp/
 
 # OS
 Thumbs.db__pycache__/
+
+# python caches
+__pycache__/
+*.pyc

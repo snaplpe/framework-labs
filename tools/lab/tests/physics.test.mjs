@@ -532,7 +532,7 @@ if (want(29)) {
   const block = s2.addBlock([-14, 0.25, 6], undefined, 'block'); run(s2, 1); const n0 = s2.links.length, h = hazard(s2, 'flood', 0, 0, HOME); run(s2, 10); const o1 = h.flow.at(-20, 0).h, i1 = h.flow.at(-10.6, -0.6).h; run(s2, 30); const o2 = h.flow.at(-20, 0).h;
   yes('the water comes up evenly outside and is kept out at first', o1 > 0.3 && i1 < 0.02, `after ten seconds ${o1.toFixed(2)} m outside, ${i1.toFixed(2)} m inside`); check('and ends as deep as it should, m', o2, HAZARDS.flood.levels[0].depth, 0.12);
   const lift = block.ext.reduce((s, e) => s + e.f[1], 0); check('concrete block under water: lift / weight of water displaced', lift / (1000 * g * 0.125), 1.0, 0.08); yes('and it has not moved', Math.abs(block.body.translation().y - 0.25) < 0.01);
-  const openings = new Set(s2.events.filter((e) => /door|window/i.test(e.label ?? '')).map((e) => e.label)), walls = (k) => s2.objects.filter((o) => /^wall_/.test(o.kind)).length; yes('a slow flood of 1.2 m bursts doors and windows in, not walls', s2.links.length > 0.97 * n0 && openings.size > 0 && walls() === list.filter((p) => /^wall_(render|clad)/.test(p.kind)).length, `${s2.links.length} of ${n0} fixings, gave way: ${[...openings].join(', ')}; ${walls()} wall panels`);
+  const openings = new Set(s2.events.filter((e) => /door|window/i.test(e.label ?? '')).map((e) => e.label)), walls = () => s2.objects.filter((o) => /^wall_(render|clad)/.test(o.kind)).length; yes('a slow flood of 1.2 m bursts doors and windows in, not walls', s2.links.length > 0.97 * n0 && openings.size > 0 && walls() === list.filter((p) => /^wall_(render|clad)/.test(p.kind)).length, `${s2.links.length} of ${n0} fixings, gave way: ${[...openings].join(', ')}; ${walls()} wall panels`);
 }
 }
 

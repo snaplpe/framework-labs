@@ -13,7 +13,7 @@ OUT = '/tmp/kits'; os.makedirs(OUT, exist_ok=True); REG = {}
 RHO = dict(float=2500, leather=900, oak=690, timber=450, plywood=600, chipboard=680, mdf=740, steel=7850, alu6063=2700, stainless=7900, castiron=7200, pvc=1400, glass=2500, ceramic=2400, brick=1900, clay=1900, precast=2350, granite=2700, foam=40, cloth=60, rubber=1150, leaf=120, soil=1300, gypsum=800, paper=750, water=1000, acrylic=1180, brass=8500, copper=8900)
 
 class Piece:
-    def __init__(s, kit, name, key, mass, split): s.kit, s.name, s.key, s.mass, s.split, s.parts, s.bulk = kit, name, key, mass, split, [], []
+    def __init__(s, kit, name, key, mass, split): s.kit, s.name, s.key, s.mass, s.split, s.parts, s.bulk = kit, name, key, mass, split, [], []; s.off = False          # off: never what the whole stands on, however low it hangs
     def add(s, m, fin, hull=None):
         """hull: False for small things nobody can bump into, a mesh to stand in for this one, or left out: decided by size."""
         if m is None: return s
@@ -151,8 +151,9 @@ def physics(K, mid, sc, size, note):
     # little feet too small to have bodies of their own: what stands on them reaches down to the floor; and what is a hair's breadth off the floor stands on it too, or the whole thing rocks
     low = min(h[:, 1].min() for hs in H for h in hs); gap = low + size[1] / 2
     if gap < (0.008 if note.get('floats') else 0.036):
-        for hs in H:
+        for p, hs in zip(K.pieces, H):
             for i, h in enumerate(hs):
+                if p.off: h[:, 1] = np.maximum(h[:, 1], -size[1] / 2 + 0.003); continue
                 k = (h[:, 1] < low + 0.0025) | ((h[:, 1] < low + 0.004) & (gap > 0.0008))
                 if k.any() and np.abs(h[k, 1] + size[1] / 2).max() > 1e-5: h[k, 1] = -size[1] / 2; hs[i] = reduced(h, 24)
     for q, hs in zip(pcs, H): hs = [np.round(h, 4) for h in hs]; q['h'] = [[[float(x) for x in h.ravel()], faces(h)] for h in hs]

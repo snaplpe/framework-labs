@@ -184,6 +184,8 @@ export interface Cluster {
   st: Structure | null; feet: Joint[]; green: boolean;   // its structural model; never yet settled under its own weight
   f: Float64Array; still: number; calm: boolean; asleep: boolean; had: number;         // the loads last solved for; how long nothing has changed; so there is nothing to do; and it is left out of the physics, and how hard things pressed on it then
   dv: Vec3; dw: Vec3;                                    // the speed the contact solver left it with, when some was given back to it afterwards
+  pt: Vec3; pr: Quat;                                                   // where it was before the last step
+  mark: Vec3; face: Quat; path: number; restless: number;               // where it was half a second ago, how far it has travelled since, and for how many half seconds it has only trembled
   ref: number[]; touches: number; lazy: boolean;                        // where it was when it last moved to speak of; how many things it touches
   stout: number;                                         // how many times its real mass the contact solver is told it has (more than 1 only while squeezed)
 }
@@ -325,7 +327,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
   const newBody = (t: Vec3, q: Quat) => world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(t[0], t[1], t[2]).setRotation(q).setCanSleep(false).setSoftCcdPrediction(SWEEP).setLinearDamping(0.02).setAngularDamping(0.12));
   function newCluster(body: RAPIER.RigidBody, t: Vec3, r: Quat): Cluster {
-    const cl: Cluster = { id: nextId++, body, parts: [], anchored: false, m: 0, com: [0, 0, 0], I: [], Ii: [], home: [0, 0, 0], t, r, v: [0, 0, 0], w: [0, 0, 0], pv: [0, 0, 0], pw: [0, 0, 0], st: null, feet: [], green: true, f: new Float64Array(0), still: 0, calm: false, asleep: false, had: 0, dv: [0, 0, 0], dw: [0, 0, 0], ref: [1e9, 0, 0, 0, 0, 0], touches: 0, lazy: false, stout: 1 };
+    const cl: Cluster = { id: nextId++, body, parts: [], anchored: false, m: 0, com: [0, 0, 0], I: [], Ii: [], home: [0, 0, 0], t, r, v: [0, 0, 0], w: [0, 0, 0], pv: [0, 0, 0], pw: [0, 0, 0], st: null, feet: [], green: true, f: new Float64Array(0), still: 0, calm: false, asleep: false, had: 0, pt: [...t], pr: { ...r }, mark: [...t], face: { ...r }, path: 0, restless: 0, dv: [0, 0, 0], dw: [0, 0, 0], ref: [1e9, 0, 0, 0, 0, 0], touches: 0, lazy: false, stout: 1 };
     clusters.add(cl); return cl;
   }
   // what an assembly weighs and how it turns, from its parts
@@ -1416,6 +1418,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       }
     });
   }
+  // A crumb caught under tonnes can be driven metres in the one step before its speed is put right. It has gone no further than it could at the speed it is left with.
+  function tether(cl: Cluster) {
+    if (cl.parts[0].held) return; const d = sub(cl.t, cl.pt), l = len(d); if (l < 0.02) return; let reach = 0.05; for (const o of cl.parts) reach = Math.max(reach, len(o.lp)); const most = (Math.max(len(cl.v), len(cl.pv)) + reach * Math.max(len(cl.w), len(cl.pw))) * DT * 1.15 + 0.012; if (l <= most) return;
+    const r = qnorm(qmul(qturn(scale(cl.w, DT)), cl.pr)), c = add(add(cl.pt, qrot(cl.pr, cl.com)), scale(cl.v, DT)); cl.r = r; cl.t = sub(c, qrot(r, cl.com)); cl.body.setTranslation(xyz(cl.t), true); cl.body.setRotation(cl.r, true); place(cl);
+  }
   const bottom = (o: Part) => {                               // the height of the lowest point of a part, as it lies now
     let y = Infinity; if (isMember(o)) { for (const k of [0, NS >> 1, NS]) for (const h of o.sec.hull) y = Math.min(y, memberPoint(o, k, h[0], h[1])[1]); return y; }
     for (const f of o.feel) { if (f.v) { for (const v of f.v) y = Math.min(y, o.wp[1] + qrot(o.wr, v)[1]); continue; } const q = qmul(o.wr, f.q), c = add(o.wp, qrot(o.wr, f.c)); y = Math.min(y, c[1] - Math.abs(qrot(q, [f.h[0], 0, 0])[1]) - Math.abs(qrot(q, [0, f.h[1], 0])[1]) - Math.abs(qrot(q, [0, 0, f.h[2]])[1])); } return y;
@@ -1480,7 +1487,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const F = m.F; list.forEach(([x, y], i) => { const k = F * w[i] / sum / x.F; for (const c of [x, y]) if (c) { c.f = [c.f[0] * k, c.f[1] * k, c.f[2] * k]; c.F *= k; } }); at = push(m)!;
     }
     const { P, n } = at, back: Vec3 = [-n[0], -n[1], -n[2]], A = m.a ? behind(m.a, P, n, m, 0) : null, B = m.b ? behind(m.b, P, back, m, 0) : null;
-    const close = (A ? A.v : -dot(gv, n)) + (B ? B.v : -dot(gv, back)), Sa = A ? A.S : 0, Sb = B ? B.S : 0, held = (A ? A.held : 0) + (B ? B.held : 0), J = (close + held * m.Fw * DT) / (Sa + Sb), r = clamp(J / (m.F * DT), 0, 1);
+    const close = (A ? A.v : -dot(gv, n)) + (B ? B.v : -dot(gv, back)), Sa = A ? A.S : 0, Sb = B ? B.S : 0, held = (A ? A.held : 0) + (B ? B.held : 0), J = (close + held * m.Fw * DT) / (Sa + Sb);
+    // And it cannot come on faster than the softer of the two is squeezed: sand, a tyre, a mattress take several steps over it (Hertz: a patch of radius a on stuff of stiffness E pushes back 2aE for every metre it is pressed in)
+    const E = 1 / (1 / stiff(m.a) + 1 / stiff(m.b)); let r = clamp(J / (m.F * DT), 0, 1); if (E < 3e8) { let far = 0.06; for (const [x] of list) far = Math.max(far, 2 * len(sub(x.p, P))); const most = m.Fw + 0.7 * far * E * Math.max(0, close) * DT + 0.2 * light * G; if (most < r * m.F) r = most / m.F; }
     m.met = close + held * m.Fw * DT; m.ca = !!A?.caught; m.cb = !!B?.caught; if (r < 0.98) cutTo(m, r); m.Fw = m.F;
   }
   // The solver moved each body on by the speed it had left it with. With some of its speed given back it has gone that much further.
@@ -1500,7 +1509,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const [o, caught, d] of [[m.a, m.ca, at.n], [m.b, m.cb, [-at.n[0], -at.n[1], -at.n[2]]]] as [Part | null, boolean, Vec3][]) {
       if (!o || caught || o.cl.anchored || o.cl.asleep) continue; const cl = o.cl, slowed = dot(sub(moving(o, at.P), heading(o, at.P)), d), q = clamp(slowed / (whole(cl, at.P, d) * spare), 0, 1) * (1 - r) * DT; if (!(q > 0)) continue;
       m.pairs.forEach((p) => { for (const c of o === m.a ? p.fa : p.fb) cl.body.applyImpulseAtPoint({ x: -c.f[0] * q, y: -c.f[1] * q, z: -c.f[2] * q }, xyz(c.p), true); });
-      const v = cl.body.linvel(), w = cl.body.angvel(); if (!late.has(cl)) { late.add(cl); cl.dv = cl.v; cl.dw = cl.w; } cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z];
+      const v = cl.body.linvel(), w = cl.body.angvel(), v0 = Math.max(len(cl.pv), len(cl.v)) + 0.03, w0 = Math.max(len(cl.pw), len(cl.w)) + 0.3; if (!late.has(cl)) { late.add(cl); cl.dv = cl.v; cl.dw = cl.w; } cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z];
+      // (never more than it had: wedged between several faces a splinter would be shot out by the sum of what each gives back)
+      const x = len(cl.v), y = len(cl.w); if (x > v0 || y > w0) { if (x > v0) cl.v = scale(cl.v, v0 / x); if (y > w0) cl.w = scale(cl.w, w0 / y); cl.body.setLinvel(xyz(cl.v), true); cl.body.setAngvel(xyz(cl.w), true); }
     }
     m.pairs.forEach((p) => { for (const list of [p.fa, p.fb]) for (const c of list) { c.f = [c.f[0] * r, c.f[1] * r, c.f[2] * r]; c.F *= r; } p.F *= r; }); m.F *= r;
   }
@@ -1567,7 +1578,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const moving = len(nv) > 1e-9 || shaking; shaking = len(nv) > 1e-9;
     if (!sim.frozen) clusters.forEach((cl) => { if (cl.asleep && (!cl.calm || moving || (sim.hazard && cl.parts.some((o) => o.ext.length > 0)))) wake(cl); });
     if (moving) { ground.setNextKinematicTranslation(xyz(to)); clusters.forEach((cl) => { if (cl.anchored) { cl.body.setNextKinematicTranslation(xyz(add(cl.home, to))); cl.calm = false; } }); }
-    clusters.forEach((cl) => { cl.pv = cl.v; cl.pw = cl.w; });
+    clusters.forEach((cl) => { cl.pv = cl.v; cl.pw = cl.w; cl.pt = cl.t; cl.pr = cl.r; });
     world.step(queue); sim.time += DT; gp = to; gv = nv; meet();
     if (sim.frozen) { carried().forEach((cl) => sync(cl)); settleHeld(); return; }
 
@@ -1577,7 +1588,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (cl.asleep) return;
       sync(cl); awake.add(cl);
     });
-    honest(awake); awake.forEach(afloat);
+    honest(awake); awake.forEach(tether); awake.forEach(afloat);
     // The forces the step resolved. Those between things that are asleep have not changed.
     const busy = new Set<Meet>();
     pairs.forEach((p) => {
@@ -1712,6 +1723,13 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const k of smashes) if (objects.includes(k.o)) smash(k.o, k.P, k.n, k.r, k.x, k.v);
     flush();
     // rest: things that touch come to rest together, once none of them has moved for half a second, and are then left alone until something touches them
+    // Pieces of a heap that go on trembling between their neighbours without getting anywhere: the solver cannot make up its mind, and real rubble grinds that
+    // away at its edges. What is really going somewhere (a wall that starts to lean) covers ground, and is left alone.
+    if (!shaking) clusters.forEach((cl) => {
+      if (cl.anchored || cl.calm || !cl.touches || cl.parts[0].held) return; let reach = 0.05; for (const o of cl.parts) reach = Math.max(reach, len(o.lp) + o.half[0], len(o.lp) + o.half[1], len(o.lp) + o.half[2]); const u = len(cl.v) + reach * len(cl.w); cl.path += u * DT;
+      if (beat % 60 === cl.id % 60) { const d = qmul(qinv(cl.face), cl.r), net = len(sub(cl.t, cl.mark)) + 2 * reach * Math.hypot(d.x, d.y, d.z); cl.restless = cl.path > 1e-3 && net < 0.3 * cl.path ? Math.min(8, cl.restless + 1) : net > 0.02 ? 0 : Math.max(0, cl.restless - 1); cl.mark = [...cl.t]; cl.face = { ...cl.r }; cl.path = 0; }
+      if (cl.restless > 1 && u < 0.8 && u > 1e-3) { const k = 1 - 0.035 * cl.restless; cl.v = scale(cl.v, k); cl.w = scale(cl.w, k); cl.body.setLinvel(xyz(cl.v), false); cl.body.setAngvel(xyz(cl.w), false); }
+    });
     if (!shaking) {
       clusters.forEach((cl) => {
         if (cl.anchored || cl.calm || cl.parts[0].held) return; if (sim.hazard && cl.parts.some((o) => o.ext.length > 0)) { cl.still = 0; return; }        // (what the wind or the water has hold of is not at rest)

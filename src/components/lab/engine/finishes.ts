@@ -4,7 +4,7 @@
 //   r   roughness (with a map: how much rougher or smoother than the map)  m   metal, 0..1
 //   w   how much its edges have worn: paint rubbed thin, wood gone pale    k   a surface that needs a treatment of its own (kitview.ts)
 //   cc  a coat of clear lacquer or glaze over it, 0..1
-export type Special = 'glass' | 'leaf' | 'cloth' | 'lit' | 'picture' | 'flame' | 'mirror' | 'coat';
+export type Special = 'glass' | 'leaf' | 'cloth' | 'lit' | 'picture' | 'flame' | 'mirror' | 'coat' | 'paint';
 export interface Finish { t?: string; c: number; r: number; m?: number; w?: number; k?: Special; cc?: number }
 
 const cloth = (t: string, c: number, r = 1): Finish => ({ t, c, r, k: 'cloth' }), wood = (t: string, c = 0xffffff, r = 0.9, w = 0.35): Finish => ({ t, c, r, w }), paint = (c: number, r = 0.9, w = 0.25): Finish => ({ t: 'satin', c, r, w }), coated = (c: number, r = 1, w = 0.5): Finish => ({ t: 'powder', c, r, w, m: 0 }), plastic = (c: number, r = 1): Finish => ({ t: 'moulded', c, r }), book = (c: number): Finish => ({ t: 'cloth_linen', c, r: 0.95, w: 0.5 }), car = (c: number, m = 0.35): Finish => ({ c, r: 0.34, m, cc: 1, k: 'coat' });
@@ -33,7 +33,9 @@ export const FINISHES: Record<string, Finish> = {
   glow: { c: 0xffd9a0, r: 0.5, m: 1, k: 'lit' }, lamp: { c: 0xffe9c8, r: 0.4, m: 0.8, k: 'lit' }, shade: { t: 'cloth_linen', c: 0xf0dfc0, r: 1, m: 0.17, k: 'lit' }, shade_in: { t: 'cloth_linen', c: 0xffe7bf, r: 1, m: 0.45, k: 'lit' }, ember: { t: 'ironcast', c: 0xff5a1c, r: 1, m: 0.5, k: 'lit' }, flame: { c: 0xffa040, r: 1, k: 'flame' }, tail_light: { c: 0xb80f1b, r: 0.12, cc: 1, k: 'coat' }, amber: { c: 0xe07a12, r: 0.12, cc: 1, k: 'coat' },
   // ---- glass and water
   glass: { c: 0xc4ddd8, r: 0.02, m: 0.13, k: 'glass' }, glass_smoked: { c: 0x33302c, r: 0.05, m: 0.55, k: 'glass' }, glass_dark: { c: 0x11181d, r: 0.03, m: 0.72, k: 'glass' }, glass_frost: { c: 0xe6efee, r: 0.45, m: 0.55, k: 'glass' }, glass_edge: { c: 0x5fa394, r: 0.1, m: 0.75, k: 'glass' }, lens: { c: 0xeef3f6, r: 0.05, m: 0.22, k: 'glass' }, bottle: { c: 0x3c5f3f, r: 0.08, m: 0.6, k: 'glass' }, water: { c: 0x9cc4cc, r: 0.02, m: 0.35, k: 'glass' }, mirror: { c: 0xe8edee, r: 0.02, m: 1, k: 'mirror' }, solar: { c: 0x0c1430, r: 0.1, m: 0.3, cc: 1, k: 'coat' },
-  // ---- cars
+  // ---- cars. car_paint is dyed car by car; the glass is tinted, the lamps are clear with their works behind
+  car_paint: { c: 0xffffff, r: 0.42, m: 0.35, cc: 1, k: 'paint' }, car_glass: { c: 0x0c1416, r: 0.02, m: 0.5, k: 'glass' }, clear_lens: { c: 0x9fb0b8, r: 0.03, m: 0.10, k: 'glass' }, red_lens: { c: 0x8a0a10, r: 0.03, m: 0.62, k: 'glass' }, beam: { c: 0xf2f6ff, r: 0.2, m: 0.5, k: 'lit' }, drl: { c: 0xf4f8ff, r: 0.3, m: 1, k: 'lit' }, tail_glow: { c: 0xff2a18, r: 0.3, m: 0.75, k: 'lit' }, tail_house: { c: 0x3a0407, r: 0.3 },
+  bed_liner: { t: 'satin', c: 0x232427, r: 1.35 }, gloss_black: { c: 0x0b0c0d, r: 0.14, cc: 1, k: 'coat' }, trim_dark: { c: 0x0a0a0b, r: 0.9 }, cabin_grey: { c: 0x5d5c58, r: 0.95 }, dash: { t: 'leather', c: 0x2a2b2d, r: 0.95 }, carpet: { t: 'cloth_wool', c: 0x1c1d1f, r: 1.1 }, seat_dark: cloth('cloth_twill', 0x33363a), seat_tan: { t: 'leather', c: 0x9a6b42, r: 0.85 }, rim: { c: 0xb9bdc1, r: 0.24, m: 0.9 }, rim_dark: { c: 0x2a2c2f, r: 0.28, m: 0.7 }, plate_white: { c: 0xf1f1ec, r: 0.35 }, plate_ink: { c: 0x121316, r: 0.4 }, box_white: { c: 0xeeeeea, r: 0.4 }, underbody: { c: 0x141516, r: 0.9 },
   car_white: car(0xf0f0ee, 0), car_silver: car(0xaeb3b8, 0.75), car_red: car(0xa81420, 0.25), car_blue: car(0x1d4b86, 0.45), car_black: car(0x101215, 0.4), car_green: car(0x27473a, 0.4), car_grey: car(0x55595e, 0.6), car_orange: car(0xd2571b, 0.3), car_yellow: car(0xe9b213, 0.1),
 };
 export const PLAIN: Finish = { c: 0x9a9a96, r: 0.7 };
