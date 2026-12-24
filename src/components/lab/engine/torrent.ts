@@ -5,7 +5,7 @@ import type * as THREE_NS from 'three';
 import type { Water } from './water';
 
 type Vec3 = [number, number, number];
-export interface Torrent { update(flow: Water | null, dt: number, mud: boolean, ground: number[]): void; dispose(): void }
+export interface Torrent { update(flow: Water | null, dt: number, mud: boolean, ground: number[], sky?: () => THREE_NS.Texture | null): void; dispose(): void }
 export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene; camera: THREE_NS.Camera; renderer: THREE_NS.WebGLRenderer; base: string; most: number }): Torrent {
   const { scene } = o, loader = new THREE.TextureLoader(), wrap = (t: THREE_NS.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
   let skin: THREE_NS.Texture | null = null, drop: THREE_NS.Texture | null = null, mesh: THREE_NS.Mesh | null = null, mat: THREE_NS.MeshStandardMaterial | null = null, now: Water | null = null, A: THREE_NS.DataTexture | null = null, B: THREE_NS.DataTexture | null = null, clock = 0;
@@ -82,11 +82,12 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
   }
   const early = setTimeout(() => { skin ??= wrap(loader.load(`${o.base}/water_skin.webp`)); drop ??= loader.load(`${o.base}/splash.webp`); }, 1500);        // there before anybody asks for a flood
   return {
-    update(flow, dt, mud, ground) {
+    update(flow, dt, mud, ground, sky) {
       if (flow !== now) { clean(); now = flow; if (flow) { build(flow); owed = 0; } } if (!flow) { if (live.length) fly(dt); return; }
+      if (mat && !mat.envMap && sky) { const t = sky(); if (t) { mat.envMap = t; mat.envMapIntensity = mud ? 0.8 : 1.35; mat.needsUpdate = true; } }
       clock += dt; U.time.value = clock; U.mud.value = mud ? 1 : 0; U.silt.value = flow.sea ? 1 : 0; U.floorY.value = flow.floor + ground[1]; load(flow);
       // the camera under water sees a few metres of murk
-      const c = o.camera.position, w = flow.at(c.x, c.z); if (w.h > 0.05 && c.y < flow.floor + w.eta) { const f = scene.fog as THREE_NS.Fog, k = mud ? 0x2a1f14 : flow.sea ? 0x20261f : 0x3a2f1c; f.color.setHex(k); f.near = 0.05; f.far = mud ? 0.6 : 5; (scene.background as THREE_NS.Color).setHex(k); }
+      const c = o.camera.position, w = flow.at(c.x, c.z); if (w.h > 0.05 && c.y < flow.floor + w.eta + (flow.sea ? 0.22 : 0.06) * Math.min(1, w.h)) { const f = scene.fog as THREE_NS.Fog, k = mud ? 0x2a1f14 : flow.sea ? 0x20261f : 0x3a2f1c; f.color.setHex(k); f.near = 0.05; f.far = mud ? 0.6 : 5; (scene.background as THREE_NS.Color).setHex(k); }
       drop ??= loader.load(`${o.base}/splash.webp`); sprayMat.uniforms.tDrop.value = drop; if (mud) (sprayMat.uniforms.light.value as THREE_NS.Color).setRGB(0.24, 0.18, 0.12); else (sprayMat.uniforms.light.value as THREE_NS.Color).setRGB(0.8, 0.8, 0.79); if (dt > 0) spatter(flow, dt, mud); fly(dt);
     },
     dispose() { clearTimeout(early); clean(); scene.remove(spray); quad.dispose(); sprayMat.dispose(); skin?.dispose(); drop?.dispose(); },

@@ -752,7 +752,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const sel = selected && sim.objects.includes(selected) ? selected : null;
     for (const l of sim.links) {
       if (n >= MAXL) break;
-      if (viewMode === 'material' && l.a !== sel && l.b !== sel && l.util < 0.5) continue;      // with the real surfaces showing, only the selected part's fixings and any that are working hard
+      if (viewMode === 'material' && l.a !== sel && l.b !== sel && (sim.hazard || l.util < 0.5)) continue;      // with the real surfaces showing, only the selected part's fixings and any that are working hard
       const p = sim.linkPoint(l);
       studs.setMatrixAt(n, m4.makeTranslation(p[0], p[1], p[2]));
       studs.setColorAt(n++, l.util < 0.05 ? IDLE : ramp(l.util));
@@ -900,7 +900,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let hazard: HazardRun | null = null;               // the disaster being simulated (see further down)
   let picked = false;                                // has the user chosen a part themselves since the scene was set up?
   const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
-  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, post: picture, maps: '/textures/lab', drops: 9000, hueOf });
+  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf });
   function starter() {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
     hazard = null; picked = false;
@@ -1149,11 +1149,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
   function advance(dt: number, fx = dt) {
     if (dt > 0) sim.step(dt);
-    { const g = hazard && sim.hazard ? hazard.ground : ZERO3; debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
+    { const g = sim.groundAt(); debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
-    effects.update(sim.hazard ? hazard : null, sim, fx); torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3);
-    meadow.update(fx, hazard && sim.hazard ? hazard.ground : ZERO3, camera);
-    const g = hazard && sim.hazard ? hazard.ground : ZERO3;
+    effects.update(sim.hazard ? hazard : null, sim, fx); torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
+    meadow.update(fx, sim.groundAt(), camera);
+    const g = sim.groundAt();
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
     platform.visible = !sim.hazard && !meadow.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
     handleEvents();
@@ -1189,7 +1189,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { picture, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { restart: () => { saved = null; starter(); }, picture, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {

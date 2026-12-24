@@ -166,7 +166,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     step() { /* set below */ }, frame() { /* set below */ }, readout: () => [],
     stop() {
       for (const o of sim.objects) { o.ext.length = 0; o.body.resetForces(true); o.body.resetTorques(true); }
-      sim.moveGround([0, 0, 0]); run.ground = [0, 0, 0]; run.done = true;
+      sim.settleGround(); run.ground = [0, 0, 0]; run.done = true;
     },
   };
   const begin = () => { frameNo++; for (const o of sim.objects) { o.ext.length = 0; o.body.resetForces(false); o.body.resetTorques(false); } };
@@ -423,7 +423,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   if (opts.kind === 'fire') {
     const wild = num('front') > 0, seeds = num('seeds');
     const fireOf = (o: Part): Fire => {
-      if (!isMember(o)) {
+      if (!isMember(o) && !('cells' in o)) {
         const K = cat.SOLIDS[o.kind] as SolidSpec;
         if (K.model === 'door') return { ...wood(0.7), ks: ALU_FY };
         if (K.model) return { ks: ALU_FY, ke: ALU_E, tau: 2, melt: 660 };

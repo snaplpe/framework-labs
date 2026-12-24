@@ -5,8 +5,8 @@ import type { HazardRun } from './hazards';
 import type { Air, Twister } from './post';
 
 type Vec3 = [number, number, number];
-export interface WeatherEnv { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; floorY: number; floor: THREE_NS.MeshStandardMaterial; base: string; noise(): THREE_NS.Data3DTexture | null; unprint(c: THREE_NS.Color): number[]; most: number }
-export interface Weather { update(run: HazardRun | null, dt: number, mood: number, sky: THREE_NS.Color, centre: Vec3, flash: number, light: number): Air; strike(p: Vec3): void; dispose(): void; bright: number }
+export interface WeatherEnv { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; base: string; noise(): THREE_NS.Data3DTexture | null; unprint(c: THREE_NS.Color): number[]; most: number }
+export interface Weather { update(run: HazardRun | null, dt: number, mood: number, sky: THREE_NS.Color, centre: Vec3, flash: number, light: number): Air; strike(p: Vec3): void; skyLight(): THREE_NS.Texture | null; dispose(): void; bright: number }
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 // how each disaster's sky looks: [horizon, cloud where it is thin, cloud where it is thick, how much of the sky is cloud], as they should look on the screen
 const SKY: Record<string, [number, number, number, number]> = { storm: [0x707b84, 0x5d6871, 0x20272e, 1], tornado: [0x87917f, 0x67705f, 0x23291f, 1], wind: [0xaab4bd, 0x98a3ae, 0x5d6974, 0.9], flood: [0x9aa3a9, 0x8b959c, 0x4e585f, 0.85], landslide: [0xa39b8c, 0x958e80, 0x5c574c, 0.8] };
@@ -53,8 +53,15 @@ export function createWeather(THREE: typeof THREE_NS, env: WeatherEnv): Weather 
 
   const air: Air = { twister: null, mist: null, time: 0, floor: env.floorY, sun: new THREE.Vector3(0, 1, 0), sunCol: new THREE.Color(), sky: new THREE.Color(), ground: new THREE.Color(), far: new THREE.Color(), reach: 400, wet: 0, rain: 0, fall: new THREE.Vector3(0, -8, 0), wash: new THREE.Color() };
   const tw: Twister = { x: 0, z: 0, rc: 1, top: 20, spin: 0, rise: 0, dir: [1, 0], on: 0 }; let last = 'storm', wet = 0; const c0 = new THREE.Color(), dry = { set: false, rough: 0.96, col: new THREE.Color(), now: new THREE.Color(-1) }, gone = new THREE.Vector3(), move = new THREE.Vector2();
+  // the closed sky as a source of light and reflections, for the water: the same dome seen from the middle, over dull ground, at its darkest
+  let env2: THREE_NS.WebGLRenderTarget | null = null, envOf = '';
+  function skyLight() {
+    const S = SKY[last], n = env.noise(); if (!S || !n) return null; if (env2 && envOf === last) return env2.texture; const u = domeMat.uniforms, was = [u.m.value, u.flash.value, u.cover.value, u.tNoise.value, u.horizon.value.clone(), u.thin.value.clone(), u.thick.value.clone()], put = (c: { value: THREE_NS.Color }, h: number) => { const x = env.unprint(c0.setHex(h)); c.value.setRGB(x[0], x[1], x[2]); };
+    u.m.value = 1; u.flash.value = 0; u.cover.value = S[3]; u.tNoise.value = n; put(u.horizon, S[0]); put(u.thin, S[1]); put(u.thick, S[2]); const sc = new THREE.Scene(), d = new THREE.Mesh(dome.geometry, domeMat), g = new THREE.Mesh(new THREE.CircleGeometry(50, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: u.horizon.value.clone().multiplyScalar(0.55) })); d.frustumCulled = false; g.position.y = -1; sc.add(d, g);
+    const pm = new THREE.PMREMGenerator(env.renderer), old = env2; env2 = pm.fromScene(sc, 0.012, 0.1, 100); pm.dispose(); old?.dispose(); envOf = last; g.geometry.dispose(); g.material.dispose(); u.m.value = was[0]; u.flash.value = was[1]; u.cover.value = was[2]; u.tNoise.value = was[3]; u.horizon.value.copy(was[4]); u.thin.value.copy(was[5]); u.thick.value.copy(was[6]); return env2.texture;
+  }
   const self: Weather = {
-    bright: 1, strike,
+    bright: 1, strike, skyLight,
     update(run, dt, mood, sky, centre, flash, light) {
       clock += dt; const kind = run ? run.kind : last; if (run) last = run.kind; const S = SKY[kind], n = env.noise(), set = (u: { value: unknown }, h: number, k = 1) => { const x = env.unprint(c0.setHex(h)); (u.value as THREE_NS.Color).setRGB(x[0] * k, x[1] * k, x[2] * k); }, wind = run?.air ? run.air([centre[0], env.floorY + 9, centre[2]]) : [2, 0, 1];
       dome.visible = !!S && !!n && mood > 0.01; const u = domeMat.uniforms; if (dome.visible && S) { u.tNoise.value = n; u.m.value = Math.min(1, mood * 1.15); u.cover.value = S[3]; u.horizon.value.setRGB(...(env.unprint(sky) as Vec3)); set(u.thin, S[1]); set(u.thick, S[2]); move.x -= wind[0] * dt * 0.0007; move.y -= wind[2] * dt * 0.0007; u.move.value.copy(move); u.time.value = clock; u.flash.value = flash; }
@@ -68,9 +75,10 @@ export function createWeather(THREE: typeof THREE_NS, env: WeatherEnv): Weather 
       // lightning flickers three or four times down the same channel
       boltAge += dt; bolt.visible = boltAge < 0.42; if (bolt.visible) { const k = Math.exp(-boltAge * 9) + 0.8 * Math.exp(-((boltAge - 0.13) ** 2) / 0.0006) + 0.6 * Math.exp(-((boltAge - 0.24) ** 2) / 0.0008); boltMat.color.setRGB(34 * k, 40 * k, 58 * k); }
       // the light the volumes stand in
-      air.time = clock; air.sun.copy(env.sun.position).normalize(); const lum = light + flash * 1.4, s = 0.25 + 0.75 * light; air.sunCol.setRGB(1.55 * lum * s, 1.45 * lum * s, 1.3 * lum * s); const f2 = env.unprint(sky); air.far.setRGB(f2[0], f2[1], f2[2]); air.sky.setRGB(f2[0] * 0.62 + 0.10 * lum, f2[1] * 0.62 + 0.10 * lum, f2[2] * 0.62 + 0.11 * lum); air.ground.setRGB(f2[0] * 0.42, f2[1] * 0.41, f2[2] * 0.39); air.reach = 240 - 150 * am.value; return air;
+      air.time = clock; air.sun.copy(env.sun.position).normalize(); const k = 0.92 * Math.pow(light, 1.25) + flash * 0.8, f2 = env.unprint(sky), top = Math.max(f2[0], f2[1], f2[2], 1e-3), g = Math.min(1, 0.62 / top), lum = light + flash * 1.2; air.sunCol.setRGB(1.05 * k, 0.98 * k, 0.88 * k); air.far.setRGB(f2[0], f2[1], f2[2]);
+      air.sky.setRGB(f2[0] * g * 0.55 + 0.09 * lum, f2[1] * g * 0.55 + 0.09 * lum, f2[2] * g * 0.55 + 0.10 * lum); air.ground.setRGB(f2[0] * g * 0.42, f2[1] * g * 0.41, f2[2] * g * 0.39); air.reach = 240 - 150 * am.value; return air;
     },
-    dispose() { for (const m of [dome, rain, crowns, bolt]) { scene.remove(m); m.geometry.dispose(); } for (const m of [domeMat, rainMat, crownMat, boltMat]) m.dispose(); drops?.dispose(); },
+    dispose() { env2?.dispose(); for (const m of [dome, rain, crowns, bolt]) { scene.remove(m); m.geometry.dispose(); } for (const m of [domeMat, rainMat, crownMat, boltMat]) m.dispose(); drops?.dispose(); },
   };
   return self;
 }

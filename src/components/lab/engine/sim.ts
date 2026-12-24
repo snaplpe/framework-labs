@@ -238,6 +238,8 @@ export interface Sim {
   frozen: boolean;
   hazard: Hazard | null;                                  // the disaster being simulated, if any
   ground: RAPIER.RigidBody;                               // the platform and the floor: one body, moved by an earthquake
+  groundAt(): Vec3;                                      // where the ground is now
+  settleGround(): void;                                  // the shaking is over: let it come gently back to where it belongs
   moveGround(to: Vec3): void;                             // where the ground should be after the next physics step
   shatter(obj: Block, why?: string): void;                // break a window, door or panel's glass
   burn(obj: Part): void;                                  // a part burnt away to nothing
@@ -526,7 +528,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const cl = o.cl; cl.parts.splice(cl.parts.indexOf(o), 1);
     if (!cl.parts.length) { touched.delete(cl); clusters.delete(cl); world.removeRigidBody(cl.body); } else touched.add(cl);
   }
-  function clear() { for (const o of [...objects]) remove(o); touched.clear(); }
+  function clear() { for (const o of [...objects]) remove(o); touched.clear(); resetGround(); }
 
   // ================= assemblies: who is fixed to whom, and so which parts move as one =================
   const touched = new Set<Cluster>();
@@ -1384,11 +1386,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
   // ================= one step =================
   let gnext: Vec3 | null = null;
-  const moveGround = (to: Vec3) => { gnext = [to[0], to[1], to[2]]; };
+  const moveGround = (to: Vec3) => { gnext = [to[0], to[1], to[2]]; glide = null; };
+  // When the shaking is over (or is stopped halfway) the ground glides back to where it belongs, gently enough that nothing standing on it notices
+  let glide: { p: Vec3; v: Vec3; t: number } | null = null; const GLIDE = 2.6;
+  const settleGround = () => { gnext = null; glide = Math.hypot(...gp) + Math.hypot(...gv) > 1e-4 ? { p: [gp[0], gp[1], gp[2]], v: [gv[0], gv[1], gv[2]], t: 0 } : null; };
+  const resetGround = () => { gnext = glide = null; gp = [0, 0, 0]; gv = [0, 0, 0]; ga = [0, 0, 0]; ground.setTranslation({ x: 0, y: 0, z: 0 }, true); ground.setNextKinematicTranslation({ x: 0, y: 0, z: 0 }); };
   function tick() {
     if (sim.hazard && !sim.frozen) sim.hazard.step(DT);
     flush(); holdStep(); rolling();
     // the ground, and everything fixed down to it
+    if (!gnext && glide) { const g = glide, x = Math.min(1, (g.t += DT) / GLIDE), a = 1 - x * x * x * (10 - x * (15 - 6 * x)), b = GLIDE * (x - x * x * x * (6 - x * (8 - 3 * x))); gnext = [g.p[0] * a + g.v[0] * b, g.p[1] * a + g.v[1] * b, g.p[2] * a + g.v[2] * b]; if (x >= 1) { gnext = [0, 0, 0]; glide = null; } }
     const to = gnext ?? gp, nv: Vec3 = [(to[0] - gp[0]) / DT, (to[1] - gp[1]) / DT, (to[2] - gp[2]) / DT]; ga = [(nv[0] - gv[0]) / DT, (nv[1] - gv[1]) / DT, (nv[2] - gv[2]) / DT]; gnext = null;
     const moving = len(nv) > 1e-9 || shaking; shaking = len(nv) > 1e-9;
     if (!sim.frozen) clusters.forEach((cl) => { if (cl.asleep && (!cl.calm || moving || (sim.hazard && cl.parts.some((o) => o.ext.length > 0)))) wake(cl); });
@@ -1583,7 +1590,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function shatter(o: Block, why = 'force') { if (o.broken || !o.breaks) return; o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: why === 'heat' ? 0 : o.load, cap: o.breaks, part: o }); }
   function burn(o: Part) { events.push({ type: 'burnt', point: [...o.wp], label: o.label }); remove(o); }
   const sim: Sim = {
-    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, burn, link, moveGround,
+    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, burn, link, moveGround, settleGround, groundAt: () => gp,
     addBlock, addMember, addChunk, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, partOf: (c) => owner.get(c.handle) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };

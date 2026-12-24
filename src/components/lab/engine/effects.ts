@@ -9,7 +9,7 @@ import { SCREEN, UNPRINT, type Air, type Post } from './post';
 
 type T3 = typeof THREE_NS;
 type Vec3 = [number, number, number];
-interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; base(): THREE_NS.Color; target(): THREE_NS.Vector3; floorY: number; floor: THREE_NS.MeshStandardMaterial; post: Post; maps: string; drops: number; hueOf(mat: unknown): Hue }
+interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; base(): THREE_NS.Color; target(): THREE_NS.Vector3; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; post: Post; maps: string; drops: number; hueOf(mat: unknown): Hue }
 
 // what the sky and the light do: [sky colour, how far towards it, sunlight left, fog distance]
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -64,13 +64,13 @@ export function createEffects(THREE: T3, env: Env) {
   const puff = (x: number, y: number, z: number, o: Partial<P>): P => ({ x, y, z, vx: 0, vy: 0, vz: 0, age: 0, life: 1, s0: 0.3, s1: 1, c0: [0.5, 0.5, 0.5], c1: [0.5, 0.5, 0.5], a: 0.4, lift: 0, wind: 0, ...o });
   const SMOKE = [0.09, 0.085, 0.08], SMOKE2 = [0.3, 0.29, 0.28];
   let flash = 0, nextFlash = 2;
-  const dust = createDust(THREE), weather = createWeather(THREE, { scene, camera, sun, floorY: env.floorY, floor: env.floor, base: env.maps, noise: () => env.post.noise(), unprint: env.post.unprint, most: env.drops }), falling = new WeakMap<Part, number>(); let air0: Air | null = null;
+  const dust = createDust(THREE), weather = createWeather(THREE, { scene, camera, sun, floorY: env.floorY, floor: env.floor, base: env.maps, renderer: env.renderer, noise: () => env.post.noise(), unprint: env.post.unprint, most: env.drops }), falling = new WeakMap<Part, number>(); let air0: Air | null = null;
   // Where dust comes from: what breaks, by how much of it broke; what lands heavily; and anything loose lying on ground that shakes or that the wind goes over
   function kickUp(run: HazardRun | null, sim: Sim, dt: number, c: Vec3) {
     const wetly = !!run?.flow, raining = !!run && run.rain > 0.3;
     for (const e of sim.events) {
-      if (e.type === 'smash' && e.speed + e.area > 0) { const a = Math.min(1, 0.25 + 0.5 * e.area + 0.05 * e.hard) * (wetly ? 0.25 : raining ? 0.35 : 1); dust.puff(e.point, a, clamp(0.45 + 1.1 * Math.sqrt(e.area), 0.5, 1.8), env.hueOf(e.mat), [e.dir[0] * e.speed * 0.25, 0.4, e.dir[2] * e.speed * 0.25]); }
-      else if (e.type === 'crush') dust.puff(e.point, 0.8, 1, env.hueOf(e.mat), [0, 0.5, 0]); else if (e.type === 'fracture' && !e.mat.ductile) dust.puff(e.point, 0.16, 0.55, 2);
+      if (e.type === 'smash' && e.speed + e.area > 0) { const a = Math.min(1, 0.25 + 0.5 * e.area + 0.05 * e.hard) * (wetly ? 0.08 : raining ? 0.35 : 1); dust.puff(e.point, a, clamp(0.45 + 1.1 * Math.sqrt(e.area), 0.5, 1.8), env.hueOf(e.mat), [e.dir[0] * e.speed * 0.25, 0.4, e.dir[2] * e.speed * 0.25]); }
+      else if (wetly) continue; else if (e.type === 'crush') dust.puff(e.point, 0.8, 1, env.hueOf(e.mat), [0, 0.5, 0]); else if (e.type === 'fracture' && !e.mat.ductile) dust.puff(e.point, 0.16, 0.55, 2);
     }
     if (!wetly) for (const o of sim.objects) {                 // (things that come down: how fast they were falling a moment ago against now)
       if (o.cl.asleep || o.cl.anchored || o.held) continue; const v = o.body.linvel(), was = falling.get(o) ?? 0, big = 4 * o.half[0] * o.half[2]; falling.set(o, v.y); if (was < -1.6 && v.y > 0.35 * was && o.mass > 6 && big > 0.05) dust.puff([o.wp[0], Math.max(env.floorY + 0.15, o.wp[1] - 0.5 * o.half[1]), o.wp[2]], Math.min(0.9, 0.012 * Math.abs(was) * Math.sqrt(o.mass)) * (raining ? 0.4 : 1), clamp(0.6 * Math.sqrt(big) + 0.35, 0.5, 1.8), o.wp[1] - env.floorY < 0.8 && o.mass > 40 ? 0 : env.hueOf(o.mat));
@@ -188,7 +188,7 @@ export function createEffects(THREE: T3, env: Env) {
   return {
     update,
     begin(mid: Vec3) { hzMid = mid; nextFlash = 2.5; },
-    air: () => air0, bright: () => weather.bright, clear() { dust.clear(); haze.live.length = glow.live.length = 0; },
+    air: () => air0, skyLight: () => weather.skyLight(), bright: () => weather.bright, clear() { dust.clear(); haze.live.length = glow.live.length = 0; },
     plain: () => (moodKey === 'fire' || moodKey === 'wildfire') && mood > 0.02,       // the fire is drawn the way it always was
     dispose() { for (const g of saucers) scene.remove(g); weather.dispose(); dust.dispose(); for (const o of [haze.mesh, glow.mesh]) { scene.remove(o); o.geometry.dispose(); (o.material as THREE_NS.Material).dispose(); } scene.remove(lamp); scene.fog = null; },
   };
