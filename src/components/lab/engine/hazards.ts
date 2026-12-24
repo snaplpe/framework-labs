@@ -457,7 +457,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         s.T += (Tenv - s.T) * (1 - Math.exp(-dm / tau));
         hottest = Math.max(hottest, s.T);
         if (f.ignites && !s.burning && s.T >= f.ignites) light(o);
-        if (s.burning && f.char) s.char += f.char / 1000 * dm;
+        if (s.burning && f.char) { s.char += f.char / 1000 * dm; s.mins = run.clock - s.since; }
         // what is left: timber is as strong as ever inside the char line; metals and masonry lose strength with temperature
         let ks = f.ks ? f.ks(s.T) : 1, ke = f.ke ? f.ke(s.T) : ks;
         if (f.char) { const d0 = thick(o), wide = isMember(o) ? 2 * Math.max(o.half[1], o.half[2]) : 2 * Math.max(o.half[0], o.half[2]), a = Math.max(0, 1 - 2 * s.char / d0), w = Math.max(0, 1 - 2 * s.char / wide); ks *= a * a * w; ke *= a * a * a * w; }

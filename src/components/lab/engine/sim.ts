@@ -262,7 +262,7 @@ export interface Sim {
 }
 
 // A part in a fire: its temperature, whether it is alight, and how deep the char has gone.
-export interface FireState { T: number; burning: boolean; since: number; char: number; out: boolean }
+export interface FireState { T: number; burning: boolean; since: number; char: number; out: boolean; mins?: number }
 // A simulated disaster. `step` runs before every physics step (to move the ground); `frame` runs once per frame, before the
 // physics, and puts its forces on the parts (Part.ext, and the same forces on their bodies).
 export interface Hazard { step(dt: number): void; frame(dt: number): void }
@@ -880,7 +880,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     let same = !cl.green; for (let i = 0; i < n && same; i++) { const tol = (cl.lazy ? 0.05 : 0.002) * cl.parts[i].mass * G + (cl.lazy ? 6 : 0.5); for (let k = 0; k < 6; k++) if (Math.abs(f[6 * i + k] - cl.f[6 * i + k]) > tol) { same = false; break; } }
     if (same && (cl.calm || (cl.lazy && beat % 4 !== cl.id % 4))) { leant(cl); return gone; }
     const st = cl.st!;
-    for (const o of cl.parts) for (const l of o.links) if (l.a === o && l.j) { l.j.T = Math.max(l.Tcap, 1); l.j.V = Math.max(l.Vcap, 1); l.j.left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1)); }      // a fixing is no better than the weaker of the two parts it is in
+    for (const o of cl.parts) for (const l of o.links) if (l.a === o && l.j) { l.j.T = Math.max(l.Tcap, 1); l.j.V = Math.max(l.Vcap, 1); l.j.left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1) * charred(l)); }      // a fixing is no better than the weaker of the two parts it is in
     const first = cl.green; if (first) { st.settle(f); cl.green = false; } else { st.step(f); const tries = new Map<Meet, Try>(); for (let k = 0; k < 7 && outran(cl, tries, k === 6); k++) { st.undo(); f = loadsOn(cl); st.step(f); } }
     cl.f = f;
     // (a fixing can fling a part no faster than this, and nothing else in here can go faster than what pushes it)
@@ -1418,6 +1418,10 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     if (worst && worst.u > o.maxUtil) { o.maxUtil = Math.min(U_MAX, worst.u); o.sigma = worst.s; } if (isChunk(o)) o.worst = worst; return go;
   }
+  // Screws and nails in burning timber lead the heat in along themselves, and the wood that holds them chars: they let go long before the timber does.
+  // What is left of them after so many minutes is exp(-0.08 t), EN 1995-1-2, 6.2.2.1 (the reduced load method for nails and screws). The code vouches for that for twenty
+  // minutes and no longer: after those they go quickly.
+  const charred = (l: Link) => { const t = Math.max(l.a.fire?.mins ?? 0, l.b?.fire?.mins ?? 0); return t > 0 ? Math.exp(-0.08 * t - (t > 20 ? 0.25 * (t - 20) : 0)) : 1; };
   // Rolling resistance: a round bar lying on something loses spin about its own axis at a steady rate, as a real tube does on a
   // real floor, so it stays where it is put and rolls to a stop instead of wandering off. It still rolls down a slope of more than a degree or so.
   function rolling() {
