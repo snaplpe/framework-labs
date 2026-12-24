@@ -14,17 +14,22 @@ def worn(m, h, amt, reach, f, seed=0, flat=0.0):
     """Edges knocked about: material gone where two faces meet, in patches; and faces not quite flat."""
     h = np.array(h, float)
     def fn(p):
-        d = h - np.abs(p); o = np.sort(d, -1); near = np.exp(-(np.maximum(o[..., 1], 0) / reach) ** 2) * np.exp(-(np.maximum(o[..., 0], 0) / reach) ** 2); n = noise(p, f, seed, 4); bite = np.clip(n - 0.12, 0, 1) * near * amt * 2.2
+        d = h - np.abs(p); o = np.sort(d, -1); near = np.exp(-(np.maximum(o[..., 1], 0) / reach) ** 2) * np.exp(-(np.maximum(o[..., 0], 0) / reach) ** 2); n = noise(p, f, seed, 4); bite = np.clip(n - 0.22, 0, 1) * near * amt * 2.6
         q = p - np.sign(p) * bite[..., None] * (d < reach * 2.2)
         if flat: q = q - np.sign(p) * (d == o[..., :1]) * (flat * (0.5 + 0.5 * noise(p, f * 0.6, seed + 3, 3)))[..., None]
         return q
     return m.bend(fn)
-def cast(s, c=0.012, div=None, amt=0.006, seed=1, flat=0.0004, f=16):
+def cast(s, c=0.012, div=None, amt=0.0042, seed=1, flat=0.0004, f=13):
     """A block out of a mould: struck corners (chamfered), a few of them chipped."""
     s = np.array(s, float); div = div or tuple(max(4, int(x / 0.016)) for x in s); return worn(box(s, c, 1, div if L.Q else (2, 2, 2)), s / 2, amt if L.Q else 0, c * 1.6, f, seed, flat if L.Q else 0)
 def pocket_anchor(K, top, x, z, r=0.042, deep=0.026, fin='galv'):
     """A lifting anchor in its round recess: what a crane clutch takes hold of. The recess is cut by the caller."""
     p = K; p.add(lathe([(0, -deep), (0.012, -deep), (0.012, -0.012), (0.019, -0.006), (0.019, -0.0025), (0.0165, -0.001), (0, -0.001)], 26, 40).move(x, top, z), fin, False)
+def vary(m, seed=0):
+    """Every side of a block shows another place of its map."""
+    r = np.random.default_rng(seed + 40); o = r.uniform(0.0, 0.9, (6, 2)); a = np.abs(m.n).argmax(1); k = a * 2 + (np.take_along_axis(m.n, a[:, None], 1)[:, 0] < 0); t = m.t; ka = k[t[:, 0]]; same = (k[t] == ka[:, None]).all(1)
+    # (a triangle across an edge goes with its first corner: its points are doubled)
+    n0 = len(m.p); p = np.concatenate([m.p, m.p[t[~same].ravel()]]); n = np.concatenate([m.n, m.n[t[~same].ravel()]]); uv = np.concatenate([m.uv + o[k], m.uv[t[~same].ravel()] + np.repeat(o[ka[~same]], 3, 0)]); t2 = t.copy(); t2[~same] = n0 + np.arange(3 * (~same).sum()).reshape(-1, 3); return Mesh(p, n, uv, t2)
 def bowl(r, deep, n=36): return lathe([(0, -deep), (r * 0.55, -deep * 0.97), (r * 0.82, -deep * 0.7), (r, 0.0), (r * 1.02, 0.004), (0, 0.004)], n, 80)
 
 STROKES = {'0': [[(0, .2), (0, .8), (.25, 1), (.5, .8), (.5, .2), (.25, 0), (0, .2)]], '1': [[(.08, .8), (.3, 1), (.3, 0)]], '2': [[(0, .78), (.08, .95), (.27, 1), (.46, .93), (.5, .72), (.36, .45), (0, 0), (.52, 0)]], '3': [[(0, .85), (.2, 1), (.45, .92), (.47, .68), (.2, .53), (.47, .4), (.5, .16), (.25, 0), (0, .13)]],
@@ -45,7 +50,7 @@ def words(t, h, r, at=None, n=8):
 def cube(K, s, r, c):
     b = K.p('block', 'concrete', s ** 3 * 2400); m = cast((s, s, s), c, seed=int(s * 100)); y = s / 2
     if L.Q: m = csg(m, bowl(r, 0.028).move(0, y, 0), angle=34)
-    b.add(m.move(0, y, 0), 'concrete'); 
+    b.add(vary(m, int(s * 10)).move(0, y, 0), 'concrete')
     if L.Q: pocket_anchor(b, s, 0, 0)
 @kit('block', (0.5, 0.5, 0.5), look=True)
 def block(K): cube(K, 0.5, 0.045, 0.012)
@@ -57,7 +62,7 @@ def cube750(K): cube(K, 0.75, 0.05, 0.016)
 def barrier(K):
     b = K.p('block', 'concrete', 2025); m = cast((1.5, 0.75, 0.75), 0.022, div=(70, 36, 36), seed=4)
     slot = lambda x: box((0.17, 0.12, 0.9), 0.012, 2).move(x, -0.375 + 0.03, 0); groove = lambda s: box((0.09, 0.9, 0.13), 0.018, 3).move(s * 0.75, 0, 0)
-    m = csg(m, slot(-0.36), slot(0.36), groove(-1), groove(1), *([bowl(0.05, 0.03).move(x, 0.375, 0) for x in (-0.42, 0.42)] if L.Q else []), angle=34); b.add(m.move(0, 0.375, 0), 'precast_face')
+    m = csg(m, slot(-0.36), slot(0.36), groove(-1), groove(1), *([bowl(0.05, 0.03).move(x, 0.375, 0) for x in (-0.42, 0.42)] if L.Q else []), angle=34); b.add(vary(m, 3).move(0, 0.375, 0), 'precast_face')
     if L.Q: [pocket_anchor(b, 0.75, x, 0) for x in (-0.42, 0.42)]
 @kit('cylinder', (0.15, 0.3, 0.15), look=True)
 def cylinder(K):
@@ -67,39 +72,40 @@ def cylinder(K):
 def blockwork(K):
     b = K.p('block', 'precast', 18.9); s = (0.44, 0.215, 0.1); m = box(s, 0.0025, 1, (74, 36, 18) if L.Q else (1, 1, 1)); h = np.array(s) / 2
     if L.Q: m = worn(m, h, 0.006, 0.007, 60, 2, 0.0012)
-    b.add(m.move(0, h[1], 0), 'block_face')
+    b.add(vary(m, 5).move(0, h[1], 0), 'block_face')
 
 # ---------- brick and stone ----------
 def one_brick(seed, div=(30, 10, 15), frog=True):
     s = V(0.215, 0.065, 0.1025); m = box(s, 0.0022, 1, div if L.Q else (1, 1, 1))
-    if L.Q: m = worn(m, s / 2, 0.0035, 0.004, 70, seed, 0.0009)
+    if L.Q: m = worn(m, s / 2, 0.0035 if frog else 0.0016, 0.004, 70, seed, 0.0009 if frog else 0.0004)
     if frog and L.Q:
         f = loft([oval(0.071, 0.024, 0.0205, 48, 6), oval(0.083, 0.034, 0.0345, 48, 6)]); m = csg(m, f, angle=30)
     return m
 @kit('brick', (0.215, 0.065, 0.1025), look=True)
-def brick(K): b = K.p('brick', 'brick', 2.87); m = one_brick(5, (54, 17, 26)); b.add(m.tex(1, 0, (0.11, 0.05)).move(0, 0.0325, 0), 'brick_face')
+def brick(K): b = K.p('brick', 'brick', 2.87); m = one_brick(5, (54, 17, 26)); b.add(vary(m, 2).move(0, 0.0325, 0), 'brick_face')
 @kit('granite', (0.5, 0.5, 0.5), look=True)
 def granite(K):
     """Split from the bed: sawn above and below, rough at the sides, with the half-round marks of the drill holes it was split along."""
-    b = K.p('block', 'granite', 337); s = V(0.5, 0.5, 0.5); h = s / 2; m = box(s, 0.004, 1, (56, 56, 56) if L.Q else (6, 6, 6))
+    b = K.p('block', 'granite', 337); g = 0.017; s = V(0.5 - 2 * g, 0.5, 0.5 - 2 * g); h = s / 2; m = box(s, 0.0035, 1, (58, 60, 58) if L.Q else (6, 6, 6))
     def rough(p):
-        side = np.maximum(np.abs(p[..., 0]), np.abs(p[..., 2])) > 0.2455; k = np.clip((h[1] - np.abs(p[..., 1])) / 0.03, 0, 1); n = 0.0085 * (0.5 + 0.5 * noise(p, 9, 2, 5)) + 0.010 * np.clip(noise(p, 5, 7, 2), 0, 1); d = n * (0.35 + 0.65 * k); q = p.copy()
+        q = p.copy(); e = np.clip((h[1] - np.abs(p[..., 1])) / 0.022, 0, 1) ** 0.6
         for a in (0, 2):
-            f = (np.abs(p[..., a]) > 0.2455); q[..., a] = np.where(f, p[..., a] - np.sign(p[..., a]) * d, q[..., a])
+            o = 2 - a; side = np.clip((np.abs(p[..., a]) - (h[a] - 0.0036)) / 0.0036, 0, 1); c = np.clip((h[o] - np.abs(p[..., o])) / 0.020, 0, 1) ** 0.6; bump = g * np.clip(0.52 + 0.75 * noise(p * (1, 1, 1), 8, 2 + a, 5) + 0.35 * np.clip(noise(p, 4, 7 + a, 2), 0, 1), 0, 1); q[..., a] = p[..., a] + np.sign(p[..., a]) * side * (bump * (0.25 + 0.75 * np.minimum(c, e)))
         return q
     m = m.bend(rough)
-    if L.Q: m = csg(m, *[cyl(0.009, 0.10, n=18).move(x, 0.21, s_ * 0.247) for s_ in (-1, 1) for x in np.linspace(-0.2, 0.2, 5)], *[cyl(0.009, 0.10, n=18).move(s_ * 0.247, 0.21, z) for s_ in (-1, 1) for z in np.linspace(-0.2, 0.2, 5)], angle=30)
-    b.add(m.move(0, 0.25, 0), 'granite_face')
+    if L.Q: m = csg(m, *[cyl(0.0085, 0.11, n=18).move(x, 0.215, s_ * (h[2] + 0.004)) for s_ in (-1, 1) for x in np.linspace(-0.19, 0.19, 5)], *[cyl(0.0085, 0.11, n=18).move(s_ * (h[0] + 0.004), 0.215, z) for s_ in (-1, 1) for z in np.linspace(-0.19, 0.19, 5)], angle=30)
+    b.add(vary(m, 4).move(0, 0.25, 0), 'granite_face')
 @kit('stone_block', (0.6, 0.4, 0.4), look=True)
 def stone_block(K):
     """Rock-faced ashlar: a chiselled margin round every face and the middle left standing."""
-    b = K.p('block', 'sandstone', 221); s = V(0.6, 0.4, 0.4); h = s / 2; m = box(s, 0.004, 1, (66, 44, 44) if L.Q else (8, 6, 6))
+    b = K.p('block', 'sandstone', 221); g = 0.020; s = V(0.6 - 2 * g, 0.4, 0.4 - 2 * g); h = s / 2; m = box(s, 0.003, 1, (78, 56, 52) if L.Q else (10, 8, 8))
     def face(p):
         q = p.copy()
         for a in (0, 2):
-            o = [1, 2 if a == 0 else 0]; f = np.abs(p[..., a]) > h[a] - 0.0045; e = np.minimum(h[o[0]] - np.abs(p[..., o[0]]), h[o[1]] - np.abs(p[..., o[1]])); up = np.clip((e - 0.024) / 0.03, 0, 1); up = up * up * (3 - 2 * up); d = 0.021 * (1 - up) + up * 0.011 * (0.55 + 0.6 * noise(p, 8, 3 + a, 5)) + 0.0006 * np.sin(p[..., o[1]] * 420) * (1 - up); q[..., a] = np.where(f, p[..., a] - np.sign(p[..., a]) * np.clip(d, 0, 0.03), q[..., a])
+            o = 2 - a; side = np.clip((np.abs(p[..., a]) - (h[a] - 0.0031)) / 0.0031, 0, 1); e = np.minimum(h[1] - np.abs(p[..., 1]), h[o] - np.abs(p[..., o])); up = np.clip((e - 0.022) / 0.026, 0, 1); up = up * up * (3 - 2 * up)
+            out = up * g * np.clip(0.60 + 0.55 * noise(p, 7, 3 + a, 5) + 0.25 * noise(p, 26, 5 + a, 3), 0.1, 1) + (1 - up) * np.clip(e / 0.012, 0, 1) * 0.0006 * np.sin((p[..., o] + 0.35 * p[..., 1]) * 620); q[..., a] = p[..., a] + np.sign(p[..., a]) * side * out
         return q
-    b.add(m.bend(face).move(0, 0.2, 0), 'sandstone_face')
+    b.add(vary(m.bend(face), 6).move(0, 0.2, 0), 'sandstone_face')
 
 # ---------- steel, iron, lead ----------
 @kit('steel_tonne', (0.5, 0.5, 0.5), look=True)
@@ -144,6 +150,7 @@ def lead_ingot(K):
     if L.Q: b.add(words('25 KG', 0.022, 0.0012).rot('x', 90).rot('x', 180).move(0, 0.0735, 0.003), 'lead_grey', False)
 
 # ---------- drums and bottles ----------
+def outward(m): return fix(m if (m.n * m.p * (1, 0, 1)).sum() > 0 else Mesh(m.p, -m.n, m.uv, m.t))
 def drum(K, fin, kg, dents=()):
     """A 200 litre drum: rolled seams top and bottom, two swaged hoops, a sunk head with its two bungs."""
     b = K.p('drum', 'steel', kg); R, H = 0.2855, 0.88; q = lambda y, w=0.022: [(R + 0.0045 * math.exp(-((t) / 0.0085) ** 2) * 1.0, y + t) for t in np.linspace(-w, w, 15 if L.Q else 3)]
@@ -162,7 +169,7 @@ def drum(K, fin, kg, dents=()):
         y = H - 0.0178
         for x, r in ((0.205, 0.029), (-0.205, 0.0155)):
             b.add(lathe([(r * 1.32, 0), (r * 1.3, 0.004), (r * 1.12, 0.006), (r * 1.08, 0.009), (r * 0.98, 0.010), (r * 0.94, 0.0075), (r * 0.5, 0.0072), (0, 0.0072)], 44, 40).move(x, y, 0), 'galv', False); b.add(merge(box((r * 1.45, 0.005, r * 0.22), 0.0012, 1), box((r * 0.22, 0.005, r * 1.45), 0.0012, 1)).move(x, y + 0.0085, 0), 'galv', False)
-        a = np.linspace(rad(58), rad(122), 25); ys = np.linspace(0.36, 0.52, 2); lab = lambda r, a0, a1, y0, y1, fi: b.add(fix(grid([[(r * math.cos(t), y, -r * math.sin(t) * -1) for t in np.linspace(a0, a1, 25)] for y in (y0, y1)], [[(t * r, y) for t in np.linspace(a0, a1, 25)] for y in (y0, y1)])), fi, False)
+        a = np.linspace(rad(58), rad(122), 25); ys = np.linspace(0.36, 0.52, 2); lab = lambda r, a0, a1, y0, y1, fi: b.add(outward(grid([[(r * math.cos(t), y, -r * math.sin(t) * -1) for t in np.linspace(a0, a1, 25)] for y in (y0, y1)], [[(t * r, y) for t in np.linspace(a0, a1, 25)] for y in (y0, y1)])), fi, False)
         for r, a0, a1, y0, y1, fi in ((R + 0.0006, 60, 120, 0.345, 0.545, 'label_white'), (R + 0.0009, 60, 120, 0.515, 0.545, 'label_blue'), (R + 0.0009, 64, 84, 0.375, 0.440, 'plate_ink'), (R + 0.0009, 89, 116, 0.46, 0.468, 'plate_ink'), (R + 0.0009, 89, 113, 0.44, 0.446, 'plate_ink'), (R + 0.0009, 89, 116, 0.42, 0.426, 'plate_ink'), (R + 0.0009, 89, 108, 0.40, 0.406, 'plate_ink')): lab(r, rad(a0), rad(a1), y0, y1, fi)
 @kit('drum_full', (0.58, 0.88, 0.58), look=True)
 def drum_full(K): drum(K, 'drum_blue', 235)
@@ -171,7 +178,7 @@ def drum_empty(K): drum(K, 'drum_red', 18, ((200, 0.30, 0.055, 0.016), (318, 0.6
 @kit('gas_cylinder', (0.23, 1.46, 0.23), look=True)
 def gas_cylinder(K):
     b = K.p('bottle', 'steel', 80); R = 0.1125; body = [(0, 0.022), (0.05, 0.020), (0.082, 0.012), (0.098, 0.003), (0.106, 0.004), (R, 0.018)] + [(R, y) for y in np.linspace(0.03, 1.16, 6)]; dome = [(R * math.cos(t) ** 0.8 if t < 1.55 else 0.03, 1.16 + 0.115 * math.sin(t)) for t in np.linspace(0.05, 1.28, 14)]; b.add(lathe(body + dome + [(0.034, 1.278), (0.033, 1.292)], 72, 34), 'gas_grey')
-    b.add(fix(lathe([(R + 0.0006, 1.02), (R + 0.0006, 1.10)], 72, 180)), 'gas_green', False); b.add(lathe([(0.033, 1.285), (0.036, 1.288), (0.036, 1.312), (0.033, 1.315), (0.02, 1.315)], 40, 34), 'steel_dark', False)
+    b.add(outward(lathe([(R + 0.0006, 1.02), (R + 0.0006, 1.10)], 72, 180)), 'gas_green', False); b.add(lathe([(0.033, 1.285), (0.036, 1.288), (0.036, 1.312), (0.033, 1.315), (0.02, 1.315)], 40, 34), 'steel_dark', False)
     # the valve: a body with its outlet to one side and a hand wheel on top, inside an open guard
     b.add(merge(lathe([(0.015, 1.31), (0.015, 1.325), (0.019, 1.33), (0.019, 1.362), (0.013, 1.368), (0.012, 1.385), (0.008, 1.388), (0.008, 1.402)], 30, 34), cyl(0.0125, 0.040, n=26, along='x').move(0.030, 1.346, 0), cyl(0.0155, 0.012, n=6, along='x').move(0.046, 1.346, 0)), 'brass', False)
     a = np.linspace(0, 2 * math.pi, 49)[:-1]; w = tube(np.stack([0.026 * np.cos(a) * (1 + 0.035 * np.cos(7 * a)), 0 * a + 1.402, 0.026 * np.sin(a) * (1 + 0.035 * np.cos(7 * a))], 1), 0.0045, 10, closed=True); b.add(merge(w, *[tube([(0, 1.402, 0), (0.026 * math.cos(t), 1.402, 0.026 * math.sin(t))], 0.0034, 8) for t in (0, 2.094, 4.189)], cyl(0.009, 0.010, n=20).move(0, 1.402, 0)), 'black_metal', False)
@@ -262,7 +269,7 @@ def strap_run(a, b, w, out, t=0.0010):
 def slab_stack(K):
     T = 0.05; P = []; r = np.random.default_rng(4)
     for i in range(10):
-        dx, dz, a = (r.uniform(-0.0012, 0.0012), r.uniform(-0.0012, 0.0012), r.uniform(-0.12, 0.12)); p = K.p(f'slab_{i}', 'precast', 43.2, 2); s = V(0.597, T - 0.0006, 0.597); m = box(s, 0.004, 1, (36, 3, 36) if L.Q else (2, 1, 2)); m = worn(m, s / 2, 0.004, 0.006, 30, i, 0.0004) if L.Q else m; p.add(m.tex(1, 0, (0.31 * i, 0.17 * i)).rot('y', a).move(dx, T * (i + 0.5), dz), 'precast_face'); P.append(p); y0, y1 = T * i, T * (i + 1)
+        dx, dz, a = (r.uniform(-0.0012, 0.0012), r.uniform(-0.0012, 0.0012), r.uniform(-0.12, 0.12)); p = K.p(f'slab_{i}', 'precast', 43.2, 2); s = V(0.597, T - 0.0006, 0.597); m = box(s, 0.004, 1, (36, 3, 36) if L.Q else (2, 1, 2)); m = worn(m, s / 2, 0.0018, 0.004, 26, i, 0.0004) if L.Q else m; p.add(m.tex(1, 0, (0.31 * i, 0.17 * i)).rot('y', a).move(dx, T * (i + 0.5), dz), 'precast_face'); P.append(p); y0, y1 = T * i, T * (i + 1)
         for x in (-0.17, 0.17):
             for s_ in (-1, 1): p.add(strap_run((x, y0, s_ * 0.2995), (x, y1, s_ * 0.2995), 0.016, (0, 0, s_), 0.0008), 'strap_black', False)
             if i == 9: p.add(strap_run((x, y1 - 0.0004, -0.2995), (x, y1 - 0.0004, 0.2995), 0.016, (0, 1, 0), 0.0004), 'strap_black', False)
@@ -304,7 +311,7 @@ def timber_pack(K):
         p.mass = 972 / 90 * (2 if j < 7 else 1)
         for d in ((1, 0), (0, 1)):
             q = G.get((i + d[0], j + d[1]))
-            if q: K.join(p, q, 420, 420, n=(0, d[1], d[0]), at=(0, (j * 2 + (2 if d[1] else 1)) * h, (i - 2.5 + d[0] / 2) * w), size=(2.0, 0.09 if d[0] else 0.18))
+            if q: K.join(p, q, 1100, 1300, n=(0, d[1], d[0]), at=(0, (j * 2 + (2 if d[1] else 1)) * h, (i - 2.5 + d[0] / 2) * w), size=(2.0, 0.09 if d[0] else 0.18))
     for x in (-0.85, 0, 0.85):
         for j in range(8):
             y0, y1 = 2 * j * h, min(0.75, (2 * j + 2) * h)
@@ -347,12 +354,13 @@ def duck(K):
 @kit('boulder', (1.0, 1.0, 1.0), look=True)
 def boulder(K):
     """A block off a rock face: planes where it broke along its joints, their edges knocked off on the way down, a rough skin."""
-    b = K.p('rock', 'granite', 1410); k = 74 if L.Q else 13; t = np.tan(np.linspace(-math.pi / 4, math.pi / 4, k + 1)); U, W = np.meshgrid(t, t); r = np.random.default_rng(21); C = r.normal(size=(15, 3)); C /= np.linalg.norm(C, axis=1, keepdims=True); cut = r.uniform(0.40, 0.475, 15); S = []
+    b = K.p('rock', 'granite', 1410); k = 74 if L.Q else 13; t = np.tan(np.linspace(-math.pi / 4, math.pi / 4, k + 1)); U, W = np.meshgrid(t, t); r = np.random.default_rng(21); C = r.normal(size=(15, 3)); C /= np.linalg.norm(C, axis=1, keepdims=True); cut = r.uniform(0.40, 0.475, 15); J = r.normal(size=(4, 3)); J /= np.linalg.norm(J, axis=1, keepdims=True); jh = r.uniform(-0.25, 0.25, 4); S = []
     def skin(d):
         R = np.full(d.shape[:-1], 0.5)
         for c, h in zip(C, cut): q = d @ c; R = np.minimum(R, np.where(q > 1e-3, h / np.maximum(q, 1e-3), 9))
         P = d * R[..., None]; s = 0
-        for e in range(1): s = 0.030 * noise(P, 3.2, 4, 3) + 0.013 * noise(P, 11, 9, 4) + 0.012 * np.abs(noise(P, 6, 2, 3)) - 0.018 * np.exp(-(noise(P, 3.6, 12, 2) / 0.035) ** 2)
+        s = 0.034 * noise(P, 3.0, 4, 3) + 0.020 * noise(P, 10, 9, 5) - 0.016 * np.abs(noise(P, 5.5, 2, 4)) + 0.007 * noise(P * (1, 5, 1), 9, 6, 3)
+        for c, h in zip(J, jh): s = s - 0.022 * np.exp(-((P @ c - h + 0.012 * noise(P, 6, 15, 2)) / 0.007) ** 2) * np.clip(0.5 + noise(P, 4, 17, 2), 0, 1)          # joints that have opened, more or less straight through it
         return P * (1 + s)[..., None]
     for a in range(3):
         for sg in (1, -1):

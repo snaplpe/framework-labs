@@ -88,7 +88,7 @@ def make(name, q, only=False):
         for m, f, _ in p.parts:
             if f not in fins: fins.append(f)
             P.append((m.p - mid) * sc); nn = m.n / sc; N.append(nn / np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9)); UV.append(m.uv); T.append(m.t + n); FI.append(np.full(len(m.t), fins.index(f))); PI.append(np.full(len(m.t), i)); n += len(m.p)
-    P, N, UV, T, FI, PI = map(np.concatenate, (P, N, UV, T, FI, PI)); ground = -size[1] / 2 - (0.001 if not note.get('floats') else 9)
+    P, N, UV, T, FI, PI = map(np.concatenate, (P, N, UV, T, FI, PI)); ground = -size[1] / 2 - (0.001 if not (note.get('floats') or note.get('look')) else 9)
     # the light a point gets from all round, from a tree over the whole model; and how sharply the surface turns outwards there
     ao = np.zeros(len(P), np.uint8); pf, tf, nf = P.astype(np.float32), T.astype(np.int32), N.astype(np.float32); C.sky(_p(pf, ctypes.c_float), _p(tf, ctypes.c_int), len(tf), _p(pf, ctypes.c_float), _p(nf, ctypes.c_float), len(pf), 128 if q else 64, ctypes.c_float(0.45), ctypes.c_float(ground if ground > -8 else -1e9), _p(ao, ctypes.c_ubyte))
     _, w = np.unique(np.round(P * 1e5).astype(np.int64), axis=0, return_inverse=True); w = w.reshape(-1); e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]); d = P[e[:, 1]] - P[e[:, 0]]; l = np.linalg.norm(d, axis=1); ok = l > 1e-6; e, d, l = e[ok], d[ok], l[ok]; s = np.zeros(w.max() + 1); c = np.zeros(w.max() + 1); np.add.at(s, w[e[:, 0]], -(N[e[:, 0]] * d).sum(1) / l); np.add.at(c, w[e[:, 0]], 1); np.add.at(s, w[e[:, 1]], (N[e[:, 1]] * d).sum(1) / l); np.add.at(c, w[e[:, 1]], 1); edge = np.clip(s / np.maximum(c, 1) * 2.4, 0, 1)[w]

@@ -82,7 +82,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
 
   // ---------- finishes ----------
   const loader = new THREE.TextureLoader(), maps = new Map<string, THREE_NS.Texture>();
-  const map = (name: string, kind: 'color' | 'normal' | 'orm', use: (t: THREE_NS.Texture) => void) => { const url = `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${kind}.webp`; let t = maps.get(url); if (!t) { t = loader.load(url); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = env.aniso; if (kind === 'color') t.colorSpace = THREE.SRGBColorSpace; maps.set(url, t); } use(t); };
+  const map = (name: string, kind: 'color' | 'normal' | 'orm', use: (t: THREE_NS.Texture) => void) => { const url = `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${kind}.webp`; let t = maps.get(url); if (!t) { t = loader.load(url); t.wrapS = t.wrapT = TEXTURES[name]?.once ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.anisotropy = env.aniso; if (kind === 'color') t.colorSpace = THREE.SRGBColorSpace; maps.set(url, t); } use(t); };
   const HEAD = 'varying vec4 vTint; varying vec4 vSurf; uniform float uClock;\n';
   function treat(m: THREE_NS.MeshStandardMaterial, k: string, rig: Rig | null = null) {
     m.onBeforeCompile = (sh) => {

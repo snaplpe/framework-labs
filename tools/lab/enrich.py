@@ -8,7 +8,8 @@ The overall colour stays that of the light version, so that the two look like th
 """
 import os, re, sys
 import numpy as np, cv2
-HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE + '/forge'); from pack import write
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE + '/forge'); from pack import normal, raking, small, srgb, u8
+from PIL import Image
 RAW = HERE + '/out/raw2'; DEST = HERE + '/../../public/textures/lab/max'; SEE = HERE + '/out/max'; os.makedirs(SEE, exist_ok=True)
 src = open(HERE + '/pack_textures.py').read(); MAPS = {m.group(1): tuple(float(x) for x in m.group(2).split(',')) for m in re.finditer(r"'(\w+)': \(([-\d., e]+)\)", src)}      # width, height (m), depth of the relief (m), metal, shade in the hollows
 
@@ -34,7 +35,7 @@ def lin(h): x = np.array([(h >> 16) & 255, (h >> 8) & 255, h & 255]) / 255; retu
 def wood(f, c, z, r, fibre=0.07, fleck=0.0, streak=0.05, deep=2.2e-5, checks=0.0, blot=0.03):
     a = f.band(2.5e-4, 1.6e-3, 0.018, 1, 0.7); b = f.band(1.5e-3, 1.2e-2, 0.03, 1, 0.8); m = f.band(0.05, 0.5, 0.5, 1); g = f.band(2.5e-4, 8e-4, 0.12, 1, 0.3); c = lum(c, fibre * 0.5 * a + streak * 0.5 * b + blot * 0.5 * m + 0.018 * g); z = z + deep * (a * 0.7 + 0.5 * b + 0.5 * g); r = r + 0.035 * a + 0.02 * b
     if fleck: k = f.specks(1.6e-4, 5e-4, fleck, 0.045, 1); c = lum(c, -0.42 * k); z = z - 6e-5 * k; r = r + 0.10 * k
-    if checks: k = f.lines(0.012, 1.1, checks, 0.02, 1); c = lum(c, -0.6 * k); z = z - 2.5e-4 * k
+    if checks: k = f.specks(3e-4, 9e-4, checks * 0.02, 0.012, 1, 0.5); c = lum(c, -0.45 * k); z = z - 1.6e-4 * k
     return c, z, r
 def ends(f, c, z, r, saw=2.4e-3):
     a = f.band(2e-4, 1.2e-3, slope=0.4); y = f.H / f.h * np.arange(f.h)[:, None]; x = f.W / f.w * np.arange(f.w)[None]; s = np.sin((x * 0.97 + y * 0.24 + 3e-4 * f.band(5e-3, 5e-2)) * 2 * np.pi / saw); p = f.specks(1.5e-4, 5e-4, 0.05); return lum(c, 0.05 * a + 0.03 * s - 0.25 * p), z + 2.5e-5 * a + 1.6e-5 * s - 5e-5 * p, r + 0.03 * a
@@ -50,7 +51,7 @@ def concrete(f, c, z, r): c, z, r = mineral(f, c, z, r, 0.055, 6e-5, 0.07, 0.09,
 def precast(f, c, z, r): return mineral(f, c, z, r, 0.05, 5e-5, 0.045, 0.05, 0.0018, 5e-4, 0.03, 0.05, 0.006)
 def brick(f, c, z, r, joints=None):
     a = f.band(2.5e-4, 1.2e-3, slope=0.4); y = f.band(8e-4, 6e-3, 0.18, 1, 0.8); b = f.band(4e-3, 0.03); k = f.specks(4e-4, 1.6e-3, 0.012, 0.4, 1); w = f.specks(3e-4, 9e-4, 0.003); burnt = np.clip(f.band(0.03, 0.22) - 0.75, 0, 1.2); m = 1.0 if joints is None else 1 - joints
-    c = lum(c, m * (0.05 * a + 0.06 * y + 0.05 * b - 0.35 * k - 0.32 * burnt)); c = tint(c, (0.66, 0.60, 0.52), 0.75 * w * m); z = z + m * (3.5e-5 * a + 1.1e-4 * y + 6e-5 * b - 3.5e-4 * k); r = r + m * (0.04 * a + 0.05 * y - 0.05 * burnt)
+    c = lum(c, m * (0.045 * a + 0.028 * y + 0.045 * b - 0.30 * k - 0.20 * burnt)); c = tint(c, (0.66, 0.60, 0.52), 0.75 * w * m); z = z + m * (3.5e-5 * a + 6.5e-5 * y + 6e-5 * b - 3.0e-4 * k); r = r + m * (0.04 * a + 0.05 * y - 0.05 * burnt)
     if joints is not None: s = f.band(3e-4, 1.4e-3, slope=0.3); e = f.specks(4e-4, 1.4e-3, 0.02); c = lum(c, joints * (0.09 * s + 0.05 * f.band(0.01, 0.12) - 0.30 * e)); z = z + joints * (1.0e-4 * s - 4e-4 * e); sm = f.specks(4e-3, 0.03, 0.02, soft=0.8) * m; c = tint(c, (0.50, 0.47, 0.42), 0.30 * sm)
     return c, z, r
 def joints_of(c, grey):
@@ -64,7 +65,7 @@ def steel(f, c, z, r):
 def cast(f, c, z, r): a = f.band(5e-4, 2.6e-3, slope=0.5); b = f.band(4e-3, 0.03); p = f.specks(5e-4, 1.8e-3, 0.006); return lum(c, 0.08 * a + 0.06 * b - 0.3 * p), z + 1.1e-4 * a + 1.2e-4 * b - 4e-4 * p, r + 0.04 * a + 0.04 * b
 def galv(f, c, z, r): v, d = f.cells(0.013); q, _ = f.cells(0.005); a = f.band(3e-4, 2e-3, 0.4, 1); m = f.band(0.05, 0.5); return lum(c, 0.26 * (v - 0.5) + 0.07 * (q - 0.5) + 0.03 * a + 0.05 * m), z + 4e-6 * a, r + 0.16 * (v - 0.5) + 0.03 * a
 def drawn(f, c, z, r): a = f.band(1.6e-4, 9e-4, 0.008, 1, 0.5); b = f.band(1e-3, 0.01, 0.01, 1); m = f.band(0.05, 0.6); d = f.specks(1.2e-4, 4e-4, 0.0015, 0.3, 0.3); return lum(c, 0.035 * a + 0.03 * b + 0.03 * m), z + 5e-6 * a - 2e-5 * d, r + 0.05 * a + 0.03 * b
-def lead(f, c, z, r): a = f.band(4e-4, 3e-3); b = f.band(0.01, 0.09); s = f.specks(1.5e-4, 5e-4, 0.004, 0.05, 1) + f.specks(1.5e-4, 5e-4, 0.003, 1, 0.05); return lum(c, 0.05 * a + 0.10 * b + 0.35 * s), z + 2.5e-5 * a + 7e-5 * b - 3e-5 * s, r + 0.05 * b - 0.12 * s
+def lead(f, c, z, r): a = f.band(4e-4, 3e-3); b = f.band(0.01, 0.09); s = f.specks(1.5e-4, 5e-4, 0.004, 0.05, 1) + f.specks(1.5e-4, 5e-4, 0.003, 1, 0.05); return lum(c, 0.04 * a + 0.045 * b + 0.25 * s), z + 2.5e-5 * a + 7e-5 * b - 3e-5 * s, r + 0.04 * b - 0.12 * s
 def board(f, c, z, r): return mineral(f, c, z, r, 0.03, 1.6e-5, 0.02, 0.02, 0, 0)
 def plastic(f, c, z, r): a = f.band(4e-4, 2.5e-3); b = f.band(0.02, 0.3); s = f.specks(1.2e-4, 4e-4, 0.0008, 0.03, 1); return lum(c, 0.015 * a + 0.03 * b + 0.10 * s), z + 8e-6 * a - 8e-6 * s, r + 0.04 * a + 0.05 * b
 def strands(f, c, z, r): return wood(f, c, z, r, 0.07, 0.010, 0.04, 3.0e-5, 0, 0.03)
@@ -82,12 +83,19 @@ def stained(f, c, z, r): return wood(f, c, z, r, 0.16, 0.012, 0.12, 5e-5, 0.03)
 KINDS = dict(steel=steel, checker=steel, rebar=steel, aluminium=drawn, stainless=drawn, galv=galv, castiron=cast, lead=lead, timber=soft, glulam=soft, lvl=soft, clt=soft, spruce_ply=ply, plywood=ply, oak=oak, pole=soft, bamboo=soft, wpc=soft, cladding=stained, osb=strands, chipboard=strands, timber_end=ends, oak_end=ends, endgrain=ends, glulam_end=ends, lvl_end=ends, clt_edge=ends, clt_end=ends, plywood_edge=ends, osb_edge=ends, bamboo_end=ends, mdf_edge=ends,
   concrete=concrete, precast=precast, slabstack=precast, render=render, fibrecement=board, drywall=paper, drywall_core=board, mdf=board, blockwork=blockwork, brick=brick, brickwork=brickwork, brickpack=brick, sandstone=stone, granite=polished, claytile=clay, rooftile=clay, membrane=plastic, foam=board, pvc=plastic, gfrp=plastic, cfrp=plastic, hessian=cloth, wovenpp=cloth, kraft=paper, drum=plastic, ibc=plastic, packend=ends)
 
+def save(name, W, H, z, c, r, ao, metal, size):
+    """The colour and the relief at full size; shade, roughness and metal, which change more slowly, at half of it."""
+    n = normal(z, W, H); flip = lambda a: Image.fromarray(a[::-1]); c, n = small(c, size), small(n.astype(np.float32), size); n /= np.linalg.norm(n, axis=2, keepdims=True); half = max(64, size // 2) if c.shape[0] > 256 else size; mt = np.full_like(r, metal) if np.isscalar(metal) else metal.astype(np.float32)
+    flip(u8(srgb(c))).save(f'{DEST}/{name}_color.webp', quality=80, method=5); flip(u8(n * .5 + .5)).save(f'{DEST}/{name}_normal.webp', quality=70, method=5); flip(u8(np.dstack([small(x.astype(np.float32), half) for x in (ao, r, mt)]))).save(f'{DEST}/{name}_orm.webp', quality=78, method=5)
+    p = raking(c, n, small(ao.astype(np.float32), size), small(r.astype(np.float32), size)); k = min(size, 1000); Image.fromarray(u8(np.hstack([srgb(c)[-k:, :k], p[-k:, :k]]))[::-1]).save(f'{SEE}/{name}.jpg', quality=90)
+SIZE = dict(wovenpp=2048, hessian=1024, chipboard=2048, sandstone=3072, castiron=2048, gfrp=2048, pole=3072, galv=2048, steel=3072, aluminium=2048, blockwork=3072, membrane=1024, drywall=1024, rooftile=3072)
+
 def blur(a, k): return cv2.GaussianBlur(a, (0, 0), k)
 def one(name):
     W, H, dep, metal, occ = MAPS[name]; c = np.load(f'{RAW}/{name}_col.npy').astype(np.float32); d = np.load(f'{RAW}/{name}_dat.npy').astype(np.float32); h, w = c.shape[:2]; mean = c.reshape(-1, 3).mean(0); z = d[..., 0] * dep; r = d[..., 1]; f = Field((h, w), W, H)
     got = KINDS[name](f, c, z, r); c, z, r = got[:3]; m = metal * got[3] if len(got) > 3 else metal; c = np.clip(c * (mean / np.maximum(c.reshape(-1, 3).mean(0), 1e-5)), 0, 1); r = np.clip(r, 0.05, 1)
     px = W / w; s = max(1.0, 0.004 / px); rel = max(dep, 4e-4); ao = np.clip(1 - occ * np.clip(blur(z, s) - z, 0, None) / rel * 1.8, 0.45, 1)      # hollows a few millimetres across see less light
-    return write(name, DEST, W, H, z, c, r, ao, m, w, f'{SEE}/{name}.jpg', q=80)
+    save(name, W, H, z, c, r, ao, m, min(w, SIZE.get(name, w)))
 if __name__ == '__main__':
     names = sys.argv[1:] or list(KINDS); tot = 0
     for n in names:
