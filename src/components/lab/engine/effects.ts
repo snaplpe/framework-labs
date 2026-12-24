@@ -9,7 +9,7 @@ import { SCREEN, UNPRINT, type Air, type Post } from './post';
 
 type T3 = typeof THREE_NS;
 type Vec3 = [number, number, number];
-interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; base(): THREE_NS.Color; target(): THREE_NS.Vector3; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; post: Post; maps: string; drops: number; hueOf(mat: unknown): Hue }
+interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; base(): THREE_NS.Color; target(): THREE_NS.Vector3; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; post: Post; maps: string; drops: number; hueOf(mat: unknown): Hue; dusty(mat: unknown): number }
 
 // what the sky and the light do: [sky colour, how far towards it, sunlight left, fog distance]
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -69,11 +69,11 @@ export function createEffects(THREE: T3, env: Env) {
   function kickUp(run: HazardRun | null, sim: Sim, dt: number, c: Vec3) {
     const wetly = !!run?.flow, raining = !!run && run.rain > 0.3;
     for (const e of sim.events) {
-      if (e.type === 'smash' && e.speed + e.area > 0) { const a = Math.min(1, 0.25 + 0.5 * e.area + 0.05 * e.hard) * (wetly ? 0.08 : raining ? 0.35 : 1); dust.puff(e.point, a, clamp(0.45 + 1.1 * Math.sqrt(e.area), 0.5, 1.8), env.hueOf(e.mat), [e.dir[0] * e.speed * 0.25, 0.4, e.dir[2] * e.speed * 0.25]); }
+      if (e.type === 'smash' && e.area > 0) { const a = Math.min(1, 0.25 + 0.5 * e.area + 0.05 * e.hard) * env.dusty(e.mat) * (wetly ? 0.08 : raining ? 0.35 : 1); dust.puff(e.point, a, clamp(0.45 + 1.1 * Math.sqrt(e.area), 0.5, 1.8), env.hueOf(e.mat), [e.dir[0] * e.speed * 0.25, 0.4, e.dir[2] * e.speed * 0.25]); }
       else if (wetly) continue; else if (e.type === 'crush') dust.puff(e.point, 0.8, 1, env.hueOf(e.mat), [0, 0.5, 0]); else if (e.type === 'fracture' && !e.mat.ductile) dust.puff(e.point, 0.16, 0.55, 2);
     }
     if (!wetly) for (const o of sim.objects) {                 // (things that come down: how fast they were falling a moment ago against now)
-      if (o.cl.asleep || o.cl.anchored || o.held) continue; const v = o.body.linvel(), was = falling.get(o) ?? 0, big = 4 * o.half[0] * o.half[2]; falling.set(o, v.y); if (was < -1.6 && v.y > 0.35 * was && o.mass > 6 && big > 0.05) dust.puff([o.wp[0], Math.max(env.floorY + 0.15, o.wp[1] - 0.5 * o.half[1]), o.wp[2]], Math.min(0.9, 0.012 * Math.abs(was) * Math.sqrt(o.mass)) * (raining ? 0.4 : 1), clamp(0.6 * Math.sqrt(big) + 0.35, 0.5, 1.8), o.wp[1] - env.floorY < 0.8 && o.mass > 40 ? 0 : env.hueOf(o.mat));
+      if (o.cl.asleep || o.cl.anchored || o.held) continue; const v = o.body.linvel(), was = falling.get(o) ?? 0, big = 4 * o.half[0] * o.half[2]; falling.set(o, v.y); if (was < -1.6 && v.y > 0.35 * was && o.mass > 6 && big > 0.05) dust.puff([o.wp[0], Math.max(env.floorY + 0.15, o.wp[1] - 0.5 * o.half[1]), o.wp[2]], Math.min(0.9, 0.012 * Math.abs(was) * Math.sqrt(o.mass)) * (raining ? 0.4 : 1) * (0.25 + 0.75 * env.dusty(o.mat)), clamp(0.6 * Math.sqrt(big) + 0.35, 0.5, 1.8), o.wp[1] - env.floorY < 0.8 && o.mass > 40 ? 0 : env.hueOf(o.mat));
     }
     if (run?.kind === 'earthquake' && !run.done) {
       const v = Math.hypot(run.ground[0] - prevG[0], run.ground[2] - prevG[2]) / Math.max(dt, 1e-3); quakeV += (v - quakeV) * 0.2;

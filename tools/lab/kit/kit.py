@@ -43,6 +43,20 @@ def reduced(P, most=20):
     for q in np.vstack([box / np.sqrt(3), d]): j = int(np.argmax(H @ (q / np.maximum(s, 0.05)))); (j in idx) or idx.append(j)
     return H[idx[:most]]
 
+def joined(sets):
+    """Bodies that lie side by side (the planks of a table top) become one, wherever that fills in next to nothing."""
+    def hv(P):
+        e = P.max(0) - P.min(0); k = int(np.argmin(e)); return ConvexHull(P if e[k] > 1e-3 else np.vstack([P + np.eye(3)[k] * 5e-4, P - np.eye(3)[k] * 5e-4])).volume
+    S = [reduced(P, 24) for P in sets]; V = [hv(P) for P in S]; go = True
+    while go and len(S) > 1:
+        go = False
+        for i in range(len(S)):
+            for j in range(i + 1, len(S)):
+                U = np.vstack([S[i], S[j]]); v = hv(U)
+                if v < 1.07 * (V[i] + V[j]) + 1e-7: S[i] = reduced(U, 24); V[i] = v; del S[j], V[j]; go = True; break
+            if go: break
+    return [S[i] for i in np.argsort(V)[::-1]]
+
 def faces(H):
     """The flat faces of a convex body, as lists of its corners going anticlockwise seen from outside."""
     h = ConvexHull(H); out = []; used = np.zeros(len(h.simplices), bool); c = H[h.vertices].mean(0)
@@ -83,7 +97,7 @@ def physics(K, mid, sc, size, note):
             if h is False: continue
             if isinstance(h, Mesh): P = (h.p - mid) * sc
             v = np.prod(np.maximum(P.max(0) - P.min(0), 0.004)); big.append((v, P))
-        big += [(np.prod(np.maximum(b.hi() - b.lo(), 0.004)), (b.p - mid) * sc) for b in p.bulk]; big.sort(key=lambda x: -x[0]); big = [x for x in big if x[0] > 0.03 * big[0][0]][:6] if big else [(1, W.p)]; hulls = [reduced(P, 20 if len(big) < 3 else 14) for _, P in big]
+        big += [(np.prod(np.maximum(b.hi() - b.lo(), 0.004)), (b.p - mid) * sc) for b in p.bulk]; big.sort(key=lambda x: -x[0]); big = [(1, q) for q in joined([P for v, P in big if v > 0.03 * big[0][0]][:16])][:6] if big else [(1, W.p)]; hulls = [reduced(P, 20 if len(big) < 3 else 14) for _, P in big]
         vol = sum(ConvexHull(h).volume for h in hulls); mass = p.mass if p.mass is not None else sum(m.vol() for _, m, _ in ms) * float(np.prod(sc)) * RHO.get(p.key, 1000); tot += mass; hulls = [np.round(h, 4) for h in hulls]; pcs.append(dict(n=p.name, k=p.key, m=round(float(mass), 3), split=p.split, h=[[[float(x) for x in q.ravel()], faces(q)] for q in hulls]))
     js = []
     for j in K.joints:

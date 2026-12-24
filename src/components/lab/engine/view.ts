@@ -530,6 +530,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const groundWas: Vec3 = [0, 0, 0];
   function scatter(ev: (typeof sim.events)[number]) {
     const free = Math.max(60, debris.room - debris.count);
+    if (ev.type === 'smash' && !ev.area) return;            // (it came apart at a joint: nothing has broken)
     if (ev.type === 'smash' || ev.type === 'crush') {
       const hard = ev.type === 'crush' ? 1.6 : Math.min(8, ev.hard), v: Vec3 = ev.type === 'smash' ? [ev.dir[0] * ev.speed * 0.22, ev.dir[1] * ev.speed * 0.22, ev.dir[2] * ev.speed * 0.22] : [0, 0, 0], b = bitOf(matKey.get(ev.mat) ?? ''); let left = Math.min(1400, 0.35 * free);
       for (const o of ev.parts) if (isChunk(o) && left > 0) left -= debris.crumbs(o, b, hard, v, Math.min(left, 260));
@@ -898,8 +899,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const yaw = (a: number): Quat => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
   let hazard: HazardRun | null = null;               // the disaster being simulated (see further down)
   let picked = false;                                // has the user chosen a part themselves since the scene was set up?
+  const DUSTY: Record<string, number> = { concrete: 1, brick: 1, clay: 0.85, plaster: 1, sandstone: 1, granite: 0.7, wood: 0.4, board: 0.45, foam: 0.12, glass: 0.08, dice: 0.08, plastic: 0.04, metal: 0.03 };       // how much of a cloud it makes when it breaks
   const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
-  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf });
+  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05 });
   function starter() {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
     hazard = null; picked = false;

@@ -430,7 +430,10 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     o.friction = K.friction ?? mat.friction; o.bounce = K.bounce ?? 0.03; o.J = boxI(mass, d[0], d[1], d[2]);
     if (kit) {
       // Furniture and fittings: other things meet the pieces it is made of, not the space between them
-      o.cm = [...kit.c]; o.J = [...kit.I]; const big = kit.cells.map((q) => { const e = extent(q.s); return { q, e, l: Math.max(e.hi[0] - e.lo[0], e.hi[1] - e.lo[1], e.hi[2] - e.lo[2]) }; }).filter((x) => x.l > 0.07).sort((a, b) => b.l - a.l).slice(0, 26);
+      o.cm = [...kit.c]; o.J = [...kit.I]; const every = kit.cells.map((q) => { const e = extent(q.s); return { q, e, l: Math.max(e.hi[0] - e.lo[0], e.hi[1] - e.lo[1], e.hi[2] - e.lo[2]), out: false }; });
+      // (all that it stands on or sticks out with, and of what lies between only the bigger pieces)
+      for (let k = 0; k < 3; k++) { const lo = Math.min(...every.map((x) => x.e.lo[k])), hi = Math.max(...every.map((x) => x.e.hi[k])); for (const x of every) if (x.l > 0.03 && (x.e.lo[k] < lo + (k === 1 ? 0.012 : 0.004) || x.e.hi[k] > hi - 0.004)) x.out = true; }
+      const rest = every.filter((x) => !x.out && x.l > 0.07).sort((a, b) => b.l - a.l), must = every.filter((x) => x.out), big = [...must, ...rest.slice(0, Math.max(8, 30 - must.length))];
       for (const { q, e } of big.length ? big : kit.cells.slice(0, 1).map((q) => ({ q, e: extent(q.s) }))) {
         const pts = new Float32Array(3 * q.s.v.length), h: Vec3 = [(e.hi[0] - e.lo[0]) / 2, (e.hi[1] - e.lo[1]) / 2, (e.hi[2] - e.lo[2]) / 2], c: Vec3 = [...q.c]; q.s.v.forEach((v, i) => pts.set([v[0] - c[0], v[1] - c[1], v[2] - c[2]], 3 * i));
         o.shapes.push(shape(() => R.ColliderDesc.convexHull(pts) ?? R.ColliderDesc.cuboid(h[0], h[1], h[2]), c)); o.feel.push({ c: [(e.lo[0] + e.hi[0]) / 2, (e.lo[1] + e.hi[1]) / 2, (e.lo[2] + e.hi[2]) / 2], q: QI, h, exact: false, v: q.s.v.map((v): Vec3 => [...v]) });
@@ -1173,7 +1176,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const w = wholeOf(o); if (!w?.kit) return []; const cells = isChunk(o) ? o.cells : w.kit.cells, src = isChunk(o) ? o.bonds : w.kit.bonds, bonds = src.map((b) => (lets.has(b) ? { ...b, k: 0 } : { ...b })), b0 = Array.from(lets)[0], P = add(o.wp, qrot(o.wr, sub(b0.c, isChunk(o) ? o.home : [0, 0, 0]))), fr = frames.get(o)!, q = o.wr, dir = qrot(q, b0.n);
     // each bit goes on with the speed it had already picked up against the rest
     const drift = (g: number[]): [Vec3, Vec3] => { let m = 0; const v: Vec3 = [0, 0, 0], u: Vec3 = [0, 0, 0]; for (const i of g) { const nd = fr.st.nodes[fr.node[i]], k = cells[i].vol * cells[i].rho!; m += k; for (let j = 0; j < 3; j++) { v[j] += k * nd.v[j]; u[j] += k * nd.v[3 + j]; } } const s = 1 / m, c = Math.min(1, 1.5 / Math.max(1e-6, len(v) * s)), d = Math.min(1, 6 / Math.max(1e-6, len(u) * s)); return [qrot(q, scale(v, s * c)), qrot(q, scale(u, s * d))]; };
-    const first = !isChunk(o), parts = apart(o, w, cells, bonds, null, 0, drift); events.push({ type: 'smash', point: P, dir, speed: 0.3, label: o.label, mat: lib[cells[b0.a].mat!] ?? o.mat, area: 0.2 * b0.A, size: 0.05, hard: 1, first, parts }); return parts;
+    const first = !isChunk(o), parts = apart(o, w, cells, bonds, null, 0, drift); events.push({ type: 'smash', point: P, dir, speed: 0.3, label: o.label, mat: lib[cells[b0.a].mat!] ?? o.mat, area: 0, size: 0.05, hard: 1, first, parts }); return parts;
   }
   // More weight on it than it was made to carry: the joints under the load give, most of them at once
   function collapse(o: Block): Part[] {

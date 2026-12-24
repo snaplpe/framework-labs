@@ -217,6 +217,21 @@ def cushion(s, puff=0.45, r=0.03, piping=0.0, crease=0.004, seed=1, n=26, corner
     m = [fix(x) for x in out]; g = merge(m)
     if piping: c = np.concatenate([np.stack([X[0], Z[0]], 1), np.stack([X[1:, -1], Z[1:, -1]], 1), np.stack([X[-1, ::-1][1:], Z[-1, ::-1][1:]], 1), np.stack([X[::-1, 0][1:-1], Z[::-1, 0][1:-1]], 1)]) * (h[0], h[2]); g = merge(g, tube(np.stack([c[:, 0], np.zeros(len(c)), c[:, 1]], 1), piping, 8, closed=True))
     return g
+def loft(rings, cap0=True, cap1=True, smooth_=60):
+    """A skin over a stack of closed outlines (each the same number of points, in 3D, going round anticlockwise seen from above, from the bottom up)."""
+    R = np.array(rings, float); k = R.shape[1]; P = np.concatenate([R, R[:, :1]], 1); m = fix_grid(grid(P, wrap_u=True), R.mean(1)); out = [m]
+    for i, on, up in ((0, cap0, -1), (-1, cap1, 1)):
+        if on: c = R[i].mean(0); q = np.stack([P[i], np.repeat(c[None], k + 1, 0)]); g = grid(q, np.stack([q[..., 0], q[..., 2]], 2)); n = np.cross(R[i][k // 4] - c, R[i][0] - c); n = n / max(np.linalg.norm(n), 1e-9); n = n * up if n[1] >= 0 else -n * up; g.n[:] = n; out.append(fix(g))
+    return merge(out)
+def fix_grid(m, centres):
+    """Turns a skin inside out if it faces its own axis."""
+    c = centres[np.argmin(np.abs(m.p[:, 1:2] - centres[None, :, 1]), 1)]; o = ((m.p - c) * (1, 0, 1) * m.n).sum(1).mean(); m = m if o >= 0 else Mesh(m.p, -m.n, m.uv, m.t); return fix(m)
+def oval(rx, rz, y=0.0, n=40, power=2.0, z=0.0, back=None, x=0.0):
+    """An outline between an ellipse (power 2) and a box (higher), rx by rz about (x, y, z); `back`: another depth for the half behind."""
+    n = seg(n, max(10, n // 3)); a = np.linspace(0, 2 * math.pi, n + 1)[:-1]; c, s = np.cos(a), np.sin(a); f = lambda v: np.sign(v) * np.abs(v) ** (2 / power); X, Z = f(c) * rx, -f(s) * rz; Z = np.where(Z < 0, Z * ((back if back is not None else rz) / rz), Z); return np.stack([X + x, np.full(n, y), Z + z], 1)
+def fabric(name, tex=None):
+    """A piece of cloth that was dropped in Blender (cloth.py): x across, y up, z towards the front."""
+    d = np.load(f'{HERE}/cloth/{name}.npz'); v, t = (d['v'], d['t']) if Q else (d['vl'], d['tl']); m = shade(v, t, 178); m.uv = m.p[:, [0, 2]] + np.stack([m.p[:, 1] * 0.7 * np.sign(m.p[:, 0]), m.p[:, 1] * 0.7 * np.sign(m.p[:, 2])], 1) if tex is None else tex(m.p); return m
 def leaf(l=0.06, w=0.03, curl=0.2, fold=0.25, n=6, tip=1.6):
     """One leaf from 0 along +x, its face up. Texture: 0..1 along, 0..1 across."""
     n = seg(n, 2); t = np.linspace(0, 1, n + 1); a = np.sin(np.pi * t ** 0.8) ** 0.8 * (1 - t ** 6 * 0.3); a[0] = 0.04; a[-1] = 0; rows = []

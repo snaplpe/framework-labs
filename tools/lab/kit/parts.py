@@ -51,3 +51,28 @@ def plant(piece, fin, base, height, spread, leaves, size=0.06, seed=1, droop=0.3
 def tap(spout=0.16, h=0.18, r=0.011):
     """A mixer tap standing on 0, its spout towards +z."""
     p = smooth([(0, 0, 0), (0, h, 0), (0, h, spout), (0, h - 0.045, spout)], 0.05, 10); return merge(tube(p, r, 20), cyl(r * 2.0, 0.006, n=32, bevel=0.0015).move(0, 0.003, 0), cyl(r * 1.35, 0.05, n=28).move(0, 0.028, 0), cyl(r * 1.15, 0.012, n=24, bevel=0.0015).move(0, h - 0.048, spout), tube([(r * 1.2, 0.038, 0), (r * 1.2 + 0.03, 0.040, 0)], 0.007, 14), tube([(r * 1.2 + 0.024, 0.040, 0), (r * 1.2 + 0.030, 0.10, 0.012)], 0.0042, 12, round_end=True))
+def shell_box(piece, w, h, d, t, fin, y0=0, z0=0, liner=None, front=0.0, r=0.012, hull=True):
+    """A cabinet open at the front (towards +z), its back at -d/2: sides, top, bottom, back; `liner`: another skin inside. The physics takes it for a solid block unless told otherwise."""
+    y = y0 + h / 2
+    for m in (box((t, h, d), r, 3).move(-w / 2 + t / 2, y, z0), box((t, h, d), r, 3).move(w / 2 - t / 2, y, z0), box((w - 0.002, t, d - 0.002), r, 3).move(0, y0 + h - t / 2, z0), box((w - 0.002, t, d - 0.002), r, 3).move(0, y0 + t / 2, z0), box((w - 0.004, h - 0.004, t), 0.002).move(0, y, z0 - d / 2 + t / 2)): piece.add(m, fin, False)
+    if liner:
+        W, H, D = w - 2 * t, h - 2 * t, d - t; e = 0.0015
+        for m in (box((e, H, D), 0, 0).move(-W / 2 + e / 2, y, z0 + t / 2), box((e, H, D), 0, 0).move(W / 2 - e / 2, y, z0 + t / 2), box((W, e, D), 0, 0).move(0, y + H / 2 - e / 2, z0 + t / 2), box((W, e, D), 0, 0).move(0, y - H / 2 + e / 2, z0 + t / 2), box((W, H, e), 0, 0).move(0, y, z0 - d / 2 + t + e / 2)): piece.add(m, liner, False)
+    if hull: piece.bulk.append(box((w, h, d), 0, 0).move(0, y, z0))
+def shaker(w, h, fin, t=0.02, rail=0.075, r=0.0018):
+    """A framed door or drawer front, its back at z = 0."""
+    a, b = box((rail, h, t), r, 2, along=1), box((w - 2 * rail + 0.0006, rail, t), r, 2, along=0); q = sweep([(0, 0), (.006, 0), (0, .007)], [(-(w / 2 - rail), -(h / 2 - rail), t * .55), ((w / 2 - rail), -(h / 2 - rail), t * .55), ((w / 2 - rail), (h / 2 - rail), t * .55), (-(w / 2 - rail), (h / 2 - rail), t * .55)], True, up=(0, 0, 1)) if L.Q else None
+    return merge(a.move(-(w - rail) / 2, 0, t / 2), a.move((w - rail) / 2, 0, t / 2), b.move(0, (h - rail) / 2, t / 2), b.move(0, -(h - rail) / 2, t / 2), box((w - 2 * rail + .004, h - 2 * rail + .004, t * 0.55), 0, 0, along=1).move(0, 0, t * 0.275), q)
+def cabinet(K, w, h, d, y0, fin='white', shelves=(0.5,), z0=0.0, T=1100, t=0.018, pre='', x0=0.0, top=False):
+    """A chipboard cabinet that comes apart into its boards. Its pieces by name."""
+    P = {}
+    for s in (-1, 1): p = P['side_' + 'lr'[s > 0]] = K.p(f"{pre}side_{'lr'[s > 0]}", 'chipboard', None, 2 if h > 1.2 else 1); p.add(box((t, h, d), 0.0008, 1, along=1).move(x0 + s * (w / 2 - t / 2), y0 + h / 2, z0), fin)
+    b = P['bottom'] = K.p(pre + 'bottom', 'chipboard'); b.add(box((w - 2 * t, t, d - 0.002), 0.0006, 1).move(x0, y0 + t / 2, z0), fin)
+    k = P['back'] = K.p(pre + 'back', 'plywood', w * h * 0.006 * 700); k.add(box((w - 0.01, h - 0.01, 0.006), 0, 0).move(x0, y0 + h / 2, z0 - d / 2 + 0.012), fin)
+    if top: u = P['top'] = K.p(pre + 'top', 'chipboard'); u.add(box((w - 2 * t, t, d - 0.002), 0.0006, 1).move(x0, y0 + h - t / 2, z0), fin)
+    else:
+        u = P['top'] = K.p(pre + 'rails', 'chipboard')
+        for z in (-d / 2 + 0.06, d / 2 - 0.05): u.add(box((w - 2 * t, t, 0.09), 0.0006, 1).move(x0, y0 + h - t / 2, z0 + z), fin)
+    for i, f in enumerate(shelves): s = P[f'shelf_{i}'] = K.p(f'{pre}shelf_{i}', 'chipboard'); s.add(box((w - 2 * t - 0.001, t, d - 0.05), 0.0006, 1).move(x0, y0 + h * f, z0 - 0.012), fin); [K.join(P[q], s, 260, 700) for q in ('side_l', 'side_r')]
+    for q in ('side_l', 'side_r'): K.join(P[q], b, T, T * 1.5); K.join(P[q], u, T * 0.8, T * 1.3); K.join(P[q], k, 500, 900)
+    return P
