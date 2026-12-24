@@ -51,6 +51,9 @@ export const MATERIALS = {
   clt_brick: { name: 'CLT, brick-faced', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 790, friction: 0.50, brittle: true, ductile: false },
   clt_clad: { name: 'CLT, timber-clad', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 555, friction: 0.50, brittle: true, ductile: false },
   clt_tiles: { name: 'CLT, tiled', E: 11e9,  strength: 24e6,  shear: 1.1e6, limit: 'bending strength', density: 815, friction: 0.50, brittle: true, ductile: false },
+  // a stud partition: 12.5 mm board each side of 70 mm studs at 600, 26 kg/m2. Figures for the whole thickness taken as solid, giving the bending
+  // strength (2.6 kNm a panel) and stiffness of the studs
+  studwall:  { name: 'Plasterboard on studs',      E: 0.42e9, strength: 1.3e6, comp: 2.2e6, shear: 0.2e6, limit: 'bending strength', density: 260, friction: 0.50, brittle: true, ductile: false },
   osb:       { name: 'OSB/3',                      E: 4.9e9, strength: 16.4e6, shear: 1.0e6, limit: 'bending strength', density: 600, friction: 0.55, brittle: true, ductile: false },
   bamboo:    { name: 'Bamboo culm',                E: 17e9,  strength: 60e6,  shear: 6e6,   limit: 'bending strength', density: 700, friction: 0.45, brittle: true, ductile: false },
   wpc:       { name: 'Wood-plastic composite',     E: 3.5e9, strength: 22e6,  shear: 8e6,   limit: 'bending strength', density: 1250, friction: 0.50, brittle: true, ductile: false },
@@ -729,7 +732,7 @@ export const MEMBERS = {
   roof_panel:  { label: 'Flat roof panel',           size: '160 mm', material: 'clt', L: 4.8, section: S.roof_panel, skin: { face: 'membrane', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
   roof_tiles:  { label: 'Tiled roof panel',          size: '160 mm', material: 'clt_tiles', L: 3.0, section: S.roof_tiles, skin: { face: 'rooftile', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.3 } },
   gable:       { label: 'Gable-end wall panel',      size: '4.8 m wide, 1.2 m high', material: 'clt_render', L: 0.14, section: S.gable, skin: { face: 'clt_edge', cap: 'render' } },
-  partition:   { label: 'Partition wall panel',      size: '100 mm', material: 'gypsum', L: 2.4, section: S.partition, skin: { face: '#f3f2ee', panel: { edge: 'drywall' }, cap: 'drywall_core' } },
+  partition:   { label: 'Partition wall panel',      size: '100 mm', material: 'studwall', L: 2.4, section: S.partition, skin: { face: '#f3f2ee', panel: { edge: 'drywall' }, cap: 'drywall_core' } },
   ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: '#474b53', cap: 0x474b53 }, clips: 0.45, fix: 'tile' },
   pantiles:    { label: 'Clay pantiles',             size: '1.2 m wide, six rolls', material: 'clay', L: 1.02, section: S.pantiles, skin: { face: 'claytile', around: 'true', cap: 0x8f4329, relief: 1.2 } },
   ridge_clay:  { label: 'Clay ridge tile',           size: '220 across', material: 'clay', L: 0.45, section: S.ridge, skin: { face: '#a9502f', cap: 0x8f4329 }, clips: 0.45, fix: 'tile' },
@@ -910,7 +913,7 @@ const FIXINGS = {
 export type FixingKey = keyof typeof FIXINGS;
 const RANK = ['foam', 'board', 'tile', 'gauge', 'sheet', 'wood', 'mineral', 'metal'] as const;
 const CLASS: Record<string, (typeof RANK)[number]> = {
-  xps: 'foam', gypsum: 'board', galv: 'gauge', glass: 'sheet', acrylic: 'sheet', polycarb: 'sheet', pvc: 'sheet', gfrp: 'sheet', cfrp: 'sheet', wpc: 'sheet',
+  xps: 'foam', gypsum: 'board', studwall: 'wood', galv: 'gauge', glass: 'sheet', acrylic: 'sheet', polycarb: 'sheet', pvc: 'sheet', gfrp: 'sheet', cfrp: 'sheet', wpc: 'sheet',
   timber: 'wood', plywood: 'wood', softply: 'wood', oak: 'wood', glulam: 'wood', lvl: 'wood', clt: 'wood', clt_render: 'wood', clt_brick: 'wood', clt_clad: 'wood', clt_tiles: 'wood', osb: 'wood', bamboo: 'wood', mdf: 'wood', chipboard: 'wood', hardboard: 'wood',
   concrete: 'mineral', precast: 'mineral', clay: 'tile', rc: 'mineral', sandstone: 'mineral', granite: 'mineral', brick: 'mineral', fibrecem: 'mineral',
 };

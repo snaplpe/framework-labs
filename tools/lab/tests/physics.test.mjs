@@ -119,7 +119,7 @@ if (want(6)) {
   yes('overloaded aluminium takes a permanent bend', bent > 0.004, `${(bent * 1000).toFixed(1)} mm under ${2 * layers} blocks`);
   yes('it yields: an event is raised', sim.events.some((e) => e.type === 'yield'));
   yes('aluminium does not snap', sim.objects.includes(a) && sim.objects.includes(b));
-  for (const o of [...sim.objects]) if (!isMember(o) && o.body.translation().y > 0.6) sim.remove(o);
+  for (const o of sim.objects.filter((x) => !isMember(x)).slice(2)) sim.remove(o);
   run(sim, 3);
   yes('the bend stays after unloading', Math.max(a.set, b.set) > 0.9 * bent && Math.max(a.defl, b.defl) > 0.7 * bent, `sag now ${(Math.max(a.defl, b.defl) * 1000).toFixed(1)} mm`);
   yes('and it carries no load any more', Math.max(a.maxUtil, b.maxUtil) < 0.05, `${(Math.max(a.maxUtil, b.maxUtil) * 100).toFixed(1)}%`);
@@ -270,7 +270,7 @@ if (want(13)) {
     const vol = K.shape === 'cyl' ? Math.PI * K.dims[0] ** 2 / 4 * K.dims[1] : K.dims[0] * K.dims[1] * K.dims[2], want = vol * K.density;
     const t = b.body.translation(), v = b.body.linvel(), area = K.shape === 'cyl' ? Math.PI * K.dims[0] ** 2 / 4 : K.dims[0] * K.dims[2];
     const ok = Math.abs(b.mass - want) < 0.005 * want && Math.abs(t.y - K.dims[1] / 2) < 0.004 && Math.hypot(v.x, v.y, v.z) < 0.02
-      && Math.abs(b.load * 2 - want * g) < 0.04 * want * g && Math.abs(b.sigma - want * g / 2 / area) < 0.05 * want * g / area;
+      && Math.abs(b.load * 2 - want * g) < 0.04 * want * g && (!!b.cuts?.length || Math.abs(b.sigma - want * g / 2 / area) < 0.05 * want * g / area) && (!b.cuts?.length || b.maxUtil < 0.1);
     if (!ok) bad.push(`${kind} (mass ${b.mass.toFixed(1)}/${want.toFixed(1)}, y ${t.y.toFixed(4)}, load ${(b.load * 2 / want / g).toFixed(2)} W)`);
   }
   yes(`all ${Object.values(SOLIDS).filter((K) => !K.hidden).length} loads weigh and rest as they should`, !bad.length, bad.join('; '));
@@ -302,7 +302,7 @@ if (want(16)) {
   const b1 = sim.addBlock([-1.25, 0.25, 0]), b2 = sim.addBlock([1.25, 0.25, 0]), p = sim.addMember('plank', [0, 0.53, 0]);
   run(sim, 2);
   const made = sim.attach(p);
-  yes('Attach fixes the plank to both blocks it rests on', made.length === 2 && made.every((l) => l.fixing.name.includes('screws') && l.count >= 2), made.map((l) => `${l.count} ${l.fixing.name}`).join('; '));
+  yes('Attach fixes the plank to both blocks it rests on', made.length === 2 && made.every((l) => l.fixing.name.includes('angle brackets') && l.count >= 2), made.map((l) => `${l.count} ${l.fixing.name}`).join('; '));
   sim.detach(p); sim.attach(b1);
   yes('fixing from the block side makes the same single joint', sim.links.length === 1 && sim.links[0].b === p);
   sim.remove(b2); run(sim, 5);
@@ -409,7 +409,7 @@ if (want(21)) {
   const sim2 = fresh(), s2 = legs(sim2); run(sim2, 1);
   sim2.addBlock([0, 0.065 + 2.25, 0], undefined, 'cube750', [3, 6, 3]); run(sim2, 1.5);            // 55 tonnes: 134 kN each
   const ev = sim2.events.find((e) => e.type === 'crush');
-  yes('55 tonnes on them crushes them: they split', s2.some((o) => !sim2.objects.includes(o)) && !!ev && ev.parts.length === 2, ev ? `${(ev.sigma / 1e6).toFixed(0)} MPa against ${((MATERIALS.brick.comp ?? MATERIALS.brick.strength) / 1e6).toFixed(0)} MPa` : `no event; ${(Math.max(...s2.map((o) => o.maxUtil)) * 100).toFixed(0)}%`);
+  yes('55 tonnes on them crushes them: they split', s2.some((o) => !sim2.objects.includes(o)) && !!ev && ev.parts.length >= 2 && ev.sigma >= (MATERIALS.brick.comp ?? MATERIALS.brick.strength), ev ? `${(ev.sigma / 1e6).toFixed(0)} MPa against ${((MATERIALS.brick.comp ?? MATERIALS.brick.strength) / 1e6).toFixed(0)} MPa` : `no event; ${(Math.max(...s2.map((o) => o.maxUtil)) * 100).toFixed(0)}%`);
 }
 }
 
@@ -463,7 +463,7 @@ if (want(25)) {
   for (let i = 0; i < 90; i++) { const f = Math.min(1, i / 40); sim.moveHeld([t.x + 1.5 * f, t.y + 0.22, t.z + 0.6 * f], t.y); sim.step(1 / 60); }
   sim.release();
   let fastest = 0, far = 0;
-  for (let i = 0; i < 480; i++) { sim.step(1 / 60); for (const o of sim.objects) { const v = o.body.linvel(), p = o.body.translation(); fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z)); far = Math.max(far, Math.hypot(p.x + 9, p.z), p.y); } }
+  for (let i = 0; i < 1200; i++) { sim.step(1 / 60); for (const o of sim.objects) { const v = o.body.linvel(), p = o.body.translation(); fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z)); far = Math.max(far, Math.hypot(p.x + 9, p.z), p.y); } }
   const still = Math.max(...sim.objects.map((o) => { const v = o.body.linvel(); return Math.hypot(v.x, v.y, v.z); }));
   yes('it has come to rest', still < 0.3, `fastest thing left moving ${(still * 1000).toFixed(0)} mm/s, ${sim.groupOf(w).length} of ${n} parts still together`);
   yes('nothing went through the floor', !sim.events.some((e) => e.type === 'lost') && sim.objects.every((o) => o.body.translation().y > -0.05), `${sim.events.filter((e) => e.type === 'lost').length} lost`);

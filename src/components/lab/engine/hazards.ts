@@ -148,7 +148,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     const ext = Math.abs(ax[0][1]) * o.half[0] + Math.abs(ax[1][1]) * o.half[1] + Math.abs(ax[2][1]) * o.half[2], lv = o.body.linvel(), av = o.body.angvel();
     return { c: [t.x + off[0], t.y + off[1], t.z + off[2]], ax, h: o.half, lo: t.y + off[1] - ext, hi: t.y + off[1] + ext, v: [lv.x, lv.y, lv.z], w: [av.x, av.y, av.z], t: [t.x, t.y, t.z] };
   }
-  const solidVolume = (o: Part) => (isMember(o) ? o.sec.A * o.L : (cat.SOLIDS[o.kind] as SolidSpec).model ? o.mass / 2500 : (o as Block).shape === 'cyl' ? Math.PI * o.half[0] * o.half[0] * 2 * o.half[1] : 8 * o.half[0] * o.half[1] * o.half[2]);
+  const solidVolume = (o: Part) => (isMember(o) ? o.sec.A * o.L : 'cells' in o ? o.mass / o.from.rho : (cat.SOLIDS[o.kind] as SolidSpec).model ? o.mass / 2500 : (o as Block).shape === 'cyl' ? Math.PI * o.half[0] * o.half[0] * 2 * o.half[1] : 8 * o.half[0] * o.half[1] * o.half[2]);
 
   // ---- pressure of a moving fluid on a part ----
   // Five points along each of its six faces. A face turned into the flow is pushed (Cp +0.8) unless something stands within 8 m

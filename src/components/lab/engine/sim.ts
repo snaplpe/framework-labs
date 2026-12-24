@@ -29,10 +29,11 @@
 // The parts themselves (materials, cross-sections, sizes) are data in parts.ts and are handed to createSim.
 
 import type RAPIER from '@dimforge/rapier3d-compat';
-import type { Fixing, FixingKey, Material, MemberKind, MemberSpec, Section, SolidKind, SolidSpec } from './parts';
+import type { Fixing, FixingKey, Material, MemberKind, MemberSpec, PartKind, Section, SolidKind, SolidSpec } from './parts';
 import { createStructure, joint, LEVER, node, type Joint, type Node, type Structure } from './structure.ts';
-import { add, clamp, cross, dot, inv3, len, mv, principal, QI, qaxis, qinv, qmat, qmul, qnorm, qrot, qturn, sub, turned, unit, xyz, type Quat, type Vec3, type XYZ } from './math.ts';
-import { facePatch, patch, type OBB, type Patch } from './solid.ts';
+import { add, clamp, cross, dot, inv3, len, mv, principal, QI, qaxis, qinv, qmat, qmul, qnorm, qrot, qturn, rng, scale, sub, turned, unit, xyz, type Quat, type Vec3, type XYZ } from './math.ts';
+import { box, cut as cutSolid, facePatch, patch, prism, type OBB, type Patch, type Solid } from './solid.ts';
+import { across, bond, boxCuts, cellOf, divide, groups, isPlate, loosen, MORTAR, post, RULES, sections, shell, squashSeeds, strike, thinAxis, tiling, type Blow, type Bond, type Cell, type Cut, type Masonry, type Rule } from './fracture.ts';
 export type { Quat, Vec3 } from './math.ts';
 
 type Rapier = typeof RAPIER;
@@ -58,6 +59,9 @@ const GRIP = 0.4;                     // friction between two parts pressed toge
 const LINK_HOLD = 0.2;                // glass holds a force past its rating this long before it goes, seconds (less the further past it is)
 const BUCKLE_HOLD = 0.25;             // a strut has to stay over its buckling load this long before it gives way, seconds
 const REACH = 0.02;                   // parts this close can be fixed together, m
+const SWEEP = 0.8;                    // how far ahead a fast thing looks for what it is about to hit, m (as far as anything goes in a step)
+const RUBBLE = 420;                   // about how many broken pieces there may be: past this things break into fewer and bigger ones, and the rest is dust
+const CRUMB = 4;                      // a loose broken piece lighter than this is only ever pushed about, kg
 
 export const PLATFORM = { x: 32, z: 20, thick: 0 };   // the work slab is flush with the lab floor: it is a painted surface, not a step,
                                                       // so hiding it during a simulation or a scene change moves nothing and breaks nothing
@@ -102,6 +106,7 @@ interface Common extends Carried {
   wp: Vec3; wr: Quat;                // and where that is in the world
   shapes: Shape[]; feel: Feel[]; friction: number; bounce: number;
   touch: Set<Pair>; cs: Contact[];   // what it is touching, and the forces on it this step
+  worn: number;                      // how much of its resistance to a knock earlier knocks have used up, 0..1
 }
 export interface Block extends Common {
   kind: SolidKind; shape: 'box' | 'cyl'; dims: Vec3; scale: Vec3;
@@ -109,6 +114,17 @@ export interface Block extends Common {
   breaks: number;         // a window or door: the force through it that breaks it, N (0: it does not break)
   hit: number;            // how hard it was last struck, as a multiple of what would break it
   broken: boolean; overT: number;
+  cuts: Cut[] | null;     // a brittle block: the sections its bending is checked at
+}
+// The end of a member that has snapped: which crack it is (both sides of it have the same number, and fit), where along the original member,
+// which side of the section was being stretched, and how suddenly it went (0 slowly, 1 with a bang).
+export interface Break { seed: number; at: number; pull: [number, number]; bang: number }
+// What a broken piece came from: its surface, its grain and its strength are still those of the whole.
+export interface Whole { id: number; kind: PartKind; label: string; mat: Material; bases: Solid[]; rho: number; L: number; uo: number; fullL: number; scale: number[]; dims: Vec3; wall: Masonry | null; tiled: [number, number] | null }
+// A piece of something that broke: one or more cells still holding together, in the frame of the whole it came from (`home`: where its middle was there).
+export interface Chunk extends Common {
+  kind: PartKind; from: Whole; cells: Cell[]; bonds: Bond[]; home: Vec3; dims: Vec3;
+  cuts: Cut[]; crumb: boolean; worst: Cut | null;
 }
 export interface Member extends Common {
   kind: MemberKind; sec: Section; L: number; piece: boolean;
@@ -116,6 +132,9 @@ export interface Member extends Common {
   tearK: number;                            // the station where a hinge has folded as far as the metal will stretch (-1: none)
   blow: number;                             // the worst this instant, before smoothing, as a multiple of its strength
   blowK: number;                            // and where
+  spring: number;                           // the energy it would have taken up in bending under that load, J
+  shock: number;                            // the energy of blows it is still taking up, J
+  bang: number;                             // struck, and past what it could take by this much (0: overloaded slowly)
   roll: number;                             // a round bar or tube: its radius, m (0 for every other section)
   scale: [number, number]; fullL: number;   // how the profile was resized (height, width), and the length it was made at
   uo: number;                               // where this piece started along the original member (keeps the grain continuous across a break)
@@ -139,14 +158,17 @@ export interface Member extends Common {
   defl: number;                             // sag right now, m
   set: number;                              // permanent sag left by yielding, m
   yielded: boolean;
+  ends: [Break | null, Break | null];       // where it has snapped off, at its -x and its +x end
+  sum: number; turn: number; steady: boolean; skipped: number;      // what was on it when it was last worked out; whether it had come to rest under that; steps since
 }
 export type Mode = 'bending' | 'compression' | 'shear' | 'buckling';
-export type Part = Block | Member;
+export type Part = Block | Member | Chunk;
 export const isMember = (o: Part): o is Member => 'sec' in o;
+export const isChunk = (o: Part): o is Chunk => 'cells' in o;
 
 // A force on a part at a point (world axes). `other`: the part it comes from, by number (-2 the ground, -3 wind or water).
 export interface Contact { p: Vec3; f: Vec3; F: number; other: number; deep?: number }
-interface Pair { key: string; c1: RAPIER.Collider; c2: RAPIER.Collider; a: Part | null; b: Part | null; fa: Contact[]; fb: Contact[]; F: number; felt: boolean; deep: number; meet: Meet }
+interface Pair { key: string; c1: RAPIER.Collider; c2: RAPIER.Collider; a: Part | null; b: Part | null; fa: Contact[]; fb: Contact[]; F: number; felt: boolean; deep: number; meet: Meet; woke: number }
 // Everything two parts touch one another at. F: how hard they push in all; Fw: how hard last step; live: counts down from the last blow; met: how
 // fast the two would run into one another this step if they did not push. ca, cb: the first (the second) is a loose part caught between this and something else.
 interface Meet { a: Part | null; b: Part | null; pairs: Set<Pair>; F: number; Fw: number; live: number; met: number; since: number; ca: boolean; cb: boolean }
@@ -157,8 +179,9 @@ export interface Cluster {
   home: Vec3;                                            // anchored: where it stands when the ground is where it started
   t: Vec3; r: Quat; v: Vec3; w: Vec3; pv: Vec3; pw: Vec3;   // where it is and how it moves; and how it moved before the last step
   st: Structure | null; feet: Joint[]; green: boolean;   // its structural model; never yet settled under its own weight
-  f: Float64Array; still: number; calm: boolean;         // the loads last solved for; how long nothing has changed; so there is nothing to do
+  f: Float64Array; still: number; calm: boolean; asleep: boolean; had: number;         // the loads last solved for; how long nothing has changed; so there is nothing to do; and it is left out of the physics, and how hard things pressed on it then
   dv: Vec3; dw: Vec3;                                    // the speed the contact solver left it with, when some was given back to it afterwards
+  ref: number[]; touches: number; lazy: boolean;                        // where it was when it last moved to speak of; how many things it touches
   stout: number;                                         // how many times its real mass the contact solver is told it has (more than 1 only while squeezed)
 }
 // Two parts fixed together (or one part fixed down to the platform, b = null).
@@ -184,13 +207,15 @@ export type SimEvent =
   | { type: 'yield'; point: Vec3; label: string; mat: Material; part: Member }
   | { type: 'buckle'; point: Vec3; label: string; force: number; Pcr: number; part: Member }
   | { type: 'shatter'; point: Vec3; label: string; force: number; cap: number }
-  | { type: 'crush'; point: Vec3; label: string; sigma: number; mat: Material; parts: Block[] }
+  | { type: 'crush'; point: Vec3; label: string; sigma: number; mat: Material; parts: Part[] }
+  | { type: 'smash'; point: Vec3; dir: Vec3; speed: number; label: string; mat: Material; area: number; size: number; hard: number; first: boolean; parts: Part[] }   // area: how much new surface; size: how big the patch that was hit is; hard: how far past what it takes
   | { type: 'lost'; label: string };
 
 export interface Sim {
   world: RAPIER.World; objects: Part[]; links: Link[]; events: SimEvent[]; held: Part | null; time: number; contacts: Contact[];
   addBlock(pos: Vec3, quat?: Quat, kind?: SolidKind, scale?: Vec3): Block;
   addMember(kind: MemberKind, pos: Vec3, quat?: Quat, L?: number, vel?: { lin: Vec3; ang: Vec3 } | null, uo?: number, scale?: [number, number], fullL?: number): Member;
+  addChunk(from: Whole, cells: Cell[], bonds: Bond[], pos: Vec3, quat: Quat): Chunk;   // put back a broken piece (restoring a saved scene)
   remove(obj: Part): void;
   attach(obj: Part, toPlatform?: boolean, reach?: number): Link[];   // fix it to every part it touches or is within `reach` of (or, touching none, to the platform)
   link(a: Part, b: Part | null, at: Vec3, normal: Vec3, len: number, along?: Vec3, wide?: number): Link;   // put back a fixing that is known (restoring a saved scene)
@@ -215,6 +240,7 @@ export interface Sim {
   moveGround(to: Vec3): void;                             // where the ground should be after the next physics step
   shatter(obj: Block, why?: string): void;                // break a window, door or panel's glass
   burn(obj: Part): void;                                  // a part burnt away to nothing
+  soft: boolean;                                          // the ground is earth and grass, not concrete
   setFrozen(on: boolean): void;                           // freeze: nothing moves or falls until it is switched off; parts can still be carried and set down
   step(frameDt: number): void;
   free(): void;
@@ -236,7 +262,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   let grade = -1;
   function tune() {
     let n = 0; clusters.forEach((cl) => { if (!cl.anchored && !cl.calm) n++; });
-    const g = n <= (grade === 0 ? 80 : 60) ? 0 : n <= (grade === 1 ? 200 : 160) ? 1 : n <= (grade === 2 ? 480 : 400) ? 2 : 3; if (g === grade) return; grade = g;
+    const g = n <= (grade === 0 ? 50 : 36) ? 0 : n <= (grade === 1 ? 110 : 85) ? 1 : n <= (grade === 2 ? 260 : 210) ? 2 : 3; if (g === grade) return; grade = g;
     const it = [32, 24, 14, 8][g]; world.numSolverIterations = it; world.integrationParameters.contact_natural_frequency = it * 11;
   }
 
@@ -261,12 +287,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       setRotation(q, wake) { const cl = o.cl, turn = qmul(q, qinv(o.wr)), p = o.wp, r = qrot(turn, sub(cl.t, p)); cl.t = add(p, r); cl.r = qnorm(qmul(turn, cl.r)); cl.body.setTranslation(xyz(cl.t), wake); cl.body.setRotation(cl.r, wake); place(cl); },
       setLinvel(v, wake) { const cl = o.cl, now = speedOf(o); if (cl.anchored) return; cl.v = [cl.v[0] + v.x - now[0], cl.v[1] + v.y - now[1], cl.v[2] + v.z - now[2]]; cl.body.setLinvel(xyz(cl.v), wake); if (wake) stir(cl); },
       setAngvel(w, wake) { const cl = o.cl; if (cl.anchored) return; const v = speedOf(o); cl.w = [w.x, w.y, w.z]; cl.body.setAngvel(w, wake); if (cl.parts.length > 1) { const n = speedOf(o); cl.v = add(cl.v, sub(v, n)); cl.body.setLinvel(xyz(cl.v), wake); } if (wake) stir(cl); },
-      addForce(f, wake) { o.cl.body.addForceAtPoint(f, com(), wake); }, addForceAtPoint(f, p, wake) { o.cl.body.addForceAtPoint(f, p, wake); if (wake) stir(o.cl); },
-      applyImpulse(j, wake) { o.cl.body.applyImpulseAtPoint(j, com(), wake); reread(o.cl); if (wake) stir(o.cl); }, applyImpulseAtPoint(j, p, wake) { o.cl.body.applyImpulseAtPoint(j, p, wake); reread(o.cl); if (wake) stir(o.cl); },
+      addForce(f, wake) { if (wake && o.cl.asleep) rouse(o.cl); o.cl.body.addForceAtPoint(f, com(), wake); }, addForceAtPoint(f, p, wake) { if (wake && o.cl.asleep) rouse(o.cl); o.cl.body.addForceAtPoint(f, p, wake); if (wake) stir(o.cl); },
+      applyImpulse(j, wake) { if (wake && o.cl.asleep) rouse(o.cl); o.cl.body.applyImpulseAtPoint(j, com(), wake); reread(o.cl); if (wake) stir(o.cl); }, applyImpulseAtPoint(j, p, wake) { if (wake && o.cl.asleep) rouse(o.cl); o.cl.body.applyImpulseAtPoint(j, p, wake); reread(o.cl); if (wake) stir(o.cl); },
       resetForces(wake) { o.cl.body.resetForces(wake); }, resetTorques(wake) { o.cl.body.resetTorques(wake); },
       setLinearDamping(k) { o.cl.body.setLinearDamping(k); }, setAngularDamping(k) { o.cl.body.setAngularDamping(k); },
       lockRotations(on, wake) { o.cl.body.lockRotations(on, wake); }, setEnabledTranslations(x, y, z, wake) { o.cl.body.setEnabledTranslations(x, y, z, wake); },
-      numColliders: () => o.shapes.length, collider: (i) => o.shapes[i].c!, isSleeping: () => o.cl.body.isSleeping(), wakeUp() { o.cl.body.wakeUp(); stir(o.cl); },
+      numColliders: () => o.shapes.length, collider: (i) => o.shapes[i].c!, isSleeping: () => o.cl.asleep, wakeUp() { rouse(o.cl); },
     };
   }
   // how fast a part's own middle moves, its share of the assembly's sway included
@@ -277,10 +303,18 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   const spinOf = (o: Part): Vec3 => (o.el && (o.cl.parts.length > 1 || o.cl.anchored) ? add(o.cl.w, qrot(o.cl.r, [o.el.v[3], o.el.v[4], o.el.v[5]])) : o.cl.w);
   const stir = (cl: Cluster) => { cl.still = 0; cl.calm = false; };
+  // What has come to rest is simply fixed where it lies until something happens to it. (The library has a sleep of its own, but in version 0.21 it loses
+  // track of what a sleeping body stands on: woken again, it falls through the floor for as long as it had slept.) What it touches is remembered meanwhile.
+  // It wakes when something new touches it or stops touching it, or presses on it differently: so a disturbance spreads through a heap only as far as it is felt.
+  const woke = new Set<Pair>(), pressed = (cl: Cluster) => { let F = 0; for (const o of cl.parts) o.touch.forEach((p) => { F += p.F; }); return F; };
+  function doze(cl: Cluster) { if (cl.asleep) return; cl.had = pressed(cl); cl.calm = cl.asleep = true; cl.v = [0, 0, 0]; cl.w = [0, 0, 0]; cl.body.setLinvel({ x: 0, y: 0, z: 0 }, false); cl.body.setAngvel({ x: 0, y: 0, z: 0 }, false); cl.body.setBodyType(R.RigidBodyType.Fixed, false); }
+  function wake(cl: Cluster) { stir(cl); if (!cl.asleep) return; cl.asleep = false; cl.body.setBodyType(R.RigidBodyType.Dynamic, true); for (const o of cl.parts) o.touch.forEach((p) => { p.woke = beat; woke.add(p); }); }
+  // something has changed for an assembly: it and all that lies on it, under it or against it is to be looked at again
+  function rouse(cl: Cluster) { if (cl.anchored || !(cl.calm || cl.asleep)) { stir(cl); return; } wake(cl); for (const o of cl.parts) o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (m && !m.cl.anchored && m.cl.calm) wake(m.cl); }); }
 
-  const newBody = (t: Vec3, q: Quat) => world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(t[0], t[1], t[2]).setRotation(q).setCanSleep(false).setCcdEnabled(true).setLinearDamping(0.02).setAngularDamping(0.12));
+  const newBody = (t: Vec3, q: Quat) => world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(t[0], t[1], t[2]).setRotation(q).setCanSleep(false).setSoftCcdPrediction(SWEEP).setLinearDamping(0.02).setAngularDamping(0.12));
   function newCluster(body: RAPIER.RigidBody, t: Vec3, r: Quat): Cluster {
-    const cl: Cluster = { id: nextId++, body, parts: [], anchored: false, m: 0, com: [0, 0, 0], I: [], Ii: [], home: [0, 0, 0], t, r, v: [0, 0, 0], w: [0, 0, 0], pv: [0, 0, 0], pw: [0, 0, 0], st: null, feet: [], green: true, f: new Float64Array(0), still: 0, calm: false, dv: [0, 0, 0], dw: [0, 0, 0], stout: 1 };
+    const cl: Cluster = { id: nextId++, body, parts: [], anchored: false, m: 0, com: [0, 0, 0], I: [], Ii: [], home: [0, 0, 0], t, r, v: [0, 0, 0], w: [0, 0, 0], pv: [0, 0, 0], pw: [0, 0, 0], st: null, feet: [], green: true, f: new Float64Array(0), still: 0, calm: false, asleep: false, had: 0, dv: [0, 0, 0], dw: [0, 0, 0], ref: [1e9, 0, 0, 0, 0, 0], touches: 0, lazy: false, stout: 1 };
     clusters.add(cl); return cl;
   }
   // what an assembly weighs and how it turns, from its parts
@@ -332,17 +366,17 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   function shift(o: Part) { for (const s of o.shapes) if (s.c) { const [p, q] = at(o, s); s.c.setTranslationWrtParent(xyz(p)); s.c.setRotationWrtParent(q); } o.laidP = o.dp; o.laidQ = o.dq; }
   function unlay(o: Part) { for (const p of Array.from(o.touch)) part(p); for (const s of o.shapes) if (s.c) { owner.delete(s.c.handle); world.removeCollider(s.c, false); s.c = null; } }
-  function part(p: Pair) { pairs.delete(p.key); p.meet.pairs.delete(p); p.a?.touch.delete(p); p.b?.touch.delete(p); }
+  function part(p: Pair) { woke.delete(p); pairs.delete(p.key); p.meet.pairs.delete(p); p.a?.touch.delete(p); p.b?.touch.delete(p); }
   function meet() {                                        // who has started or stopped touching whom
     queue.drainCollisionEvents((h1, h2, on) => {
       const key = pkey(h1, h2), had = pairs.get(key);
-      if (!on) { if (had) { part(had); if (had.a) stir(had.a.cl); if (had.b) stir(had.b.cl); } return; }
+      if (!on) { if (had && !((!had.a || had.a.cl.anchored || had.a.cl.asleep) && (!had.b || had.b.cl.anchored || had.b.cl.asleep))) { part(had); if (had.a) stir(had.a.cl); if (had.b) stir(had.b.cl); } return; }       // (things at rest go on touching, whatever the library says)
       if (had) return;
       let c1 = world.getCollider(h1), c2 = world.getCollider(h2), a = owner.get(h1) ?? null, b = owner.get(h2) ?? null;
       if (!c1 || !c2 || (!a && !b) || (a && b && a.cl === b.cl)) return;
       if (!a || (b && b.id < a.id)) { [a, b] = [b, a]; [c1, c2] = [c2, c1]; }          // always the older of the two first, and the ground last
       const mk = `${a ? a.id : 0}|${b ? b.id : 0}`; let meet = meets.get(mk); if (!meet) meets.set(mk, meet = { a, b, pairs: new Set(), F: 0, Fw: 0, live: 0, met: 0, since: 0, ca: false, cb: false });
-      const p: Pair = { key, c1, c2, a, b, fa: [], fb: [], F: 0, felt: false, deep: 0, meet }; meet.pairs.add(p); pairs.set(key, p); a?.touch.add(p); b?.touch.add(p); if (a) stir(a.cl); if (b) stir(b.cl);
+      const p: Pair = { key, c1, c2, a, b, fa: [], fb: [], F: 0, felt: false, deep: 0, meet, woke: 0 }; meet.pairs.add(p); pairs.set(key, p); a?.touch.add(p); b?.touch.add(p); if (a) stir(a.cl); if (b) stir(b.cl);
     });
   }
   function read(p: Pair) {                                 // the forces the last step resolved between two shapes, on each of the two parts
@@ -376,7 +410,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   const common = (): Omit<Common, 'id' | 'label' | 'mat' | 'mass' | 'half' | 'off' | 'body' | 'cl'> & { body: Body; cl: Cluster } => ({
     pv: [0, 0, 0], ext: [], k: { s: 1, e: 1 }, fire: null, held: false, ghost: false, releasing: false, lowering: null, relT: 0, target: [0, 0, 0], restY: 0, grabX: 0, released: -1, born: sim.time, load: 0, sigma: 0, maxUtil: 0, links: [],
-    lp: [0, 0, 0], lq: QI, cm: [0, 0, 0], J: [], lc: [0, 0, 0], el: null, lax: null, laxAt: 0, dp: [0, 0, 0], dq: QI, laidP: [0, 0, 0], laidQ: QI, wp: [0, 0, 0], wr: QI, shapes: [], feel: [], friction: 0.5, bounce: 0.03, touch: new Set(), cs: [], body: null as unknown as Body, cl: null as unknown as Cluster });
+    lp: [0, 0, 0], lq: QI, cm: [0, 0, 0], J: [], lc: [0, 0, 0], el: null, lax: null, laxAt: 0, dp: [0, 0, 0], dq: QI, laidP: [0, 0, 0], laidQ: QI, wp: [0, 0, 0], wr: QI, shapes: [], feel: [], friction: 0.5, bounce: 0.03, touch: new Set(), cs: [], worn: 0, body: null as unknown as Body, cl: null as unknown as Cluster });
   const boxI = (m: number, x: number, y: number, z: number) => [m * (y * y + z * z) / 12, 0, 0, 0, m * (x * x + z * z) / 12, 0, 0, 0, m * (x * x + y * y) / 12];
   const shape = (make: () => RAPIER.ColliderDesc, p: Vec3 = [0, 0, 0], q: Quat = QI, feel: Vec3 = [0, 0, 0]): Shape => ({ make, feel, p, q, c: null, seg: null });
 
@@ -384,7 +418,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const K: SolidSpec = SOLIDS[kind], d: Vec3 = [K.dims[0] * scale[0], K.dims[1] * scale[1], K.dims[2] * scale[2]], round = K.shape === 'cyl', rock = K.model === 'boulder';
     const mat: Material = K.material ? MATERIALS[K.material]
       : { name: K.made ?? K.label, E: 0, strength: Infinity, shear: Infinity, limit: '', density: K.density, friction: K.friction ?? 0.5, brittle: false, ductile: false };
-    const mass = K.density * d[0] * d[1] * d[2] * (round ? Math.PI / 4 : 1), o: Block = { ...common(), id: nextId++, kind, shape: K.shape, dims: d, scale, checked: !!K.material && !K.model, breaks: K.breaks ?? 0, hit: 0, broken: false, overT: 0, label: K.label, mat, mass, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0] };
+    const mass = K.density * d[0] * d[1] * d[2] * (round ? Math.PI / 4 : 1), o: Block = { ...common(), id: nextId++, kind, shape: K.shape, dims: d, scale, checked: !!K.material && !K.model, breaks: K.breaks ?? 0, hit: 0, broken: false, overT: 0, cuts: null, label: K.label, mat, mass, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0] };
     o.friction = K.friction ?? mat.friction; o.bounce = K.bounce ?? 0.03; o.J = boxI(mass, d[0], d[1], d[2]);
     if (K.model === 'car') {
       // A vehicle: its body rides clear of the ground on four wheels, so it mounts a kerb instead of stopping dead against it.
@@ -405,6 +439,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     } else if (rock) { o.J = [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => (i === j ? 0.1 * mass * d[0] * d[0] : 0))); o.shapes.push(shape(() => R.ColliderDesc.ball(d[0] / 2))); }
     else if (round) { const r = d[0] / 2, x = mass * (3 * r * r + d[1] * d[1]) / 12; o.J = [x, 0, 0, 0, mass * r * r / 2, 0, 0, 0, x]; o.shapes.push(shape(() => R.ColliderDesc.cylinder(d[1] / 2, r))); }
     else o.shapes.push(shape(() => R.ColliderDesc.cuboid(d[0] / 2, d[1] / 2, d[2] / 2)));
+    if (o.checked && !round && ruleOf.has(mat)) o.cuts = boxCuts(o.half);
     if (!o.feel.length) o.feel.push({ c: [0, 0, 0], q: QI, h: o.half, exact: !round && !rock, v: round ? ring(d[0] / 2).flatMap(([a, b]): Vec3[] => [[a, -d[1] / 2, b], [a, d[1] / 2, b]]) : undefined });
     return register(o, pos, quat);
   }
@@ -437,8 +472,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (let k = 0; k < n; k++) xs[k] = -L / 2 + L * k / NS;
     const o: Member = { ...common(), id: nextId++, kind, label: K.label, mat, sec, L, xs, mass: m, half: [L / 2, sec.box[2], sec.box[3]], off: [0, sec.box[0], sec.box[1]],
       Mz: arr(), My: arr(), N: arr(), Vy: arr(), Vz: arr(), u: arr(), v: arr(), w: arr(), a: arr(), b: arr(), kz: arr(), ky: arr(), kvz: arr(), kvy: arr(), kpz: arr(), kpy: arr(), util: arr(), om: [0, 0], rides: 0,
-      hot: 0, blow: 0, blowK: 0, tearK: -1, roll: round ? (sec.pieces[0] as ['round', number])[1] : 0, cap: mat.strength, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionAt: [0, 0],
-      axial: 0, Pcr: Math.PI * Math.PI * mat.E * sec.Imin / (L * L), overT: 0, buckled: false, defl: 0, set: 0, yielded: false, piece: L < fullL - 1e-6, uo, scale, fullL };
+      hot: 0, blow: 0, blowK: 0, spring: 0, shock: 0, bang: 0, tearK: -1, roll: round ? (sec.pieces[0] as ['round', number])[1] : 0, cap: mat.strength, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionAt: [0, 0],
+      axial: 0, Pcr: Math.PI * Math.PI * mat.E * sec.Imin / (L * L), overT: 0, buckled: false, defl: 0, set: 0, yielded: false, piece: L < fullL - 1e-6, ends: [null, null], sum: 0, turn: 0, steady: false, skipped: 0, uo, scale, fullL };
     o.friction = mat.friction; o.bounce = 0.05;
     o.om = [Math.PI ** 2 * Math.sqrt(mat.E * sec.Izz * L / m) / (L * L), Math.PI ** 2 * Math.sqrt(mat.E * sec.Iyy * L / m) / (L * L)];
     o.J = [rl * (sec.Izz + sec.Iyy), 0, 0, 0, m * L * L / 12 + rl * sec.Iyy, -rl * sec.Iyz, 0, -rl * sec.Iyz, m * L * L / 12 + rl * sec.Izz];
@@ -449,11 +484,44 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return o;
   }
 
+  // ---- pieces of things that have broken
+  const ruleOf = new Map<Material, Rule>(); for (const [k, m] of Object.entries(MATERIALS)) if (RULES[k]) ruleOf.set(m, RULES[k]);
+  const TILED: Record<string, [number, number]> = { pantiles: [6, 0.34] };              // roof tiles laid as one patch: how many side by side, and how far apart up the slope
+  const WALLS: Record<string, Masonry> = { brick_wall: { l: 0.225, h: 0.075, run: 2 }, block_wall: { l: 0.45, h: 0.225, run: 1 } };
+  let rubble = 0;                          // how many there are
+  // A part as one solid, for cutting up. Null for what does not come apart in lumps: metal, tubes and trays, and made-up things like a fridge.
+  function wholeOf(o: Part): Whole | null {
+    if (isChunk(o)) return o.from; if (!ruleOf.has(o.mat)) return null;
+    let bases: Solid[], L = 0, uo = 0, fullL = 0;
+    if (isMember(o)) {
+      const h = o.sec.hull; let A = 0; for (let i = 0; i < h.length; i++) { const a = h[i], b = h[(i + 1) % h.length]; A += (a[0] * b[1] - a[1] * b[0]) / 2; } L = o.L; uo = o.uo; fullL = o.fullL;
+      const x = o.L / 2, P = o.sec.pieces; bases = o.sec.A > 0.45 * A || TILED[o.kind] ? [prism(h, -x, x)] : P.length > 1 ? P.flatMap((p) => (p[0] === 'box' ? [box([x, p[3], p[4]], [0, p[1], p[2]])] : p[0] === 'poly' ? [prism(p[1], -x, x)] : [])) : shell(o.sec.outer, o.sec.holes, -x, x);
+      if (!bases.length) return null;
+    } else { if (!o.checked) return null; bases = [o.shape === 'cyl' ? post(o.dims[0] / 2, o.dims[1]) : box(o.half)]; }
+    let V = 0; const tiled = TILED[o.kind] ?? null; for (const b of tiled ? tiling((o as Member).sec.outer, -L / 2, L / 2, tiled[0], tiled[1]) : bases.map((b) => cellOf(b))) V += b.vol;
+    return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases, rho: o.mass / V, L, uo, fullL, scale: [...o.scale], dims: [2 * o.half[0], 2 * o.half[1], 2 * o.half[2]], wall: WALLS[o.kind] ?? null, tiled };
+  }
+  function addChunk(from: Whole, cells: Cell[], bonds: Bond[], pos: Vec3, quat: Quat): Chunk {
+    let V = 0; const c: Vec3 = [0, 0, 0], lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity], J = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (const q of cells) { V += q.vol; for (let k = 0; k < 3; k++) c[k] += q.vol * q.c[k]; for (const v of q.s.v) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], v[k]); hi[k] = Math.max(hi[k], v[k]); } } for (let k = 0; k < 3; k++) c[k] /= V;
+    for (const q of cells) { const d = sub(q.c, c), d2 = dot(d, d); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) J[3 * i + j] += from.rho * (q.I[3 * i + j] + q.vol * ((i === j ? d2 : 0) - d[i] * d[j])); }
+    const half: Vec3 = [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2], mass = from.rho * V, most = Math.max(half[0], half[1], half[2]), ways = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]).filter((_, i) => half[i] > 0.4 * most);
+    const o: Chunk = { ...common(), id: nextId++, kind: from.kind, label: from.label, mat: from.mat, mass, half, off: [(hi[0] + lo[0]) / 2 - c[0], (hi[1] + lo[1]) / 2 - c[1], (hi[2] + lo[2]) / 2 - c[2]], from, cells, bonds, home: c, dims: [2 * half[0], 2 * half[1], 2 * half[2]], cuts: mass > CRUMB ? sections(cells, bonds, ways, 4) : [], crumb: mass < CRUMB && cells.every((q) => q.zone === cells[0].zone), worst: null };
+    o.J = J; o.friction = from.mat.friction; o.bounce = 0.04;
+    for (const q of cells) {
+      const n = q.s.v.length, pts = new Float32Array(3 * n), a: Vec3 = [Infinity, Infinity, Infinity], b: Vec3 = [-Infinity, -Infinity, -Infinity], v = q.s.v.map((p): Vec3 => sub(p, c)); for (const p of v) for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], p[k]); b[k] = Math.max(b[k], p[k]); }
+      const h: Vec3 = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2], f = Math.max(0.94, 1 - 0.0005 / Math.min(h[0], h[1], h[2])), m = sub(q.c, c);        // a hair smaller than it is, so that pieces lying side by side in a crack are not wedged
+      v.forEach((p, i) => pts.set([(p[0] - m[0]) * f, (p[1] - m[1]) * f, (p[2] - m[2]) * f], 3 * i));
+      o.shapes.push(shape(() => R.ColliderDesc.convexHull(pts) ?? R.ColliderDesc.cuboid(h[0], h[1], h[2]), m)); o.feel.push({ c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], q: QI, h, exact: false, v });
+    }
+    rubble++; return register(o, pos, quat);
+  }
+
   function remove(o: Part) {
-    const i = objects.indexOf(o); if (i < 0) return;
+    const i = objects.indexOf(o); if (i < 0) return; wakeMates(o);
     if (sim.held === o) dropCarry();
     for (const l of [...o.links]) unlink(l);
-    unlay(o); objects.splice(i, 1); o.held = false;
+    unlay(o); objects.splice(i, 1); o.held = false; if (isChunk(o)) rubble--;
     const cl = o.cl; cl.parts.splice(cl.parts.indexOf(o), 1);
     if (!cl.parts.length) { touched.delete(cl); clusters.delete(cl); world.removeRigidBody(cl.body); } else touched.add(cl);
   }
@@ -488,7 +556,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       for (const { g, cl: had } of jobs) {
         const anchored = g.some((o) => o.links.some((l) => !l.b)), one = g.length === 1 && !anchored; let cl = had;
         if (!cl) { const o = g[0], s = was.get(o)!, t = one ? o.wp : s.t, r = one ? o.wr : QI; cl = newCluster(newBody(t, r), t, r); }
-        cl.parts = g; cl.st = null; cl.still = 0; cl.calm = false; const wasUp = cl.anchored;
+        cl.parts = g; cl.st = null; cl.still = 0; cl.calm = false; const wasUp = cl.anchored || cl.asleep; cl.asleep = false;
         if (one) {                                           // on its own: the body is the part, where it had got to
           const o = g[0]; cl.t = o.wp; cl.r = qnorm(o.wr); cl.body.setTranslation(xyz(cl.t), true); cl.body.setRotation(cl.r, true);
           const moved = o.cl !== cl; if (moved) unlay(o); o.cl = cl; o.lp = o.dp = [0, 0, 0]; o.lq = o.dq = QI; o.el = null; if (moved) lay(o); else shift(o);
@@ -561,7 +629,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     carry.sort((a, b) => (a === obj ? -1 : b === obj ? 1 : 0));
     sim.held = obj; obj.releasing = false; obj.lowering = null; obj.relT = 0; obj.target = [...obj.wp]; obj.restY = obj.wp[1];
     for (const g of carry) { g.held = true; g.grabX = g === obj && worldPoint && isMember(g) ? clamp(dot(sub(worldPoint, g.wp), qrot(g.wr, [1, 0, 0])), -g.L / 2, g.L / 2) : 0; wakeMates(g); setGhost(g, true); }
-    carried().forEach((cl) => { cl.body.setBodyType(R.RigidBodyType.Dynamic, true); cl.body.lockRotations(true, true); cl.w = [0, 0, 0]; cl.body.setAngvel({ x: 0, y: 0, z: 0 }, true); stir(cl); });
+    carried().forEach((cl) => { cl.asleep = false; cl.body.setBodyType(R.RigidBodyType.Dynamic, true); cl.body.lockRotations(true, true); cl.w = [0, 0, 0]; cl.body.setAngvel({ x: 0, y: 0, z: 0 }, true); stir(cl); });
   }
   function moveHeld(target: Vec3, restY?: number) { const o = sim.held; if (o && !o.releasing) { o.target = target; o.restY = restY ?? target[1]; } }
   // Letting go: the ghost finishes travelling to its spot, turns solid, and is lowered like a crane load until it touches.
@@ -606,7 +674,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return { p: [c[0] / A, c[1] / A, c[2] / A], n, t, len: Math.max(L - reach, 0.01), wide: Math.max(span(cross(n, t)) - reach, 0.01) };
   }
   function makeLink(a: Part, b: Part | null, P: Vec3, n: Vec3, length: number, t: Vec3 = [1, 0, 0], wide = 0.1): Link {
-    const inv = qinv(a.wr), role = (o: Part | null) => (o ? (isMember(o) ? MEMBERS[o.kind] : SOLIDS[o.kind] as SolidSpec).fix : undefined), fixing = cat.fixingFor(a.mat, b ? b.mat : null, role(a), role(b)), count = clamp(1 + Math.floor(length / fixing.spacing), length > 0.2 && wide > 0.08 ? Math.min(4, fixing.max) : 2, fixing.max);
+    const inv = qinv(a.wr), role = (o: Part | null) => (o ? (o.kind in MEMBERS ? MEMBERS[o.kind as MemberKind] : SOLIDS[o.kind as SolidKind] as SolidSpec).fix : undefined), fixing = cat.fixingFor(a.mat, b ? b.mat : null, role(a), role(b)), count = clamp(1 + Math.floor(length / fixing.spacing), length > 0.2 && wide > 0.08 ? Math.min(fixing.one === 'structural screw' ? 6 : 4, fixing.max) : 2, fixing.max);
     const l: Link = { id: nextId++, a, b, pa: qrot(inv, sub(P, a.wp)), na: qrot(inv, unit(n)), ta: qrot(inv, unit(t)), len: length, wide, fixing, count, Tcap: FIX * count * fixing.tension, Vcap: FIX * count * fixing.shear,
       F: [0, 0, 0], M: [0, 0, 0], Fi: [0, 0, 0], Mi: [0, 0, 0], tension: 0, shear: 0, moment: 0, util: 0, slip: 0, j: null };
     links.push(l); a.links.push(l); b?.links.push(l); touched.add(a.cl); if (b) touched.add(b.cl); wakeMates(a); if (b) wakeMates(b);
@@ -616,10 +684,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const i = links.indexOf(l); if (i < 0) return; links.splice(i, 1);
     for (const o of [l.a, l.b]) if (o) { o.links.splice(o.links.indexOf(l), 1); touched.add(o.cl); wakeMates(o); }
   }
-  function wakeMates(o: Part) {
-    for (const cl of o.cl.anchored ? [o.cl] : island(o.cl, new Set())) { stir(cl); if (!cl.anchored) cl.body.wakeUp(); }
-    o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (m && m.cl !== o.cl) for (const cl of m.cl.anchored ? [m.cl] : island(m.cl, new Set())) { stir(cl); if (!cl.anchored) cl.body.wakeUp(); } });
-  }
+  function wakeMates(o: Part) { rouse(o.cl); o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (m && m.cl !== o.cl) rouse(m.cl); }); }
   const linkPoint = (l: Link): Vec3 => add(l.a.wp, qrot(l.a.wr, l.pa));
   function attach(obj: Part, toPlatform = true, reach = REACH): Link[] {
     world.propagateModifiedBodyPositionsToColliders();
@@ -689,6 +754,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     });
     return f;
   }
+  // The sway of an assembly that is free to move is only what its parts do against each other. Anything in it that carries all of them along, or
+  // turns them all together, is movement of the whole and belongs to its body; left where it is it would push the parts through their surroundings for ever.
+  function centre(cl: Cluster) {
+    const sum = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (const o of cl.parts) { const e = o.el!, r = sub(o.lc, cl.com), I = e.I; for (const [a, k] of [[e.v, 0], [e.q, 6]] as [Float64Array, number][]) { const x = a[0] * o.mass, y = a[1] * o.mass, z = a[2] * o.mass; sum[k] += x; sum[k + 1] += y; sum[k + 2] += z; for (let i = 0; i < 3; i++) sum[k + 3 + i] += I[3 * i] * a[3] + I[3 * i + 1] * a[4] + I[3 * i + 2] * a[5]; sum[k + 3] += r[1] * z - r[2] * y; sum[k + 4] += r[2] * x - r[0] * z; sum[k + 5] += r[0] * y - r[1] * x; } }
+    const part2 = (k: number): [Vec3, Vec3] => [[sum[k] / cl.m, sum[k + 1] / cl.m, sum[k + 2] / cl.m], mv(cl.Ii, [sum[k + 3], sum[k + 4], sum[k + 5]])], [dv, dw] = part2(0), [dq, dt] = part2(6), fast = len(dv) + len(dw) > 1e-4, far = len(dq) + len(dt) > 1e-6; if (!fast && !far) return;
+    for (const o of cl.parts) { const e = o.el!, r = sub(o.lc, cl.com), a = cross(dw, r), b = cross(dt, r); for (let i = 0; i < 3; i++) { if (fast) { e.v[i] -= dv[i] + a[i]; e.v[3 + i] -= dw[i]; } if (far) { e.q[i] -= dq[i] + b[i]; e.q[3 + i] -= dt[i]; } } }
+    if (fast) { const v = qrot(cl.r, dv), w = qrot(cl.r, dw); cl.v = add(cl.v, v); cl.w = add(cl.w, w); if (late.has(cl)) { cl.dv = add(cl.dv, v); cl.dw = add(cl.dw, w); } cl.body.setLinvel(xyz(cl.v), false); cl.body.setAngvel(xyz(cl.w), false); }
+    if (far) { const c = add(cl.t, qrot(cl.r, add(cl.com, dq))), r = qnorm(qmul(cl.r, qturn(dt))); cl.t = sub(c, qrot(r, cl.com)); cl.r = r; cl.body.setTranslation(xyz(cl.t), false); cl.body.setRotation(cl.r, false); }
+  }
   // One step of the structure: the loads on every part of the assembly go in, what passes through its fixings and how it has moved come out.
   function strain(cl: Cluster, alpha: number): Link[] {
     const gone: Link[] = []; if (cl.parts.length < 2 && !cl.anchored) return gone;
@@ -696,8 +771,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (!cl.st) raise(cl);
     const n = cl.parts.length; let f = loadsOn(cl);
     // nothing has changed and nothing is moving: there is nothing to work out
-    let same = !cl.green; for (let i = 0; i < n && same; i++) { const tol = 0.002 * cl.parts[i].mass * G + 0.5; for (let k = 0; k < 6; k++) if (Math.abs(f[6 * i + k] - cl.f[6 * i + k]) > tol) { same = false; break; } }
-    if (same && cl.calm) return gone;
+    let same = !cl.green; for (let i = 0; i < n && same; i++) { const tol = (cl.lazy ? 0.05 : 0.002) * cl.parts[i].mass * G + (cl.lazy ? 6 : 0.5); for (let k = 0; k < 6; k++) if (Math.abs(f[6 * i + k] - cl.f[6 * i + k]) > tol) { same = false; break; } }
+    if (same && (cl.calm || (cl.lazy && beat % 4 !== cl.id % 4))) return gone;
     const st = cl.st!;
     for (const o of cl.parts) for (const l of o.links) if (l.a === o && l.j) { l.j.T = Math.max(l.Tcap, 1); l.j.V = Math.max(l.Vcap, 1); l.j.left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1)); }      // a fixing is no better than the weaker of the two parts it is in
     const first = cl.green; if (first) { st.settle(f); cl.green = false; } else { st.step(f); const tries = new Map<Meet, Try>(); for (let k = 0; k < 7 && outran(cl, tries, k === 6); k++) { st.undo(); f = loadsOn(cl); st.step(f); } }
@@ -705,11 +780,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     // (a fixing can fling a part no faster than this, and nothing else in here can go faster than what pushes it)
     for (const o of cl.parts) {
       const v = o.el!.v, R0 = Math.max(o.half[0], o.half[1], o.half[2]), sp = Math.max(Math.hypot(v[0], v[1], v[2]), Math.hypot(v[3], v[4], v[5]) * R0); if (sp < 3) continue;
-      let most = 3; o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; most = Math.max(most, 1.2 * (m && !m.cl.anchored ? Math.max(len(m.cl.pv), len(m.cl.v)) : 0)); }); for (const e of o.ext) most = Math.max(most, 3 + e.F * DT / o.mass);
+      let most = 3; o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; most = Math.max(most, 1.2 * (m && !m.cl.anchored ? Math.max(len(m.cl.pv), len(m.cl.v)) * Math.min(1, 2 * m.cl.m / (m.cl.m + o.mass)) : 0)); }); for (const e of o.ext) most = Math.max(most, 3 + e.F * DT / o.mass);
       if (sp > most) for (let k = 0; k < 6; k++) { v[k] *= most / sp; o.el!.a[k] = 0; }
     }
     let top = 0; for (const o of cl.parts) { const v = o.el!.v; top = Math.max(top, Math.abs(v[0]) + Math.abs(v[1]) + Math.abs(v[2]), Math.abs(v[3]) + Math.abs(v[4]) + Math.abs(v[5])); }
-    cl.still = same && top < 2e-4 ? cl.still + DT : 0; if (cl.anchored) cl.calm = cl.still > 0.3;
+    cl.still = same && top < (cl.lazy ? 2e-3 : 2e-4) ? cl.still + DT : 0; if (cl.anchored) cl.calm = cl.still > 0.3; let hard = 0; for (const o of cl.parts) for (const l of o.links) if (l.util > hard) hard = l.util;
+    cl.lazy = hard < 0.6 && top < 0.01 && !shaking;          // hardly moving and well within its strength: small changes in what lies on it do not matter
     const ease = first ? 1 : alpha;
     for (const o of cl.parts) for (const l of o.links) if (l.a === o && l.j) {
       const j = l.j, F = qrot(cl.r, j.F), M = qrot(cl.r, j.Mo); l.Fi = F; l.Mi = M; l.slip = j.slip / j.give;
@@ -717,6 +793,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       l.tension += ease * (j.tension - l.tension); l.shear += ease * (j.shear - l.shear); l.moment += ease * (j.moment - l.moment); l.util += ease * (j.util - l.util);
       if (j.gone) gone.push(l);
     }
+    if (!cl.anchored) centre(cl);
     place(cl);
     // what the ground pushes back with on the parts that stand on it, for their own stresses
     for (const j of cl.feet) { const F = Math.hypot(j.F[0], j.F[1], j.F[2]); if (F > 1) { const o = cl.parts[j.a]; o.cs.push({ p: add(cl.t, qrot(cl.r, add(o.lc, j.ra))), f: qrot(cl.r, j.F), F, other: -2 }); } }
@@ -834,7 +911,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const kmax = foldLimit(obj); let tearK = -1;
     const Mpz = (mat.hingeAtLimit ? sec.Sz : sec.Zz) * ft, Mpy = (mat.hingeAtLimit ? sec.Sy : sec.Zy) * ft, Np = sec.A * ft;
     const D = sec.Izz * sec.Iyy - sec.Iyz * sec.Iyz, ED = E * D, hull = sec.hull, settled = !obj.held && sim.time - obj.released > 0.15 && sim.time - obj.born > 0.15;
-    let maxU = 0, maxK = 0, mode: Mode = 'bending', sig = 0, cap = ft, ten = 0, tenK = 0, tenY = 0, tenZ = 0, nsum = 0, blow = 0, blowK = NS >> 1, still = 0, off = 0;
+    let maxU = 0, maxK = 0, mode: Mode = 'bending', sig = 0, cap = ft, ten = 0, tenK = 0, tenY = 0, tenZ = 0, nsum = 0, blow = 0, blowK = NS >> 1, still = 0, off = 0, spring = 0;
     // a run fixed on brackets (a gutter on its fascia) spans from bracket to bracket, not from one end of the run to the other: while it
     // is still fixed, its bending is that of the short span, which is less by the square of the ratio
     const clips = MEMBERS[obj.kind].clips ?? 0, run = clips > 0 && runHi > runLo ? Math.min(1, (clips / Math.max(clips, runHi - runLo)) ** 2) : 1;
@@ -852,7 +929,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (k) { const j = k - 1, xj = xs[j] + obj.u[j]; sx += Wx[j]; sy0 += Wy[j]; sz0 += Wz[j]; mz0 += Wy[j] * xj - Wx[j] * dev[j]; my0 += Wz[j] * xj - Wx[j] * dew[j]; }
       const xk = x + obj.u[k], th = Math.hypot(obj.a[k], obj.b[k]), sn = th > 1e-4 ? Math.sin(th) / th : 1, tx = Math.cos(th), ty = sn * obj.a[k], tz = sn * obj.b[k];
       const mz = (sy0 * xk - mz0 - sx * dev[k]) * run, my = (sz0 * xk - my0 - sx * dew[k]) * run, ax = -(sx * tx + sy0 * ty + sz0 * tz), qy = sy0 + ax * ty, qz = sz0 + ax * tz;
-      { const m = Math.abs(mz) / sec.Sz + Math.abs(my) / sec.Sy, s = ax / sec.A, b = Math.max((m + s) / ft, (m - s) / fc, Math.max(Math.abs(qy) / sec.Avy, Math.abs(qz) / sec.Avz) / fv); if (b > blow) { blow = b; blowK = k; } }     // this instant, unsmoothed
+      { const m = Math.abs(mz) / sec.Sz + Math.abs(my) / sec.Sy, s = ax / sec.A, b = Math.max((m + s) / ft, (m - s) / fc, Math.max(Math.abs(qy) / sec.Avy, Math.abs(qz) / sec.Avz) / fv); if (b > blow) { blow = b; blowK = k; } spring += (mz * mz / sec.Izz + my * my / sec.Iyy) * (k === 0 || k === NS ? 0.5 : 1); }     // this instant, unsmoothed
       obj.Mz[k] += alpha * (mz - obj.Mz[k]); obj.My[k] += alpha * (my - obj.My[k]); obj.N[k] += alpha * (ax - obj.N[k]); obj.Vy[k] += alpha * (qy - obj.Vy[k]); obj.Vz[k] += alpha * (qz - obj.Vz[k]);
       const Mz = obj.Mz[k], My = obj.My[k], sa = obj.N[k] / sec.A; nsum += obj.N[k];
       // fibre stress is linear over the section, so its extremes are at corners of the convex outline
@@ -883,7 +960,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (ubk > maxU || (ubk >= 1 && mode !== 'shear')) { maxU = Math.max(maxU, ubk); maxK = mode === 'shear' || maxU === ubk ? mid : maxK; mode = 'buckling'; sig = -obj.axial / sec.A; cap = Pcr / sec.A; }
     if (ubk > 0.02) for (let k = 0; k < n; k++) if (obj.util[k] < ubk) obj.util[k] = ubk;
     if (mat.ductile && obj.overT > BUCKLE_HOLD && !obj.buckled) { obj.buckled = obj.yielded = true; events.push({ type: 'buckle', point: memberPoint(obj, mid), label: obj.label, force: -obj.axial, Pcr: obj.Pcr, part: obj }); }
-    obj.blow = blow; obj.blowK = clamp(blowK, 1, NS - 1); obj.tearK = tearK;
+    obj.blow = blow; obj.blowK = clamp(blowK, 1, NS - 1); obj.tearK = tearK; obj.spring = spring * dx / (2 * E);
     // Nothing carries more than it can: a ductile section tops out at its plastic capacity plus a little strain hardening, and the
     // rest of the demand goes into folding it. A brittle one over its strength is already breaking, so the figure stops at U_MAX.
     const most = mat.ductile ? 1.15 : U_MAX; if (maxU > most) { sig *= most / maxU; maxU = most; } for (let k = 0; k < n; k++) if (obj.util[k] > most) obj.util[k] = most;
@@ -901,7 +978,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (now > lim) { const f = 1 - lim / now; for (let k = 0; k < n; k++) { obj.kz[k] -= dt * obj.kvz[k] * f; obj.ky[k] -= dt * obj.kvy[k] * f; obj.kvz[k] *= 1 - f; obj.kvy[k] *= 1 - f; } bend(obj); }
     }
     obj.defl = sagOf(obj);
-    if ((still * L * L / 10 > 0.004 || off * L * L / 10 > 0.002) && obj.cl.still > 0) obj.cl.still = 0;             // still swinging, or not yet where its load wants it: not at rest
+    obj.steady = still * L * L / 10 < 0.0008 && off * L * L / 10 < 0.0004 && obj.maxUtil < 0.9 && Math.abs(blow - obj.maxUtil) < 0.004 + 0.02 * obj.maxUtil; if (!obj.steady && (still * L * L / 10 > 0.004 || off * L * L / 10 > 0.002) && obj.cl.still > 0) obj.cl.still = 0;             // still swinging, or not yet where its load wants it: not at rest
     follow(obj, dt, settled);
   }
   // the collision shape follows the bent shape, so loads sit in the sag
@@ -943,49 +1020,171 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
 
   // ================= breaking =================
-  // What the fixings of a part that has broken become: each stays with the piece it is in.
-  interface Kept { other: Part | null; P: Vec3; n: Vec3; t: Vec3; len: number; wide: number; from: boolean; T: number; V: number; x: number; z: number }
+  // What the fixings of a part that has broken become: every screw stays in the piece it went into.
+  interface Kept { other: Part | null; P: Vec3; n: Vec3; t: Vec3; len: number; wide: number; count: number; from: boolean; T: number; V: number }
   function keep(o: Part): Kept[] {
-    const inv = qinv(o.wr);
-    return o.links.map((l) => { const P = linkPoint(l), r = qrot(inv, sub(P, o.wp)); return { other: mate(l, o), P, n: qrot(l.a.wr, l.na), t: qrot(l.a.wr, l.ta), len: l.len, wide: l.wide, from: l.a === o, T: l.Tcap, V: l.Vcap, x: r[0], z: r[2] }; });
+    return o.links.map((l) => { const left = Math.max(0.05, 1 - l.slip); return { other: mate(l, o), P: linkPoint(l), n: qrot(l.a.wr, l.na), t: qrot(l.a.wr, l.ta), len: l.len, wide: l.wide, count: l.count, from: l.a === o, T: l.Tcap * left, V: l.Vcap * left }; });
   }
-  function regive(k: Kept, piece: Part, share = 1) { const l = makeLink(piece, k.other, k.P, k.from ? k.n : [-k.n[0], -k.n[1], -k.n[2]], k.len * share, k.t, k.wide); l.Tcap = Math.min(l.Tcap, k.T); l.Vcap = Math.min(l.Vcap, k.V); return l; }
-
-  // A brittle member breaks. Loaded slowly past its strength it snaps in two at the worst section. Struck (a car, a falling
-  // block, something flung by the wind) it goes into several pieces: a second break along its length, and a panel splits down its width too.
-  function fracture(obj: Member) {
-    const { L, xs } = obj, minPiece = 0.3, burst = obj.blow > 3 && obj.blow > 2 * obj.maxUtil, at0 = burst ? obj.blowK : obj.maxK;
-    const xf = clamp(xs[at0], -L / 2 + minPiece, L / 2 - minPiece), t = obj.wp, q = obj.wr, lv = speedOf(obj), av = spinOf(obj);
-    const where = memberPoint(obj, at0), sigma = burst ? obj.blow * obj.mat.strength : obj.sigma, mode = obj.mode, cap = burst ? obj.mat.strength : obj.cap;
-    const ey = qrot(q, [0, 1, 0]), ez = qrot(q, [0, 0, 1]), kept = keep(obj), cuts = [-L / 2, xf, L / 2];
-    if (burst) { const lo = xf + L / 2, hi = L / 2 - xf; if (Math.max(lo, hi) >= 2 * minPiece + 0.3) cuts.push(lo > hi ? (xf - L / 2) / 2 : (xf + L / 2) / 2); cuts.sort((a, b) => a - b); }
-    const wide = burst && 2 * obj.half[2] >= 0.5, rows = wide ? [-1, 1] : [0], sc: [number, number] = wide ? [obj.scale[0], obj.scale[1] / 2] : obj.scale;
-    remove(obj);
-    const parts: Member[] = [], spans: { x0: number; x1: number; row: number }[] = [];
-    for (let i = 0; i + 1 < cuts.length; i++) for (const row of rows) {
-      const x0 = cuts[i], x1 = cuts[i + 1], cx = (x0 + x1) / 2, dir = cx < xf ? -1 : 1, r = qrot(q, [cx + dir * 0.004, 0, obj.off[2] + row * obj.half[2] / 2 * 1.01]), lin = cross(av, r), spin = qrot(q, [row * (burst ? 1.2 : 0), 0, dir * 0.9]);          // the pieces hinge apart at the break
-      const p = addMember(obj.kind, add(t, r), q, x1 - x0, { lin: [lv[0] + lin[0] - ey[0] * 0.2 + ez[0] * row * 0.4, lv[1] + lin[1] - ey[1] * 0.2 + ez[1] * row * 0.4, lv[2] + lin[2] - ey[2] * 0.2 + ez[2] * row * 0.4], ang: add(av, spin) }, obj.uo + x0 + L / 2, sc, obj.fullL);
-      p.k = { ...obj.k }; p.fire = obj.fire ? { ...obj.fire } : null; parts.push(p); spans.push({ x0, x1, row });         // as hot and as burnt as what it broke from
+  function rehang(k: Kept, pick: (P: Vec3) => Part | null) {
+    const by = new Map<Part, number[]>(); for (let i = 0; i < k.count; i++) { const s = k.count > 1 ? (i / (k.count - 1) - 0.5) * 0.92 * k.len : 0, p = pick(add(k.P, scale(k.t, s))); if (p) { const l = by.get(p); if (l) l.push(s); else by.set(p, [s]); } }
+    by.forEach((at, p) => {
+      if (isChunk(p) && p.crumb) return;                     // a screw pulls straight through a crumb
+      const a = Math.min(...at), b = Math.max(...at), l = makeLink(p, k.other, add(k.P, scale(k.t, (a + b) / 2)), k.from ? k.n : [-k.n[0], -k.n[1], -k.n[2]], Math.max(b - a, Math.min(0.06, k.len)), k.t, k.wide);
+      l.count = at.length; l.Tcap = k.T * at.length / k.count; l.Vcap = k.V * at.length / k.count;
+    });
+  }
+  // The pieces a part has come to, each group of cells that still hang together a thing of its own, moving as that bit of the part was moving.
+  // `out`: how fast the pieces round the blow fly apart, m/s.
+  function apart(o: Part, w: Whole, cells: Cell[], bonds: Bond[], blow: Blow | null, out: number): Part[] {
+    const home: Vec3 = isChunk(o) ? o.home : [0, 0, 0], t = o.wp, q = o.wr, inv = qinv(q), mid = add(t, qrot(q, o.cm)), lv = speedOf(o), av = spinOf(o), kept = keep(o), rand = rng(o.id * 31 + 7), parts: Part[] = [], owns = new Array<Part | null>(cells.length).fill(null);
+    remove(o);
+    for (const g of groups(cells, bonds)) {
+      let V = 0; const c: Vec3 = [0, 0, 0]; for (const i of g) { V += cells[i].vol; for (let k = 0; k < 3; k++) c[k] += cells[i].vol * cells[i].c[k]; } for (let k = 0; k < 3; k++) c[k] /= V;
+      const m = V * w.rho; if (m < 0.03 || (m < 1.2 && rubble > RUBBLE) || (m < 6 && rubble > 1.4 * RUBBLE)) continue;      // too small to matter: it is dust and grit from here on
+      const no = new Map(g.map((i, j) => [i, j])), bs = bonds.filter((b) => b.k > 0 && no.has(b.a) && no.has(b.b)).map((b): Bond => ({ ...b, a: no.get(b.a)!, b: no.get(b.b)! })), pos = add(t, qrot(q, sub(c, home))), p = addChunk(w, g.map((i) => cells[i]), bs, pos, q);
+      let v = add(lv, cross(av, sub(pos, mid))), spin = av;
+      if (blow && out > 0) {
+        const d = sub(c, blow.P), a = dot(d, blow.n), side = sub(d, scale(blow.n, a)), r = len(d), near = Math.exp(-r / (0.25 + 2 * blow.r)) * out, u = unit(side); if (g.length < 4) { v = add(v, qrot(q, add(scale(u, near * (0.5 + rand())), scale(blow.n, near * (rand() - 0.35))))); spin = add(av, qrot(q, scale(cross(u, blow.n), -near * (2 + 5 * rand())))); }
+      }
+      p.body.setLinvel(xyz(v), true); p.body.setAngvel(xyz(spin), true); p.k = { ...o.k }; p.fire = o.fire ? { ...o.fire } : null; for (const i of g) owns[i] = p; parts.push(p);
     }
-    for (const k of kept) {                                                                                                   // a fixing stays on the piece it is in
-      let i = spans.findIndex((w) => k.x >= w.x0 && k.x <= w.x1 && (w.row === 0 || w.row === (k.z >= obj.off[2] ? 1 : -1))); if (i < 0) i = k.x < xf ? 0 : parts.length - 1; regive(k, parts[i]);
-    }
-    events.push({ type: 'fracture', point: where, sigma, cap, mode, label: obj.label, mat: obj.mat, parts });
+    const nearest = (P: Vec3) => {                           // the piece a point of the part is in now
+      const x = add(qrot(inv, sub(P, t)), home); let best = -1, d = Infinity;
+      cells.forEach((c, i) => { let far = -Infinity; for (const f of c.s.f) { const a = c.s.v[f[0]], n = cross(sub(c.s.v[f[1]], a), sub(c.s.v[f[2]], c.s.v[f[1]])), l = len(n); if (l > 1e-12) far = Math.max(far, dot(sub(x, a), n) / l); } if (far < d) { d = far; best = i; } });
+      return best < 0 ? null : owns[best];
+    };
+    for (const k of kept) rehang(k, nearest);
     return parts;
   }
-  // A lump of brittle stuff goes across its longest side, and across the next as well if it was hit hard enough.
-  function split(obj: Block, axes: number[], fly: number, sigma: number): Block[] {
-    const t = obj.wp, q = obj.wr, lv = speedOf(obj), av = spinOf(obj), d = obj.dims, sc: Vec3 = [...obj.scale], parts: Block[] = []; for (const a of axes) sc[a] /= 2;
-    remove(obj);
-    for (const s0 of [-1, 1]) for (const s1 of axes.length > 1 ? [-1, 1] : [0]) {
-      const l: Vec3 = [0, 0, 0]; l[axes[0]] = s0 * d[axes[0]] / 4 * 1.01; if (axes.length > 1) l[axes[1]] = s1 * d[axes[1]] / 4 * 1.01;
-      const o = qrot(q, l), b = addBlock(add(t, o), q, obj.kind, sc), w = cross(av, o);
-      b.body.setLinvel({ x: lv[0] + w[0] + o[0] * fly, y: lv[1] + w[1] + o[1] * fly, z: lv[2] + w[2] + o[2] * fly }, true); b.body.setAngvel({ x: av[0] + o[2] * fly, y: av[1], z: av[2] - o[0] * fly }, true);
-      b.k = { ...obj.k }; b.fire = obj.fire ? { ...obj.fire } : null; parts.push(b);
+  const surface = (bonds: Bond[]) => { let A = 0; for (const b of bonds) if (!(b.k > 0)) A += 2 * b.A; return A; };
+  // A part is struck harder than it can take, x times over, at P, the push on it along `dir`, over a patch of radius r, by something closing at v.
+  function smash(o: Part, P: Vec3, dir: Vec3, r: number, x: number, v: number): Part[] {
+    const w = wholeOf(o); if (!w) return []; const R = ruleOf.get(o.mat)!, inv = qinv(o.wr), room = Math.max(5, RUBBLE - rubble), seed = (o.id * 7919 + 104729 * (nextId % 9973)) >>> 0, rand = rng(seed + 1);
+    const blow: Blow = { P: add(qrot(inv, sub(P, o.wp)), isChunk(o) ? o.home : [0, 0, 0]), n: qrot(inv, dir), r, x }; let cells: Cell[], bonds: Bond[];
+    if (!isChunk(o)) ({ cells, bonds } = strike(w.bases, R, blow, room, seed, w.wall, w.tiled ? tiling((o as Member).sec.outer, -w.L / 2, w.L / 2, w.tiled[0], w.tiled[1]) : null));
+    else if (o.cells.every((c) => c.zone === o.cells[0].zone)) ({ cells, bonds } = strike(o.cells.map((c) => c.s), R, blow, Math.min(room, 6), seed));
+    else {
+      // it is cracked already: what is loose round the blow comes out, and a big piece right under it is broken up itself
+      cells = o.cells; bonds = o.bonds.map((b) => ({ ...b })); let hit = 0, d = Infinity; cells.forEach((c, i) => { const e = len(sub(c.c, blow.P)); if (e < d) { d = e; hit = i; } });
+      const zone = cells[hit].zone, mine = cells.filter((c) => c.zone === zone), big = Math.cbrt(mine.reduce((a, c) => a + c.vol, 0)), hard = Math.log2(Math.max(1, x)); let cracked = false;
+      if (big > 2.2 * R.size && big ** 3 * w.rho > 3 && !w.wall && !w.tiled) {
+        const fresh = strike(mine.map((c) => c.s), R, blow, Math.min(room, 8), seed).cells; if (fresh.some((c) => c.zone !== fresh[0].zone)) {
+          // the new pieces take the old one's place, and what it was still joined to is joined to whichever of them now lies against it
+          const rest = cells.filter((c) => c.zone !== zone), no = new Map(rest.map((c, i) => [c, i])), k = new Map<Cell, number>(), first = rest.length, list = [...rest, ...fresh]; for (const b of bonds) { const p = cells[b.a], q = cells[b.b]; if (p.zone === zone && q.zone !== zone) k.set(q, b.k); else if (q.zone === zone && p.zone !== zone) k.set(p, b.k); }
+          const near = list.map((c, i) => (i >= first || k.has(c) ? c : { ...c, s: { v: [], f: [], tag: [] } })), more = bond(near, (i, j) => (i >= first && j >= first ? 1 : k.get(list[Math.min(i, j)]) ?? 0)).filter((b) => b.a >= first || b.b >= first);
+          bonds = [...bonds.filter((b) => cells[b.a].zone !== zone && cells[b.b].zone !== zone).map((b) => ({ ...b, a: no.get(cells[b.a])!, b: no.get(cells[b.b])! })), ...more]; cells = list; cracked = true;
+        }
+      }
+      const core = r + 0.06 + 0.5 * R.size * (1 + hard); if (!loosen(bonds, blow, core, core * 1.7, R.tie, rand, R.grain) && !cracked) return [];
     }
-    events.push({ type: 'crush', point: t, label: obj.label, sigma, mat: obj.mat, parts }); return parts;
+    if (cells.length < 2) return []; const first = !isChunk(o), area = bonds.length ? surface(bonds) : 3 * Math.cbrt(cells.length) * cellArea(o), parts = apart(o, w, cells, bonds, blow, Math.min(3, 0.12 * v));
+    events.push({ type: 'smash', point: P, dir, speed: v, label: o.label, mat: o.mat, area, size: r, hard: x, first, parts }); return parts;
+  }
+  const cellArea = (o: Part) => { const [a, b, c] = o.half; return 4 * Math.min(a * b, b * c, a * c) + 1e-4; };
+  // A lump or a cracked wall gives way slowly, straight across at a section that is carrying too much.
+  function crackAt(o: Block | Chunk, c: Cut): Part[] {
+    const w = wholeOf(o); if (!w) return []; const rand = rng(o.id * 13 + 5); let cells: Cell[], bonds: Bond[];
+    if (isChunk(o)) { cells = o.cells; bonds = o.bonds.map((b) => (c.bonds.includes(b) ? { ...b, k: 0 } : { ...b })); }
+    else {
+      // both sides of the crack are stepped, as it wanders through the material
+      const wide = Math.max(...c.pts.map((p) => Math.abs(p[0]))), deep = Math.max(...c.pts.map((p) => Math.abs(p[1]))), n = clamp(Math.round(wide / Math.max(deep, 0.02) * 0.9), 1, 4), m = clamp(Math.round(deep / Math.max(wide, 0.02) * 0.9), 1, 4), seeds: Vec3[] = [], thick = Math.min(wide, deep), side: number[] = [];
+      for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const u = (2 * (i + 0.5 + (rand() - 0.5) * 0.4) / n - 1) * wide, v = (2 * (j + 0.5 + (rand() - 0.5) * 0.4) / m - 1) * deep, off = (rand() - 0.5) * 0.5 * thick; for (const g of [-1, 1]) { seeds.push(add(c.c, add(scale(c.ax, off + g * 0.6 * thick), add(scale(c.t1, u), scale(c.t2, v))))); side.push(g); } }
+      cells = divide(w.bases, seeds, [1, 1, 1]); bonds = bond(cells, (a, b) => ((dot(sub(cells[a].c, c.c), c.ax) > 0) === (dot(sub(cells[b].c, c.c), c.ax) > 0) ? 1 : 0)); void side;
+    }
+    const P = add(o.wp, qrot(o.wr, sub(c.c, isChunk(o) ? o.home : [0, 0, 0]))), dir = qrot(o.wr, c.ax), area = surface(bonds), parts = apart(o, w, cells, bonds, null, 0);
+    events.push({ type: 'smash', point: P, dir, speed: 0.3, label: o.label, mat: o.mat, area, size: 0.05, hard: 1, first: !isChunk(o), parts }); return parts;
+  }
+  // A lump squeezed past its strength.
+  function crush(o: Block): Part[] {
+    const w = wholeOf(o); if (!w) return []; const up = qrot(qinv(o.wr), [0, 1, 0]), P = o.wp, sigma = Math.min(o.sigma, 1.3 * (o.mat.comp ?? o.mat.strength)), cells = divide(w.bases, squashSeeds(w.bases[0], up, rng(o.id)), [1, 1, 1]), parts = apart(o, w, cells, [], { P: [0, 0, 0], n: up, r: Math.min(...o.half), x: 1 }, 0.5);
+    events.push({ type: 'crush', point: P, label: o.label, sigma, mat: o.mat, parts }); return parts;
   }
 
+  // A brittle member breaks across. Loaded slowly past its strength it snaps in two at the worst section; struck, it breaks where it was hit and
+  // a second time along its length. The pieces start out as bent as they were, and spring back.
+  function fracture(obj: Member): Part[] {
+    const { L, xs } = obj, burst = obj.bang > 1.6, at0 = obj.bang ? obj.blowK : obj.maxK, deep = 2 * Math.min(obj.half[1], obj.half[2]), minPiece = Math.min(0.3, 0.22 * L);
+    const xf = clamp(xs[at0], -L / 2 + minPiece, L / 2 - minPiece), where = memberPoint(obj, at0), mode = obj.bang ? 'bending' as Mode : obj.mode, cap = obj.bang ? obj.mat.strength : obj.cap, sigma = Math.min(obj.bang ? obj.bang * obj.mat.strength : obj.sigma, 1.4 * cap), bang = clamp((Math.max(obj.bang, obj.maxUtil) - 1) / 3, 0, 1);
+    const cuts = [-L / 2, xf, L / 2]; if (burst) { const lo = xf + L / 2, hi = L / 2 - xf; if (Math.max(lo, hi) >= 2 * minPiece + 0.3) cuts.push(lo > hi ? (xf - L / 2) / 2 : (xf + L / 2) / 2); cuts.sort((a, b) => a - b); }
+    const s0 = Math.hypot(obj.tensionAt[0], obj.tensionAt[1]) || 1, pull: [number, number] = [obj.tensionAt[0] / s0, obj.tensionAt[1] / s0], cracks = cuts.map((x): Break => ({ seed: nextId++, at: obj.uo + x + L / 2, pull, bang }));
+    const parts: Member[] = [], kept = keep(obj), t = obj.wp, q = obj.wr, mid = add(t, qrot(q, obj.cm)), lv = speedOf(obj), av = spinOf(obj), at = (f: Float32Array, x: number) => { const k = clamp((x + L / 2) / L * NS, 0, NS), i = Math.min(NS - 1, Math.floor(k)); return f[i] + (f[i + 1] - f[i]) * (k - i); };
+    remove(obj);
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const x0 = cuts[i], x1 = cuts[i + 1], cx = (x0 + x1) / 2, a = at(obj.a, cx), b = at(obj.b, cx), P = add(t, qrot(q, [cx + at(obj.u, cx), at(obj.v, cx), at(obj.w, cx)])), r = qmul(q, turnAt(a, b));
+      const p = addMember(obj.kind, P, r, x1 - x0, null, obj.uo + x0 + L / 2, obj.scale, obj.fullL); p.ends = [i ? cracks[i] : obj.ends[0], i + 2 < cuts.length ? cracks[i + 1] : obj.ends[1]];
+      // the bend it had there, in its own stations; and the place of its axis that puts every section where it was
+      if (obj.defl > 0.001) {
+        for (let k = 0; k <= NS; k++) { const x = cx + p.xs[k]; p.kz[k] = at(obj.kz, x); p.ky[k] = at(obj.ky, x); p.kvz[k] = at(obj.kvz, x); p.kvy[k] = at(obj.kvy, x); p.kpz[k] = at(obj.kpz, x); p.kpy[k] = at(obj.kpy, x); }
+        bend(p); p.defl = sagOf(p); const m = NS >> 1, rr = qnorm(qmul(r, qinv(turnAt(p.a[m], p.b[m])))); p.body.setRotation(rr, true); p.body.setTranslation(xyz(sub(P, qrot(rr, [p.xs[m] + p.u[m], p.v[m], p.w[m]]))), true);
+      }
+      p.body.setLinvel(xyz(add(lv, cross(av, sub(P, mid)))), true); p.body.setAngvel(xyz(av), true); p.k = { ...obj.k }; p.fire = obj.fire ? { ...obj.fire } : null; parts.push(p);        // as hot and as burnt as what it broke from
+    }
+    const inv = qinv(q); for (const k of kept) rehang(k, (X) => { const x = near(obj, ...qrot(inv, sub(X, t))); for (let i = 0; i + 1 < cuts.length; i++) if (x <= cuts[i + 1] || i + 2 === cuts.length) return parts[i]; return null; });
+    const all: Part[] = [...parts, ...slivers(obj, xf, pull, bang, where, add(lv, cross(av, sub(where, mid))))];
+    events.push({ type: 'fracture', point: where, sigma, cap, mode, label: obj.label, mat: obj.mat, parts }); void deep;
+    return all;
+  }
+  // Timber that lets go in bending throws long splinters off its stretched side.
+  function slivers(o: Member, x: number, pull: [number, number], bang: number, P: Vec3, v: Vec3): Part[] {
+    const R = ruleOf.get(o.mat), w = wholeOf(o), h = o.half; if (!R || !w || (R.way !== 'wood' && R.way !== 'layers') || Math.min(h[1], h[2]) < 0.012 || rubble > RUBBLE) return []; const rand = rng(o.id * 97 + 3), n = Math.round(rand() * 1.4 + 2 * bang), made: Part[] = [], onY = Math.abs(pull[0]) * h[1] >= Math.abs(pull[1]) * h[2] || !pull[1], a = onY ? 1 : 2, b = 3 - a, sg = Math.sign(onY ? pull[0] : pull[1]) || -1;
+    for (let i = 0; i < n; i++) {
+      const l = clamp((3 + 5 * rand()) * h[a] * 2, 0.12, Math.min(0.9, 0.6 * o.L)), th = clamp((0.1 + 0.16 * rand()) * 2 * h[a], 0.006, 0.05), wd = clamp((0.12 + 0.25 * rand()) * 2 * h[b], 0.008, 0.09), c: Vec3 = [clamp(x + (rand() - 0.5) * l, -o.L / 2 + l / 2, o.L / 2 - l / 2), 0, 0]; c[a] = o.off[a] + sg * (h[a] - th / 2); c[b] = o.off[b] + (rand() - 0.5) * 1.6 * (h[b] - wd);
+      const e: Vec3 = [l / 2, 0, 0]; e[a] = th / 2; e[b] = wd / 2; let s: Solid | null = box(e, c); const skew = (g: number, k: number, off: number) => { const nn: Vec3 = [th / l * 1.7 * g, 0, 0]; nn[a] = -sg; nn[b] = k; const u = unit(nn); if (s) s = cutSolid(s, u, dot(u, c) + off, 6); }; skew(1, 0, th * 0.12); skew(-1, 0.2 * (rand() - 0.5), th * 0.12); if (!s) continue;       // tapered to nothing at both ends
+      const cell = cellOf(s); if (cell.vol * w.rho < 0.01) continue; const out = qrot(o.wr, [0, a === 1 ? sg : 0, a === 2 ? sg : 0]), p = addChunk(w, [cell], [], add(add(o.wp, qrot(o.wr, cell.c)), scale(out, th * 1.2)), o.wr);
+      const go = 0.6 + (1.2 + 3 * bang) * rand(); p.body.setLinvel(xyz(add(v, add(scale(out, go), qrot(o.wr, [(rand() - 0.5) * 1.5 * go, 0, 0])))), true); p.body.setAngvel(xyz(qrot(o.wr, [(rand() - 0.5) * 12, (rand() - 0.5) * 9, (rand() - 0.5) * 9])), true); p.k = { ...o.k }; made.push(p);
+    }
+    void P; return made;
+  }
+
+  interface Knock { m: Meet; P: Vec3; n: Vec3; r: number; F: number; v: number }       // where, which way it pushes the first of the two, over how big a patch, how hard, how fast they were closing
+  interface Hit extends Knock { by: Part | null; el: Float64Array[] | null }                 // the same for one of the two, what hit it, and what it was doing before
+  const slight = (o: Part) => isChunk(o) && o.crumb && !o.links.length;
+  // how stiff a thing is where it is touched, Pa: of two that knock together the softer takes more of the energy
+  const SOFT: Record<string, number> = { sandbag: 5e6, cement_bag: 8e6, bulk_bag: 6e6, water_tank: 4e7, drum_empty: 1e8, drum_full: 3e8, gas_cylinder: 5e9, timber_pack: 4e8, ply_pack: 6e8 };
+  const stiff = (o: Part | null): number => {
+    if (!o) return sim.soft ? 3e7 : 2.5e10; if (isMember(o) || isChunk(o) || o.checked) return ruleOf.get(o.mat)?.hard ?? Math.min(o.mat.E / 2, 1e11);
+    const K = SOLIDS[o.kind] as SolidSpec; return SOFT[o.kind] ?? (K.model === 'car' ? 3e7 : K.model === 'duck' ? 2e5 : K.model === 'boulder' ? 4e10 : 3e8);
+  };
+  const crumple = (o: Part | null) => (o && !isMember(o) && !isChunk(o) && (SOLIDS[o.kind] as SolidSpec).model === 'car' ? 230 * o.mass : Infinity);        // the front of a car folds at about twenty-odd g
+  // How far past what it can take a knock is (1: it just breaks). Lumps go by the energy each kilogram has to soak up; a sheet or a wall can
+  // also be driven through, against its shear strength round the edge of what hits it.
+  function harm(o: Part, h: Hit): number {
+    const R = ruleOf.get(o.mat), w = R ? wholeOf(o) : null; if (!R || !w) return 0;
+    const E = 0.5 * h.F * DT * h.v, other = stiff(h.by), mine = E * other / (other + R.hard), local = Math.min(o.mass, h.by ? 2.5 * Math.min(h.by.cl.anchored ? h.by.mass : h.by.cl.m, 50 * h.by.mass) : Infinity), e = [...o.half].sort((a, b) => a - b), slim = R.way === 'grain' || R.way === 'dice' ? clamp(3 * e[0] / e[1], 0.2, 1) : 1;
+    const joints = w.wall ? 0.25 : w.tiled ? 0.5 : 1; let x = mine / (local * R.e50 * slim * joints * o.k.s * Math.max(0.1, 1 - o.worn));
+    const t = thinAxis(o.half), n = qrot(qinv(o.wr), h.n); if (isPlate(o.half) && Math.abs(n[t]) > 0.6) { const d = 2 * o.half[t], Fp = R.punch * (w.wall ? MORTAR : 1) * o.k.s * d * Math.PI * (2 * h.r + d); x = Math.max(x, mine / (Fp * d / 3), Math.min(h.F, crumple(h.by)) / Fp); }
+    if (x < 1 && x > 0.3) o.worn = Math.min(0.85, o.worn + 0.3 * x * x);       // it held, but it is not what it was
+    return x;
+  }
+  // Bending, squeezing and shear in a lump, at the few sections prepared for it. The loads on the near side of a section have to be carried
+  // across it. What lies flat on something passes its load straight down wherever that reaches across the section: only the rest has to bend it.
+  function strainLump(o: Block | Chunk, cuts: Cut[], alpha: number, hit: boolean): Cut | null {
+    const inv = qinv(o.wr), home: Vec3 = isChunk(o) ? o.home : [0, 0, 0], mid = add(home, o.cm), r0 = ruleOf.get(o.mat)!, k0 = o.k.s, joint = !isChunk(o) && WALLS[o.kind] ? MORTAR : 1, ft = (/crush/.test(o.mat.limit) ? r0.flex ?? o.mat.strength / 8 : o.mat.strength) * k0 * joint, fc = (o.mat.comp ?? o.mat.strength) * k0, fv = o.mat.shear * k0, rho = isChunk(o) ? o.from.rho : o.mass / (o.dims[0] * o.dims[1] * o.dims[2]);
+    const L: { p: Vec3; f: Vec3; m: Vec3 | null; g: number }[] = [], pads = new Map<number, { n: Vec3; list: number[]; at?: { c: Vec3; t: Vec3; len: number; wide: number } }>(), F: Vec3 = [0, 0, 0], M: Vec3 = [0, 0, 0];
+    const put = (p: Vec3, f: Vec3, m: Vec3 | null, g: number) => { L.push({ p, f, m, g }); const c = cross(sub(p, mid), f); for (let i = 0; i < 3; i++) { F[i] += f[i]; M[i] += c[i] + (m ? m[i] : 0); } };
+    for (const c of o.cs) { const g = c.other === -3 ? 0 : c.other === -2 ? -2 : c.other; put(add(qrot(inv, sub(c.p, o.wp)), home), qrot(inv, c.f), null, g); if (g) { const e = pads.get(g); if (e) e.list.push(L.length - 1); else pads.set(g, { n: unit(qrot(inv, c.f)), list: [L.length - 1] }); } }
+    for (const l of o.links) { const sg = l.a === o ? 1 : -1, g = -1000 - l.id, p = add(qrot(inv, sub(linkPoint(l), o.wp)), home), n = qrot(inv, qrot(l.a.wr, l.na)); put(p, qrot(inv, [sg * l.Fi[0], sg * l.Fi[1], sg * l.Fi[2]]), qrot(inv, [sg * l.Mi[0], sg * l.Mi[1], sg * l.Mi[2]]), g); pads.set(g, { n, list: [L.length - 1], at: { c: p, t: qrot(inv, qrot(l.a.wr, l.ta)), len: l.len, wide: l.wide } }); }
+    if (!L.length) return null; const a = scale(F, 1 / o.mass), al = mv(inv3(o.J), M); let worst: Cut | null = null, go: Cut | null = null;
+    for (const c of cuts) {
+      const f: Vec3 = [0, 0, 0], m: Vec3 = [0, 0, 0], load = (p: Vec3, q: Vec3, mo: Vec3 | null) => { const x = cross(sub(p, c.c), q); for (let i = 0; i < 3; i++) { f[i] += q[i]; m[i] += x[i] + (mo ? mo[i] : 0); } }, free: { n: Vec3; F: Vec3; lo: Vec3; hi: Vec3 }[] = [], skip = new Set<number>();
+      pads.forEach((e, g) => {                              // things it lies against on both sides of this section
+        if (Math.abs(dot(e.n, c.ax)) > 0.5) return; let lo: Vec3 | null = null, hi: Vec3 | null = null; const ends: Vec3[] = e.at ? [-0.5, 0.5].flatMap((i) => [-0.5, 0.5].map((j) => add(e.at!.c, add(scale(e.at!.t, i * e.at!.len), scale(cross(e.n, e.at!.t), j * e.at!.wide))))) : e.list.map((i) => L[i].p);
+        for (const p of ends) { if (!lo || dot(p, c.ax) < dot(lo, c.ax)) lo = p; if (!hi || dot(p, c.ax) > dot(hi, c.ax)) hi = p; } if (!lo || !hi || dot(lo, c.ax) > c.at - 0.01 || dot(hi, c.ax) < c.at + 0.01) return;
+        const S: Vec3 = [0, 0, 0]; for (const i of e.list) for (let j = 0; j < 3; j++) S[j] += L[i].f[j]; free.push({ n: unit(S), F: S, lo, hi }); skip.add(g);
+      });
+      for (const l of L) if (!skip.has(l.g) && dot(l.p, c.ax) < c.at) load(l.p, l.f, l.m);
+      const mm = rho * c.m, ac = scale(add(a, cross(al, sub(c.mc, mid))), -mm); load(c.mc, ac, scale(mv(c.J, al), -rho));
+      for (const e of free) {                                // as much of what they push with as this side needs, where it is needed
+        const R0 = len(e.F); if (!(R0 > 0)) continue; const need = -dot(f, e.n), s = clamp(need, 0, R0); if (!(s > 0)) continue; const arm = cross(c.ax, e.n), mo = dot(m, arm) / (dot(arm, arm) || 1), lo = dot(e.lo, c.ax) - c.at, x = clamp(-mo / s, lo, 0), P = add(c.c, scale(c.ax, x)); load(P, scale(e.n, s), null);
+        // and square to that it is held on the middle of the face it presses on
+        const y = cross(c.ax, arm), my = dot(m, c.ax); void y; void my;
+      }
+      const r = across(c, f, m), ut = r.pull / ft, uc = r.press / fc, us = r.shear / fv, u = Math.max(ut, uc, us); c.u += alpha * (u - c.u); const now = hit ? Math.max(u, c.u) : c.u;
+      c.how = us >= ut && us >= uc ? 2 : uc > ut ? 1 : 0; c.s = c.how === 2 ? r.shear : c.how === 1 ? r.press : r.pull; c.hot = now >= 1 ? c.hot + DT * Math.min(now * now, 80) : Math.max(0, c.hot - DT / 2);
+      if (!worst || c.u > worst.u) worst = c; if (c.hot > SNAP_HOLD * (o.mat.ductile ? 8 : 1) && (!go || now > go.u)) go = c;
+    }
+    if (worst && worst.u > o.maxUtil) { o.maxUtil = Math.min(U_MAX, worst.u); o.sigma = worst.s; } if (isChunk(o)) o.worst = worst; return go;
+  }
   // Rolling resistance: a round bar lying on something loses spin about its own axis at a steady rate, as a real tube does on a
   // real floor, so it stays where it is put and rolls to a stop instead of wandering off. It still rolls down a slope of more than a degree or so.
   function rolling() {
@@ -1018,8 +1217,24 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const k = gain > lost + slack ? (lost + slack) / gain : 1;
       for (const x of books) {
         const cl = x.cl; let f = x.d > 0 && k < 1 ? Math.sqrt(Math.max(0, x.e0 + x.W + k * x.d) / Math.max(x.e1, 1e-9)) : 1;
-        const u = sub(cl.v, gv), now = len(u) * f, was = len(sub(cl.pv, gv));
-        if (now > was + 0.5) { let most = was; for (const y of pile) if (y !== cl) { const sp = len(sub(y.pv, gv)); if (sp > was) most = Math.max(most, (cl.m * was + 1.25 * y.m * sp) / (cl.m + y.m)); } most += 0.5 + 1.5 * x.live; if (now > most) f *= most / now; }
+        // Squeezed between two things that close on it, a piece can shoot out faster than they move, but friction stops that where the wedge is
+        // shallow, so it is never by much; and a push cannot leave anything faster than what pushed it. What it touches is asked how fast it was going there.
+        // Nor does anything in a heap bounce: thrown back the way it came, it keeps a tenth of its speed and whatever its neighbours give it.
+        const u0 = sub(cl.pv, gv), u = sub(cl.v, gv), now = len(u) * f, was = len(u0), back = dot(u, u0) < 0 && now > 0.05, spun = dot(cl.w, cl.pw) < 0 && len(cl.w) > 0.1; let turn = 1;
+        if (now > was + 0.15 || back || spun) {
+          let most = was + 0.15 + 1.5 * x.live, near = 0, keep = 0.1, size = 0.05, met = 0; const c = add(cl.t, qrot(cl.r, cl.com));
+          for (const o of cl.parts) {
+            keep = Math.max(keep, o.bounce + 0.07); size = Math.max(size, o.half[0], o.half[1], o.half[2]);
+            o.touch.forEach((p) => {
+              if (!p.felt) return; met++; const m = p.a === o ? p.b : p.a; if (!m) return; const y = m.cl; let sp = y.anchored ? (m.el ? Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2]) : 0) : len(sub(add(y.pv, cross(y.pw, sub(c, add(y.t, qrot(y.r, y.com))))), gv)); if (isMember(m) && m.defl > 1e-4) sp += Math.max(Math.abs(m.kvz[NS >> 1]), Math.abs(m.kvy[NS >> 1])) * m.L * m.L / 9;
+              if (!y.anchored) sp *= Math.min(1, 2 * y.m / (y.m + cl.m)); near = Math.max(near, sp); if (sp > 0.05) most = Math.max(most, 1.6 * sp + 0.15 + 1.5 * x.live);      // (a heavy thing hardly notices a light one)
+            });
+          }
+          if (now > most) f *= most / now;
+          if (back && met) { const lim = keep * was + 1.1 * near + 0.05 + 1.5 * x.live; if (now > lim) f = Math.min(f, f * lim / now); }
+          if (spun && met) { const lim = keep * len(cl.pw) + (1.1 * near + 0.05 + 1.5 * x.live) / size, w1 = len(cl.w) * f; if (w1 > lim) turn = lim / w1; }
+        }
+        if (turn < 0.999 && f >= 0.999) { cl.w = [cl.w[0] * turn, cl.w[1] * turn, cl.w[2] * turn]; cl.body.setAngvel(xyz(cl.w), false); } else if (turn < 0.999) cl.w = [cl.w[0] * turn, cl.w[1] * turn, cl.w[2] * turn];
         if (f < 0.999) { cl.v = add(gv, [u[0] * f, u[1] * f, u[2] * f]); cl.w = [cl.w[0] * f, cl.w[1] * f, cl.w[2] * f]; cl.body.setLinvel(xyz(cl.v), false); cl.body.setAngvel(xyz(cl.w), false); }
         cap(cl);
       }
@@ -1027,7 +1242,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   const bottom = (o: Part) => {                               // the height of the lowest point of a part, as it lies now
     let y = Infinity; if (isMember(o)) { for (const k of [0, NS >> 1, NS]) for (const h of o.sec.hull) y = Math.min(y, memberPoint(o, k, h[0], h[1])[1]); return y; }
-    for (const f of o.feel) { const q = qmul(o.wr, f.q), c = add(o.wp, qrot(o.wr, f.c)); y = Math.min(y, c[1] - Math.abs(qrot(q, [f.h[0], 0, 0])[1]) - Math.abs(qrot(q, [0, f.h[1], 0])[1]) - Math.abs(qrot(q, [0, 0, f.h[2]])[1])); } return y;
+    for (const f of o.feel) { if (f.v) { for (const v of f.v) y = Math.min(y, o.wp[1] + qrot(o.wr, v)[1]); continue; } const q = qmul(o.wr, f.q), c = add(o.wp, qrot(o.wr, f.c)); y = Math.min(y, c[1] - Math.abs(qrot(q, [f.h[0], 0, 0])[1]) - Math.abs(qrot(q, [0, f.h[1], 0])[1]) - Math.abs(qrot(q, [0, 0, f.h[2]])[1])); } return y;
   };
   // Pressed hard enough something thin can be pushed so far into the floor that the solver would let it out at the bottom. The floor is solid: it is put back on top.
   function afloat(cl: Cluster) {
@@ -1077,10 +1292,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     m.F = F; if (!(F > 1e-6) || len(f) < 1e-9) return null; return { P: [P[0] / F, P[1] / F, P[2] / F], n: unit(f) };
   }
   function share(m: Meet) {
-    const built = (o: Part | null) => !!o && (o.cl.parts.length > 1 || o.cl.anchored) && !o.held; let at = push(m); if (!at) { m.Fw = 0; return; }
+    const built = (o: Part | null) => !!o && (o.cl.parts.length > 1 || o.cl.anchored || o.cl.asleep) && !o.held; let at = push(m); if (!at) { m.Fw = 0; return; }
     if (m.a?.held || m.b?.held) { cutTo(m, 0); m.Fw = 0; return; }               // still on the crane: it feels for the ground, and nothing carries it yet
     if (!built(m.a) && !built(m.b)) { m.Fw = m.F; return; }
-    const speed = (P: Vec3, n: Vec3) => -dot(sub(heading(m.a, P), heading(m.b, P)), n); if (speed(at.P, at.n) > 0.12 || m.F > 1.5 * m.Fw + 200) m.live = 40; if (m.live <= 0) { m.Fw = m.F; return; } m.live--;
+    const speed = (P: Vec3, n: Vec3) => -dot(sub(heading(m.a, P), heading(m.b, P)), n); const light = Math.min(m.a && !m.a.cl.anchored ? m.a.cl.m : Infinity, m.b && !m.b.cl.anchored ? m.b.cl.m : Infinity), fast = speed(at.P, at.n);
+    if (fast > 0.25 || m.F > 1.5 * m.Fw + 4 * light * G + 200) m.live = fast > 0.25 ? 24 : 6; if (m.live <= 0) { m.Fw = m.F; return; } m.live--;
     // Over the patch where they meet, a rigid-body solver may put the push anywhere; really it is spread by how far each point is pressed in.
     const list: [Contact, Contact | undefined][] = []; m.pairs.forEach((p) => p.fa.forEach((c, i) => list.push([c, p.fb[i]])));
     if (list.length > 1) {
@@ -1106,7 +1322,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function cutTo(m: Meet, r: number) {
     const at = push(m); if (!at) return; const spare = (1 - r) * m.F * DT;
     for (const [o, caught, d] of [[m.a, m.ca, at.n], [m.b, m.cb, [-at.n[0], -at.n[1], -at.n[2]]]] as [Part | null, boolean, Vec3][]) {
-      if (!o || caught || o.cl.anchored) continue; const cl = o.cl, slowed = dot(sub(moving(o, at.P), heading(o, at.P)), d), q = clamp(slowed / (whole(cl, at.P, d) * spare), 0, 1) * (1 - r) * DT; if (!(q > 0)) continue;
+      if (!o || caught || o.cl.anchored || o.cl.asleep) continue; const cl = o.cl, slowed = dot(sub(moving(o, at.P), heading(o, at.P)), d), q = clamp(slowed / (whole(cl, at.P, d) * spare), 0, 1) * (1 - r) * DT; if (!(q > 0)) continue;
       m.pairs.forEach((p) => { for (const c of o === m.a ? p.fa : p.fb) cl.body.applyImpulseAtPoint({ x: -c.f[0] * q, y: -c.f[1] * q, z: -c.f[2] * q }, xyz(c.p), true); });
       const v = cl.body.linvel(), w = cl.body.angvel(); if (!late.has(cl)) { late.add(cl); cl.dv = cl.v; cl.dw = cl.w; } cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z];
     }
@@ -1168,6 +1384,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     // the ground, and everything fixed down to it
     const to = gnext ?? gp, nv: Vec3 = [(to[0] - gp[0]) / DT, (to[1] - gp[1]) / DT, (to[2] - gp[2]) / DT]; ga = [(nv[0] - gv[0]) / DT, (nv[1] - gv[1]) / DT, (nv[2] - gv[2]) / DT]; gnext = null;
     const moving = len(nv) > 1e-9 || shaking; shaking = len(nv) > 1e-9;
+    if (!sim.frozen) clusters.forEach((cl) => { if (cl.asleep && (!cl.calm || moving || sim.hazard)) wake(cl); });
     if (moving) { ground.setNextKinematicTranslation(xyz(to)); clusters.forEach((cl) => { if (cl.anchored) { cl.body.setNextKinematicTranslation(xyz(add(cl.home, to))); cl.calm = false; } }); }
     clusters.forEach((cl) => { cl.pv = cl.v; cl.pw = cl.w; });
     world.step(queue); sim.time += DT; gp = to; gv = nv; meet();
@@ -1176,35 +1393,48 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const awake = new Set<Cluster>(), alpha = 1 - Math.exp(-DT / TAU);
     clusters.forEach((cl) => {
       if (cl.anchored) { if (moving) { cl.t = add(cl.home, gp); cl.v = gv; place(cl); } return; }
-      if (cl.calm && cl.body.isSleeping()) return;
-      if (cl.calm) for (const c of island(cl, new Set())) { stir(c); c.body.wakeUp(); }
+      if (cl.asleep) return;
       sync(cl); awake.add(cl);
     });
     honest(awake); awake.forEach(afloat);
     // The forces the step resolved. Those between things that are asleep have not changed.
-    const strikes: { p: Pair; J: number; v: number }[] = [], busy = new Set<Meet>();
+    const busy = new Set<Meet>();
     pairs.forEach((p) => {
-      const live = (p.a && awake.has(p.a.cl)) || (p.b && awake.has(p.b.cl)); if (!live) return; read(p); p.felt = p.F > 0; if (p.F > 0 || p.meet.Fw > 0) busy.add(p.meet);
+      const live = (p.a && awake.has(p.a.cl)) || (p.b && awake.has(p.b.cl)); if (!live) return;
+      if ((!p.a || slight(p.a)) && (!p.b || slight(p.b))) { p.felt = true; return; }                     // crumbs on crumbs, or on the ground: nobody needs to know how hard
+      read(p); p.felt = p.F > 0; if (p.F > 0 || p.meet.Fw > 0) busy.add(p.meet);
     });
     busy.forEach(share);
-    pairs.forEach((p) => {
-      if (!(p.F > 0) || !((p.a && awake.has(p.a.cl)) || (p.b && awake.has(p.b.cl)))) return;
-      // a blow: more than fifteen times the lighter one's weight, on something closing at more than half a metre a second
-      const m = Math.min(p.a && !p.a.cl.anchored ? p.a.cl.m : Infinity, p.b && !p.b.cl.anchored ? p.b.cl.m : Infinity); if (p.F < 15 * m * G || p.F < 300) return;
-      const c = p.fa[0] ?? p.fb[0], n = unit(c.f), rel = sub(before(p.a, c.p), before(p.b, c.p)), v = Math.abs(dot(rel, n)); if (v > 0.5) strikes.push({ p, J: p.F * DT, v });
+    // Something at rest has been run into. It was fixed while the step was worked out; now it wakes, and gets the push it should have had, unless
+    // there is something behind it that takes the push.
+    busy.forEach((m) => {
+      for (const o of [m.a, m.b]) {
+        if (!o || !o.cl.asleep || !(m.F > 0)) continue; const at = push(m); if (!at) continue; const cl = o.cl, d = o === m.a ? 1 : -1, v0 = -dot(sub(before(m.a, at.P), before(m.b, at.P)), at.n); if (v0 < 0.3 && m.F < 1.5 * cl.had + 0.5 * cl.m * G + 20) continue; wake(cl); awake.add(cl);
+        if (v0 < 0.3 || (o === m.a ? m.ca : m.cb)) continue; const J = Math.min(m.F * DT, 1.05 * v0 / whole(cl, at.P, at.n)) * d;
+        cl.body.applyImpulseAtPoint({ x: at.n[0] * J, y: at.n[1] * J, z: at.n[2] * J }, xyz(at.P), true); const v = cl.body.linvel(), w = cl.body.angvel(); cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z];
+      }
+    });
+    // or what lies on it has shifted
+    const touchy = new Set<Cluster>(); busy.forEach((m) => { for (const o of [m.a, m.b]) if (o?.cl.asleep) touchy.add(o.cl); }); touchy.forEach((cl) => { const F = pressed(cl); if (Math.abs(F - cl.had) > 0.4 * Math.max(cl.had, cl.m * G) + 20) { wake(cl); awake.add(cl); } });
+    // What ran into what: more than fifteen times the lighter one's weight, and closing at more than half a metre a second.
+    const knocks: Knock[] = [];
+    busy.forEach((m) => {
+      if (!(m.F > 300)) return; const ma = m.a && !m.a.cl.anchored ? m.a.cl.m : Infinity, mb = m.b && !m.b.cl.anchored ? m.b.cl.m : Infinity; if (m.F < 15 * Math.min(ma, mb) * G) return;
+      const at = push(m); if (!at) return; const v = -dot(sub(before(m.a, at.P), before(m.b, at.P)), at.n); if (v < 0.5) return;
+      let r = 0; m.pairs.forEach((p) => { for (const c of p.fa) { const d = sub(c.p, at.P); r += c.F * dot(d, d); } }); knocks.push({ m, P: at.P, n: at.n, r: clamp(1.1 * Math.sqrt(r / m.F), 0.015, 1.5), F: m.F, v });
     });
     settleHeld();
     const work: Part[] = [];
     clusters.forEach((cl) => {
       if (cl.anchored && cl.calm && !sim.hazard) { let live = false; for (const o of cl.parts) if (!live) o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (m && awake.has(m.cl)) live = true; }); if (!live) return; }
       else if (!cl.anchored && !awake.has(cl)) return;
-      for (const o of cl.parts) { const cs: Contact[] = []; o.touch.forEach((p) => { for (const c of p.a === o ? p.fa : p.fb) cs.push(c); }); for (const e of o.ext) cs.push(e); o.cs = cs; work.push(o); }
+      cl.touches = 0; for (const o of cl.parts) { const cs: Contact[] = []; o.touch.forEach((p) => { if (p.felt) cl.touches++; for (const c of p.a === o ? p.fa : p.fb) cs.push(c); }); for (const e of o.ext) cs.push(e); o.cs = cs; work.push(o); }
     });
     // what was struck, and what it was doing before (a part that is knocked out did not first take off with the whole of the blow)
-    const hitParts = new Map<Part, { F: number; v: number; k: Contact; el: Float64Array[] | null }>();
-    for (const s of strikes) for (const [o, cs] of [[s.p.a, s.p.fa], [s.p.b, s.p.fb]] as [Part | null, Contact[]][]) {
-      if (!o || !cs.length) continue; const mate2 = o === s.p.a ? s.p.b : s.p.a; if (mate2 && !mate2.cl.anchored && mate2.cl.m < o.mass / 40) continue;       // something much heavier than what struck it does not notice
-      const had = hitParts.get(o); if (!had || s.p.F > had.F) hitParts.set(o, { F: s.p.F, v: s.v, k: cs[0], el: had?.el ?? (o.el ? [o.el.q.slice(), o.el.v.slice()] : null) });
+    const hitParts = new Map<Part, Hit>();
+    for (const k of knocks) for (const o of [k.m.a, k.m.b]) {
+      if (!o) continue; const first = o === k.m.a, by = first ? k.m.b : k.m.a; if (by && !by.cl.anchored && by.cl.m < o.mass / 60 && k.v < 12) continue;       // something much heavier than what struck it does not notice
+      const had = hitParts.get(o); if (!had || k.F > had.F) hitParts.set(o, { ...k, n: first ? k.n : [-k.n[0], -k.n[1], -k.n[2]], by, el: had?.el ?? (o.el ? [o.el.q.slice(), o.el.v.slice()] : null) });
     }
 
     // ---- the assemblies: what passes through every fixing, and which have been dragged too far
@@ -1218,63 +1448,89 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       unlink(l);
     }
     // ---- the members and the lumps
-    const snap: Member[] = [], smashed: [Block, number][] = [], crushed: Block[] = [];
+    const snap: Member[] = [], smashes: { o: Part; P: Vec3; n: Vec3; r: number; x: number; v: number; m: Meet | null }[] = [], crushed: Block[] = [], cracked: [Block | Chunk, Cut][] = [];
     for (const o of work) {
-      const settled = !o.held && sim.time - o.released > 0.15 && sim.time - o.born > 0.15, hit = hitParts.get(o);
+      const age = sim.time - Math.max(o.released, o.born), settled = !o.held && age > 0.15, hit = hitParts.get(o), x = hit && !o.held && age > (isChunk(o) ? 0.04 : 0.15) ? harm(o, hit) : 0;
       if (isMember(o)) {
-        solveMember(o, alpha, DT); if (!settled) { o.hot = 0; continue; }
-        if (hit && o.mat.ductile) {
-          // metal struck hard is bent on the spot: the energy of the blow goes into turning a hinge against its plastic moment
-          const ax = qrot(o.wr, [0, 1, 0]), az = qrot(o.wr, [0, 0, 1]), fy = dot(hit.k.f, ax), fz = dot(hit.k.f, az), tot = Math.hypot(fy, fz) || 1, E = 0.5 * hit.F * DT * hit.v * Math.min(1, tot / (hit.k.F || 1)) ** 2, Mp = o.mat.strength * o.k.s * (o.sec.Zz * Math.abs(fy) + o.sec.Zy * Math.abs(fz)) / tot, th = Math.min(1.1, E / Mp);
-          const k = clamp(Math.round((dot(sub(hit.k.p, o.wp), qrot(o.wr, [1, 0, 0])) + o.L / 2) / o.L * NS), 2, NS - 2), dx = o.L / NS, kmax = foldLimit(o);
-          if (th > 0.02 && o.blow > 1) { const z = clamp(o.kpz[k] - fy / tot * th / dx, -kmax, kmax), y = clamp(o.kpy[k] - fz / tot * th / dx, -kmax, kmax); o.kz[k] += z - o.kpz[k]; o.ky[k] += y - o.kpy[k]; o.kpz[k] = z; o.kpy[k] = y; if (Math.hypot(o.kpz[k], o.kpy[k]) >= 0.98 * kmax) o.tearK = k; }
+        // (while nothing on it changes and it has taken its shape there is nothing new to find: it is looked at again now and then all the same)
+        let sum = 0, turn = 0; for (const c of o.cs) { sum += c.F; turn += c.F * (c.p[0] + c.p[1] + c.p[2] - o.wp[0] - o.wp[1] - o.wp[2]); } for (const l of o.links) { sum += Math.abs(l.Fi[0]) + Math.abs(l.Fi[1]) + Math.abs(l.Fi[2]); turn += Math.abs(l.Mi[0]) + Math.abs(l.Mi[1]) + Math.abs(l.Mi[2]); }
+        const w = o.mass * G, tol = 0.04 * w + 0.02 * o.sum + 2, idle = !hit && settled && o.steady && Math.abs(sum - o.sum) < tol && Math.abs(turn - o.turn) < tol * (0.5 + 0.3 * o.L); if (idle && ++o.skipped < 12) continue;
+        const gap = o.skipped + 1; o.skipped = 0; o.sum = sum; o.turn = turn; solveMember(o, idle ? 1 - Math.exp(-gap * DT / TAU) : alpha, DT); if (!settled) { o.hot = 0; continue; }
+        if (x >= 1) { smashes.push({ o, ...hit!, x }); continue; }
+        // A blow is over before the member has had time to bend, so what counts is not how hard it was but how much energy it brought: the member
+        // takes that up as a spring, on top of what it is carrying, and breaks if that is more than it can hold at its strength (the sudden-load
+        // formula of the textbooks). And hit fast enough it breaks where it is hit, before the rest of it has felt anything.
+        const lies = hit && hit.r > 0.26 * o.L && Math.abs(dot(hit.n, qrot(o.wr, [0, o.half[1] < o.half[2] ? 1 : 0, o.half[1] < o.half[2] ? 0 : 1]))) > 0.8 ? 0.04 : 1;       // (landing flat, it is held up all over at once)
+        o.shock *= Math.exp(-0.6 * o.om[0] * DT); let sudden = 0, brought = 0, holds = 0;
+        if (hit) {
+          const with0 = hit.by ? (hit.by.cl.anchored ? hit.by.mass : hit.by.cl.m) : Infinity, share = with0 === Infinity ? 1 : with0 / (with0 + 0.5 * o.mass), other = stiff(hit.by), own = ruleOf.get(o.mat)?.hard ?? Math.min(o.mat.E / 2, 1e11);
+          brought = 0.5 * hit.F * DT * hit.v * lies * share * other / (other + 0.02 * own); o.shock += brought; holds = o.spring / Math.max(o.blow * o.blow, 1e-12);
+          const wave = hit.by && lies === 1 ? hit.v * share * Math.sqrt(o.mat.E * o.mat.density) * 1.5 / (1.4 * o.mat.strength * o.k.s) * Math.min(1, other / (0.2 * own)) : 0;       // stress = speed x sqrt(E rho) x (depth over radius of gyration)
+          sudden = o.blow > 0.02 ? Math.max(0.8 * o.maxUtil + Math.sqrt(o.shock / Math.max(holds, 1e-9)) / 1.15, 0.8 * wave) : 0;        // (short loads are carried rather better than long ones)
+          if (o.mat.ductile && sudden > 1) {
+            // metal is bent on the spot: what it cannot take up as a spring goes into turning a hinge against its plastic moment
+            const ax = qrot(o.wr, [0, 1, 0]), az = qrot(o.wr, [0, 0, 1]), fy = dot(hit.n, ax), fz = dot(hit.n, az), tot = Math.hypot(fy, fz) || 1, left = Math.max(0, brought * Math.min(1, tot) ** 2 - holds), Mp = o.mat.strength * o.k.s * (o.sec.Zz * Math.abs(fy) + o.sec.Zy * Math.abs(fz)) / tot, th = Math.min(1.1, left / Mp);
+            const k = clamp(Math.round((dot(sub(hit.P, o.wp), qrot(o.wr, [1, 0, 0])) + o.L / 2) / o.L * NS), 2, NS - 2), dx = o.L / NS, kmax = foldLimit(o);
+            if (th > 0.02) { const z = clamp(o.kpz[k] - fy / tot * th / dx, -kmax, kmax), y = clamp(o.kpy[k] - fz / tot * th / dx, -kmax, kmax); o.kz[k] += z - o.kpz[k]; o.ky[k] += y - o.kpy[k]; o.kpz[k] = z; o.kpy[k] = y; if (Math.hypot(o.kpz[k], o.kpy[k]) >= 0.98 * kmax) o.tearK = k; }
+          }
         }
         if (o.tearK > 0 && o.L > 0.7) { o.maxK = o.tearK; o.mode = 'bending'; o.sigma = o.cap = o.mat.strength; o.blow = 0; snap.push(o); continue; }
         // It snaps once the overload has lasted, sooner the further past its strength it is: twice breaks it in a quarter of the time.
-        const u = Math.max(o.maxUtil, hit || o.ext.length ? o.blow : 0); o.hot = u >= 1 ? o.hot + DT * Math.min(u * u, 80) : Math.max(0, o.hot - DT / 2);
-        if (o.mat.brittle && o.hot > SNAP_HOLD && o.L > 0.7 && (o.blow > 1 || o.mode !== 'buckling' || o.overT > BUCKLE_HOLD)) { snap.push(o); if (hit) resist.set(o, (resist.get(o) ?? 0) + hit.F / Math.max(1, o.blow)); }
+        const u = Math.max(o.maxUtil, o.ext.length ? o.blow : 0); o.hot = u >= 1 ? o.hot + DT * Math.min(u * u, 80) : Math.max(0, o.hot - DT / 2);
+        if (o.mat.brittle && (o.hot > SNAP_HOLD || sudden > 1) && o.L > Math.max(0.45, 5 * o.half[1]) && (sudden > 1 || o.blow > 1 || o.mode !== 'buckling' || o.overT > BUCKLE_HOLD)) {
+          const way = ruleOf.get(o.mat)?.way;
+          if (way === 'dice' || (sudden > 1 && isPlate(o.half) && (way === 'grain' || way === 'plastic' || way === 'foam'))) smashes.push(hit ? { o, ...hit, x: clamp(sudden, 1.3, 12) } : { o, P: memberPoint(o, o.maxK), n: qrot(o.wr, [0, 1, 0]), r: 0.05, x: 2, v: 0.5, m: null });      // toughened glass goes all at once, whatever broke it
+          else { o.bang = sudden > 1 ? sudden : 0; snap.push(o); if (hit) resist.set(o, (resist.get(o) ?? 0) + hit.F * (sudden > 1 ? 1 - Math.sqrt(1 - 1 / (sudden * sudden)) : 1) / 2); }
+        }
         continue;
       }
-      let F = 0; for (const c of o.cs) F += c.F; o.load += alpha * (F / 2 - o.load);              // force passing through the block
-      if (o.cl.parts.length === 1 && !o.cl.anchored) { const k = clamp(o.load / (o.mass * G * 100), 1, 2000); if (k > 1.6 * o.cl.stout || k < o.cl.stout / 2) tell(o.cl, k); }
+      let F = 0; for (const c of o.cs) F += c.F; o.load += alpha * (F * (isChunk(o) && slight(o) ? 1 : 0.5) - o.load);              // force passing through it
+      if (o.cl.parts.length === 1 && !o.cl.anchored) {
+        // (only while it lies still under something heavier: a thing on the move has to have the mass it has)
+        let heavy = 0; if (o.load > 40 * o.mass * G && len(o.cl.v) < 0.15 && !hit) o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (m && p.F > 0) heavy = Math.max(heavy, m.cl.anchored ? 0 : m.cl.m); });
+        const k = heavy > 4 * o.mass ? clamp(Math.min(o.load / (o.mass * G * 25), heavy / o.mass), 1, 2000) : 1; if (k > 1.6 * o.cl.stout || k < o.cl.stout / 2) tell(o.cl, k);
+      }
+      if (x >= 1 && (isChunk(o) || !o.breaks)) { smashes.push({ o, ...hit!, x }); continue; }
+      if (isChunk(o)) { o.sigma = 0; o.maxUtil = 0; if (o.cuts.length && settled) { const c = strainLump(o, o.cuts, alpha, !!hit); if (c) cracked.push([o, c]); } continue; }
       // bearing area: the face that is flat to the ground as the block lies now
       const d = o.dims, up2 = [0, 1, 2].map((i) => Math.abs(qrot(o.wr, [i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0])[1])), ax = up2[0] > up2[1] && up2[0] > up2[2] ? 0 : up2[1] >= up2[2] ? 1 : 2;
-      const area = o.shape === 'cyl' ? (ax === 1 ? Math.PI * d[0] * d[0] / 4 : d[0] * d[1] * 0.2) : d[0] * d[1] * d[2] / d[ax]; o.sigma = o.load / area; o.maxUtil = Math.min(U_MAX, o.sigma / ((o.mat.comp ?? o.mat.strength) * o.k.s));
+      const area = o.shape === 'cyl' ? (ax === 1 ? Math.PI * d[0] * d[0] / 4 : d[0] * d[1] * 0.2) : d[0] * d[1] * d[2] / d[ax], sigma = o.load / area; o.sigma = sigma; o.maxUtil = Math.min(U_MAX, sigma / ((o.mat.comp ?? o.mat.strength) * o.k.s));
       if (o.breaks && !o.broken) {
         // a window or door breaks when more force passes through it (from what rests on it, or through its fixings) than its frame and glass can take
         let through = o.load, pushed = 0; for (const l of o.links) through = Math.max(through, len(l.F)); for (const e of o.ext) pushed += e.F; through = Math.max(through, pushed);        // wind or water pressing on the glass itself
         const rated = o.breaks * o.k.s, u = Math.max(through, hit && hit.F > 3 * rated ? hit.F : 0) / rated; o.maxUtil = Math.min(U_MAX, through / rated);
         o.overT = u >= 1 && settled ? o.overT + DT * Math.min(u * u, 80) : Math.max(0, o.overT - DT / 2);
         if (o.overT > LINK_HOLD) { o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: Math.max(through, hit?.F ?? 0), cap: o.breaks }); if (hit) resist.set(o, rated); }
-      } else if (o.checked && !o.mat.ductile && o.shape === 'box' && settled && sim.time - o.born > 0.3) {
-        o.overT = o.maxUtil >= 1 ? o.overT + DT : 0; const long = Math.max(d[0], d[1], d[2]);
-        if (o.overT > LINK_HOLD && Math.max(d[0], d[2]) > 0.08) crushed.push(o);          // loaded past its crushing strength it splits
-        else if (hit && long > 0.16) {
-          // struck: it bends as a slab across its longest side, and breaks if the force is well past what that takes
-          const srt = [...d].sort((a, b) => a - b), cap = 4 * o.mat.strength * o.k.s * srt[1] * srt[0] * srt[0] / 6 / srt[2], f = hit.F * DT / 0.03; if (f > 3 * cap && srt[2] > 1.6 * srt[0] && !o.links.some((l) => !l.b)) { smashed.push([o, f / cap]); resist.set(o, cap); }
-        }
+      } else if (o.checked && !o.mat.ductile && settled && sim.time - o.born > 0.3) {
+        const over = o.maxUtil >= 1; o.overT = over ? o.overT + DT : 0;
+        if (o.overT > LINK_HOLD && Math.max(d[0], d[2]) > 0.08 && o.shape === 'box') crushed.push(o);          // loaded past its crushing strength
+        else if (o.cuts) { const c = strainLump(o, o.cuts, alpha, !!hit); if (c) cracked.push([o, c]); }
       }
     }
-    for (const o of snap) fracture(o);
-    for (const [o, f] of smashed) if (objects.includes(o)) { const d = o.dims, order = [0, 1, 2].sort((a, b) => d[b] - d[a]); split(o, f > 9 && d[order[1]] > 0.3 ? [order[0], order[1]] : [order[0]], 0.5, f * (o.mat.comp ?? o.mat.strength)); }
-    for (const o of crushed) if (objects.includes(o)) split(o, [o.dims[0] >= o.dims[2] ? 0 : 2], 0.6, o.sigma);
+    for (const o of snap) if (objects.includes(o)) fracture(o);
+    for (const [o, c] of cracked) if (objects.includes(o)) crackAt(o, c);
+    for (const o of crushed) if (objects.includes(o)) crush(o);
+    const met = new Set<Meet>();
     // What was struck has broken or been knocked out: it did not stop what struck it, only held it back as hard as it could while it lasted.
     // The rest of the push is taken back, and the two meet again in the next step as what they are now: loose things.
-    if (resist.size) {
-      const seen = new Set<Meet>();
-      for (const s of strikes) for (const o of [s.p.a, s.p.b]) { const m = s.p.meet; if (!o || !resist.has(o) || seen.has(m) || !(m.F > 0)) continue; seen.add(m); cutTo(m, clamp(2 * resist.get(o)! / m.F, 0, 1)); const e = hitParts.get(o)?.el; if (e && o.el) { o.el.q.set(e[0]); o.el.v.set(e[1]); } }
-      catchUp();
-    }
+    for (const k of smashes) if (k.m && k.m.F > 0 && !met.has(k.m)) { met.add(k.m); if (k.x > 1.02) cutTo(k.m, 1 - Math.sqrt(1 - 1 / k.x)); }      // (breaking it took a share 1/x of the energy there was)
+    if (resist.size) for (const k of knocks) for (const o of [k.m.a, k.m.b]) { const m = k.m; if (!o || !resist.has(o) || met.has(m) || !(m.F > 0)) continue; met.add(m); cutTo(m, clamp(2 * resist.get(o)! / m.F, 0, 1)); const e = hitParts.get(o)?.el; if (e && o.el) { o.el.q.set(e[0]); o.el.v.set(e[1]); } }
+    if (met.size) catchUp();
+    for (const k of smashes) if (objects.includes(k.o)) smash(k.o, k.P, k.n, k.r, k.x, k.v);
     flush();
     // rest: things that touch come to rest together, once none of them has moved for half a second, and are then left alone until something touches them
     if (!sim.hazard) {
       clusters.forEach((cl) => {
         if (cl.anchored || cl.calm || cl.parts[0].held) return;
-        const slow = len(cl.v) < 0.004 && len(cl.w) < 0.008 && (cl.parts.length < 2 || cl.still > 0); if (cl.parts.length < 2 || !slow) cl.still = slow ? cl.still + DT : 0;
+        // (still means it has not got anywhere: under a heap a splinter can tremble without moving a hair's breadth)
+        const far = Math.abs(cl.t[0] - cl.ref[0]) + Math.abs(cl.t[1] - cl.ref[1]) + Math.abs(cl.t[2] - cl.ref[2]) + 0.3 * (Math.abs(cl.r.x - cl.ref[3]) + Math.abs(cl.r.y - cl.ref[4]) + Math.abs(cl.r.z - cl.ref[5]));
+        if (far > 1.2e-3 || (cl.touches === 0 && cl.parts.length < 2)) { cl.ref = [cl.t[0], cl.t[1], cl.t[2], cl.r.x, cl.r.y, cl.r.z]; cl.still = 0; } else if (cl.parts.length < 2 || cl.still > 0 || !cl.st) cl.still += DT;
       });
       if (beat % 12 === 0) rest();
     }
-    if (++beat % 12 === 0) { tune(); meets.forEach((m, k) => { if (m.pairs.size) m.since = beat; else if (beat - m.since > 30) meets.delete(k); }); }
+    if (++beat % 12 === 0) {
+      woke.forEach((p) => { if (beat - p.woke < 4) return; woke.delete(p); let n = 0; world.contactPair(p.c1, p.c2, (m) => { n += m.numContacts(); }); if (!n) part(p); });       // (those that no longer touch now they have been woken)
+      tune(); meets.forEach((m, k) => { if (m.pairs.size) m.since = beat; else if (beat - m.since > 30) meets.delete(k); }); }
   }
   let beat = 0;
   // everything free to move that touches `s`, directly or through something else that is free to move
@@ -1287,7 +1543,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const seen = new Set<Cluster>();
     clusters.forEach((s) => {
       if (s.anchored || s.calm || seen.has(s)) return; const isl = island(s, seen);
-      if (isl.every((cl) => (cl.calm || cl.still > 0.6) && !cl.parts[0].held)) for (const cl of isl) { cl.calm = true; cl.v = [0, 0, 0]; cl.w = [0, 0, 0]; cl.body.setLinvel({ x: 0, y: 0, z: 0 }, false); cl.body.setAngvel({ x: 0, y: 0, z: 0 }, false); cl.body.sleep(); }
+      if (isl.every((cl) => (cl.calm || cl.still > 0.6) && !cl.parts[0].held)) isl.forEach(doze); else for (const cl of isl) if (cl.still > 2 && !cl.parts[0].held) doze(cl);        // all of it, or whatever has lain still for a good while
     });
   }
   function settleHeld() {
@@ -1309,7 +1565,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function setFrozen(on: boolean) {
     flush(); sim.frozen = on; const mine = carried();
     clusters.forEach((cl) => {
-      if (mine.has(cl)) return;
+      if (mine.has(cl)) return; cl.asleep = false;
       cl.body.setBodyType(on ? R.RigidBodyType.Fixed : cl.anchored ? R.RigidBodyType.KinematicPositionBased : R.RigidBodyType.Dynamic, true); stir(cl);
       if (!on) { for (const o of cl.parts) o.released = sim.time; cl.v = [0, 0, 0]; cl.w = [0, 0, 0]; if (!cl.anchored) { cl.body.setLinvel(xyz(cl.v), true); cl.body.setAngvel(xyz(cl.w), true); } }
     });
@@ -1318,8 +1574,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function shatter(o: Block, why = 'force') { if (o.broken || !o.breaks) return; o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: why === 'heat' ? 0 : o.load, cap: o.breaks }); }
   function burn(o: Part) { events.push({ type: 'burnt', point: [...o.wp], label: o.label }); remove(o); }
   const sim: Sim = {
-    world, objects, links, events, held: null, time: 0, contacts, frozen: false, setFrozen, hazard: null, ground, shatter, burn, link, moveGround,
-    addBlock, addMember, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, partOf: (c) => owner.get(c.handle) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
+    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, burn, link, moveGround,
+    addBlock, addMember, addChunk, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, partOf: (c) => owner.get(c.handle) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };
   return sim;
