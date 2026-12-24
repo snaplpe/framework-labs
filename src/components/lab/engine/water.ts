@@ -31,7 +31,7 @@ export interface Water {
 }
 
 interface Bar { o: Part; lo: number; hi: number; open: number }
-const OPENS = /^(window|door|slider|garage|inner_door|gate|skylight)$/;          // what lets a little water through even when it is shut
+const OPENS = /^(window|door|slider|garage|inner_door|gate|skylight|fence)$/;    // what lets a little water through even when it is shut (between the boards of a fence, a good deal of it)
 export function createWater(sim: Sim, w: WaterSpec): Water {
   if (!kernel) kernel = new WebAssembly.Module(bytes(WATER_WASM)); const K = new WebAssembly.Instance(kernel, {}).exports as unknown as Kernel;
   const dx = w.cell ?? 0.4, up = w.up ?? 30, nx = Math.round((up + (w.down ?? 26)) / dx), ny = Math.round((w.across ?? 44) / dx), N = nx * ny, s0 = -up, t0 = -ny * dx / 2, { dir, centre, floor, rho } = w, side: Vec3 = [-dir[2], 0, dir[0]];
@@ -55,8 +55,10 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
   const isMember = (o: Part): o is Member => 'sec' in o;
 
   // ---- what stands in the way: for every line between two cells, what crosses it and between which heights
-  let bars = [new Map<number, Bar[]>(), new Map<number, Bar[]>()], beds: number[] = [], stamp = '', count = 0;
-  const boxes = (o: Part) => o.feel.map((f) => { const c = qrot(o.wr, f.c), ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((a, i) => { const e = qrot(o.wr, qrot(f.q, a as Vec3)); return [e[0] * f.h[i], e[1] * f.h[i], e[2] * f.h[i]] as Vec3; }), y = Math.abs(ax[0][1]) + Math.abs(ax[1][1]) + Math.abs(ax[2][1]); return { c: [o.wp[0] + c[0], o.wp[1] + c[1], o.wp[2] + c[2]] as Vec3, ax, lo: o.wp[1] + c[1] - y, hi: o.wp[1] + c[1] + y }; });
+  let bars = [new Map<number, Bar[]>(), new Map<number, Bar[]>()], beds: number[] = [], stamp = '', count = 0, under: number[] = []; const wx = new Float32Array(N).fill(-1e3), wy = new Float32Array(N).fill(-1e3), lev = new Float32Array(N).fill(-9), old = new Float32Array(N).fill(-9), tmp = new Float32Array(N), inside = new Uint8Array(N); let walls: [Float32Array, number][] = [];
+  // (a door or a window that is still whole fills its opening from edge to edge, however slender the pieces of its frame are)
+  const whole = (o: Part) => !isMember(o) && !('cells' in o && o.cells) && 'kit' in o && !!o.kit && OPENS.test(o.kind);
+  const boxes = (o: Part) => (whole(o) ? [{ c: [0, 0, 0] as Vec3, q: { x: 0, y: 0, z: 0, w: 1 }, h: o.half as Vec3 }] : o.feel).map((f) => { const c = qrot(o.wr, f.c), ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((a, i) => { const e = qrot(o.wr, qrot(f.q, a as Vec3)); return [e[0] * f.h[i], e[1] * f.h[i], e[2] * f.h[i]] as Vec3; }), y = Math.abs(ax[0][1]) + Math.abs(ax[1][1]) + Math.abs(ax[2][1]); return { c: [o.wp[0] + c[0], o.wp[1] + c[1], o.wp[2] + c[2]] as Vec3, ax, lo: o.wp[1] + c[1] - y, hi: o.wp[1] + c[1] + y }; });
   // the outline of a box seen from above, along the grid
   function outline(b: ReturnType<typeof boxes>[number]): [number, number][] {
     const pts: [number, number][] = []; for (let k = 0; k < 8; k++) { const x = b.c[0] + (k & 1 ? 1 : -1) * b.ax[0][0] + (k & 2 ? 1 : -1) * b.ax[1][0] + (k & 4 ? 1 : -1) * b.ax[2][0], z = b.c[2] + (k & 1 ? 1 : -1) * b.ax[0][2] + (k & 2 ? 1 : -1) * b.ax[1][2] + (k & 4 ? 1 : -1) * b.ax[2][2]; pts.push([sOf(x, z), tOf(x, z)]); }
@@ -66,24 +68,44 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
   const span = (P: [number, number][], a: 0 | 1, at: number): [number, number] | null => {         // where the line x[1 - a] = at runs through it
     let lo = Infinity, hi = -Infinity; const b = 1 - a; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; if ((p[b] <= at) !== (q[b] <= at)) { const x = p[a] + (q[a] - p[a]) * (at - p[b]) / (q[b] - p[b]); lo = Math.min(lo, x); hi = Math.max(hi, x); } } return hi >= lo ? [lo, hi] : null;
   };
+  // (a cupboard or a machine does not hold water back: it comes in at every gap, as high inside as outside)
+  const HOLDS = /^(chimney|stack|steps|planter|fireplace|bath|hedge|skylight)$/, leaky = (o: Part) => !isMember(o) && ('cells' in o && o.cells ? !o.cl.anchored && !!o.from.kit : 'kit' in o && !!o.kit && !OPENS.test(o.kind) && !HOLDS.test(o.kind));
   const stands = (o: Part) => o.cl.anchored || (Math.hypot(...velocity(o)) < 0.4 && o.mass > 0.6 * rho * w.volume(o) && o.mass > 60);          // part of a building, or too heavy to be moved
   const velocity = (o: Part): Vec3 => { const v = o.body.linvel(); return [v.x, v.y, v.z]; };
   function place() {
     // (worked out again only when something in the way has moved, gone or broken)
-    let key = ''; const list: Part[] = []; for (const o of sim.objects) { if (o.held || o.ghost || o.wp[1] - Math.hypot(...o.half) > floor + 9 || !stands(o)) continue; list.push(o); key += `${o.id},${Math.round(o.wp[0] * 20)},${Math.round(o.wp[1] * 20)},${Math.round(o.wp[2] * 20)}${(o as Block).broken ? 'b' : ''};`; }
-    if (key === stamp) return; stamp = key; for (const k of beds) { const h = eta[k] - zb[k]; zb[k] = bed0[k]; if (h <= 0.004) eta[k] = zb[k]; } bars[0].forEach((_, m) => { bx[m] = -1e3; gx[m] = 0; }); bars[1].forEach((_, m) => { by[m] = -1e3; gy[m] = 0; }); bars = [new Map(), new Map()]; beds = [];
+    let key = ''; const list: Part[] = []; for (const o of sim.objects) { if (o.held || o.ghost || o.wp[1] - Math.hypot(...o.half) > floor + 9 || leaky(o) || !stands(o)) continue; list.push(o); key += `${o.id},${Math.round(o.wp[0] * 20)},${Math.round(o.wp[1] * 20)},${Math.round(o.wp[2] * 20)}${(o as Block).broken ? 'b' : ''};`; }
+    if (key === stamp) return; stamp = key; for (const k of beds) { const h = eta[k] - zb[k]; zb[k] = bed0[k]; if (h <= 0.004) eta[k] = zb[k]; } bars[0].forEach((_, m) => { bx[m] = -1e3; gx[m] = 0; }); bars[1].forEach((_, m) => { by[m] = -1e3; gy[m] = 0; }); bars = [new Map(), new Map()]; beds = []; for (const [W, k] of walls) W[k] = -1e3; walls = []; for (const k of under) inside[k] = 0; under = [];
     for (const o of list) for (const b of boxes(o)) {
       if (b.hi < floor + 0.03) continue; const P = outline(b); let s1 = Infinity, s2 = -Infinity, t1 = Infinity, t2 = -Infinity; for (const [s, t] of P) { s1 = Math.min(s1, s); s2 = Math.max(s2, s); t1 = Math.min(t1, t); t2 = Math.max(t2, t); }
       if (s2 < 0 || s1 > nx * dx || t2 < 0 || t1 > ny * dx) continue; if (Math.max(s2 - s1, t2 - t1) < 0.25) continue;                  // a post: it only drags
-      const low = b.hi - floor < 0.6 && b.lo < floor + 0.06, bar: Bar = { o, lo: b.lo, hi: b.hi, open: 'breaks' in o && o.breaks ? (o.broken ? 1 : 0.012) : OPENS.test('sec' in o ? '' : o.kind) ? 0.012 : 0 };
+      if (!o.cl.anchored) for (let j = Math.max(0, Math.floor(t1 / dx)); j <= Math.min(ny - 1, Math.floor(t2 / dx)); j++) { const r = span(P, 0, (j + 0.5) * dx); if (!r) continue; for (let i = Math.max(0, Math.ceil(r[0] / dx - 0.5)); i <= Math.min(nx - 1, Math.floor(r[1] / dx - 0.5)); i++) { const k = j * nx + i; if (!inside[k]) { inside[k] = 1; under.push(k); } } }
+      const low = b.hi - floor < 0.6 && b.lo < floor + 0.06, bar: Bar = { o, lo: b.lo, hi: b.hi, open: 'breaks' in o && o.breaks ? (o.broken ? 1 : 0.012) : OPENS.test('sec' in o ? '' : o.kind) ? (/^(fence|gate)$/.test((o as Block).kind) ? 0.12 : 0.012) : 0 };
       if (low) { for (let j = Math.max(0, Math.floor(t1 / dx)); j <= Math.min(ny - 1, Math.floor(t2 / dx)); j++) { const r = span(P, 0, (j + 0.5) * dx); if (!r) continue; for (let i = Math.max(0, Math.ceil(r[0] / dx - 0.5)); i <= Math.min(nx - 1, Math.floor(r[1] / dx - 0.5)); i++) { const k = j * nx + i; if (b.hi - floor > zb[k]) { zb[k] = b.hi - floor; beds.push(k); } } } continue; }        // a slab or a step: the ground is higher there
       if (bar.open === 1) continue;                          // an empty frame lets the water through
       const cross = (a: 0 | 1) => { const m = bars[a], n1 = a ? ny : nx, n2 = a ? nx : ny, [p1, p2] = a ? [s1, s2] : [t1, t2]; for (let j = Math.max(0, Math.floor(p1 / dx)); j <= Math.min(n2 - 1, Math.floor(p2 / dx)); j++) { const r = span(P, a, (j + 0.5) * dx); if (!r) continue; for (let i = Math.max(1, Math.ceil(r[0] / dx - 0.5)); i <= Math.min(n1 - 1, Math.floor(r[1] / dx - 0.5) + 1); i++) { const k = a ? i * nx + j : j * nx + i, l = m.get(k); if (l) l.push(bar); else m.set(k, [bar]); } } }; cross(0); cross(1);
     }
     // a barrier counts as far up as it goes without a gap; under a deck or through an empty window the water has its way
-    for (const a of [0, 1] as const) { const B = a ? by : bx, L = a ? gy : gx; bars[a].forEach((l, k) => { l.sort((p, q) => p.lo - q.lo); let top = floor + Math.max(zb[k], zb[k - (a ? nx : 1)]) + 0.12, leak = 0; const base = top; for (const b of l) if (b.lo <= top + 0.03 && b.hi > top) { top = b.hi; leak = Math.max(leak, b.open); } if (top > base) { B[k] = top - floor; L[k] = leak; } }); }
+    for (const a of [0, 1] as const) { const B = a ? by : bx, L = a ? gy : gx; bars[a].forEach((l, k) => { l.sort((p, q) => p.lo - q.lo); let top = floor + Math.max(zb[k], zb[k - (a ? nx : 1)]) + 0.12, leak = 0; const base = top; for (const b of l) if (b.lo <= top + 0.03 && b.hi > top) { top = b.hi; leak = Math.max(leak, b.open); } if (top > base) { B[k] = top - floor; L[k] = leak; }
+      const W = a ? wy : wx; top = base; for (const b of l) if (b.o.cl.anchored && b.lo <= top + 0.03 && b.hi > top) top = b.hi; if (top > base) { W[k] = top - floor; walls.push([W, k]); } }); }
   }
 
+  // How high the water stands at a place, for what floats in it. What is loose and stands in the water keeps the water out of its own footprint, but it is
+  // borne up by the water round it: so those cells take their level from their neighbours, not through a wall that is still standing. DRY where there is none.
+  const DRY = -9;
+  function levels() {
+    old.set(lev); for (let k = 0; k < N; k++) lev[k] = eta[k] - zb[k] > 0.004 ? eta[k] : DRY; if (!under.length) return; for (const k of under) { tmp[k] = lev[k]; lev[k] = DRY; } let left = under;
+    for (let go = 0; go < 12 && left.length; go++) {
+      const next: number[] = [], set: [number, number][] = [];
+      for (const k of left) { const i = k % nx, j = (k - i) / nx; let n = 0, h = 0; const add = (m: number, wall: number) => { if (lev[m] > DRY && lev[m] > wall) { h += lev[m]; n++; } }; if (i > 0) add(k - 1, wx[k]); if (i < nx - 1) add(k + 1, wx[k + 1]); if (j > 0) add(k - nx, wy[k]); if (j < ny - 1) add(k + nx, wy[k + nx]); if (n) set.push([k, h / n]); else next.push(k); }
+      if (!set.length) break; for (const [k, h] of set) lev[k] = h; left = next;
+    }
+    for (const k of left) lev[k] = tmp[k];
+  }
+  function level(s: number, t: number): number {
+    const i = clamp(Math.floor(s / dx), 0, nx - 1), j = clamp(Math.floor(t / dx), 0, ny - 1), k = j * nx + i, L = lev[k]; if (L <= DRY) return DRY; const a = clamp(s / dx - i - 0.5, -0.5, 0.5), b = clamp(t / dx - j - 0.5, -0.5, 0.5); let out = L;
+    const m = a < 0 ? k - 1 : k + 1, q = b < 0 ? k - nx : k + nx; if ((a < 0 ? i > 0 : i < nx - 1) && lev[m] > DRY && wx[a < 0 ? k : m] < Math.max(L, lev[m])) out += Math.abs(a) * (lev[m] - L); if ((b < 0 ? j > 0 : j < ny - 1) && lev[q] > DRY && wy[b < 0 ? k : q] < Math.max(L, lev[q])) out += Math.abs(b) * (lev[q] - L); return out;
+  }
   // ---- forces
   const give = (o: Part, p: Vec3, f: Vec3) => { const S = Math.hypot(f[0], f[1], f[2]); if (S < 0.05) return; const c: Contact = { p, f, F: S, other: -3 }; o.ext.push(c); o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true); };
   function press() {
@@ -99,7 +121,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
     }); out.high += (high - out.high) * 0.1;
   }
   function carry(dt: number) {
-    svk.fill(0); svx.fill(0); svy.fill(0); out.afloat = 0;
+    svk.fill(0); svx.fill(0); svy.fill(0); out.afloat = 0; levels();
     for (const o of sim.objects) {
       if (o.held || o.ghost) continue; const still = o.cl.anchored, bs = boxes(o); let lo = Infinity, hi = -Infinity; for (const b of bs) { lo = Math.min(lo, b.lo); hi = Math.max(hi, b.hi); }
       const st = sOf(o.wp[0], o.wp[2]), tt = tOf(o.wp[0], o.wp[2]); if (st < -3 || st > nx * dx + 3 || tt < -3 || tt > ny * dx + 3) continue; let deep = 0; const R = Math.hypot(o.half[0], o.half[1], o.half[2]);
@@ -110,9 +132,9 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
         const L = b.ax.map((a) => Math.hypot(...a)), least = o.mass > 4 || Math.max(...L) > 0.4 ? 2 : 1, n = L.map((l) => clamp(Math.round(l / 0.35), l > 0.02 ? least : 1, 6)); while (n[0] * n[1] * n[2] > 16) { const k = n.indexOf(Math.max(...n)); n[k]--; } const cells = n[0] * n[1] * n[2], V1 = 8 * L[0] * L[1] * L[2] / cells / total * vol, half = b.ax.map((a, i) => [a[0] / n[i], a[1] / n[i], a[2] / n[i]] as Vec3), hy = Math.abs(half[0][1]) + Math.abs(half[1][1]) + Math.abs(half[2][1]);
         for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++) {
           const e = [2 * i + 1 - n[0], 2 * j + 1 - n[1], 2 * k + 1 - n[2]], p: Vec3 = [0, 1, 2].map((q) => b.c[q] + e[0] * half[0][q] + e[1] * half[1][q] + e[2] * half[2][q]) as Vec3, s = sOf(p[0], p[2]), t = tOf(p[0], p[2]); if (s < 0 || t < 0 || s > nx * dx || t > ny * dx) continue;
-          const lvl = floor + mix(eta, s, t), wetted = clamp((lvl - (p[1] - hy)) / (2 * hy), 0, 1); if (wetted <= 0 || lvl - floor < 0.004) continue; const y = p[1] - hy + wetted * hy, up2 = rho * G * V1 * wetted; lift += up2; under += wetted / cells; const f: Vec3 = [0, up2, 0];
+          const lvl = floor + level(s, t), wetted = clamp((lvl - (p[1] - hy)) / (2 * hy), 0, 1); if (wetted <= 0 || lvl - floor < 0.004) continue; const y = p[1] - hy + wetted * hy, up2 = rho * G * V1 * wetted; lift += up2; under += wetted / cells; const f: Vec3 = [0, up2, 0];
           if (!solid || !still) {
-            const r: Vec3 = [p[0] - o.wp[0], p[1] - o.wp[1], p[2] - o.wp[2]], vp: Vec3 = [v0.x + w0.y * r[2] - w0.z * r[1], v0.y + w0.z * r[0] - w0.x * r[2], v0.z + w0.x * r[1] - w0.y * r[0]], uu = mix(U, s, t), vv = mix(V, s, t), k1 = cell(s, t), wv = (eta[k1] - was[k1]) / Math.max(dt, 1e-3);
+            const r: Vec3 = [p[0] - o.wp[0], p[1] - o.wp[1], p[2] - o.wp[2]], vp: Vec3 = [v0.x + w0.y * r[2] - w0.z * r[1], v0.y + w0.z * r[0] - w0.x * r[2], v0.z + w0.x * r[1] - w0.y * r[0]], uu = mix(U, s, t), vv = mix(V, s, t), k1 = cell(s, t), wv = lev[k1] > DRY && old[k1] > DRY ? (lev[k1] - old[k1]) / Math.max(dt, 1e-3) : 0;
             const rel: Vec3 = [dir[0] * uu + side[0] * vv - vp[0], clamp(wv, -4, 4) - vp[1], dir[2] * uu + side[2] * vv - vp[2]], sp = Math.hypot(...rel);
             if (sp > 0.02) {
               // drag on the faces it shows to the current, and no more than would stop it against the water in this frame

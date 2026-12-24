@@ -58,12 +58,23 @@ def shell_box(piece, w, h, d, t, fin, y0=0, z0=0, liner=None, front=0.0, r=0.012
     if liner:
         W, H, D = w - 2 * t, h - 2 * t, d - t; e = 0.0015
         for m in (box((e, H, D), 0, 0).move(-W / 2 + e / 2, y, z0 + t / 2), box((e, H, D), 0, 0).move(W / 2 - e / 2, y, z0 + t / 2), box((W, e, D), 0, 0).move(0, y + H / 2 - e / 2, z0 + t / 2), box((W, e, D), 0, 0).move(0, y - H / 2 + e / 2, z0 + t / 2), box((W, H, e), 0, 0).move(0, y, z0 - d / 2 + t + e / 2)): piece.add(m, liner, False)
-    if hull: piece.bulk.append(box((w, h, d), 0, 0).move(0, y, z0))
+    if hull: piece.bulk += panels(w, h, d, t, y0, z0)
+def panels(w, h, d, t, y0=0, z0=0, front=False):
+    """The bodies of an open box: two sides, back, bottom, top."""
+    y = y0 + h / 2; out = [box((t, h, d), 0, 0).move(s * (w / 2 - t / 2), y, z0) for s in (-1, 1)] + [box((w - 2 * t, t, d), 0, 0).move(0, y0 + a, z0) for a in (t / 2, h - t / 2)] + [box((w - 2 * t, h - 2 * t, t), 0, 0).move(0, y, z0 - d / 2 + t / 2)]
+    return out + ([box((w - 2 * t, h - 2 * t, t), 0, 0).move(0, y, z0 + d / 2 - t / 2)] if front else [])
+def ringwall(prof, t, k=8, at=(0, 0, 0), base=None):
+    """The bodies of something round and hollow: `prof` a few (radius, height) going up the outside, its wall t thick, cut into k staves; base: the height of its floor."""
+    out = []; q = 1 / math.cos(math.pi / k)
+    for i in range(k):
+        a = [2 * math.pi * (i + j) / k for j in (0, 1)]; pts = [(R * q * math.cos(b), y, R * q * math.sin(b)) for r, y in (prof[0], prof[-1]) for R in (r, max(0.002, r - t)) for b in a]; out.append(L.hull(pts).move(*at))
+    if base is not None: out.append(cyl(prof[0][0] * 0.98, base - prof[0][1], n=16, bevel=0).move(0, (base + prof[0][1]) / 2, 0).move(*at))
+    return out
 def shaker(w, h, fin, t=0.02, rail=0.075, r=0.0018):
     """A framed door or drawer front, its back at z = 0."""
     a, b = box((rail, h, t), r, 2, along=1), box((w - 2 * rail + 0.0006, rail, t), r, 2, along=0); q = sweep([(0, 0), (.006, 0), (0, .007)], [(-(w / 2 - rail), -(h / 2 - rail), t * .55), ((w / 2 - rail), -(h / 2 - rail), t * .55), ((w / 2 - rail), (h / 2 - rail), t * .55), (-(w / 2 - rail), (h / 2 - rail), t * .55)], True, up=(0, 0, 1)) if L.Q else None
     return merge(a.move(-(w - rail) / 2, 0, t / 2), a.move((w - rail) / 2, 0, t / 2), b.move(0, (h - rail) / 2, t / 2), b.move(0, -(h - rail) / 2, t / 2), box((w - 2 * rail + .004, h - 2 * rail + .004, t * 0.55), 0, 0, along=1).move(0, 0, t * 0.275), q)
-def cabinet(K, w, h, d, y0, fin='white', shelves=(0.5,), z0=0.0, T=1100, t=0.018, pre='', x0=0.0, top=False):
+def cabinet(K, w, h, d, y0, fin='white', shelves=(0.5,), z0=0.0, T=1800, t=0.018, pre='', x0=0.0, top=False):
     """A chipboard cabinet that comes apart into its boards. Its pieces by name."""
     P = {}
     for s in (-1, 1): p = P['side_' + 'lr'[s > 0]] = K.p(f"{pre}side_{'lr'[s > 0]}", 'chipboard', None, 2 if h > 1.2 else 1); p.add(box((t, h, d), 0.0008, 1, along=1).move(x0 + s * (w / 2 - t / 2), y0 + h / 2, z0), fin)
@@ -74,5 +85,5 @@ def cabinet(K, w, h, d, y0, fin='white', shelves=(0.5,), z0=0.0, T=1100, t=0.018
         u = P['top'] = K.p(pre + 'rails', 'chipboard')
         for z in (-d / 2 + 0.06, d / 2 - 0.05): u.add(box((w - 2 * t, t, 0.09), 0.0006, 1).move(x0, y0 + h - t / 2, z0 + z), fin)
     for i, f in enumerate(shelves): s = P[f'shelf_{i}'] = K.p(f'{pre}shelf_{i}', 'chipboard'); s.add(box((w - 2 * t - 0.001, t, d - 0.05), 0.0006, 1).move(x0, y0 + h * f, z0 - 0.012), fin); [K.join(P[q], s, 260, 700) for q in ('side_l', 'side_r')]
-    for q in ('side_l', 'side_r'): K.join(P[q], b, T, T * 1.5); K.join(P[q], u, T * 0.8, T * 1.3); K.join(P[q], k, 500, 900)
+    for q in ('side_l', 'side_r'): K.join(P[q], b, T, T * 2.2); K.join(P[q], u, T * 0.9, T * 2); K.join(P[q], k, 700, 2200)          # (each corner two cam locks and two dowels; the back is let into a groove)
     return P

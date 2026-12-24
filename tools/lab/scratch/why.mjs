@@ -6,7 +6,7 @@ import { createHazard } from '/home/claude/framework-labs/src/components/lab/eng
 await RAPIER.init(); const HOME = [-10.6, 0, -0.6]; const [kind, level, n = '40', only = ''] = process.argv.slice(2);
 const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), list = modern(HOME);
 const made = list.map((p) => (p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined)));
-sim.assemble(made, undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 90; i++) sim.step(1 / 60);
+sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 90; i++) sim.step(1 / 60);
 let kg = 0; for (const o of made) kg += o.mass; const byKind = {}; for (const o of made) byKind[o.kind] = (byKind[o.kind] ?? 0) + o.mass; console.log('house', (kg / 1000).toFixed(1), 't', Object.entries(byKind).sort((a, b) => b[1] - a[1]).slice(0, 9).map(([k, m]) => `${k} ${(m / 1000).toFixed(1)}`).join(', '));
 const base = sim.links.filter((l) => !l.b || /slab/.test(l.b.kind) || /slab/.test(l.a.kind)); const types = {}; for (const l of sim.links) { const k = `${l.a.kind}-${l.b?.kind ?? 'ground'} ${l.fixing.name}`; (types[k] ??= []).push(l); }
 for (const [k, l] of Object.entries(types).sort((a, b) => b[1].length - a[1].length).slice(0, 24)) console.log(' ', k.padEnd(60), l.length, 'x', (l.reduce((a, x) => a + x.count, 0) / l.length).toFixed(1), 'T', (l.reduce((a, x) => a + x.Tcap, 0) / l.length / 1000).toFixed(1), 'V', (l.reduce((a, x) => a + x.Vcap, 0) / l.length / 1000).toFixed(1), 'kN');

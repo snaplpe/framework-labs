@@ -77,7 +77,8 @@ def garage(K):
 @kit('solar', (1.7, 0.035, 1.0), base=(0, 0, 0), floats=1, carry=5500, label='Solar panel', made='60 cells, 330 W, glass on an aluminium frame', rigid=[[[-.85, -.81], [.81, .85]], [[-.0175, .0175]], [[-.50, -.46], [.46, .50]]])
 def solar(K):
     W, D, H = 1.7, 1.0, 0.035; f = K.p('frame', 'alu6063', 3.4); w = 0.030
-    for s in (-1, 1): f.add(box((W, H, 0.012), 0.0012, 2).move(0, H / 2, s * (D / 2 - 0.006)), 'alu'); f.add(box((0.012, H, D - 0.024), 0.0012, 2).move(s * (W / 2 - 0.006), H / 2, 0), 'alu'); f.add(box((W - 0.03, 0.002, w), 0, 0).move(0, 0.001, s * (D / 2 - 0.012 - w / 2)), 'alu', False); f.add(box((w, 0.002, D - 0.03), 0, 0).move(s * (W / 2 - 0.012 - w / 2), 0.001, 0), 'alu', False)
+    for s in (-1, 1): f.add(box((W, H, 0.012), 0.0012, 2).move(0, H / 2, s * (D / 2 - 0.006)), 'alu', False); f.add(box((0.012, H, D - 0.024), 0.0012, 2).move(s * (W / 2 - 0.006), H / 2, 0), 'alu', False); f.add(box((W - 0.03, 0.002, w), 0, 0).move(0, 0.001, s * (D / 2 - 0.012 - w / 2)), 'alu', False); f.add(box((w, 0.002, D - 0.03), 0, 0).move(s * (W / 2 - 0.012 - w / 2), 0.001, 0), 'alu', False)
+    f.bulk = [box((W, H - 0.010, D), 0, 0).move(0, (H - 0.010) / 2, 0)]
     g = K.p('laminate', 'glass', 14.5); g.add(box((W - 0.024, 0.0050, D - 0.024), 0.0006, 1).move(0, H - 0.0045, 0), 'solar'); g.add(box((W - 0.026, 0.0012, D - 0.026), 0, 0).move(0, H - 0.0082, 0), 'plastic_white', False); K.join(f, g, 5200, 5200, at=(0, H - 0.006, 0), n=(0, 1, 0), size=(1.6, 0.9)); nx, nz = 10, 6; cw, cd = (W - 0.055) / nx, (D - 0.050) / nz; y = H - 0.0019; grid_, bars = [], []
     for i in range(1, nx): grid_.append(box((0.0032, 0.0002, D - 0.040), 0, 0).move(-W / 2 + 0.0275 + cw * i, y, 0))
     for j in range(1, nz): grid_.append(box((W - 0.045, 0.0002, 0.0032), 0, 0).move(0, y, -D / 2 + 0.025 + cd * j))
@@ -86,4 +87,4 @@ def solar(K):
             for j in range(nz + 1): grid_.append(box((0.0125, 0.0002, 0.0125), 0, 0).rot('y', 45).move(-W / 2 + 0.0275 + cw * i, y + 0.00005, -D / 2 + 0.025 + cd * j)) if 0 < i < nx and 0 < j < nz else None
         for j in range(nz):
             for k in range(4): bars.append(box((W - 0.055, 0.0002, 0.0011), 0, 0).move(0, y + 0.0001, -D / 2 + 0.025 + cd * (j + (k + 0.5) / 4)))
-    g.add(merge(grid_), 'white_metal', False); g.add(merge(bars) if bars else None, 'alu', False); b = K.p('junction', 'pvc', 0.4); b.add(box((0.11, 0.020, 0.09), 0.004, 3).move(W / 2 - 0.22, H - 0.0195, 0), 'plastic_black'); [b.add(tube(curve([(W / 2 - 0.22, 0.014, s * 0.04), (W / 2 - 0.26, 0.010, s * 0.10), (W / 2 - 0.42, 0.007, s * 0.14)], 12), 0.003, 8), 'cable', False) for s in (-1, 1)]; K.join(g, b, 160, 160, reach=0.02)
+    g.add(merge(grid_), 'white_metal', False); g.add(merge(bars) if bars else None, 'alu', False); b = f; b.add(box((0.11, 0.020, 0.09), 0.004, 3).move(W / 2 - 0.22, H - 0.0195, 0), 'plastic_black', False); [b.add(tube(curve([(W / 2 - 0.22, 0.014, s * 0.04), (W / 2 - 0.26, 0.010, s * 0.10), (W / 2 - 0.42, 0.007, s * 0.14)], 12), 0.003, 8), 'cable', False) for s in (-1, 1)]

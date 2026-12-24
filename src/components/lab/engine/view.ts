@@ -924,7 +924,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (isSolidKind(p.kind)) made.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
       else made.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
     }
-    sim.assemble(made, undefined, made.filter((_, i) => list[i].founded));
+    sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded));
     return made;
   }
   // a prebuilt assembly dragged out of the panel: built where the cursor is and carried like a single part

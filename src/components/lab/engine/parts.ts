@@ -872,11 +872,12 @@ export const SOLIDS = {
   shower: { label: 'Shower enclosure', shape: 'box', dims: [0.947, 2.111, 0.951], density: 44.76, made: 'Toughened glass, stone tray, chrome', material: 'alu6063', model: 'kit', style: 'shower', skin: { top: '#b7bcc2' } },
   stairs: { label: 'Staircase', shape: 'box', dims: [0.918, 3.605, 3.300], density: 17.03, made: 'Oak treads, painted risers and balusters', material: 'timber', model: 'kit', style: 'stairs', skin: { top: '#b08a5a' } },
   inner_door: { fix: 'frame', label: 'Internal door', shape: 'box', dims: [0.840, 2.040, 0.148], density: 110.4, made: 'Birch leaf in a painted frame, brass lever', material: 'timber', model: 'kit', style: 'inner_door', skin: { top: '#d8b98a' } },
+  stack: { label: 'Chimney brickwork', hidden: true, shape: 'box', dims: [0.552, 1.200, 0.552], density: 1052, made: 'Laid brick by brick', material: 'brick', model: 'kit', style: 'stack', skin: { top: '#8e4a3a' } },
   // KITS:END
   boulder:      { label: 'Boulder', hidden: true, shape: 'box', dims: [1, 1, 1], density: 2700 * 0.5236, made: 'Granite, 2.7 t/m3', friction: 0.7, bounce: 0.15, model: 'boulder', paint: 0x7b756c, skin: { top: 'granite' } },
   duck:         { label: 'Rubber duck', hidden: true, shape: 'box', dims: [0.62, 0.56, 0.5], density: 170, made: 'Rubber. It squeaks.', friction: 0.5, bounce: 0.55, model: 'duck', paint: 0xffd21f, skin: { top: '#ffd21f' } },
   garage:       { fix: 'frame', label: 'Garage door',            shape: 'box', dims: [2.4, 2.1, 0.12],      density: 128.4, material: 'alu6063', model: 'garage', skin: { top: '#3a3f45' } },
-  solar:        { fix: 'hook', label: 'Solar panel',            shape: 'box', dims: [1.7, 0.035, 1.0],     density: 307.6, material: 'alu6063', model: 'solar', skin: { top: '#1b2540' } },
+  solar:        { fix: 'hook', label: 'Solar panel',            shape: 'box', dims: [1.7, 0.035, 1.0],     density: 300.8, material: 'alu6063', model: 'solar', skin: { top: '#1b2540' } },
   brick_wall:   { label: 'Brick wall section',     shape: 'box', dims: [1.8, 1.2, 0.215],     density: 1900, material: 'brick', round: 0.003, skin: { top: 'brick', side: 'brickwork^', end: 'brickwork^' } },
   block_wall:   { label: 'Blockwork wall section', shape: 'box', dims: [1.8, 0.9, 0.14],      density: 1900, material: 'precast', round: 0.003, skin: { top: 'concrete', side: 'blockwork^', end: 'blockwork^' } },
 } satisfies Record<string, SolidSpec>;

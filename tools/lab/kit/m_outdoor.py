@@ -7,10 +7,9 @@ from parts import *
 from kit import kit
 
 # ---------- on the roof and the walls ----------
-@kit('chimney', (0.64, 1.505, 0.64), carry=90000, label='Chimney stack', made='Laid brick by brick, two clay pots')
-def chimney(K):
-    r = np.random.default_rng(4); S = 0.552; c = 0.075; b = 0.1025; under = None; y = 0.02; lead = K.p('flashing', 'steel', 6); fins = ['brick', 'brick2', 'brick3', 'brick']
-    lead.add(merge(*[box((0.60, 0.002, 0.046), 0.0008, 1).rot('x', 40).move(0, 0.036, S / 2 + 0.024).rot('y', a) for a in (0, 90, 180, 270)]), 'grey_metal', False); lead.add(merge(*[box((S + 0.006, 0.12, 0.002), 0, 0).move(0, 0.08, S / 2 + 0.002).rot('y', a) for a in (0, 90, 180, 270)]), 'grey_metal', False); lead.bulk = [box((0.64, 0.02, 0.64), 0, 0).move(0, 0.010, 0)]; lead.add(box((0.60, 0.018, 0.60), 0, 0).move(0, 0.010, 0), 'mortar', False)
+def brickwork(K, y, courses, under, seed=4, S=0.552):
+    """A square stack, laid brick by brick; each course is four lengths of two or three bricks that will come away together."""
+    r = np.random.default_rng(seed); c = 0.075; b = 0.1025; fins = ['brick', 'brick2', 'brick3', 'brick']; lead = under[0] if under else None
     def run(name, w, x, y, z, turn, n0):                                       # a length of wall one brick thick: whole bricks with a half at one end or the other
         p = K.p(name, 'brick', w * b * 0.065 * 1900 * 1.08); at = -w / 2; k = 0; m = []
         while at < w / 2 - 0.01:
@@ -24,9 +23,18 @@ def chimney(K):
             for u in under: K.join(u, a, 3800 if (a in A) else 2600, 6500, n=(0, 1, 0), reach=0.012) if touches(u, a) else None
         return A + B
     def touches(u, a): p, q = u.bulk[0], a.bulk[0]; return all(min(p.hi()[k], q.hi()[k]) - max(p.lo()[k], q.lo()[k]) > 0.05 for k in (0, 2)) or u is lead
-    under = [lead]
-    for i in range(13): under = course(i, S, y + c / 2, under); y += c
-    for i, s in ((13, 0.592), (14, 0.632)): under = course(i, s, y + c / 2, under); y += c
+    under = under or []
+    for i, s in enumerate(courses): under = course(i, s, y + c / 2, under); y += c
+    return under, y
+
+@kit('stack', (0.552, 1.2, 0.552), carry=120000, solid=1, label='Chimney brickwork', made='Laid brick by brick')
+def stack(K): brickwork(K, 0.0, [0.552] * 16, None, 11)
+
+@kit('chimney', (0.64, 1.505, 0.64), carry=90000, solid=1, label='Chimney stack', made='Laid brick by brick, two clay pots')
+def chimney(K):
+    S = 0.552; lead = K.p('flashing', 'steel', 6)
+    lead.add(merge(*[box((0.60, 0.002, 0.046), 0.0008, 1).rot('x', 40).move(0, 0.036, S / 2 + 0.024).rot('y', a) for a in (0, 90, 180, 270)]), 'grey_metal', False); lead.add(merge(*[box((S + 0.006, 0.12, 0.002), 0, 0).move(0, 0.08, S / 2 + 0.002).rot('y', a) for a in (0, 90, 180, 270)]), 'grey_metal', False); lead.bulk = [box((0.64, 0.02, 0.64), 0, 0).move(0, 0.010, 0)]; lead.add(box((0.60, 0.018, 0.60), 0, 0).move(0, 0.010, 0), 'mortar', False)
+    under, y = brickwork(K, 0.02, [S] * 13 + [0.592, 0.632], [lead])
     cap = K.p('capping', 'precast', 26); cap.add(loft([oval(0.30, 0.30, y, 40, 14), oval(0.302, 0.302, y + 0.02, 40, 14), oval(0.24, 0.24, y + 0.075, 40, 6), oval(0.20, 0.20, y + 0.085, 40, 5)]), 'screed'); [K.join(u, cap, 1800, 4200, n=(0, 1, 0), reach=0.012) for u in under]
     for j, x in enumerate((-0.125, 0.125)): p = K.p(f'pot_{j}', 'clay', 8.5); h = 1.505 - y - 0.045; p.add(lathe([(0.105, 0), (0.108, 0.01), (0.092, 0.05), (0.084, 0.20), (0.086, h - 0.075), (0.104, h - 0.065), (0.106, h - 0.050), (0.092, h - 0.040), (0.094, h - 0.012), (0.098, h - 0.006), (0.096, h), (0.080, h), (0.074, h - 0.04), (0.072, 0.02)], 52, 40).move(x, y + 0.045, 0), 'terracotta', cyl(0.106, h, n=16, bevel=0).move(x, y + 0.045 + h / 2, 0)); K.join(cap, p, 700, 1100, n=(0, 1, 0), reach=0.05)
 
@@ -120,7 +128,7 @@ def fence(K):
 def gate(K):
     L_ = {}
     for y in (0.0475, 0.62, 1.02): l = L_[y] = K.p(f'ledge_{int(y * 100)}', 'timber', 1.7); l.add(box((0.98, 0.095, 0.028), 0.003).tex(1, 0, (y, y)).move(0, y, -0.022), 'cedar')
-    for k, (a, b) in enumerate(((0.0475, 0.62), (0.62, 1.02))): q = K.p(f'brace_{k}', 'timber', 1.4); dx, dy = 0.88, b - a - 0.095; an = math.degrees(math.atan2(dy, dx)); q.add(box((math.hypot(dx, dy) - 0.03, 0.085, 0.026), 0.003).rot('z', an).move(0, (a + b) / 2, -0.022), 'cedar'); [K.join(L_[u], q, 600, 900, reach=0.03) for u in (a, b)]
+    for k, (a, b) in enumerate(((0.0475, 0.62), (0.62, 1.02))): q = K.p(f'brace_{k}', 'timber', 1.4); dx, dy = 0.88, b - a - 0.095; an = math.degrees(math.atan2(dy, dx)); q.add(box((math.hypot(dx, dy) - 0.03, 0.085, 0.026), 0.003).rot('z', an).move(0, (a + b) / 2, -0.022), 'cedar', box((math.hypot(dx, dy) - 0.15, 0.080, 0.026), 0, 0).rot('z', an).move(0, (a + b) / 2, -0.022)); [K.join(L_[u], q, 600, 900, reach=0.03) for u in (a, b)]
     for i in range(8):
         x = -0.505 + 1.01 / 8 * (i + 0.5); h = 1.16 + 0.055 * math.cos((i - 3.5) / 4 * 1.4); b = K.p(f'board_{i}', 'timber', 1.5, 2); b.add(plate([(-0.0612, 0), (0.0612, 0), (0.0612, h - 0.008), (0.0, h + 0.014), (-0.0612, h - 0.008)], 0.019, bevel=0.0025, axis='z').tex(1, 90, (i * 0.7, i * 0.3)).move(x, 0.0, 0.0015), ('cedar', 'teak')[i % 4 == 1])
         for y, l in L_.items(): K.join(l, b, 520, 900, at=(x, y, -0.008), n=(0, 0, 1), size=(0.06, 0.03)); [b.add((lambda m: m and m.rot('x', 90).move(x + q, y, 0.0112))(screw(0.004)), 'iron', False) for q in (-0.03, 0.03)] if L.Q else None
@@ -145,7 +153,7 @@ def planter(K):
 
 @kit('potted_tree', (0.541, 1.634, 0.551), carry=2500, label='Potted bay tree', made='Clipped bay in a terracotta pot')
 def potted_tree(K):
-    p = K.p('pot', 'clay', 10); h = 0.36; p.add(lathe([(0, 0), (0.135, 0), (0.140, 0.004), (0.186, h - 0.075), (0.205, h - 0.070), (0.210, h - 0.062), (0.213, h - 0.010), (0.208, h), (0.188, h), (0.184, h - 0.012), (0.178, h - 0.08), (0.130, 0.03), (0, 0.03)], 72, 40), 'terracotta', lathe([(0, 0), (0.14, 0), (0.21, h - 0.07), (0.21, h), (0, h)], 16)); s = K.p('soil', 'soil', 15); s.add(lathe([(0.130, 0.035), (0.176, h - 0.075), (0.178, h - 0.045), (0.12, h - 0.035), (0, h - 0.028)], 44, 60).bend(lambda q: q + 0.006 * noise(q, 22, 3)[..., None] * (0, 1, 0)), 'soil'); K.rest(p, s, 160, 160, reach=0.03)
+    p = K.p('pot', 'clay', 10); h = 0.36; p.add(lathe([(0, 0), (0.135, 0), (0.140, 0.004), (0.186, h - 0.075), (0.205, h - 0.070), (0.210, h - 0.062), (0.213, h - 0.010), (0.208, h), (0.188, h), (0.184, h - 0.012), (0.178, h - 0.08), (0.130, 0.03), (0, 0.03)], 72, 40), 'terracotta', False); p.bulk = ringwall([(0.140, 0), (0.21, h)], 0.03, 8, base=0.03); s = K.p('soil', 'soil', 15); s.add(lathe([(0.130, 0.035), (0.176, h - 0.075), (0.178, h - 0.045), (0.12, h - 0.035), (0, h - 0.028)], 44, 60).bend(lambda q: q + 0.006 * noise(q, 22, 3)[..., None] * (0, 1, 0)), 'soil'); K.rest(p, s, 160, 160, reach=0.03)
     t = K.p('stem', 'oak', 1.5, 2); c = curve([(0.004, h - 0.06, 0), (-0.008, 0.62, 0.008), (0.009, 0.88, -0.006), (0.0, 1.18, 0.0)], 26); t.add(tube(c, np.linspace(0.018, 0.013, len(c)), 14).bend(lambda q: q + 0.0016 * noise(q, 40, 5)[..., None]), 'bark'); [t.add(tube(curve([c[-4], c[-4] + (0.07 * math.cos(a), 0.10, 0.07 * math.sin(a)), c[-4] + (0.16 * math.cos(a), 0.16, 0.16 * math.sin(a))], 8), 0.006, 6), 'bark', False) for a in (0.4, 2.2, 3.9, 5.3)]; K.join(s, t, 620, 700, n=(0, 1, 0), reach=0.03)
     b = K.p('crown', 'leaf', 3.4); shrub(b, (0.0, 1.345, 0.0), (0.212, 0.232, 0.216), 2300, 'leaf_dark', 0.052, 5, wide=0.36, dark='leaf'); K.join(t, b, 320, 420, at=(0, 1.15, 0), n=(0, 1, 0), size=(0.08, 0.08)); r = np.random.default_rng(2); p.add(L.scatter(merge(ball(0.5, 7)), [((0.15 * math.sqrt(r.random()) * math.cos(a), h - 0.030, 0.15 * math.sqrt(r.random()) * math.sin(a)), np.eye(3) * r.uniform(0.012, 0.026) @ np.diag((1, 0.6, 1))) for a in r.uniform(0, 6.28, 60)]) if L.Q else None, 'pebble', False)
 
@@ -166,9 +174,10 @@ def hedge(K):
 def bench(K):
     P = {}
     for s in (-1, 1):
-        p = P[s] = K.p('end_' + 'lr'[s > 0], 'castiron', 8.5); x = s * 0.66; q = lambda pts, r, n=22: p.add(tube(curve([(x, y, z) for z, y in pts], n), r, 14, round_end=True), 'iron')
+        p = P[s] = K.p('end_' + 'lr'[s > 0], 'castiron', 8.5); x = s * 0.66; q = lambda pts, r, n=22: p.add(tube(curve([(x, y, z) for z, y in pts], n), r, 14, round_end=True), 'iron', False)
         q([(0.262, 0.0), (0.235, 0.12), (0.215, 0.28), (0.235, 0.405)], 0.0165); q([(-0.275, 0.0), (-0.215, 0.16), (-0.175, 0.36), (-0.205, 0.55), (-0.262, 0.875)], 0.0165, 28); q([(0.240, 0.405), (0.05, 0.390), (-0.180, 0.375)], 0.0155); q([(-0.215, 0.64), (-0.05, 0.655), (0.17, 0.645), (0.262, 0.60), (0.245, 0.545), (0.205, 0.565)], 0.014, 28); q([(0.232, 0.40), (0.215, 0.50), (0.200, 0.640)], 0.0125, 12); q([(0.228, 0.17), (0.0, 0.225), (-0.215, 0.16)], 0.010, 18); q([(0.17, 0.39), (0.12, 0.30), (0.02, 0.27), (-0.03, 0.31), (0.02, 0.345), (0.05, 0.315)], 0.008, 26)
-        p.add(merge(cyl(0.030, 0.010, n=24, bevel=0.003).move(x, 0.005, 0.262), cyl(0.030, 0.010, n=24, bevel=0.003).move(x, 0.005, -0.275)), 'iron')
+        p.bulk = [hull([(x + a, y, z + e) for a in (-.016, .016) for e in (-.016, .016) for z, y in pts]) for pts in ([(0.262, 0.0), (0.225, 0.40)], [(-0.275, 0.0), (-0.18, 0.38)], [(-0.185, 0.36), (-0.268, 0.872)], [(0.235, 0.385), (-0.19, 0.372)], [(-0.225, 0.645), (0.25, 0.63)], [(0.228, 0.42), (0.21, 0.62)])]
+        p.add(merge(cyl(0.030, 0.010, n=24, bevel=0.003).move(x, 0.005, 0.262), cyl(0.030, 0.010, n=24, bevel=0.003).move(x, 0.005, -0.275)), 'iron', False)
     for i in range(6): z = 0.215 - i * 0.076; y = 0.424 - 0.0145 * i * 0.55; b = K.p(f'seat_{i}', 'oak', 1.9, 2); b.add(box((1.5, 0.026, 0.066), 0.005, 3).tex(1, 0, (i * 0.7, i * 0.3)).move(0, y, z), 'teak'); [K.join(P[s], b, 1100, 1300, reach=0.02) for s in P]; [b.add((lambda m: m and m.move(s * 0.66, y + 0.0128, z))(screw(0.006)), 'galv', False) for s in P]
     for i in range(4): y = 0.545 + i * 0.093; z = np.interp(y, [0.55, 0.875], [-0.205, -0.262]) + 0.028; b = K.p(f'back_{i}', 'oak', 1.7, 2); b.add(box((1.5, 0.070, 0.022), 0.005, 3).tex(1, 0, (i * 0.9, i * 0.4)).rot('x', -10).move(0, y, z), 'teak'); [K.join(P[s], b, 1100, 1300, reach=0.02) for s in P]
 
@@ -183,7 +192,7 @@ def patio_table(K):
 def patio_chair(K):
     f = K.p('frame', 'alu6063', 3.1); w = 0.255
     for s in (-1, 1): x = s * w; f.add(tube(smooth([(x, 0.0, 0.235), (x * 0.98, 0.62, 0.215), (x * 0.97, 0.635, -0.10), (x * 0.9, 0.845, -0.245)], [0, 0.05, 0.12, 0], 7), 0.0115, 16, round_end=True), 'char', hull([(x + a, y, z + b) for a in (-.012, .012) for b in (-.012, .012) for y, z in ((0.0, 0.235), (0.62, 0.215))])); f.add(tube(smooth([(x, 0.0, -0.225), (x * 0.97, 0.40, -0.175), (x * 0.9, 0.845, -0.245)], 0.2, 7), 0.0115, 16, round_end=True), 'char', hull([(x + a, y, z + b) for a in (-.012, .012) for b in (-.012, .012) for y, z in ((0.0, -0.225), (0.42, -0.178))])); [f.add(cyl(0.014, 0.008, n=16).move(x, 0.002, z), 'rubber', False) for z in (0.235, -0.225)]
-    f.add(tube([(-w * 0.9, 0.842, -0.244), (w * 0.9, 0.842, -0.244)], 0.0115, 16), 'char'); f.bulk = [box((2 * w, 0.42, 0.024), 0, 0).rot('x', -9).move(0, 0.64, -0.215)]; [f.add(tube([(-w * 0.99, 0.405, z), (w * 0.99, 0.405, z)], 0.0105, 14), 'char') for z in (0.222, -0.176)]; [f.add(tube([(s * w * 0.985, 0.405, 0.222), (s * w * 0.985, 0.405, -0.176)], 0.0105, 14), 'char', False) for s in (-1, 1)]
+    f.add(tube([(-w * 0.9, 0.842, -0.244), (w * 0.9, 0.842, -0.244)], 0.0115, 16), 'char'); [f.add(tube([(-w * 0.99, 0.405, z), (w * 0.99, 0.405, z)], 0.0105, 14), 'char') for z in (0.222, -0.176)]; [f.add(tube([(s * w * 0.985, 0.405, 0.222), (s * w * 0.985, 0.405, -0.176)], 0.0105, 14), 'char', False) for s in (-1, 1)]
     b = K.p('ropes', 'cloth', 0.5); n = seg(15, 6); b.add(merge(*[tube(curve([(-w * 0.9 + (i + 0.5) * 1.8 * w / n, 0.836, -0.2435), (-w * 0.93 + (i + 0.5) * 1.86 * w / n, 0.62, -0.228), (-w * 0.95 + (i + 0.5) * 1.9 * w / n, 0.41, -0.178)], 10), 0.0052, 8) for i in range(n)]), 'canvas_grey', box((2 * w * 0.9, 0.40, 0.012), 0, 0).rot('x', -9).move(0, 0.62, -0.217)); K.join(f, b, 700, 700, reach=0.03)
     s = K.p('seat', 'foam', 1.1); s.add(pad((0.49, 0.060, 0.45), 0.024, 0.010, 0.002, 5, 0.0032).move(0, 0.448, 0.020), 'canvas'); K.join(f, s, 90, 130, n=(0, 1, 0), reach=0.02); k = K.p('back', 'foam', 0.7); k.add(cushion((0.44, 0.10, 0.36), 0.45, piping=0.003, crease=0.005, seed=8, n=22).rot('x', 90 - 12).move(0, 0.655, -0.158), 'canvas'); K.join(s, k, 20, 30, n=(0, 1, 0), reach=0.04)
 
@@ -196,7 +205,7 @@ def parasol(K):
     for i in range(n):                                                             # each panel stretched between two ribs, sagging a little, with a valance along its edge
         q0, q1 = a[i], a[(i + 1) % n] + (2 * math.pi if i == n - 1 else 0); A, B = np.array((R * sc * math.cos(q0), y0, R * sc * math.sin(q0))), np.array((R * sc * math.cos(q1), y0, R * sc * math.sin(q1))); T = np.array((0, y1, 0)); rows = [[T + (A + (B - A) * v - T) * u - np.array((0, 1, 0)) * 0.055 * math.sin(math.pi * v) * u ** 1.3 * (1.15 - 0.55 * u) for v in np.linspace(0, 1, k + 1)] for u in np.linspace(0.02, 1, m + 1)]; g = grid(rows); g = g if g.n[:, 1].mean() > 0 else Mesh(g.p, -g.n, g.uv, g.t); g = fix(g); fin = 'canvas' ; c.add(merge(g, Mesh(g.p - (0, 0.0015, 0), -g.n, g.uv, g.t[:, ::-1])), fin, False)
         e = np.array(rows[-1]); out_ = (A + B) / 2 * (1, 0, 1); out_ /= np.linalg.norm(out_); vv = [e + out_ * (0.004 + 0.010 * h * np.sin(np.linspace(0, 1, k + 1) * math.pi * 5)[:, None]) - np.array((0, 1, 0)) * 0.115 * h * (0.8 + 0.2 * np.abs(np.cos(np.linspace(0, 1, k + 1) * math.pi * 3)))[:, None] for h in np.linspace(0, 1, seg(4, 1) + 1)]; g = grid(vv); g = g if (g.n * out_).sum(1).mean() > 0 else Mesh(g.p, -g.n, g.uv, g.t); g = fix(g); c.add(merge(g, Mesh(g.p - g.n * 0.0015, -g.n, g.uv, g.t[:, ::-1])), fin, False)
-    c.add(lathe([(0.15, y1 - 0.028), (0.08, y1 + 0.004), (0, y1 + 0.016)], 8 if False else 32, 60), 'canvas', False); c.add(merge(ball(0.022, 22).move(0, y1 + 0.030, 0), cyl(0.012, 0.02, n=16).move(0, y1 + 0.012, 0)), 'oak_dark', False); c.bulk = [hull([(R * sc * math.cos(q), y0 - 0.09, R * sc * math.sin(q)) for q in a] + [(R * sc * math.cos(q), y0, R * sc * math.sin(q)) for q in a] + [(0.05 * math.cos(q), y1, 0.05 * math.sin(q)) for q in a])]; K.join(r, c, 420, 420, at=(0, 2.2, 0), n=(0, 1, 0), size=(0.3, 0.3))
+    c.add(lathe([(0.15, y1 - 0.028), (0.08, y1 + 0.004), (0, y1 + 0.016)], 8 if False else 32, 60), 'canvas', False); c.add(merge(ball(0.022, 22).move(0, y1 + 0.030, 0), cyl(0.012, 0.02, n=16).move(0, y1 + 0.012, 0)), 'oak_dark', False); c.bulk = [hull([(R * sc * math.cos(q), y, R * sc * math.sin(q)) for q in (a[i], a[i + 1], a[i + 1] * 2 - a[i]) for y in (y0 - 0.06, y0)] + [(0.07 * math.cos(q), y, 0.07 * math.sin(q)) for q in (a[i], a[i + 1], a[i + 1] * 2 - a[i]) for y in (y1 - 0.02, y1 - 0.005)]) for i in range(0, n, 2)]; K.join(r, c, 420, 420, at=(0, 2.2, 0), n=(0, 1, 0), size=(0.3, 0.3))
 
 @kit('bbq', (0.68, 1.066, 0.596), carry=2500, label='Kettle barbecue', made='Enamelled steel, charcoal burning')
 def bbq(K):
@@ -218,7 +227,7 @@ def wheelie(K):
 @kit('bicycle', (1.72, 0.996, 0.59), carry=1500, label='Bicycle', made='Aluminium frame, on its stand')
 def bicycle(K):
     r = 0.335; xr, xf = -0.525, 0.525; bb = np.array((-0.105, 0.285, 0)); st = np.array((-0.245, 0.80, 0)); hd = np.array((0.372, 0.80, 0)); hl = np.array((0.405, 0.665, 0)); f = K.p('frame', 'alu6063', 3.4); T = lambda a, b, q, n=20: f.add(tube([a, b], q, n), 'red', None)
-    T(bb, st, 0.0155); T(st + (0.008, -0.045, 0), hd + (0, -0.022, 0), 0.0155); T(bb, hl + (-0.004, 0.015, 0), 0.021); T(hd + (-0.004, 0.018, 0), hl + (0.003, -0.012, 0), 0.0205); [f.add(tube(smooth([bb + (-0.02, 0, s * 0.02), (-0.30, 0.31, s * 0.045), (xr, r, s * 0.062)], 0.1, 5), 0.0095, 14), 'red', False) for s in (-1, 1)]; [f.add(tube(smooth([st + (0.008, -0.05, s * 0.012), (-0.38, 0.55, s * 0.045), (xr, r, s * 0.062)], 0.1, 5), 0.0078, 14), 'red', False) for s in (-1, 1)]; f.add(cyl(0.024, 0.072, n=28, along='z').move(*bb), 'steel_dark', False); f.bulk = [hull([bb + (0, -.02, z) for z in (-.06, .06)] + [st + (0, 0, z) for z in (-.02, .02)] + [(xr, r, z) for z in (-.06, .06)] + [hd + (0, .02, z) for z in (-.02, .02)] + [hl + (0, -.02, z) for z in (-.02, .02)])]
+    T(bb, st, 0.0155); T(st + (0.008, -0.045, 0), hd + (0, -0.022, 0), 0.0155); T(bb, hl + (-0.004, 0.015, 0), 0.021); T(hd + (-0.004, 0.018, 0), hl + (0.003, -0.012, 0), 0.0205); [f.add(tube(smooth([bb + (-0.02, 0, s * 0.02), (-0.30, 0.31, s * 0.045), (xr, r, s * 0.062)], 0.1, 5), 0.0095, 14), 'red', False) for s in (-1, 1)]; [f.add(tube(smooth([st + (0.008, -0.05, s * 0.012), (-0.38, 0.55, s * 0.045), (xr, r, s * 0.062)], 0.1, 5), 0.0078, 14), 'red', False) for s in (-1, 1)]; f.add(cyl(0.024, 0.072, n=28, along='z').move(*bb), 'steel_dark', False); f.bulk = [hull([bb + (0, -.02, z) for z in (-.04, .04)] + [st + (0, 0, z) for z in (-.02, .02)] + [hd + (0, .02, z) for z in (-.02, .02)] + [hl + (0, -.02, z) for z in (-.02, .02)])] + [hull([q + (0, 0, s * z) for z in (.030, .062) for q in (bb + (-.03, 0, 0), st + (-.02, -.06, 0), np.array((xr, r - .02, 0)), np.array((xr, r + .02, 0)))]) for s in (-1, 1)]
     def wheel(n, x):
         w = K.p(n, 'alu6063', 1.6); w.add(lathe([(r - 0.040, -0.011), (r - 0.022, -0.0175), (r - 0.006, -0.012), (r, 0), (r - 0.006, 0.012), (r - 0.022, 0.0175), (r - 0.040, 0.011)], 84, 70).rot('x', 90).move(x, r, 0), 'tyre', cyl(r, 0.036, n=20, along='z', bevel=0).move(x, r, 0)); w.add(lathe([(r - 0.056, -0.007), (r - 0.034, -0.0115), (r - 0.034, 0.0115), (r - 0.056, 0.007)], 84, 40).rot('x', 90).move(x, r, 0), 'alu', False); w.add(merge(cyl(0.016, 0.085, n=24, along='z'), *[cyl(0.028, 0.004, n=30, along='z', bevel=0.001).move(0, 0, s * 0.032) for s in (-1, 1)]).move(x, r, 0), 'steel_dark', False)
         k = 32 if L.Q else 12; w.add(merge(*[tube([(x + 0.024 * math.cos(a + (0.9 if i % 4 < 2 else -0.9)), r + 0.024 * math.sin(a + (0.9 if i % 4 < 2 else -0.9)), (0.030 if i % 2 else -0.030)), (x + (r - 0.052) * math.cos(a), r + (r - 0.052) * math.sin(a), 0)], 0.0011, 5, cap=False) for i in range(k) for a in [2 * math.pi * i / k]]), 'chrome', False); return w

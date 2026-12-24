@@ -93,6 +93,50 @@ def make(name, q):
     if q: json.dump(physics(K, mid, sc, size, note), open(f'{OUT}/{name}.phys.json', 'w'))
     return len(Vq), len(Tq), fins, size
 
+SOFT = ('foam', 'cloth', 'leaf', 'leather', 'paper')
+def clipped(H, n, c):
+    """What is left of a convex body on the near side of a plane."""
+    d = H @ n - c; i, o = np.flatnonzero(d <= 0), np.flatnonzero(d > 0)
+    if not len(o): return H
+    if not len(i): return None
+    t = d[i][:, None] / (d[i][:, None] - d[o][None]); X = (H[i][:, None] + (H[o][None] - H[i][:, None]) * t[..., None]).reshape(-1, 3); P = np.vstack([H[i], X]); e = P.max(0) - P.min(0)
+    if e.min() < 0.0015: return None
+    try: return P[ConvexHull(P).vertices]
+    except Exception: return None
+
+def apart(A, B):
+    """How deep two convex bodies are inside each other, and the way out: (depth, direction from A to B, where A ends, where B starts)."""
+    if (A.max(0) < B.min(0)).any() or (B.max(0) < A.min(0)).any(): return None
+    ha, hb = ConvexHull(A), ConvexHull(B); lone = lambda D: D[np.unique(np.round(D * np.sign(D[np.arange(len(D)), np.abs(D).argmax(1)])[:, None], 2), axis=0, return_index=True)[1]]
+    edges = lambda h, P: lone((lambda E: E / np.maximum(np.linalg.norm(E, axis=1, keepdims=True), 1e-9))(np.vstack([P[h.simplices[:, 1]] - P[h.simplices[:, 0]], P[h.simplices[:, 2]] - P[h.simplices[:, 1]]])))
+    X = np.cross(edges(ha, A)[:, None], edges(hb, B)[None]).reshape(-1, 3); l = np.linalg.norm(X, axis=1); X = X[l > 0.05] / l[l > 0.05][:, None]; D = np.vstack([ha.equations[:, :3], -hb.equations[:, :3], X, -X]); a, b = (A @ D.T).max(0), (B @ D.T).min(0); i = int(np.argmin(a - b)); return a[i] - b[i], D[i], a[i], b[i]
+
+def carve(pcs, hulls, name='', names=()):
+    """Pieces that bulge into each other (a cushion between two arms, a leg let into a rail) are cut back to where they meet, or they would burst apart the moment a joint lets go."""
+    vol = lambda H: ConvexHull(H).volume; soft = [k in SOFT for k in pcs]
+    for i, hs in enumerate(hulls):
+        if not soft[i]: continue
+        for j, H in enumerate(hs): e = H.max(0) - H.min(0); c = (H.max(0) + H.min(0)) / 2; q = np.minimum(0.012, 0.08 * e.min()) * (2.5 if pcs[i] == 'leaf' else 1); hs[j] = c + (H - c) * np.maximum(0.6, 1 - 2 * q / np.maximum(e, 1e-3))
+    left = []
+    for go in range(4):
+        n = 0
+        for i in range(len(hulls)):
+            for j in range(i + 1, len(hulls)):
+                for a in range(len(hulls[i])):
+                    for b in range(len(hulls[j])):
+                        A, B = hulls[i][a], hulls[j][b]; r = apart(A, B)
+                        if r is None or r[0] < 0.0008: continue
+                        d, u, ea, eb = r; g = 0.0004; va, vb = vol(A), vol(B)
+                        def cut(end):                       # A is kept up to `end`, B from there on
+                            P, Q = clipped(A, u, end - g), clipped(B, -u, -end - g); return P, Q, 0 if P is None else vol(P) / va, 0 if Q is None else vol(Q) / vb
+                        tries = [cut((ea + eb) / 2)] if d < 0.012 and soft[i] == soft[j] else []; tries += [cut(eb)] if soft[i] and not soft[j] else [cut(ea)] if soft[j] and not soft[i] else [cut(ea), cut(eb)]; best = max(tries, key=lambda t: min(t[2], t[3]))
+                        if min(best[2], best[3]) < 0.45:
+                            if go == 0: left.append(f'{names[i]}/{names[j]} {r[0] * 1000:.0f} mm')
+                            continue
+                        hulls[i][a], hulls[j][b] = reduced(best[0], 24), reduced(best[1], 24); n += 1
+        if not n: break
+    if left: print(f'   {name}: inside each other: {", ".join(left)}')
+
 def physics(K, mid, sc, size, note):
     pcs, tot = [], 0; whole = [Mesh((m.p - mid) * sc, m.n, m.uv, m.t) for p in K.pieces for m in [p.mesh()]]
     for p, W in zip(K.pieces, whole):
@@ -102,7 +146,9 @@ def physics(K, mid, sc, size, note):
             if isinstance(h, Mesh): P = (h.p - mid) * sc
             v = np.prod(np.maximum(P.max(0) - P.min(0), 0.004)); big.append((v, P))
         big += [(np.prod(np.maximum(b.hi() - b.lo(), 0.004)), (b.p - mid) * sc) for b in p.bulk]; big.sort(key=lambda x: -x[0]); big = [(1, q) for q in joined([P for v, P in big if v > 0.03 * big[0][0]][:16])][:8] if big else [(1, W.p)]; hulls = [reduced(P, 24 if len(big) < 3 else 18) for _, P in big]
-        vol = sum(ConvexHull(h).volume for h in hulls); mass = p.mass if p.mass is not None else sum(m.vol() for _, m, _ in ms) * float(np.prod(sc)) * RHO.get(p.key, 1000); tot += mass; hulls = [np.round(h, 4) for h in hulls]; pcs.append(dict(n=p.name, k=p.key, m=round(float(mass), 3), split=p.split, h=[[[float(x) for x in q.ravel()], faces(q)] for q in hulls]))
+        vol = sum(ConvexHull(h).volume for h in hulls); mass = p.mass if p.mass is not None else sum(m.vol() for _, m, _ in ms) * float(np.prod(sc)) * RHO.get(p.key, 1000); tot += mass; pcs.append(dict(n=p.name, k=p.key, m=round(float(mass), 3), split=p.split, h=hulls))
+    H = [q['h'] for q in pcs]; carve([q['k'] for q in pcs], H, K.name, [q['n'] for q in pcs])
+    for q, hs in zip(pcs, H): hs = [np.round(h, 4) for h in hs]; q['h'] = [[[float(x) for x in h.ravel()], faces(h)] for h in hs]
     js = []
     for j in K.joints:
         a, b = (K.pieces.index(x) if isinstance(x, Piece) else next(i for i, p in enumerate(K.pieces) if p.name == x) for x in (j['a'], j['b'])); A, B = samples(whole[a]), samples(whole[b])

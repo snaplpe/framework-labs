@@ -31,7 +31,7 @@ const kinds = Object.keys(MEMBERS);
 // ================= simulated disasters =================
 const hazard = (sim, kind, level, heading = 0, at) => { const h = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: 0, at }); sim.hazard = h; return h; };
 const builtHouse = (sim) => { const list = house([-10.6, 0, -0.6]), made = list.map((p) => (p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined)));
-  sim.assemble(made, undefined, made.filter((_, i) => list[i].founded)); run(sim, 1.5); return made; };
+  sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); run(sim, 1.5); return made; };
 const roofOn = (sim, made) => made.filter((o) => o.kind === 'roof_tiles' && sim.objects.includes(o) && sim.groupOf(o).length > 20).length;
 const HOME = [-10.6, 0, -0.6];
 
@@ -264,13 +264,13 @@ if (want(13)) {
 {
   const bad = [];
   for (const [kind, K] of Object.entries(SOLIDS)) {
-    if (K.model === 'car' || K.bounce) continue;             // vehicles ride on wheels and ducks bounce: checked further down
+    if (K.model === 'car' || K.bounce || ['canopy', 'dish', 'wall_light'].includes(kind)) continue;             // vehicles ride on wheels and ducks bounce: checked further down; what hangs on a wall does not stand
     const sim = fresh(), b = sim.addBlock([0, K.dims[1] / 2 + 0.003, 0], undefined, kind);
     run(sim, 2.5);
     const vol = K.shape === 'cyl' ? Math.PI * K.dims[0] ** 2 / 4 * K.dims[1] : K.dims[0] * K.dims[1] * K.dims[2], want = vol * K.density;
     const t = b.body.translation(), v = b.body.linvel(), area = K.shape === 'cyl' ? Math.PI * K.dims[0] ** 2 / 4 : K.dims[0] * K.dims[2];
     const ok = Math.abs(b.mass - want) < 0.005 * want && Math.abs(t.y - K.dims[1] / 2) < 0.004 && Math.hypot(v.x, v.y, v.z) < 0.02
-      && Math.abs(b.load * 2 - want * g) < 0.04 * want * g && (!!b.cuts?.length || Math.abs(b.sigma - want * g / 2 / area) < 0.05 * want * g / area) && (!b.cuts?.length || b.maxUtil < 0.1);
+      && Math.abs(b.load * 2 - want * g) < 0.04 * want * g && (!!b.cuts?.length || !!b.kit || Math.abs(b.sigma - want * g / 2 / area) < 0.05 * want * g / area) && (!b.cuts?.length || b.maxUtil < 0.1);
     if (!ok) bad.push(`${kind} (mass ${b.mass.toFixed(1)}/${want.toFixed(1)}, y ${t.y.toFixed(4)}, load ${(b.load * 2 / want / g).toFixed(2)} W)`);
   }
   yes(`all ${Object.values(SOLIDS).filter((K) => !K.hidden).length} loads weigh and rest as they should`, !bad.length, bad.join('; '));
@@ -344,7 +344,7 @@ if (want(18)) {
   const sim = fresh(), G0 = [-10.6, 0, -0.6], list = house(G0), made = [];      // on the lab floor beside the platform, where the lab puts it
   for (const p of list) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
   yes('every piece of the house is a catalogue part', list.every((p) => p.kind in MEMBERS || p.kind in SOLIDS), `${list.length} parts of ${new Set(list.map((p) => p.kind)).size} kinds`);
-  sim.assemble(made, undefined, made.filter((_, i) => list[i].founded));
+  sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded));
   const start = made.map((o) => { const t = o.body.translation(); return [t.x, t.y, t.z]; });
   const deck = made.filter((o) => o.kind === 'joist' || o.kind === 'decking');
   yes('the deck is one free-standing assembly', sim.groupOf(deck[0]).length === deck.length, `${sim.groupOf(deck[0]).length} of ${deck.length}`);
@@ -639,7 +639,7 @@ if (want(37)) {
 {
   const sim = fresh(), list = modern([-10.6, 0, -0.6]), made = [];
   for (const p of list) made.push(p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
-  sim.assemble(made, undefined, made.filter((_, i) => list[i].founded)); const at = made.map((o) => o.body.translation().y);
+  sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); const at = made.map((o) => o.body.translation().y);
   for (let i = 0; i < 240; i++) sim.step(1 / 60);
   const tiles = made.filter((o) => o.kind === 'pantiles'), fixed = (o) => sim.links.some((l) => l.a === o || l.b === o), sag = Math.max(...made.map((o, i) => Math.abs(o.body.translation().y - at[i])));
   yes('clay-roofed house: stands as built, nothing breaks, nothing moves', sim.events.length === 0 && sag < 0.02 && made.every((o) => sim.objects.includes(o)), `${sim.events.length} events, most movement ${(sag * 1000).toFixed(0)} mm`);

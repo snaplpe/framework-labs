@@ -48,4 +48,4 @@ next-env.d.ts
 supabase/.temp/
 
 # OS
-Thumbs.db
+Thumbs.db__pycache__/

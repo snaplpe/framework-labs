@@ -5,7 +5,7 @@ import { modern } from '/home/claude/framework-labs/src/components/lab/engine/pr
 await RAPIER.init(); const HOME = [-10.6, 0, -0.6];
 for (const ax of [0, 2]) { const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), list = modern(HOME);
 const made = list.map((p) => (p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined)));
-sim.assemble(made, undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 120; i++) sim.step(1 / 60);
+sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 120; i++) sim.step(1 / 60);
 const watch = { gable: made.find((o) => o.kind === 'gable'), roof: made.find((o) => o.kind === 'roof_panel'), ridge: made.find((o) => o.kind === 'ridge_clay'), wall: made.filter((o) => o.kind === 'wall_render')[3], tile: made.find((o) => o.kind === 'pantiles') }, x0 = {}; for (const k in watch) x0[k] = [...watch[k].wp];
 const rec = Object.fromEntries(Object.keys(watch).map((k) => [k, []])); let t = 0; const A = 0.003;
 for (let i = 0; i < 150; i++) { t += 1 / 120; const s = Math.min(1, t / 0.02), g = [0, 0, 0]; g[ax] = A * s; sim.moveGround(g); sim.step(1 / 120); for (const k in watch) rec[k].push((watch[k].wp[ax] - x0[k][ax] - g[ax]) * 1000); }

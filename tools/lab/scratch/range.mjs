@@ -6,7 +6,7 @@ import { createHazard, HAZARDS } from '/home/claude/framework-labs/src/component
 await RAPIER.init(); const HOME = [-10.6, 0, -0.6]; if (process.env.TIMES) HAZARDS.earthquake.levels[4].times = +process.env.TIMES;
 for (const job of process.argv.slice(2)) { const [kind, level, which = 'modern', secs = '40'] = job.split(':'); const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), list = (which === 'modern' ? modern : house)(HOME);
   const made = list.map((p) => (p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined)));
-  sim.assemble(made, undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 90; i++) sim.step(1 / 60); const L0 = sim.links.length, n0 = made.length;
+  sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 90; i++) sim.step(1 / 60); const L0 = sim.links.length, n0 = made.length;
   const h = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level: +level, heading: 20, floorY: 0, at: HOME }); sim.hazard = h; let top = 0, who = '', worst = 0, sum = 0, fr = 0, big = 0; const t0 = performance.now();
   for (let i = 0; i < +secs * 60 && !h.done; i++) { const t = performance.now(); sim.step(1 / 60); const ms = performance.now() - t; worst = Math.max(worst, ms); sum += ms; fr++; if (ms > 16) big++; if (i % 6 === 0) for (const o of sim.objects) { const v = o.body.linvel(), s = Math.hypot(v.x, v.y, v.z); if (s > top) { top = s; who = o.label; } } }
   h.stop(); sim.hazard = null; for (let i = 0; i < 120; i++) sim.step(1 / 60);

@@ -17,7 +17,7 @@ def dining_table(K):
         for sz in (-1, 1): g = legs[sx, sz] = K.p(f'leg_{sx}{sz}', 'oak', 2.7, 2); g.add(taper_leg(H - T, 0.082, 0.058, 0.004, (sx * 0.03, sz * 0.02)).tex(1, 0, (sx * 0.7, sz * 0.31)).move(sx * (W / 2 - 0.10), 0, sz * (D / 2 - 0.095)), 'oak'); g.add(cyl(0.018, 0.004, n=20).move(sx * (W / 2 - 0.07), 0.001, sz * (D / 2 - 0.075)), 'felt', False); K.join(top, g, 2600, 2600)
     for sz in (-1, 1): r = K.p(f'rail_x{sz}', 'oak', 2.2); r.add(box((W - 0.26, 0.085, 0.022), 0.002).tex(1, 0, (0.4, sz)).move(0, H - T - 0.0425, sz * (D / 2 - 0.095)), 'oak'); [K.join(r, legs[sx, sz], 2400, 3200) for sx in (-1, 1)]; K.join(top, r, 700, 1100)
     for sx in (-1, 1): r = K.p(f'rail_z{sx}', 'oak', 1.1); r.add(box((0.022, 0.085, D - 0.25), 0.002).tex(1, 0, (sx, 0.2)).move(sx * (W / 2 - 0.10), H - T - 0.0425, 0), 'oak'); [K.join(r, legs[sx, sz], 2400, 3200) for sz in (-1, 1)]
-    b = K.p('bowl', 'ceramic', 1.3); b.add(lathe([(0, 0.004), (0.055, 0.004), (0.06, 0), (0.066, 0.004), (0.10, 0.022), (0.138, 0.052), (0.156, 0.082), (0.152, 0.083), (0.132, 0.056), (0.095, 0.030), (0.055, 0.014), (0, 0.012)], 72, 50).move(0.12, H, 0.02), 'ceramic_blue'); K.rest(top, b)
+    b = K.p('bowl', 'ceramic', 1.3); b.add(lathe([(0, 0.004), (0.055, 0.004), (0.06, 0), (0.066, 0.004), (0.10, 0.022), (0.138, 0.052), (0.156, 0.082), (0.152, 0.083), (0.132, 0.056), (0.095, 0.030), (0.055, 0.014), (0, 0.012)], 72, 50).move(0.12, H, 0.02), 'ceramic_blue', False); b.bulk = ringwall([(0.09, 0.0), (0.152, 0.080)], 0.03, 6, (0.12, H, 0.02), 0.016); K.rest(top, b)
     for i, (x, z, f, r_) in enumerate([(-.052, -.02, 'orange', .036), (.028, .048, 'orange', .037), (.045, -.042, 'lemon', .031), (-.02, .058, 'apple', .035), (-.01, -.062, 'apple', .035)]):
         o = K.p(f'fruit_{i}', 'soil', 0.17); y = H + 0.028 + r_ + 0.10 * (x * x + z * z) ** 0.5 * 0.9
         o.add(lathe([(r_ * math.cos(t) * (1 - .10 * math.exp(-((abs(t) - math.pi / 2) / .28) ** 2)), r_ * math.sin(t) * (1 - .16 * math.exp(-((abs(t) - math.pi / 2) / .22) ** 2))) for t in np.linspace(-math.pi / 2, math.pi / 2, seg(18, 7))], 30, 180).rot('z', 20 * i).move(0.12 + x, y - 0.012, 0.02 + z), f); o.add(cyl(0.0013, 0.012, n=6, bevel=0).rot('z', 20 * i + 8).move(0.12 + x - r_ * math.sin(rad(20 * i)) * .85, y - 0.012 + r_ * math.cos(rad(20 * i)) * .9, 0.02 + z), 'bark', False); K.rest(b, o, 4, 5, reach=0.02)
@@ -46,7 +46,7 @@ def base_unit(K):
     for y in (0.24, 0.76): K.join(P['side_l'], d, 520, 900, at=(-W / 2 + 0.02, y, D / 2 - 0.02), n=(0, 0, 1), size=(0.05, 0.03)); d.add(cyl(0.0175, 0.012, n=20, along='z').move(-W / 2 + 0.040, y, D / 2 - 0.022), 'brushed', False)
     q = K.p('plinth', 'mdf', 0.9); q.add(box((W, 0.135, 0.016), 0.001).move(0, 0.070, D / 2 - 0.075), 'sage'); K.join(P['bottom'], q, 200, 320, reach=0.02)
     for sx in (-1, 1):
-        for sz in (-1, 1): f = K.p(f'foot_{sx}{sz}', 'pvc', 0.08); f.add(merge(cyl(0.019, 0.012, 0.016, n=20).move(0, 0.006, 0), cyl(0.0125, 0.125, n=16).move(0, 0.072, 0), cyl(0.026, 0.010, n=20).move(0, 0.136, 0)).move(sx * (W / 2 - 0.05), 0, -0.02 + sz * (D / 2 - 0.09)), 'plastic_black'); K.join(P['bottom'], f, 700, 500)
+        for sz in (-1, 1): f = K.p(f'foot_{sx}{sz}', 'pvc', 0.08); f.add(merge(cyl(0.019, 0.012, 0.016, n=20).move(0, 0.006, 0), cyl(0.0125, 0.125, n=16).move(0, 0.072, 0), cyl(0.026, 0.010, n=20).move(0, 0.136, 0)).move(sx * (W / 2 - 0.05), 0, -0.02 + sz * (D / 2 - 0.09)), 'plastic_black'); K.join(P['bottom'], f, 700, 900); K.join(P['side_' + 'lr'[sx > 0]], f, 160, 500, reach=0.03)
 
 @kit('wall_cabinet', (0.6, 0.72, 0.371), carry=2500, floats=1, label='Kitchen wall cabinet', made='600 wide, two painted doors')
 def wall_cabinet(K):
@@ -81,7 +81,7 @@ def island(K):
         K.join(B['side_l'], d, 230, 620, reach=0.03); K.join(B['side_r'], d, 230, 620, reach=0.03)
     p = K.p('plinth', 'mdf', 3); [p.add(m, 'sage') for m in (box((W - 0.04, 0.138, 0.016), 0.001).move(0, 0.069, fz - 0.055), box((W - 0.04, 0.138, 0.016), 0.001).move(0, 0.069, zc - D / 2 + 0.05))]; K.join(A['bottom'], p, 500, 900, reach=0.03); K.join(B['bottom'], p, 500, 900, reach=0.03)
     for i, x in enumerate((-W / 2 + 0.06, -0.06, 0.06, W / 2 - 0.06)):
-        f = K.p(f'feet_{i}', 'pvc', 0.2); [f.add(merge(cyl(0.02, 0.012, 0.016, n=20).move(0, 0.006, 0), cyl(0.0125, 0.125, n=16).move(0, 0.072, 0), cyl(0.026, 0.010, n=20).move(0, 0.136, 0)).move(x, 0, zc + z), 'plastic_black') for z in (-0.26, 0.24)]; K.join((A if i < 2 else B)['bottom'], f, 1400, 900)
+        f = K.p(f'feet_{i}', 'pvc', 0.2); [f.add(merge(cyl(0.02, 0.012, 0.016, n=20).move(0, 0.006, 0), cyl(0.0125, 0.125, n=16).move(0, 0.072, 0), cyl(0.026, 0.010, n=20).move(0, 0.136, 0)).move(x, 0, zc + z), 'plastic_black') for z in (-0.26, 0.24)]; K.join((A if i < 2 else B)['bottom'], f, 1400, 1600); K.join((A if i < 2 else B)['side_' + 'lr'[i % 2]], f, 320, 900, reach=0.045)
     T = 0.03; yt = 0.91; hole = poly_round([(-0.66, -0.29), (-0.14, -0.29), (-0.14, 0.11), (-0.66, 0.11)], 0.03, 5); t = K.p('top', 'granite', 118, 1); t.add(plate(poly_round([(-0.9, -0.45), (0.9, -0.45), (0.9, 0.45), (-0.9, 0.45)], 0.012, 4), T, [hole], 0.0025).move(0, yt - T / 2, 0), 'marble', box((1.8, T, 0.9), 0, 0).move(0, yt - T / 2, 0)); [K.join(q, t, 900, 1500) for q in (A['side_l'], A['side_r'], B['side_r'], A['top'], B['top'])]
     s = K.p('sink', 'stainless', 6.5); x0, z0 = -0.40, -0.09; o = poly_round([(-0.275, -0.215), (0.275, -0.215), (0.275, 0.215), (-0.275, 0.215)], 0.045, 6); rows = []
     for q, y in ((1.0, 0), (0.985, -0.012), (0.97, -0.16), (0.93, -0.183), (0.80, -0.19), (0.16, -0.196)): rows.append([(a * q, y, b * q) for a, b in np.vstack([o, o[:1]])])
@@ -92,7 +92,7 @@ def island(K):
 @kit('fridge', (0.6, 1.791, 0.664), carry=9000, label='Fridge-freezer', made='Brushed steel, 68 kg')
 def fridge(K):
     W, D, H = 0.6, 0.55, 1.76; y0 = 0.03; b = K.p('body', 'steel', 44); mid = 0.62; zf = D / 2 - 0.05
-    shell_box(b, W, H, D, 0.045, 'grey_metal', y0, -0.05, 'plastic_white'); b.add(box((W - 0.08, 0.05, D - 0.05), 0, 0).move(0, y0 + mid, -0.03), 'plastic_white', False); b.add(box((W - 0.04, 0.03, 0.02), 0.002).move(0, 0.022, zf - 0.02), 'plastic_black', False)
+    shell_box(b, W, H, D, 0.045, 'grey_metal', y0, -0.05, 'plastic_white'); b.add(box((W - 0.08, 0.05, D - 0.05), 0, 0).move(0, y0 + mid, -0.03), 'plastic_white', False); b.bulk.append(box((W - 0.09, 0.05, D - 0.05), 0, 0).move(0, y0 + mid, -0.03)); b.add(box((W - 0.04, 0.03, 0.02), 0.002).move(0, 0.022, zf - 0.02), 'plastic_black', False)
     for x in (-0.24, 0.24):
         for z in (-0.28, 0.17): b.add(cyl(0.018, 0.03, n=18).move(x, 0.015, z), 'rubber', False)
     if L.Q: b.add(box((W * 0.8, 1.2, 0.001), 0, 0).move(0, 0.8, -D / 2 - 0.0505), 'black_metal', False); [b.add(tube(smooth([(-0.22, 0.5 + i * 0.06, -D / 2 - 0.058), (0.22, 0.5 + i * 0.06, -D / 2 - 0.058)], 0.01), 0.002, 6), 'black_metal', False) for i in range(16)]
@@ -131,7 +131,8 @@ def washer(K):
     b.add(box((W, 0.130, 0.024), 0.006, 3).move(0, y0 + H - 0.065, zf - 0.008), 'enamel', False); b.add(box((W - 0.003, 0.032, D + 0.03), 0.008, 3).move(0, y0 + H + 0.016, -0.02), 'enamel')
     for x in (-0.24, 0.24):
         for z in (-0.26, 0.18): b.add(cyl(0.022, 0.014, n=20).move(x, 0.007, z), 'rubber', False)
-    dr = K.p('drum', 'stainless', 17); dr.add(lathe([(0.24, -0.20), (0.245, -0.19), (0.245, 0.12), (0.20, 0.155), (0.185, 0.158), (0.184, 0.152), (0.198, 0.148), (0.241, 0.115), (0.241, -0.186), (0, -0.19), (0, -0.20)], 64, 40).rot('x', 90).move(0, cy, 0.02), 'brushed'); K.join(b, dr, 2600, 2600, reach=0.05)
+    b.bulk = panels(W, H + 0.032, D, 0.022, y0, -0.03) + [box((W, 0.20, 0.022), 0, 0).move(0, y0 + 0.10, zf - 0.008), box((W, 0.20, 0.022), 0, 0).move(0, y0 + H - 0.10, zf - 0.008)]
+    dr = K.p('drum', 'stainless', 17); dr.bulk = [cyl(0.245, 0.05, n=16, along='z').move(0, cy, -0.155)]; dr.add(lathe([(0.24, -0.20), (0.245, -0.19), (0.245, 0.12), (0.20, 0.155), (0.185, 0.158), (0.184, 0.152), (0.198, 0.148), (0.241, 0.115), (0.241, -0.186), (0, -0.19), (0, -0.20)], 64, 40).rot('x', 90).move(0, cy, 0.02), 'brushed', False); K.join(b, dr, 2600, 2600, reach=0.05)
     if L.Q: dr.add(L.scatter(cyl(0.0028, 0.0012, n=8, bevel=0).rot('x', 90), [((0.236 * math.cos(t) , cy + 0.236 * math.sin(t), -0.12 + 0.03 * k), L.rotation((0, 0, 1), math.degrees(t) + 90) @ L.rotation((1, 0, 0), 90)) for k in range(8) for t in np.linspace(0, 2 * math.pi, 41)[:-1] + 0.04 * (k % 2)]), 'black_board', False)
     for i in range(3): t = 2 * math.pi * i / 3 + 0.4; dr.add(box((0.05, 0.05, 0.26), 0.02, 4).rot('z', math.degrees(t)).move(0.215 * math.cos(t), cy + 0.215 * math.sin(t), 0.0), 'brushed', False)
     b.add(lathe([(0.183, 0), (0.196, 0), (0.196, 0.012), (0.188, 0.030), (0.172, 0.036), (0.166, 0.030), (0.178, 0.016)], 72, 60).rot('x', 90).move(0, cy, zf - 0.034), 'rubber', False)
