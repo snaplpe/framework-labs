@@ -68,6 +68,7 @@ const CRUMB = 4;                      // a loose broken piece lighter than this 
 export const PLATFORM = { x: 32, z: 20, thick: 0 };   // the work slab is flush with the lab floor: it is a painted surface, not a step,
                                                       // so hiding it during a simulation or a scene change moves nothing and breaks nothing
 export const FLOOR = 160;             // the lab floor around the platform, metres square
+const AWAY = 170;                     // what has been carried further than this is out of sight and gone, m
 
 // ---- what the rest of the app sees ----
 // The rigid body a part belongs to, asked and told about through the part: a part fixed to others answers for its own place in the assembly.
@@ -284,6 +285,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
   const ground = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
   world.createCollider(R.ColliderDesc.cuboid(FLOOR / 2, 1, FLOOR / 2).setTranslation(0, -1, 0).setFriction(0.75).setRestitution(0.02), ground);     // the slab and the lab floor: one flush surface at y = 0
+  for (const [x, z, a, b] of [[1, 0, 1, 2.5], [-1, 0, 1, 2.5], [0, 1, 0.5, 1], [0, -1, 0.5, 1]]) world.createCollider(R.ColliderDesc.cuboid(a * FLOOR, 1, b * FLOOR).setTranslation(1.5 * FLOOR * x, -1, 1.5 * FLOOR * z).setFriction(0.75).setRestitution(0.02), ground);      // and it goes on, out of sight, for what is thrown or driven that far
   let gp: Vec3 = [0, 0, 0], gv: Vec3 = [0, 0, 0], ga: Vec3 = [0, 0, 0], shaking = false;       // where the ground is, how fast it moves, and its acceleration
 
   const objects: Part[] = [], events: SimEvent[] = [], contacts: Contact[] = [], links: Link[] = [], clusters = new Set<Cluster>();
@@ -1895,7 +1897,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     while (acc >= DT - 1e-9 && steps < 6) { tick(); acc -= DT; steps++; }
     if (!steps) return;
     contacts.length = 0; for (const o of objects) for (const c of o.cs) if (c.other !== -3) contacts.push(c);
-    for (const o of [...objects]) if (o.wp[1] < -8) { events.push({ type: 'lost', label: o.label }); remove(o); }
+    for (const o of [...objects]) if (o.wp[1] < -8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); remove(o); }
     flush();
   }
 

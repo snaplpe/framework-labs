@@ -249,6 +249,12 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
     hire, quit, turnOut: (key: Car | Dent) => { const r = rigs.get(key); if (r) turnOut(key, r); }, livery: (key: Car | Dent, keys: string[]) => { const r = rigOf(key); return keys.map((k) => material(k, false, r)); }, depth: (key: Car | Dent) => rigOf(key).depth,
     geometry, pieces, drop, has: (name: string) => !!PIECES[name], material, materials, tick: (t: number) => { clock.value = t; },
     get quality() { return quality; }, set quality(q: Quality) { quality = q; },
+    // what only the other level of detail needs, once nothing on the page uses it any more
+    shed() {
+      const other = quality === 'max' ? 'low' : 'max'; geos.forEach((g, k) => { if (other === 'max' && g.q === other) { g.geo.dispose(); geos.delete(k); } }); if (other === 'max') models.forEach((_, k) => { if (k.endsWith('|max')) { models.delete(k); asked.delete(k); } });
+      mats.forEach((m, k) => { if (k.split('|').slice(-2)[0] === other) { m.dispose(); mats.delete(k); } }); sets.forEach((_, k) => { if (k.startsWith(other)) sets.delete(k); });
+      maps.forEach((t, k) => { const n = k.slice(k.lastIndexOf('/') + 1).replace(/_(color|normal|orm)\.webp$/, ''); if (TEXTURES[n]?.max && k.includes('/max/') === (other === 'max')) { t.dispose(); maps.delete(k); } });
+    },
     dispose() { geos.forEach((g) => g.geo.dispose()); mats.forEach((m) => m.dispose()); maps.forEach((t) => t.dispose()); rigs.forEach((r) => { r.u.uDent.value?.dispose(); r.mats.forEach((m) => m.dispose()); r.depth.dispose(); }); rigs.clear(); },
   };
 }

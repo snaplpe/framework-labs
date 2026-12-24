@@ -5,7 +5,7 @@ import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
 import { CATALOGUE, KINDS, MATERIALS, SOLIDS, isSolidKind, type Material, type PartKind, type Section, type SolidSpec } from './engine/parts';
 import { TEXTURES } from './engine/textures';
-import type { Custom, Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
+import type { Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
 import { PREBUILT, type PrebuiltKind } from './engine/prebuilt';
 import { HAZARDS, type HazardKind } from './engine/hazards';
 import './lab.css';
@@ -83,6 +83,10 @@ const VIEWS: { id: ViewMode; label: string; hint: string }[] = [
   { id: 'util', label: 'Stress', hint: 'Colour every part by how much of its strength is in use' },
   { id: 'tension', label: 'Tension', hint: 'Show where each part is being stretched (red) or squeezed (blue)' },
 ];
+const DETAILS: { id: Detail; label: string; hint: string }[] = [
+  { id: 'low', label: 'Low', hint: 'Lighter models, textures and light, for slower computers and phones. The physics is exactly the same.' },
+  { id: 'max', label: 'Max', hint: 'The full models, down to the screws, with the sharpest textures and light. The physics is exactly the same.' },
+];
 const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: string; title: string }[] = [
   { mode: 'yaw', deg: 15, label: '↺ 15°', key: 'Q', title: 'Turn 15° anticlockwise' },
   { mode: 'yaw', deg: -15, label: '↻ 15°', key: 'E', title: 'Turn 15° clockwise' },
@@ -118,6 +122,7 @@ export default function Lab() {
   const [snap, setSnap] = useState<Snapshot>(EMPTY);
   const [view, setView] = useState<ViewMode>('material');
   const [pins, setPins] = useState(true);
+  const [detail, setDetail] = useState<Detail>('max');                   // which models and light: the physics is the same in both
   const [library, setLibrary] = useState<'Custom' | 'Prebuilt'>('Custom');
   const [group, setGroup] = useState('All');
   const [query, setQuery] = useState('');
@@ -132,9 +137,11 @@ export default function Lab() {
     let cancelled = false;
     const canvas = canvasRef.current, pinLayer = pinsRef.current;
     if (!canvas || !pinLayer) return;
+    const asked = new URLSearchParams(window.location.search).get('detail') ?? load<string | null>('lab-detail', null), wanted: Detail | undefined = asked === 'low' || asked === 'max' ? asked : undefined;
     import('./engine/view')
       .then(({ createLab }) => createLab({
-        canvas, pins: pinLayer, palette: () => paletteRef.current,
+        canvas, pins: pinLayer, palette: () => paletteRef.current, detail: wanted,
+        onDetail: (d) => { if (!cancelled) setDetail(d); },
         onState: (s) => { if (!cancelled) setSnap(s); },
         onToast: (text, tone) => {
           if (cancelled) return;
@@ -145,7 +152,7 @@ export default function Lab() {
       }))
       .then((lab) => {
         if (cancelled) { lab.dispose(); return; }
-        engine.current = lab;
+        engine.current = lab; setDetail(lab.detail);
         if (new URLSearchParams(window.location.search).get('view') === 'stress') { lab.setView('util'); setView('util'); }
         setPhase('ready');
       })
@@ -154,6 +161,7 @@ export default function Lab() {
   }, []);
 
   const chooseView = (m: ViewMode) => { setView(m); engine.current?.setView(m); };
+  const chooseDetail = (d: Detail) => { setDetail(d); save('lab-detail', d); engine.current?.setDetail(d); };
   const togglePins = () => { const on = !pins; setPins(on); engine.current?.setPins(on); };
   // the Simulate panel
   const [confirmRestart, setConfirmRestart] = useState(false);
@@ -308,6 +316,12 @@ export default function Lab() {
           <div className="lab-tools lab-panel">
             <div className="lab-tabs" role="group" aria-label="What to show">
               {VIEWS.map((v) => <button key={v.id} type="button" aria-pressed={view === v.id} title={v.hint} onClick={() => chooseView(v.id)}>{v.label}</button>)}
+            </div>
+            <div className="lab-detail">
+              <span id="lab-detail-label">Detail</span>
+              <div className="lab-tabs" role="group" aria-labelledby="lab-detail-label">
+                {DETAILS.map((d) => <button key={d.id} type="button" aria-pressed={detail === d.id} title={d.hint} onClick={() => chooseDetail(d.id)}>{d.label}</button>)}
+              </div>
             </div>
             <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => setSimOpen((o) => !o)} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>

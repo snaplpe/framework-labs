@@ -311,7 +311,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     const N = num('n'), V = num('v'), mix = (L.mix as string).split(','), ring = num('ring') > 0;
     // the colours cars really come in, by how many there are of each
     const COLOURS = [0xf2f2ef, 0xf2f2ef, 0xe4e5e3, 0x0e0f11, 0x0e0f11, 0x15171a, 0x55595e, 0x6b6f73, 0xa9adb1, 0xa9adb1, 0x1d3f73, 0x27476e, 0xa3141d, 0xb01c22, 0x24443a, 0xc9b79c, 0xd2571b], OF: Record<string, number[]> = { van: [0xf4f4f1, 0xf4f4f1, 0xf4f4f1, 0xa9adb1, 0x1d3f73, 0xe9b213], truck: [0xf4f4f1, 0xa3141d, 0x1f4f8f, 0x2c5d43], bus: [0xb3161c, 0x1f5aa0, 0x2f7d4f, 0xe08a1e] };
-    interface Driven { car: NonNullable<Block['car']>; v: number; hit: boolean }
+    interface Driven { car: NonNullable<Block['car']>; v: number; hit: boolean; vs: Vec3[] }
     const cars: Driven[] = [], now = (c: Driven) => sim.ofCar(c.car);
     let momentum = 0, energy = 0, crashes = 0, worstG = 0, t = 0, quiet = 0, last = 0, tonnes = 0;
     for (let i = 0; i < N; i++) {
@@ -321,7 +321,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       const pos: Vec3 = [centre[0] - d[0] * back + sd[0] * lane, floor + K.dims[1] / 2 + 0.002, centre[2] - d[2] * back + sd[2] * lane];
       const o = sim.addBlock(pos, { x: 0, y: Math.sin(-a / 2), z: 0, w: Math.cos(-a / 2) }, kind as never) as Block, car = o.car!, pool = OF[style] ?? COLOURS;
       car.paint = pool[Math.floor(rand() * pool.length)]; car.way = { v, d, from: pos }; car.brake = 0; for (const w of car.wheels) w.rate = v / w.r; o.body.setLinvel({ x: d[0] * v, y: 0, z: d[2] * v }, true);
-      cars.push({ car, v, hit: false }); momentum += o.mass * v; energy += 0.5 * o.mass * v * v; tonnes += o.mass / 1000;
+      cars.push({ car, v, hit: false, vs: [] }); momentum += o.mass * v; energy += 0.5 * o.mass * v * v; tonnes += o.mass / 1000;
     }
     // Each is driven down its line at its speed until it runs into something: then its brakes come on (or its wheels are jammed), and the rest is up to what it struck.
     const done = (c: Driven) => { c.hit = true; c.car.way = null; c.car.brake = 0.8; };
@@ -332,8 +332,8 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       run.time += dt; t += dt; let moving = 0; last = 0;
       for (const c of cars) {
         const o = now(c); if (!o) continue; const v = o.body.linvel(), sp = Math.hypot(v.x, v.y, v.z); last = Math.max(last, sp); if (sp > 0.6) moving++;
-        if (c.hit) worstG = Math.max(worstG, Math.hypot(v.x - o.pv[0], v.y - o.pv[1], v.z - o.pv[2]) / dt / G);
-        else { const p = o.body.translation(); if (Math.hypot(p.x - centre[0], p.z - centre[2]) > 34 && (p.x - centre[0]) * c.car.way!.d[0] + (p.z - centre[2]) * c.car.way!.d[2] > 0) done(c); }     // missed everything: it stops
+        c.vs.push([v.x, v.y, v.z]); if (c.vs.length > 4) c.vs.shift(); if (c.hit && c.vs.length === 4) { const a = c.vs[0]; worstG = Math.max(worstG, Math.hypot(v.x - a[0], v.y - a[1], v.z - a[2]) / (3 * dt) / G); }        // (over a twentieth of a second, as crash tests are read)
+        else { const p = o.body.translation(); if (Math.hypot(p.x - centre[0], p.z - centre[2]) > 34 && (p.x - centre[0]) * c.car.way!.d[0] + (p.z - centre[2]) * c.car.way!.d[2] > 0) { done(c); c.car.brake = 1; } }     // missed everything: it stops
       }
       quiet = moving ? 0 : quiet + dt; if (quiet > 2.5 || t > 40) run.done = true;
     };

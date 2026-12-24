@@ -50,7 +50,11 @@ export interface LabOptions {
   palette: () => HTMLElement | null;     // the parts panel: dropping a part back on it removes the part
   onState: (s: Snapshot) => void;
   onToast: (text: string, tone: Tone) => void;
+  detail?: Detail;                       // what the visitor chose; without it the lab starts with Max, or with Low on a phone or a computer without a graphics card
+  onDetail?: (d: Detail) => void;        // it has gone over to the light version by itself
 }
+// Low and Max are the same lab: the same parts, forces and breaks. They differ in the models, the textures, the light and how many crumbs and drops there are.
+export type Detail = 'low' | 'max';
 // A part resized from its gear button: length in metres, and how much its height and width are stretched (loads: length, height, width).
 export interface Custom { L?: number; scale?: [number, number, number] }
 export interface Lab {
@@ -65,6 +69,8 @@ export interface Lab {
   detach(): void;
   setView(mode: ViewMode): void;
   setPins(on: boolean): void;
+  detail: Detail;
+  setDetail(d: Detail): void;
   reset(): void;                         // back to how the scene stood before the last simulation
   restart(): void;                       // the scene the lab opens with
   clear(): void;
@@ -89,7 +95,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // ---------- renderer, camera, light ----------
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -105,7 +110,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const sun = new THREE.DirectionalLight(0xfff3e2, 3.0);
   sun.position.set(5.5, 10, 4.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
   Object.assign(sun.shadow.camera, { left: -24, right: 18, top: 16, bottom: -13, near: 1, far: 54 });      // wide enough for the whole slab, house included
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4;
   scene.add(sun);
@@ -114,15 +118,20 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // ---------- materials (maps baked in Blender, see tools/lab) ----------
   // Maps load the first time a part that uses them is put down. Until they arrive the part shows the map's average colour.
-  let quality: 'low' | 'max' = 'max';
+  const weak = (() => {                                      // a phone, or a machine that draws with its processor
+    try { const gl = renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'), name = x ? String(gl.getParameter(x.UNMASKED_RENDERER_WEBGL)) : ''; if (/swiftshader|llvmpipe|software|basic render/i.test(name)) return true; } catch { /* it will not say */ }
+    return window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 820;
+  })();
+  let quality: Detail = opts.detail ?? (weak ? 'low' : 'max');
   const loader = new THREE.TextureLoader();
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const texCache = new Map<string, { t: THREE.Texture; ready: boolean; wait: (() => void)[] }>();
+  const texCache = new Map<string, { t: THREE.Texture; ready: boolean; wait: (() => void)[]; name: string; map: string }>();
+  const mapUrl = (name: string, map: string) => `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${map}.webp`;
   function tex(name: string, map: 'color' | 'normal' | 'orm', mirror: boolean, use: (t: THREE.Texture) => void) {
     const key = `${name}_${map}${mirror ? '~' : ''}`;
     let e = texCache.get(key);
     if (!e) {
-      const made = { ready: false, wait: [] as (() => void)[], t: loader.load(`/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${map}.webp`, () => { made.ready = true; made.wait.splice(0).forEach((f) => f()); }) };
+      const made = { name, map, ready: false, wait: [] as (() => void)[], t: loader.load(mapUrl(name, map), () => { made.ready = true; made.wait.splice(0).forEach((f) => f()); }) };
       if (map === 'color') made.t.colorSpace = THREE.SRGBColorSpace;
       made.t.anisotropy = aniso;
       made.t.wrapS = /^(cfrp|checker|hessian|wovenpp)$/.test(name) ? THREE.RepeatWrapping : THREE.MirroredRepeatWrapping;     // a part made longer than its map mirrors it instead of showing a seam
@@ -564,7 +573,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // A member is its cross-section swept along its length; each station's ring of vertices is moved every frame to show the bend.
-  function buildMember(o: Member, every = 1) {
+  function buildMember(o: Member, every = quality === 'max' ? 1 : 2) {
     const style = lookOf(o.kind), loops = [o.sec.outer, ...o.sec.holes], n = NS + 1;
     const [sy, sz] = o.scale, raw = (p: number[]) => [p[0] / sy, p[1] / sz];        // maps are laid on the profile as designed, then stretch with it
     const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], bx: number[] = [], by: number[] = [], bz: number[] = [];
@@ -1073,13 +1082,34 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (let i = flashes.length - 1; i >= 0; i--) { const s = flashes[i]; if (performance.now() > s.until) { s.el.remove(); flashes.splice(i, 1); } else place(s.el, s.point, 70); }
   }
 
+  // ---------- how much detail ----------
+  function settle() {                                        // what goes with the level of detail, apart from the models and the maps
+    const max = quality === 'max', n = max ? 4096 : 2048; renderer.setPixelRatio(Math.min(window.devicePixelRatio, max ? 2 : 1)); kits.quality = quality;
+    if (sun.shadow.mapSize.x !== n) { sun.shadow.mapSize.set(n, n); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+    picture.set({ ao: max ? 1 : 0, steps: max ? 56 : 28, samples: max ? 4 : 2 }); debris.room = max ? 12000 : 3500; torrent.room = max ? 2600 : 900; meadow.sparse = !max; resize();
+  }
+  function setDetail(d: Detail) {
+    if (d === quality) return; quality = d; settle();
+    // everything is drawn afresh from the other models, and the maps are changed under the materials that use them
+    views.forEach((v, id) => { if (!v.slots) lose(v, id); }); kits.shed();
+    texCache.forEach((e) => { if (TEXTURES[e.name]?.max) loader.load(mapUrl(e.name, e.map), (n) => { if (!alive || quality !== d) return; e.t.dispose(); e.t.image = n.image; e.t.needsUpdate = true; }); });
+  }
+  // Max on a machine that cannot keep up with it goes over to Low by itself, once, unless the visitor has said which one it is to be. What counts is the time the drawing takes: the physics is the same in both.
+  const spans = new Float32Array(75); let chosen = !!opts.detail, taken = 0, sums = 0, since = 0;
+  function pace(gap: number, now: number) {
+    if (chosen || quality === 'low' || document.hidden || gap > 600) { since = now; taken = 0; return; } if (!since) since = now; if (now - since < 5000) return;      // (the first seconds go into fetching the models)
+    spans[taken++ % spans.length] = gap; if (taken < spans.length || taken % 15) return; const mid = Float32Array.from(spans).sort()[spans.length >> 1];
+    if (mid > (sim.hazard ? 55 : 42)) { chosen = true; setDetail('low'); opts.onDetail?.('low'); opts.onToast('Switched to Low detail so that it runs smoothly here. The physics is exactly the same, and Max is one click away.', 'ok'); }
+  }
+
   // ---------- frame loop ----------
   function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
-  const sizeWatch = new ResizeObserver(resize); sizeWatch.observe(canvas); resize();
+  const sizeWatch = new ResizeObserver(resize); sizeWatch.observe(canvas);
   // ---------- simulated disasters ----------
   const ZERO3: Vec3 = [0, 0, 0];
   // ---------- the hidden hill: type "apple" ----------
   const meadow = createMeadow(THREE, { scene, renderer, sun, hemi, floor, floorY: -PLATFORM.thick, centre: [-5, 0] });
+  let alive = true; settle();
   let typed = '';
   const toMeadow = () => {
     // grass grows everywhere except under what stands on the ground
@@ -1137,17 +1167,17 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9) });
     sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
   }
-  let last = performance.now(), tick = 0, raf = 0, alive = true;
+  let last = performance.now(), tick = 0, raf = 0;
   let manual = false, post: (() => void) | null = null;
   function frame(now: number) {
     if (!alive) return;
-    const dt = Math.min((now - last) / 1000, 0.1); last = now;
-    if (!manual) advance(dt);
+    const gap = now - last, dt = Math.min(gap / 1000, 0.1); last = now;
+    if (!manual) { pace(gap - sums, now); advance(dt); }
     raf = requestAnimationFrame(frame);
   }
   // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
   function advance(dt: number, fx = dt) {
-    if (dt > 0) sim.step(dt);
+    const t0 = performance.now(); if (dt > 0) sim.step(dt); sums = performance.now() - t0;
     { const g = sim.groundAt(); debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
     effects.update(sim.hazard ? hazard : null, sim, fx); torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
@@ -1188,7 +1218,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1198,6 +1228,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
+    get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
     restart: () => { saved = null; starter(); opts.onToast('Project restarted.', 'ok'); },

@@ -9,7 +9,7 @@ type Vec3 = [number, number, number];
 export interface Twister { x: number; z: number; rc: number; top: number; spin: number; rise: number; dir: [number, number]; on: number }      // where, how wide its core, how high the cloud, how far it has turned and risen, which way it travels
 export interface Mist { tex: THREE_NS.Data3DTexture; min: Vec3; size: Vec3; drift: Vec3 }                                                         // dust in the air: how much of each colour in every cell of a box
 export interface Air { twister: Twister | null; mist: Mist | null; time: number; floor: number; sun: THREE_NS.Vector3; sunCol: THREE_NS.Color; sky: THREE_NS.Color; ground: THREE_NS.Color; far: THREE_NS.Color; reach: number; wet: number; rain: number; fall: THREE_NS.Vector3; wash: THREE_NS.Color }
-export interface Post { render(scene: THREE_NS.Scene, camera: THREE_NS.PerspectiveCamera, air: Air | null): void; set(o: { ao?: number; glare?: number; steps?: number }): void; noise(): THREE_NS.Data3DTexture | null; unprint(c: THREE_NS.Color): number[]; shaders: Record<string, THREE_NS.ShaderMaterial>; dispose(): void }
+export interface Post { render(scene: THREE_NS.Scene, camera: THREE_NS.PerspectiveCamera, air: Air | null): void; set(o: { ao?: number; glare?: number; steps?: number; samples?: number }): void; noise(): THREE_NS.Data3DTexture | null; unprint(c: THREE_NS.Color): number[]; shaders: Record<string, THREE_NS.ShaderMaterial>; dispose(): void }
 
 // Some things are given in the colours they should have on the screen (the page's background, skies, spray). Drawn into the full-range buffer they still have to go through the print, so
 // they are put in as the colour that comes out of it right: three.js's ACES curve turned round. `hdr` is 0 when a scene is drawn straight to the screen, and then nothing is changed.
@@ -22,11 +22,11 @@ const DEPTH = `uniform sampler2D tDepth; uniform vec2 clip; float far01(vec2 u) 
 
 export function createPost(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRenderer, base: string): Post {
   const size = new THREE.Vector2(), now = new THREE.Vector2(-1, -1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), stage = new THREE.Scene(), eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); quad.frustumCulled = false; stage.add(quad);
-  const opt = { ao: 1, glare: 1, steps: 56 }, HF = THREE.HalfFloatType, target = (w: number, h: number, o: object = {}) => new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w)), Math.max(1, Math.floor(h)), { type: HF, depthBuffer: false, ...o });
+  const opt = { ao: 1, glare: 1, steps: 56, samples: 4 }, HF = THREE.HalfFloatType, target = (w: number, h: number, o: object = {}) => new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w)), Math.max(1, Math.floor(h)), { type: HF, depthBuffer: false, ...o });
   let main: THREE_NS.WebGLRenderTarget | null = null, half: THREE_NS.WebGLRenderTarget[] = [], full: THREE_NS.WebGLRenderTarget | null = null, chain: THREE_NS.WebGLRenderTarget[] = [];
   function fit() {
     renderer.getDrawingBufferSize(size); if (size.equals(now) && main) return; now.copy(size); free(); const w = size.x, h = size.y; const depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedInt248Type); depthTexture.format = THREE.DepthStencilFormat;
-    main = target(w, h, { depthBuffer: true, stencilBuffer: true, samples: 4, depthTexture }); full = target(w, h); half = [target(w / 2, h / 2), target(w / 2, h / 2), target(w / 2, h / 2)]; for (let i = 1; i <= 6; i++) chain.push(target(w / 2 ** i, h / 2 ** i));
+    main = target(w, h, { depthBuffer: true, stencilBuffer: true, samples: opt.samples, depthTexture }); full = target(w, h); half = [target(w / 2, h / 2), target(w / 2, h / 2), target(w / 2, h / 2)]; for (let i = 1; i <= 6; i++) chain.push(target(w / 2 ** i, h / 2 ** i));
   }
   function free() { main?.depthTexture?.dispose(); main?.dispose(); full?.dispose(); half.forEach((t) => t.dispose()); chain.forEach((t) => t.dispose()); main = full = null; half = []; chain = []; }
   const shader = (fragmentShader: string, uniforms: Record<string, unknown>) => { const u: Record<string, { value: unknown }> = {}; for (const k of Object.keys(uniforms)) u[k] = { value: uniforms[k] }; return new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader, uniforms: u as never, depthTest: false, depthWrite: false, toneMapped: true }); };
@@ -133,7 +133,7 @@ export function createPost(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRende
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const U = (m: THREE_NS.ShaderMaterial) => m.uniforms as Record<string, { value: any }>;
   return {
-    set(o) { Object.assign(opt, o); }, unprint, shaders: { volumes: volMat, crevices: aoMat, print: printMat }, noise() { fetchNoise(); return noise; },
+    set(o) { if (o.samples !== undefined && o.samples !== opt.samples) now.set(-1, -1); Object.assign(opt, o); }, unprint, shaders: { volumes: volMat, crevices: aoMat, print: printMat }, noise() { fetchNoise(); return noise; },
     render(scene, camera, air) {
       fit(); const w = size.x, h = size.y, back = scene.background as THREE_NS.Color | null, fog = scene.fog as THREE_NS.Fog | null, auto = renderer.info.autoReset, clear = renderer.getClearAlpha(), page = !!back?.isColor;
       if (page) { bg.copy(back!); scene.background = null; } if (fog) { fg.copy(fog.color); const x = unprint(fog.color); fog.color.setRGB(x[0], x[1], x[2]); } SCREEN.hdr.value = 1; SCREEN.expose.value = renderer.toneMappingExposure;

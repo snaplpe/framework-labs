@@ -5,7 +5,7 @@ import type * as THREE_NS from 'three';
 import type { Water } from './water';
 
 type Vec3 = [number, number, number];
-export interface Torrent { update(flow: Water | null, dt: number, mud: boolean, ground: number[], sky?: () => THREE_NS.Texture | null): void; dispose(): void }
+export interface Torrent { update(flow: Water | null, dt: number, mud: boolean, ground: number[], sky?: () => THREE_NS.Texture | null): void; room: number; dispose(): void }
 export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene; camera: THREE_NS.Camera; renderer: THREE_NS.WebGLRenderer; base: string; most: number }): Torrent {
   const { scene } = o, loader = new THREE.TextureLoader(), wrap = (t: THREE_NS.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
   let skin: THREE_NS.Texture | null = null, drop: THREE_NS.Texture | null = null, mesh: THREE_NS.Mesh | null = null, mat: THREE_NS.MeshStandardMaterial | null = null, now: Water | null = null, A: THREE_NS.DataTexture | null = null, B: THREE_NS.DataTexture | null = null, clock = 0;
@@ -61,7 +61,7 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
     } A!.needsUpdate = B!.needsUpdate = true;
   }
   // ---- spray: sheets of drops thrown up where it hits, that rise, spread and fall back
-  const most = o.most, off = new Float32Array(most * 4), vel = new Float32Array(most * 4), look = new Float32Array(most * 4); let n = 0; interface Drop { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; life: number; size: number; spin: number; form: number; a: number } const live: Drop[] = [];
+  let most = o.most; const off = new Float32Array(most * 4), vel = new Float32Array(most * 4), look = new Float32Array(most * 4); let n = 0; interface Drop { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; life: number; size: number; spin: number; form: number; a: number } const live: Drop[] = [];
   const quad = new THREE.InstancedBufferGeometry(); quad.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3)); quad.setIndex([0, 1, 2, 0, 2, 3]); const iOff = new THREE.InstancedBufferAttribute(off, 4), iVel = new THREE.InstancedBufferAttribute(vel, 4), iLook = new THREE.InstancedBufferAttribute(look, 4); for (const t of [iOff, iVel, iLook]) t.setUsage(THREE.DynamicDrawUsage); quad.setAttribute('off', iOff); quad.setAttribute('vel', iVel); quad.setAttribute('look', iLook);
   const sprayMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { tDrop: { value: null }, light: { value: new THREE.Color(1, 1, 1) } },
     vertexShader: `attribute vec4 off, vel, look; varying vec2 vUv; varying float vA; void main() { float c = cos(look.x), s = sin(look.x); vec2 p = mat2(c, s, -s, c) * position.xy; vUv = position.xy * 0.5 + 0.25 + vec2(mod(look.y, 2.0), floor(look.y / 2.0)) * 0.5; vA = look.z;
@@ -82,6 +82,7 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
   }
   const early = setTimeout(() => { skin ??= wrap(loader.load(`${o.base}/water_skin.webp`)); drop ??= loader.load(`${o.base}/splash.webp`); }, 1500);        // there before anybody asks for a flood
   return {
+    get room() { return most; }, set room(x: number) { most = Math.min(o.most, x); live.length = Math.min(live.length, most); },
     update(flow, dt, mud, ground, sky) {
       if (flow !== now) { clean(); now = flow; if (flow) { build(flow); owed = 0; } } if (!flow) { if (live.length) fly(dt); return; }
       if (mat && !mat.envMap && sky) { const t = sky(); if (t) { mat.envMap = t; mat.envMapIntensity = mud ? 0.8 : 1.35; mat.needsUpdate = true; } }
