@@ -18,7 +18,7 @@ export const CRACK = 100;                 // face tags from here up are broken f
 // I: its inertia about its own middle, for a density of one. zone: the patch of the pattern it lies in. A solid part has one cell in each; a pipe or
 // a curved tile, which is several convex strips side by side, has a few, and they never come apart from each other.
 export interface Cell { s: Solid; vol: number; c: Vec3; I: number[]; zone: Solid }
-export interface Bond { a: number; b: number; A: number; c: Vec3; n: Vec3; S: number[]; pts: Vec3[]; k: number; fast: boolean }   // S: second moments of the face about its middle; k: what is left of its strength; fast: inside one zone
+export interface Bond { a: number; b: number; A: number; c: Vec3; n: Vec3; S: number[]; pts: Vec3[]; k: number; k0: number; tag: number; fast: boolean }   // S: second moments of the face about its middle; k: what is left of its strength, k0: what it had before anything cracked; tag: the crack they share; fast: inside one zone
 // A straight section: its plane (x along `ax` = at), which cells are on the near side, and the bonds across it as one cross-section.
 // u, s, how: how hard it is working, the stress there, and whether that is being pulled apart (0), crushed (1) or sheared (2).
 export interface Cut { ax: Vec3; at: number; near: Uint8Array; m: number; mc: Vec3; J: number[]; A: number; c: Vec3; t1: Vec3; t2: Vec3; Q: [number, number, number]; pts: [number, number][]; k: number; bonds: Bond[]; hot: number; u: number; s: number; how: 0 | 1 | 2 }
@@ -160,7 +160,7 @@ export function bond(cells: Cell[], strength: (a: number, b: number, tag: number
         let cx = 0, cy = 0; for (let k = 0; k < poly.length; k++) { const a = poly[k], b = poly[(k + 1) % poly.length], w = a[0] * b[1] - a[1] * b[0]; cx += (a[0] + b[0]) * w; cy += (a[1] + b[1]) * w; }
         const up = (u: number, v: number): Vec3 => [o[0] + t[0] * u + s[0] * v, o[1] + t[1] * u + s[1] * v, o[2] + t[2] * u + s[2] * v]; pts = poly.map(([u, v]) => up(u, v)); c = up(cx / (6 * area), cy / (6 * area));
       }
-      out.push({ a: p.i, b: q.i, A: area, c, n: na, S: second(pts, c), pts, k: strength(p.i, q.i, tag), fast: cells[p.i].zone === cells[q.i].zone });
+      out.push({ a: p.i, b: q.i, A: area, c, n: na, S: second(pts, c), pts, k: strength(p.i, q.i, tag), k0: strength(p.i, q.i, tag), tag, fast: cells[p.i].zone === cells[q.i].zone });
     }
   });
   return out;

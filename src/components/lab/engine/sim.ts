@@ -206,7 +206,8 @@ export type SimEvent =
   | { type: 'fracture'; point: Vec3; sigma: number; cap: number; label: string; mode: Mode; mat: Material; parts: Member[] }
   | { type: 'yield'; point: Vec3; label: string; mat: Material; part: Member }
   | { type: 'buckle'; point: Vec3; label: string; force: number; Pcr: number; part: Member }
-  | { type: 'shatter'; point: Vec3; label: string; force: number; cap: number }
+  | { type: 'shatter'; point: Vec3; label: string; force: number; cap: number; part: Block }
+  | { type: 'crumble'; point: Vec3; label: string; mat: Material; cells: Solid[]; home: Vec3; rot: Quat; vel: Vec3; spin: Vec3; dir: Vec3; speed: number }     // a clump of toughened glass gone to dice
   | { type: 'crush'; point: Vec3; label: string; sigma: number; mat: Material; parts: Part[] }
   | { type: 'smash'; point: Vec3; dir: Vec3; speed: number; label: string; mat: Material; area: number; size: number; hard: number; first: boolean; parts: Part[] }   // area: how much new surface; size: how big the patch that was hit is; hard: how far past what it takes
   | { type: 'lost'; label: string };
@@ -1077,9 +1078,13 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       }
       const core = r + 0.06 + 0.5 * R.size * (1 + hard); if (!loosen(bonds, blow, core, core * 1.7, R.tie, rand, R.grain) && !cracked) return [];
     }
+    if (R.way === 'dice' && isChunk(o)) { crumble(o, dir, v); return []; }                    // a clump of dice only ever held together by being jammed
     if (cells.length < 2) return []; const first = !isChunk(o), area = bonds.length ? surface(bonds) : 3 * Math.cbrt(cells.length) * cellArea(o), parts = apart(o, w, cells, bonds, blow, Math.min(3, 0.12 * v));
-    events.push({ type: 'smash', point: P, dir, speed: v, label: o.label, mat: o.mat, area, size: r, hard: x, first, parts }); return parts;
+    events.push({ type: 'smash', point: P, dir, speed: v, label: o.label, mat: o.mat, area, size: r, hard: x, first, parts });
+    if (R.way === 'dice') for (const p of [...parts]) { const at = isChunk(p) ? len(sub(p.home, blow.P)) : 9; if (rand() < 0.12 + 0.12 * (x - 1) + 0.9 * Math.exp(-((at / (0.14 + 1.3 * r)) ** 2))) { crumble(p as Chunk, dir, 0.2 * v); parts.splice(parts.indexOf(p), 1); } }      // round the blow, and all over if it was hard enough, it goes to dice at once
+    return parts;
   }
+  function crumble(o: Chunk, dir: Vec3, v: number) { events.push({ type: 'crumble', point: [...o.wp], label: o.label, mat: o.mat, cells: o.cells.map((c) => c.s), home: o.home, rot: { ...o.wr }, vel: speedOf(o), spin: spinOf(o), dir, speed: v }); remove(o); }
   const cellArea = (o: Part) => { const [a, b, c] = o.half; return 4 * Math.min(a * b, b * c, a * c) + 1e-4; };
   // A lump or a cracked wall gives way slowly, straight across at a section that is carrying too much.
   function crackAt(o: Block | Chunk, c: Cut): Part[] {
@@ -1150,6 +1155,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // also be driven through, against its shear strength round the edge of what hits it.
   function harm(o: Part, h: Hit): number {
     const R = ruleOf.get(o.mat), w = R ? wholeOf(o) : null; if (!R || !w) return 0;
+    if (R.way === 'dice' && isChunk(o)) return h.v > 0.9 ? h.v : 0;
     const E = 0.5 * h.F * DT * h.v, other = stiff(h.by), mine = E * other / (other + R.hard), local = Math.min(o.mass, h.by ? 2.5 * Math.min(h.by.cl.anchored ? h.by.mass : h.by.cl.m, 50 * h.by.mass) : Infinity), e = [...o.half].sort((a, b) => a - b), slim = R.way === 'grain' || R.way === 'dice' ? clamp(3 * e[0] / e[1], 0.2, 1) : 1;
     const joints = w.wall ? 0.25 : w.tiled ? 0.5 : 1; let x = mine / (local * R.e50 * slim * joints * o.k.s * Math.max(0.1, 1 - o.worn));
     const t = thinAxis(o.half), n = qrot(qinv(o.wr), h.n); if (isPlate(o.half) && Math.abs(n[t]) > 0.6) { const d = 2 * o.half[t], Fp = R.punch * (w.wall ? MORTAR : 1) * o.k.s * d * Math.PI * (2 * h.r + d); x = Math.max(x, mine / (Fp * d / 3), Math.min(h.F, crumple(h.by)) / Fp); }
@@ -1500,7 +1506,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         let through = o.load, pushed = 0; for (const l of o.links) through = Math.max(through, len(l.F)); for (const e of o.ext) pushed += e.F; through = Math.max(through, pushed);        // wind or water pressing on the glass itself
         const rated = o.breaks * o.k.s, u = Math.max(through, hit && hit.F > 3 * rated ? hit.F : 0) / rated; o.maxUtil = Math.min(U_MAX, through / rated);
         o.overT = u >= 1 && settled ? o.overT + DT * Math.min(u * u, 80) : Math.max(0, o.overT - DT / 2);
-        if (o.overT > LINK_HOLD) { o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: Math.max(through, hit?.F ?? 0), cap: o.breaks }); if (hit) resist.set(o, rated); }
+        if (o.overT > LINK_HOLD) { o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: Math.max(through, hit?.F ?? 0), cap: o.breaks, part: o }); if (hit) resist.set(o, rated); }
       } else if (o.checked && !o.mat.ductile && settled && sim.time - o.born > 0.3) {
         const over = o.maxUtil >= 1; o.overT = over ? o.overT + DT : 0;
         if (o.overT > LINK_HOLD && Math.max(d[0], d[2]) > 0.08 && o.shape === 'box') crushed.push(o);          // loaded past its crushing strength
@@ -1510,6 +1516,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const o of snap) if (objects.includes(o)) fracture(o);
     for (const [o, c] of cracked) if (objects.includes(o)) crackAt(o, c);
     for (const o of crushed) if (objects.includes(o)) crush(o);
+    // a net of cracks holds a big piece of toughened glass together for a moment, no more
+    for (const o of work) if (isChunk(o) && ruleOf.get(o.mat)?.way === 'dice' && sim.time - o.born > 0.12 + 0.5 * ((o.id * 0.618) % 1) && Math.max(o.half[0], o.half[1], o.half[2]) > 0.09 && objects.includes(o)) crumble(o, [0, -1, 0], 0);
     const met = new Set<Meet>();
     // What was struck has broken or been knocked out: it did not stop what struck it, only held it back as hard as it could while it lasted.
     // The rest of the push is taken back, and the two meet again in the next step as what they are now: loose things.
@@ -1571,7 +1579,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     });
     if (on) for (const l of links) quiet(l);
   }
-  function shatter(o: Block, why = 'force') { if (o.broken || !o.breaks) return; o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: why === 'heat' ? 0 : o.load, cap: o.breaks }); }
+  function shatter(o: Block, why = 'force') { if (o.broken || !o.breaks) return; o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: why === 'heat' ? 0 : o.load, cap: o.breaks, part: o }); }
   function burn(o: Part) { events.push({ type: 'burnt', point: [...o.wp], label: o.label }); remove(o); }
   const sim: Sim = {
     world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, burn, link, moveGround,

@@ -16,7 +16,11 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type RAPIER_NS from '@dimforge/rapier3d-compat';
-import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
+import { createSim, isChunk, isMember, NS, PLATFORM, type Block, type Break, type Chunk, type Member, type Part, type Quat, type Vec3, type Whole } from './sim';
+import { CRACK, RULES, type Bond, type Cell, type Way } from './fracture.ts';
+import { cutMesh, isHollow, noise, rod, roughMesh, stub, zonesOf, type Bar, type Dress, type Patchwork, type Source } from './shards';
+import { bitOf, BITS, createDebris } from './debris';
+import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
@@ -105,6 +109,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   // ---------- materials (maps baked in Blender, see tools/lab) ----------
   // Maps load the first time a part that uses them is put down. Until they arrive the part shows the map's average colour.
+  let quality: 'low' | 'max' = 'max';
   const loader = new THREE.TextureLoader();
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const texCache = new Map<string, { t: THREE.Texture; ready: boolean; wait: (() => void)[] }>();
@@ -112,7 +117,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const key = `${name}_${map}${mirror ? '~' : ''}`;
     let e = texCache.get(key);
     if (!e) {
-      const made = { ready: false, wait: [] as (() => void)[], t: loader.load(`/textures/lab/${name}_${map}.webp`, () => { made.ready = true; made.wait.splice(0).forEach((f) => f()); }) };
+      const made = { ready: false, wait: [] as (() => void)[], t: loader.load(`/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${map}.webp`, () => { made.ready = true; made.wait.splice(0).forEach((f) => f()); }) };
       if (map === 'color') made.t.colorSpace = THREE.SRGBColorSpace;
       made.t.anisotropy = aniso;
       made.t.wrapS = /^(cfrp|checker|hessian|wovenpp)$/.test(name) ? THREE.RepeatWrapping : THREE.MirroredRepeatWrapping;     // a part made longer than its map mirrors it instead of showing a seam
@@ -124,9 +129,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // red = ambient occlusion, green = roughness, blue = metalness
   const matCache = new Map<string, THREE.MeshStandardMaterial>();
-  function pbr(name: string, o: { relief?: number; shine?: number; mirror?: boolean; ghost?: boolean; tint?: number } = {}): THREE.MeshStandardMaterial {
-    if (name[0] === '#') return plain(parseInt(name.slice(1), 16), !!o.ghost, false);
-    const key = `${name}|${o.relief ?? 1}|${o.shine ?? 1}|${o.mirror ? 1 : 0}|${o.ghost ? 1 : 0}|${o.tint ?? ''}`;
+  function pbr(name: string, o: { relief?: number; shine?: number; mirror?: boolean; ghost?: boolean; tint?: number; own?: string } = {}): THREE.MeshStandardMaterial {
+    if (name[0] === '#') return plain(parseInt(name.slice(1), 16), !!o.ghost, false, o.own);
+    const key = `${name}|${o.relief ?? 1}|${o.shine ?? 1}|${o.mirror ? 1 : 0}|${o.ghost ? 1 : 0}|${o.tint ?? ''}|${o.own ?? ''}`;
     let m = matCache.get(key);
     if (m) return m;
     const relief = o.relief ?? 1, metal = /steel|galv|stainless|alumin|iron|rebar|checker|lead/.test(name), tint = o.tint ?? 0xffffff;
@@ -139,20 +144,20 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     matCache.set(key, m);
     return m;
   }
-  const plain = (color: number, ghost: boolean, metal = true) => {
-    const key = `#${color}|${ghost ? 1 : 0}|${metal ? 1 : 0}`;
+  const plain = (color: number, ghost: boolean, metal = true, own = '') => {
+    const key = `#${color}|${ghost ? 1 : 0}|${metal ? 1 : 0}|${own}`;
     let m = matCache.get(key);
     if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: metal ? 1 : 0, roughness: metal ? 0.45 : 0.42, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
     return m;
   };
-  const glassMat = (ghost: boolean, edge: boolean, color: number) => {
-    const key = `glass|${ghost ? 1 : 0}|${edge ? 1 : 0}|${color}`;
+  const glassMat = (ghost: boolean, edge: boolean, color: number, own = '') => {
+    const key = `glass|${ghost ? 1 : 0}|${edge ? 1 : 0}|${color}|${own}`;
     let m = matCache.get(key);
     if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: 0, roughness: 0.03, envMapIntensity: 2.2,
       transparent: true, opacity: (edge ? 0.85 : 0.42) * (ghost ? 0.6 : 1), depthWrite: edge })));
     return m;
   };
-  const stressMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.05 });
+  const stressMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.05 }), stressShard = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.05 });
 
   // ---------- the platform and the lab floor ----------
   // Platform top: trowelled concrete with a painted survey grid, drawn once on a canvas.
@@ -423,19 +428,19 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // Material slots: 0 the long surfaces, 1 the cut ends, 2 the narrow edges of a sheet, 3 the underside of a sheet.
   type UV = [number, number];
   type Edge = { m: number; uv(p: number[], run: number, x: number): UV };
-  interface Look { mats: THREE.Material[]; ghost: THREE.Material[]; edge(a: number[], b: number[], perimeter: number): Edge; cap: { m: number; uv(p: number[]): UV } }
+  interface Look { name: string; mats: THREE.Material[]; ghost: THREE.Material[]; shards: THREE.Material[]; edge(a: number[], b: number[], perimeter: number): Edge; cap: { m: number; uv(p: number[]): UV } }
   const looks = new Map<MemberKind, Look>();
   function lookOf(kind: MemberKind): Look {
     let look = looks.get(kind);
     if (look) return look;
     const sk = KINDS[kind].skin, around = sk.panel || sk.paper ? 'true' : sk.around ?? 'mirror', mirror = around === 'mirror';
     const size = (n: string) => TEXTURES[n] ?? { w: 1, h: 1 };
-    const make = (ghost: boolean): THREE.Material[] => {
-      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86); return [pane, rim, rim, pane]; }
-      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint });
-      const cap = typeof sk.cap === 'number' ? plain(sk.cap, ghost) : pbr(sk.cap, { relief: sk.relief, ghost });
-      const edge = sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint }) : face;
-      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost }) : face];
+    const make = (ghost: boolean, own = ''): THREE.Material[] => {
+      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3, own), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86, own); return [pane, rim, rim, pane]; }
+      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint, own });
+      const cap = typeof sk.cap === 'number' ? plain(sk.cap, ghost, true, own) : pbr(sk.cap, { relief: sk.relief, ghost, own });
+      const edge = sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint, own }) : face;
+      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost, own }) : face];
     };
     const f = size(sk.face), c = typeof sk.cap === 'string' ? size(sk.cap) : { w: 1, h: 1 }, at = sk.capAt ?? [0, 0], v0 = sk.v0 ?? 0;
     let edge: Look['edge'];
@@ -449,23 +454,132 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     } else if (around === 'true') edge = () => ({ m: 0, uv: (_p, run, x) => [x / f.w, (run + v0) / f.h] });
     else if (around === 'fit') edge = (_a, _b, P) => ({ m: 0, uv: (_p, run, x) => [x / f.w, run / P] });
     else edge = (_a, _b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: 0, uv: (_p, run, x) => [x / f.w, run * k] }; };   // whole mirror periods round the profile: no seam anywhere
-    look = { mats: make(false), ghost: make(true), edge, cap: { m: 1, uv: (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
+    look = { name: sk.face, mats: make(false), ghost: make(true), shards: make(false, 'shard'), edge, cap: { m: 1, uv: (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
     looks.set(kind, look);
     return look;
   }
 
+  // ---------- broken pieces ----------
+  // What is inside a thing, where it has broken: a map laid on in metres, or a bare colour. `ply`: the map shows the layers across the thickness of a sheet.
+  const CLT_IN = { map: 'clt_edge', relief: 2.6, ply: true }, WOOD_IN = { map: 'wood_broken' }, CONC_IN = { map: 'concrete_broken' };
+  const INSIDE: Record<string, { map: string; relief?: number; tint?: number; ply?: boolean }> = {
+    concrete: CONC_IN, precast: { map: 'concrete_broken', tint: 0xf6f3ee }, rc: CONC_IN, sandstone: { map: 'sandstone_broken' }, granite: { map: 'granite_broken' }, brick: { map: 'brick_broken' }, clay: { map: 'clay_broken' },
+    fibrecem: { map: 'gypsum_broken', tint: 0xb9b7b0 }, gypsum: { map: 'gypsum_broken' }, studwall: { map: 'gypsum_broken' }, castiron: { map: '#6d6f73' },
+    timber: WOOD_IN, oak: { map: 'wood_broken', tint: 0xd9b88c }, glulam: WOOD_IN, lvl: WOOD_IN, bamboo: { map: 'wood_broken', tint: 0xfff0c4 },
+    plywood: { map: 'plywood_edge', relief: 2, ply: true }, softply: { map: 'plywood_edge', relief: 2, ply: true }, clt: CLT_IN, clt_render: CLT_IN, clt_brick: CLT_IN, clt_clad: CLT_IN, clt_tiles: CLT_IN,
+    osb: { map: 'osb', relief: 2.4 }, chipboard: { map: 'chipboard', relief: 2.2 }, mdf: { map: '#b08a5e' }, hardboard: { map: '#6e4d33' }, xps: { map: 'foam_broken', tint: 0x9cc7e6 }, acrylic: { map: '#e8f1f4' }, pvc: { map: '#3a3c3f' }, gfrp: { map: '#c9ccc0' }, cfrp: { map: '#1b1c1f' }, wpc: { map: '#7d5f49' }, glass: { map: '#bfe3d8' },
+  };
+  // The steel in reinforced concrete: where the bars run, in the part's own frame.
+  function barsOf(kind: PartKind, d: readonly number[]): Bar[] {
+    const out: Bar[] = [], [x, y, z] = d;
+    if (kind === 'floor_slab') for (const h of [-y / 2 + 0.035, y / 2 - 0.035]) { const nz = Math.round((z - 0.1) / 0.2), nx = Math.round((x - 0.1) / 0.2); for (let i = 0; i <= nz; i++) out.push({ axis: 0, at: [h, -z / 2 + 0.05 + (z - 0.1) * i / nz], r: 0.006 }); for (let i = 0; i <= nx; i++) out.push({ axis: 2, at: [-x / 2 + 0.05 + (x - 0.1) * i / nx, h + 0.012 * Math.sign(-h)], r: 0.005 }); }
+    else if (kind === 'rc_column') { for (const i of [-1, 1]) for (const j of [-1, 1]) out.push({ axis: 0, at: [i * (y / 2 - 0.05), j * (z / 2 - 0.05)], r: 0.008 }); }
+    else if (kind === 'rc_lintel') { for (const j of [-1, 1]) for (const i of [-1, 1]) out.push({ axis: 0, at: [i * (y / 2 - 0.032), j * (z / 2 - 0.028)], r: i < 0 ? 0.006 : 0.004 }); }
+    else if (kind === 't_beam') out.push({ axis: 0, at: [-0.035, 0.02], r: 0.0045 }, { axis: 0, at: [-0.035, -0.02], r: 0.0045 }, { axis: 0, at: [0.05, 0], r: 0.0035 });
+    else if (kind === 'hollowcore') for (let i = 0; i <= 6; i++) out.push({ axis: 0, at: [-y / 2 + 0.035, (i / 6 - 0.5) * (z - 0.1)], r: 0.0055 });
+    return out;
+  }
+  const matKey = new Map<unknown, string>(); for (const [k, m] of Object.entries(MATERIALS)) matKey.set(m, k);
+  interface Outfit extends Dress { mats: THREE.Material[]; way: Way }
+  const outfits = new Map<string, Outfit>();
+  function outfitOf(w: Whole): Outfit {
+    const key = `${w.kind}|${w.dims.map((d) => d.toFixed(4)).join('|')}|${w.uo.toFixed(4)}|${w.scale.join('|')}`; let f = outfits.get(key); if (f) return f;
+    const mk = matKey.get(w.mat) ?? '', way = (RULES[mk]?.way ?? 'grain') as Way, own = 'shard'; let mats: THREE.Material[], skin: Dress['skin'];
+    if (isSolidKind(w.kind)) {
+      const K = SOLIDS[w.kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number }, names = K.shape === 'cyl' ? [sk.top, sk.top, sk.side ?? sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top], bare = (n: string) => n.replace(/[!^]/g, ''), dims = w.dims;
+      mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, own })); const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 };
+      skin = K.shape === 'cyl' ? (tag, p) => { const r = dims[0] / 2; if (tag < 2) { const t = size(names[0]); return { m: 0, uv: [p[0] / t.w, p[2] / t.h] }; } const n = names[2], t = size(n), a = Math.atan2(p[0], p[2]) / (2 * Math.PI) + 0.5, l = Math.hypot(p[0], p[2]) || 1; return { m: 2, uv: n.endsWith('!') ? [a, p[1] / dims[1] + 0.5] : [a * 2 * Math.PI * r / t.w, (p[1] + dims[1] / 2) / t.h], n: [p[0] / l, 0, p[2] / l] }; }
+        : (face, p) => { const a = face < 2 ? p[2] : p[0], b = face === 2 || face === 3 ? p[2] : p[1], da = face < 2 ? dims[2] : dims[0], db = face === 2 || face === 3 ? dims[2] : dims[1], n = names[face], t = size(n); return { m: face, uv: n.endsWith('!') ? [a / da + 0.5, b / db + 0.5] : n.endsWith('^') ? [(b + db / 2) / t.w, (a + da / 2) / t.h] : [(a + da / 2) / t.w + face * 0.37, (b + db / 2) / t.h + face * 0.23] }; };
+    } else {
+      const kind = w.kind as MemberKind, style = lookOf(kind), sec = scaleSection(MEMBERS[kind].section, w.scale[0], w.scale[1]), [sy, sz] = w.scale, hull = sec.hull, outer = sec.outer; mats = style.shards;
+      const runs = [0]; for (let j = 0; j < outer.length; j++) { const a = outer[j], b = outer[(j + 1) % outer.length]; runs.push(runs[j] + Math.hypot((b[0] - a[0]) / sy, (b[1] - a[1]) / sz)); } const P = runs[outer.length];
+      skin = (tag, p) => {
+        const x = w.uo + p[0] + w.L / 2, raw = [p[1] / sy, p[2] / sz]; if (tag < 2) return { m: style.cap.m, uv: style.cap.uv(raw) };
+        const i = Math.min(hull.length - 1, tag - 2), a = hull[i], b = hull[(i + 1) % hull.length], ua = [a[0] / sy, a[1] / sz], ub = [b[0] / sy, b[1] / sz], e = style.edge(ua, ub, P); let run = 0, best = Infinity;
+        for (let j = 0; j < outer.length; j++) { const c = outer[j], d = outer[(j + 1) % outer.length], ex = d[0] - c[0], ey = d[1] - c[1], l2 = ex * ex + ey * ey || 1, t = Math.max(0, Math.min(1, ((p[1] - c[0]) * ex + (p[2] - c[1]) * ey) / l2)), q = Math.hypot(p[1] - c[0] - t * ex, p[2] - c[1] - t * ey); if (q < best - 1e-7) { best = q; run = runs[j] + t * (runs[j + 1] - runs[j]); } }
+        return { m: e.m, uv: e.uv(raw, run, x) };
+      };
+    }
+    if (way === 'dice') { const g = crazedMat(), t = TEXTURES.dice, thin = w.dims.indexOf(Math.min(...w.dims)), uv = (p: Vec3): UV => [p[(thin + 1) % 3] / t.w, p[(thin + 2) % 3] / t.h]; outfits.set(key, (f = { mats: [g, glassMat(false, true, 0xb5ddd0, own)], way, skin: (tag, p) => { void tag; return { m: 0, uv: uv(p) }; }, core: (p) => ({ m: 1, uv: uv(p) }) })); return f; }
+    const inn = INSIDE[mk] ?? { map: '#9a9a96' }, glass = way === 'glass', at = mats.length; mats = [...mats, glass ? glassMat(false, true, 0x9fd8c8, own) : pbr(inn.map, { relief: inn.relief, tint: inn.tint, own: 'inside' })];
+    const t = TEXTURES[inn.map] ?? { w: 1, h: 1 }, thin = w.dims.indexOf(Math.min(...w.dims)), H = w.dims[thin];
+    const core: Dress['core'] = (p, n) => { if (inn.ply) return { m: at, uv: [(p[(thin + 1) % 3] + p[(thin + 2) % 3]) / t.w, p[thin] / H + 0.5] }; const a = Math.abs(n[0]) > 0.6 ? 0 : Math.abs(n[1]) > Math.abs(n[2]) ? 1 : 2, u = p[(a + 1) % 3], v = p[(a + 2) % 3]; return { m: at, uv: way === 'wood' ? [p[0] / t.w, (p[1] + p[2]) / t.h] : [u / t.w + 0.31 * a, v / t.h] }; };
+    if (w.wall) {                                            // a wall comes apart along its joints: those faces are mortar
+      const inner = core, mo = mats.length, mt = TEXTURES.mortar_broken; mats = [...mats, pbr(mk === 'brick' ? 'mortar_broken' : 'mortar_block', { own: 'inside' })];
+      const joint: Dress['core'] = (p, n) => { const a = Math.abs(n[0]) > 0.985 ? 0 : Math.abs(n[1]) > 0.985 ? 1 : Math.abs(n[2]) > 0.985 ? 2 : -1; if (a < 0) return inner(p, n); return { m: mo, uv: [p[(a + 1) % 3] / mt.w + 0.37 * a, p[(a + 2) % 3] / mt.h + 0.21 * a] }; }; outfits.set(key, (f = { mats, way, skin, core: joint })); return f;
+    }
+    const bars = mk === 'rc' ? barsOf(w.kind, w.dims) : [], steel = mats.length; if (bars.length) mats = [...mats, rusty()]; outfits.set(key, (f = { mats, way, skin, core, bars, steel })); return f;
+  }
+  let bar: THREE.MeshStandardMaterial | null = null;
+  const rusty = () => { if (!bar) { const m = (bar = new THREE.MeshStandardMaterial({ color: 0x7d5a45, roughness: 0.82, metalness: 0.35 })); tex('rebar', 'normal', false, (t) => { m.normalMap = t; m.normalScale.set(1.4, 1.4); m.needsUpdate = true; }); } return bar; };
+  // Toughened glass that has broken but not fallen apart: a white net of cracks round thousands of little blocks
+  let crazed: THREE.MeshStandardMaterial | null = null;
+  const crazedMat = () => {
+    if (crazed) return crazed; const m = (crazed = new THREE.MeshStandardMaterial({ color: 0xdcf0ea, roughness: 0.12, metalness: 0, envMapIntensity: 1.9, transparent: true, opacity: 1 }));
+    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n float net = texture2D( map, vMapUv ).g; diffuseColor.rgb *= mix( 0.8, 1.0, net ); diffuseColor.a *= mix( 0.36, 0.96, net );\n#endif'); };
+    tex('dice', 'color', false, (t) => { m.map = t; m.needsUpdate = true; }); tex('dice', 'normal', false, (t) => { m.normalMap = t; m.needsUpdate = true; }); tex('dice', 'orm', false, (t) => { m.roughnessMap = t; m.roughness = 1; m.needsUpdate = true; }); return m;
+  };
+  const pools = new Map<THREE.Material, Pool>();
+  const poolOf = (m: THREE.Material) => { let p = pools.get(m); if (!p) pools.set(m, (p = new Pool(scene, m, !m.transparent))); return p; };
+  // the mesh a hollow or curved part was drawn with, for cutting its pieces out of
+  const sources = new Map<number, Source>();
+  function sourceOf(w: Whole): Source {
+    let g = sources.get(w.id); if (g) return g; if (sources.size > 40) sources.clear();
+    const m = buildMember({ kind: w.kind as MemberKind, sec: scaleSection(MEMBERS[w.kind as MemberKind].section, w.scale[0], w.scale[1]), scale: w.scale as [number, number], L: w.L, uo: w.uo, xs: Float32Array.from({ length: NS + 1 }, (_, k) => -w.L / 2 + w.L * k / NS), ends: [null, null] } as unknown as Member, 2);
+    g = { pos: m.geo.attributes.position.array, nor: m.geo.attributes.normal.array, uv: m.geo.attributes.uv.array, idx: m.geo.index!.array, groups: m.geo.groups.map((q) => ({ start: q.start, count: q.count, m: q.materialIndex ?? 0 })) }; sources.set(w.id, g); return g;
+  }
+  function buildChunk(o: Chunk, fine: boolean): Slot[] {
+    const f = outfitOf(o.from), parts = isHollow(o.from) ? cutMesh(sourceOf(o.from), zonesOf(o), o.home, f) : roughMesh(o, f.way, f, fine), out: Slot[] = [];
+    parts.forEach((p, m) => { if (p.idx.length) out.push(poolOf(f.mats[m]).add(p)); }); return out;
+  }
+
+  // ---------- crumbs, splinters and dice ----------
+  const diceMat = new THREE.MeshStandardMaterial({ color: 0xcfe8df, roughness: 0.07, metalness: 0, envMapIntensity: 2.6, transparent: true, opacity: 0.66 });
+  const debris = createDebris(THREE, scene, (b) => (b === 'dice' ? diceMat : b === 'glass' ? glassMat(false, true, 0xbfe0d6, 'bit') : b === 'plastic' ? plain(0x3a3c3f, false, false, 'bit') : b === 'metal' ? plain(0x6d6f73, false, true, 'bit')
+    : pbr(({ concrete: 'concrete_broken', sandstone: 'sandstone_broken', granite: 'granite_broken', brick: 'brick_broken', clay: 'clay_broken', plaster: 'gypsum_broken', wood: 'wood_broken', board: 'osb', foam: 'foam_broken' } as Record<string, string>)[b], { own: 'bit' })), 12000);
+  const groundWas: Vec3 = [0, 0, 0];
+  function scatter(ev: (typeof sim.events)[number]) {
+    const free = Math.max(60, debris.room - debris.count);
+    if (ev.type === 'smash' || ev.type === 'crush') {
+      const hard = ev.type === 'crush' ? 1.6 : Math.min(8, ev.hard), v: Vec3 = ev.type === 'smash' ? [ev.dir[0] * ev.speed * 0.22, ev.dir[1] * ev.speed * 0.22, ev.dir[2] * ev.speed * 0.22] : [0, 0, 0], b = bitOf(matKey.get(ev.mat) ?? ''); let left = Math.min(1400, 0.35 * free);
+      for (const o of ev.parts) if (isChunk(o) && left > 0) left -= debris.crumbs(o, b, hard, v, Math.min(left, 260));
+    } else if (ev.type === 'crumble') debris.crumble(ev.cells, ev.home, ev.point, ev.rot, ev.vel, ev.spin, Math.min(0.5 * free, quality === 'max' ? 1400 : 260));
+    else if (ev.type === 'fracture') {
+      const o = ev.parts[0]; if (!o) return; const mk = matKey.get(ev.mat) ?? '', b = bitOf(mk); if (ev.mat.ductile && mk !== 'rc') return; const [, hy, hz] = o.half, v = o.body.linvel(), n = Math.min(160, 0.2 * free, BITS[b].many * 4 * hy * hz * 2.2 + 6);
+      debris.burst(b, Math.round(n), ev.point, o.wr, [Math.min(0.12, 2 * Math.min(hy, hz)), hy, hz], [v.x, v.y, v.z], 1.1);
+    } else if (ev.type === 'shatter') { const o = ev.part, d = o.dims, v = o.body.linvel(); debris.burst('glass', Math.round(Math.min(420, 0.3 * free, 190 * d[0] * Math.max(d[1], d[2]))), o.wp, o.wr, [0.44 * d[0], 0.42 * d[1], Math.max(0.02, 0.42 * d[2])], [v.x, v.y, v.z], 0.9, 1.5); }
+  }
+
   interface PartView {
-    o: Part; mesh: THREE.Mesh; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
-    geo?: THREE.BufferGeometry; vk?: Uint8Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
+    o: Part; mesh: THREE.Mesh; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    geo?: THREE.BufferGeometry; vk?: Uint8Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
+  }
+
+  // How ragged the end of a snapped member is: how far the break stands out from a straight cut at every point of the section. Both pieces ask
+  // with the same number, so what sticks out of one is missing from the other. Timber tears in long splinters on the side that was stretched
+  // and crumbles short on the side that was squeezed; sheets go ply by ply; stone and plaster leave a rough face; metal a thin torn lip.
+  interface Ragged { at(y: number, z: number): number; most: number; step: number; wood: boolean; map: { w: number; h: number } }
+  function raggedness(o: Member, e: Break): Ragged {
+    const mk = matKey.get(o.mat) ?? '', way = RULES[mk]?.way, hy = o.sec.box[2], hz = o.sec.box[3], thin = Math.min(hy, hz), s = e.seed * 3.7 % 211, py = e.pull[0], pz = e.pull[1], side = (y: number, z: number) => Math.max(-1, Math.min(1, py * y / hy + pz * z / hz)), map = TEXTURES[lookOf(o.kind).name] ?? { w: 1, h: 1 };
+    const sheet = way === 'layers' || (way === 'flakes' && thin < 0.02);
+    if (way === 'wood') {
+      const A = Math.min(0.11, 0.9 * Math.max(thin, 0.4 * Math.max(hy, hz))) * (0.65 + 0.6 * e.bang), f = 0.55 / Math.max(0.006, 0.16 * thin), g = 2.6 * f;
+      return { at: (y, z) => { const t = (side(y, z) + 1) / 2, a = A * (0.25 + 0.75 * t); return a * (0.75 * noise(y * f + s, z * f, 1.7) + 0.55 * noise(y * g, z * g + s, 4.1) + 0.5 * noise(y * f * 0.25, z * f * 0.25 + s, 9)); }, most: 1.25 * A, step: Math.max(0.004, Math.min(0.012, thin / 6)), wood: true, map };
+    }
+    if (sheet) { const plies = way === 'layers' ? Math.max(3, 2 * Math.round(2 * hy / (hy > 0.03 ? 0.033 : 0.0025) / 2) + 1) : 5, A = Math.min(0.05, 2.2 * hy + 0.012); return { at: (y, z) => { const p = Math.floor((y / (2 * hy) + 0.5) * plies - 1e-6), w = p % 2 ? 0.45 : 1; return A * w * (0.6 * noise(z * 7 + s, p * 2.3, 0) + 0.55 * noise(z * 46, p * 5.1 + s, 3) + 0.35 * noise(z * 130 + s, p * 3.3, 6)); }, most: 1.5 * A, step: Math.max(0.0025, Math.min(0.014, 2 * hy / plies)), wood: false, map }; }
+    if (o.mat.ductile && mk !== 'rc') { const A = Math.min(0.012, 1.5 * thin); return { at: (y, z) => A * (0.6 * noise(y * 60 + s, z * 60, 0) + 0.5 * noise(y * 190, z * 190 + s, 2)), most: 1.2 * A, step: 0.008, wood: false, map }; }
+    const A = Math.min(0.05, 0.45 * Math.max(hy, 0.3 * hz)); return { at: (y, z) => A * (0.8 * noise(y * 9 + s, z * 9, 0) + 0.4 * noise(y * 30, z * 30 + s, 2) + 0.16 * noise(y * 95 + s, z * 95, 5)), most: 1.4 * A, step: Math.max(0.005, Math.min(0.02, thin / 4)), wood: false, map };
   }
 
   // A member is its cross-section swept along its length; each station's ring of vertices is moved every frame to show the bend.
-  function buildMember(o: Member) {
+  function buildMember(o: Member, every = 1) {
     const style = lookOf(o.kind), loops = [o.sec.outer, ...o.sec.holes], n = NS + 1;
     const [sy, sz] = o.scale, raw = (p: number[]) => [p[0] / sy, p[1] / sz];        // maps are laid on the profile as designed, then stretch with it
-    const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], by: number[] = [], bz: number[] = [];
+    const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], bx: number[] = [], by: number[] = [], bz: number[] = [];
     const idx: number[][] = [[], [], [], []];
-    const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV) => { pos.push(o.xs[k], y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); by.push(y); bz.push(z); return pos.length / 3 - 1; };
+    const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV, x = 0) => { pos.push(o.xs[k] + x, y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); bx.push(x); by.push(y); bz.push(z); return pos.length / 3 - 1; };
+    // Where it has snapped off, the end is as ragged as its material leaves it: the regular rings of points stop short of that, at `from` and `to`.
+    const torn = o.ends.map((e) => (e ? raggedness(o, e) : null)), dx = o.L / NS, from = torn[0] ? Math.min(NS >> 1, Math.ceil(torn[0].most / dx + 0.2)) : 0, to = torn[1] ? NS - Math.min((NS >> 1) - 1, Math.ceil(torn[1].most / dx + 0.2)) : NS;
     for (const pts of loops) {
       const E = pts.length;
       const en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz); return [dz / l, -dy / l]; });   // outward normal of each edge
@@ -478,19 +592,47 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, perimeter);
         const na = vn[j] ?? en[j], nb = vn[(j + 1) % E] ?? en[j];
         let prev = -1;
-        for (let k = 0; k < n; k++) {
+        for (let k = from; k <= to; k += every) {
           const x = o.uo + o.xs[k] + o.L / 2;               // position along the original, unbroken member, so the grain carries across a break
           const ia = push(k, a[0], a[1], 0, na[0], na[1], st.uv(ua, run, x)); push(k, b[0], b[1], 0, nb[0], nb[1], st.uv(ub, run + len, x));
           if (prev >= 0) idx[st.m].push(prev, prev + 1, ia, prev + 1, ia + 1, ia);
           prev = ia;
         }
+        // the last stretch up to a broken end, its edge following the break
+        for (const side of [0, 1]) {
+          const h = torn[side]; if (!h) continue; const l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.round(l / h.step)), k0 = side ? to : from, ke = side ? NS : 0; let p0 = -1, p1 = -1;
+          for (let i = 0; i <= m; i++) {
+            const t = i / m, y = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, r = raw([y, z]), ny = na[0] + (nb[0] - na[0]) * t, nz = na[1] + (nb[1] - na[1]) * t, off = h.at(y, z), q0 = push(k0, y, z, 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[k0] + o.L / 2)), q1 = push(ke, y, z, 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[ke] + o.L / 2 + off), off);
+            if (i) { if (side) idx[st.m].push(p0, q0, p1, q0, q1, p1); else idx[st.m].push(p1, q1, p0, q1, q0, p0); } p0 = q0; p1 = q1;
+          }
+        }
         run += len;
       }
+    }
+    // a broken end: the section covered with a surface that follows the break, rings of points from its outline inwards (or just its outline, for thin walls)
+    function brokenEnd(h: Ragged, k: number, nx: number) {
+      const solid = loops.length === 1 && o.sec.A > 0.6 * 4 * o.sec.box[2] * o.sec.box[3], pts: [number, number][] = [], tri: number[] = [], rings: number[][] = [];
+      for (const lp of loops) { const ring: number[] = []; lp.forEach((a, j) => { const b = lp[(j + 1) % lp.length], m = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / h.step)); for (let i = 0; i < m; i++) { ring.push(pts.length); pts.push([a[0] + (b[0] - a[0]) * i / m, a[1] + (b[1] - a[1]) * i / m]); } }); rings.push(ring); }
+      if (solid) {
+        let cy = 0, cz = 0; for (const p of pts) { cy += p[0] / pts.length; cz += p[1] / pts.length; } const outer = pts.slice(), m = outer.length, far = Math.min(o.sec.box[2], o.sec.box[3]), depth = Math.max(1, Math.min(9, Math.round(far / h.step))); let prev = rings[0];
+        for (let r = 1; r < depth; r++) {
+          const f = 1 - r / depth, keep = Math.max(3, Math.round(m * (0.35 + 0.65 * f))), now: number[] = []; for (let i = 0; i < keep; i++) { const g = outer[Math.floor(i * m / keep)]; now.push(pts.length); pts.push([cy + (g[0] - cy) * f, cz + (g[1] - cz) * f]); }
+          let i = 0, j = 0; const a = prev.length, b = now.length; while (i < a || j < b) { if (j >= b || (i < a && (i + 1) / a <= (j + 1) / b)) { tri.push(prev[i % a], prev[(i + 1) % a], now[j % b]); i++; } else { tri.push(prev[i % a], now[(j + 1) % b], now[j % b]); j++; } } prev = now;
+        }
+        const c = pts.length; pts.push([cy, cz]); for (let i = 0; i < prev.length; i++) tri.push(prev[i], prev[(i + 1) % prev.length], c);
+      } else { const v = (r: number[]) => r.map((i) => new THREE.Vector2(pts[i][0], pts[i][1])), flat = rings.flat(); for (const t of THREE.ShapeUtils.triangulateShape(v(rings[0]), rings.slice(1).map(v))) tri.push(flat[t[0]], flat[t[1]], flat[t[2]]); }
+      const off = pts.map((p) => h.at(p[0], p[1])), nn = pts.map(() => [0, 0, 0]), keep: number[] = [];
+      for (let i = 0; i < tri.length; i += 3) {
+        let [a, b, c] = [tri[i], tri[i + 1], tri[i + 2]]; const s0 = (pts[b][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[b][1] - pts[a][1]) * (pts[c][0] - pts[a][0]); if (Math.abs(s0) < 1e-13) continue; if ((s0 > 0) !== (nx > 0)) [b, c] = [c, b]; keep.push(a, b, c);
+        const e = [off[b] - off[a], pts[b][0] - pts[a][0], pts[b][1] - pts[a][1]], f = [off[c] - off[a], pts[c][0] - pts[a][0], pts[c][1] - pts[a][1]], g = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]; for (const q of [a, b, c]) for (let d = 0; d < 3; d++) nn[q][d] += g[d];
+      }
+      const base = pos.length / 3; pts.forEach((p, i) => { const l = Math.hypot(nn[i][0], nn[i][1], nn[i][2]) || 1, r = raw(p); push(k, p[0], p[1], nn[i][0] / l, nn[i][1] / l, nn[i][2] / l, h.wood ? [(o.uo + o.xs[k] + o.L / 2 + off[i]) / h.map.w, (r[0] + r[1]) / h.map.h] : style.cap.uv(r), off[i]); }); for (const q of keep) idx[h.wood ? 0 : style.cap.m].push(base + q);
     }
     // the two cut ends
     const flat = loops.flat();
     const tris = THREE.ShapeUtils.triangulateShape(loops[0].map((p) => new THREE.Vector2(p[0], p[1])), loops.slice(1).map((h) => h.map((p) => new THREE.Vector2(p[0], p[1]))));
     for (const [k, nx] of [[0, -1], [NS, 1]]) {
+      const h = torn[k ? 1 : 0]; if (h) { brokenEnd(h, k, nx); continue; }
       const base = pos.length / 3;
       for (const p of flat) push(k, p[0], p[1], nx, 0, 0, style.cap.uv(raw(p)));
       for (const [a, b, c] of tris) {
@@ -505,10 +647,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.length).fill(1), 3));
     geo.setIndex(idx.flat());
     for (let m = 0, at = 0; m < idx.length; at += idx[m++].length) if (idx[m].length) geo.addGroup(at, idx[m].length, m);
-    return { geo, vk: Uint8Array.from(vk), by: Float32Array.from(by), bz: Float32Array.from(bz), n0: Float32Array.from(nor) };
+    return { geo, vk: Uint8Array.from(vk), bx: Float32Array.from(bx), by: Float32Array.from(by), bz: Float32Array.from(bz), n0: Float32Array.from(nor) };
   }
   function updateMember(o: Member, v: PartView) {
-    const geo = v.geo!, vk = v.vk!, by = v.by!, bz = v.bz!, pos = geo.attributes.position.array as Float32Array, col = geo.attributes.color.array as Float32Array;
+    const geo = v.geo!, vk = v.vk!, bx = v.bx!, by = v.by!, bz = v.bz!, pos = geo.attributes.position.array as Float32Array, col = geo.attributes.color.array as Float32Array;
     const ft = o.mat.strength, fc = o.mat.comp ?? ft, nor = geo.attributes.normal.array as Float32Array, n0 = v.n0!, turned = o.defl > 0.012 || v.turned; v.turned = o.defl > 0.012;
     // which way the member runs at each station: the turn that takes its own x axis there, as three columns
     for (let k = 0; k <= NS; k++) {
@@ -516,8 +658,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       rot[r] = c; rot[r + 1] = s * a; rot[r + 2] = s * b; rot[r + 3] = -s * a; rot[r + 4] = 1 - e * a * a; rot[r + 5] = -e * a * b; rot[r + 6] = -s * b; rot[r + 7] = -e * a * b; rot[r + 8] = 1 - e * b * b;
     }
     for (let i = 0, n = vk.length; i < n; i++) {
-      const k = vk[i], r = 9 * k, y = by[i], z = bz[i], j = 3 * i;
-      pos[j] = o.xs[k] + o.u[k] + rot[r + 3] * y + rot[r + 6] * z; pos[j + 1] = o.v[k] + rot[r + 4] * y + rot[r + 7] * z; pos[j + 2] = o.w[k] + rot[r + 5] * y + rot[r + 8] * z;
+      const k = vk[i], r = 9 * k, x = bx[i], y = by[i], z = bz[i], j = 3 * i;
+      pos[j] = o.xs[k] + o.u[k] + rot[r] * x + rot[r + 3] * y + rot[r + 6] * z; pos[j + 1] = o.v[k] + rot[r + 1] * x + rot[r + 4] * y + rot[r + 7] * z; pos[j + 2] = o.w[k] + rot[r + 2] * x + rot[r + 5] * y + rot[r + 8] * z;
       if (turned) { const p = n0[j], q = n0[j + 1], t = n0[j + 2]; nor[j] = rot[r] * p + rot[r + 3] * q + rot[r + 6] * t; nor[j + 1] = rot[r + 1] * p + rot[r + 4] * q + rot[r + 7] * t; nor[j + 2] = rot[r + 2] * p + rot[r + 5] * q + rot[r + 8] * t; }
       if (viewMode === 'material') continue;
       if (viewMode === 'util') ramp(o.util[k]); else { const f = sim.fibreStress(o, k, by[i], bz[i]); diverge(f > 0 ? f / ft : f / fc); }
@@ -528,6 +670,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   const rot = new Float32Array(9 * (NS + 1));
 
+  // Pieces show up plain and get their full roughness in the next few frames, so that a whole wall coming down does not stop the clock.
+  const rough: PartView[] = [];
+  function refine() {
+    const t0 = performance.now(); while (rough.length && performance.now() - t0 < 5) { const v = rough.shift()!, o = v.o as Chunk; if (views.get(o.id) !== v) continue; const old = v.slots!; v.slots = buildChunk(o, true); old.forEach((s) => s.pool.remove(s)); v.laid = false; v.shade = undefined; syncChunk(o, v); }
+  }
+  const NOTHING = new THREE.Mesh(), MX = new THREE.Matrix4(), PS = new THREE.Vector3(), QT = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), WHITE = new THREE.Color(1, 1, 1);
+  function syncChunk(o: Chunk, v: PartView) {
+    if (!v.laid || !o.cl.asleep) { MX.compose(PS.set(o.wp[0], o.wp[1], o.wp[2]), QT.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w), ONE); for (const s of v.slots!) s.pool.mesh.setMatrixAt(s.at, MX); v.laid = o.cl.asleep; }
+    // its shade: how hard it is working when that is being shown, or how charred it is
+    const mode = viewMode === 'util' ? `u${Math.round(o.maxUtil * 40)}` : viewMode === 'tension' ? `t${Math.round(o.maxUtil * 40)}` : o.fire && o.fire.char > 0.0004 ? `c${Math.round(Math.min(1, o.fire.char / 0.004) * 12)}` : '';
+    if (mode === (v.shade ?? '')) return; v.shade = mode; const c = mode === '' ? WHITE : viewMode === 'util' ? ramp(o.maxUtil) : viewMode === 'tension' ? diverge(-o.maxUtil) : tmpC.setScalar(1 - 0.93 * Math.min(1, o.fire!.char / 0.004)); for (const s of v.slots!) s.pool.mesh.setColorAt(s.at, c);
+  }
   const views = new Map<number, PartView>();
   let viewMode: ViewMode = 'material', pinsOn = true;
   let selected: Part | null = null, hovered: Part | null = null;
@@ -537,7 +691,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       const m = buildMember(o);
       v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind).mats) };
       v.mesh.frustumCulled = false;
-    } else { const l = solidLook(o.kind, o.dims, false); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
+    } else if (isChunk(o)) { const v2: PartView = { o, stress: stressMat, mesh: NOTHING, slots: buildChunk(o, false) }; if (!isHollow(o.from)) rough.push(v2); return v2; }
+    else { const l = solidLook(o.kind, o.dims, false); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
     v.mesh.castShadow = v.mesh.receiveShadow = true;
     scene.add(v.mesh);
     return v;
@@ -547,7 +702,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (const o of sim.objects) {
       let v = views.get(o.id);
       if (!v) views.set(o.id, (v = makeView(o)));
-      seen.add(o.id);
+      seen.add(o.id); if (isChunk(o)) { syncChunk(o, v); continue; }
       const t = o.body.translation(), q = o.body.rotation();
       v.mesh.position.set(t.x, t.y, t.z); v.mesh.quaternion.set(q.x, q.y, q.z, q.w);
       if (!isMember(o) && o.broken && !v.broken) { v.broken = true; v.mesh.geometry = solidLook(o.kind, o.dims, false, true).geo; }
@@ -566,9 +721,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
       else if (viewMode === 'tension') diverge(-o.maxUtil, v.stress.color);      // a block is only ever squeezed
     }
+    refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.material : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
     views.forEach((v, id) => {
       if (seen.has(id)) return;
-      scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o)) v.stress.dispose(); v.burnt?.forEach((m) => m.dispose()); views.delete(id);
+      if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !isChunk(v.o)) v.stress.dispose(); v.burnt?.forEach((m) => m.dispose()); views.delete(id);
       if (selected === v.o) selected = null; if (hovered === v.o) hovered = null;
     });
   }
@@ -741,7 +897,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function starter() {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
     hazard = null; picked = false;
-    sim.clear();
+    sim.clear(); debris.clear();
     sim.addBlock([-1.25, 0.25, 0.5]); sim.addBlock([1.25, 0.25, 0.5]);
     selected = sim.addMember('plank', [0, 0.53, 0.5]);
     sim.addBlock([0, 0.807, 0.5]);
@@ -784,7 +940,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function statusOf(o: Part) {
     const u = o.maxUtil;
     if (sim.frozen) return 'Frozen';
-    if (!isMember(o) && o.broken) return 'Broken';
+    if (isChunk(o)) return o.cells.length > 1 ? 'Cracked' : 'Broken piece'; if (!isMember(o) && o.broken) return 'Broken';
     if (isMember(o)) {
       if (o.piece) return 'Broken piece';
       if (o.buckled) return 'Buckled';
@@ -799,7 +955,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!o) return null;
     const u = o.maxUtil, mat = o.mat, mpa = (v: number, d = 1) => fmt(v / 1e6, d) + ' MPa', kn = (v: number) => fmt(v / 1000, 2) + ' kN';
     const rows: Row[] = [{ label: 'Material', value: mat.name }];
-    if (!isMember(o)) {
+    if (isChunk(o)) {
+      rows.push({ label: 'Size', value: o.dims.map((v) => Math.round(v * 1000)).join(' × ') + ' mm' }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' }, { label: 'Broken off', value: o.from.label }); if (o.cuts.length) rows.push({ label: 'Used', value: fmt(u * 100, 0) + '%' });
+    } else if (!isMember(o)) {
       const d = o.dims.map((v) => Math.round(v * 1000));
       rows.push({ label: 'Size', value: o.shape === 'cyl' ? `Ø${d[0]} × ${d[1]} mm` : `${d[0]} × ${d[1]} × ${d[2]} mm` }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' },
         { label: 'Force passing through', value: kn(o.load) }, { label: 'Bearing pressure', value: o.sigma < 1e5 ? fmt(o.sigma / 1000, 1) + ' kPa' : mpa(o.sigma, 3) });
@@ -866,15 +1024,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   function handleEvents() {
     for (const ev of sim.events.splice(0)) {
+      scatter(ev); if (ev.type === 'crumble') continue;
       if (hazard) {                                        // in a disaster things break by the dozen: they are counted, not announced one by one
         const d = damage;
-        if (ev.type === 'fracture' || ev.type === 'crush') d.broken++; else if (ev.type === 'unlink') d.loose++; else if (ev.type === 'shatter') d.glass++; else if (ev.type === 'burnt') d.burnt++; else if (ev.type === 'lost') d.gone++;
+        if (ev.type === 'fracture' || ev.type === 'crush' || (ev.type === 'smash' && ev.first)) d.broken++; else if (ev.type === 'unlink') d.loose++; else if (ev.type === 'shatter') d.glass++; else if (ev.type === 'burnt') d.burnt++; else if (ev.type === 'lost') d.gone++;
         continue;
       }
       if (ev.type === 'ignite' || ev.type === 'burnt' || ev.type === 'blast' || ev.type === 'strike') continue;
       if (ev.type === 'shatter') {
         opts.onToast(`${ev.label} broke: ${fmt(ev.force / 1000, 1)} kN was passing through it and it is good for ${fmt(ev.cap / 1000, 1)} kN. Its glass is gone.`, 'bad');
         flash('Broke', ev.point, 'tone-bad');
+      } else if (ev.type === 'smash') {
+        if (!ev.first) continue; opts.onToast(ev.speed > 0.5 ? `${ev.label} broke: struck at ${fmt(ev.speed, 1)} m/s, ${ev.hard < 1.5 ? 'just past' : `${fmt(ev.hard, 1)} times`} what it can take.` : `${ev.label} cracked through under its load.`, 'bad'); flash('Broke', ev.point, 'tone-bad');
       } else if (ev.type === 'crush') {
         opts.onToast(`${ev.label} was crushed at ${fmt(ev.sigma / 1e6, 1)} MPa and split. It can take ${fmt((ev.mat.comp ?? ev.mat.strength) / 1e6, 0)} MPa.`, 'bad');
         flash('Crushed', ev.point, 'tone-bad');
@@ -920,7 +1081,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   };
   loadKits(THREE).then((m) => { if (!alive) return; baked = m;
     for (const k of Array.from(solidGeo.keys())) if ((SOLIDS[k.split('|')[0] as SolidKind] as { model?: string }).model === 'kit') solidGeo.delete(k);
-    for (const p of sim.objects) { const v = views.get(p.id); if (v && !isMember(p) && (SOLIDS[p.kind] as { model?: string }).model === 'kit') v.mesh.geometry = solidLook(p.kind, p.dims, false, !!p.broken).geo; }
+    for (const p of sim.objects) { const v = views.get(p.id); if (v && !isMember(p) && !isChunk(p) && (SOLIDS[p.kind] as { model?: string }).model === 'kit') v.mesh.geometry = solidLook(p.kind, p.dims, false, !!p.broken).geo; }
   }).catch(() => { /* the simple versions stay */ });
   const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick });
   let damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
@@ -932,22 +1093,23 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // The scene as it stood when a simulation was started, so that Reset can put it back: every part, where it was and what
   // state it was in, and every fixing.
-  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; broken?: boolean }[]; links: { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number }[] }
+  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; broken?: boolean; piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null] }[]; links: { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number }[] }
   let saved: Saved | null = null;
   function save(): Saved {
     const index = new Map<Part, number>();
     const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k } };
-      return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL } : { ...base, scale: [...o.scale], broken: o.broken }; });
+      return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken }; });
     const links = sim.links.map((l) => { const q = l.a.body.rotation(); qa.set(q.x, q.y, q.z, q.w); const n = new THREE.Vector3(...l.na).applyQuaternion(qa), t = new THREE.Vector3(...l.ta).applyQuaternion(qa);
       return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: [n.x, n.y, n.z] as Vec3, t: [t.x, t.y, t.z] as Vec3, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap }; });
     return { parts, links };
   }
   function restore(s: Saved) {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
-    hazard = null; sim.clear(); selected = hovered = null; picked = false;
+    hazard = null; sim.clear(); debris.clear(); selected = hovered = null; picked = false;
     const made = s.parts.map((p) => {
+      if (p.piece) { const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat); c.k = { ...p.k }; return c as Part; }
       if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b as Part; }
-      const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; return m as Part;
+      const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; if (p.ends) m.ends = p.ends; return m as Part;
     });
     for (const l of s.links) { const k = sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len, l.t, l.wide); k.Tcap = l.T; k.Vcap = l.V; }
   }
@@ -981,6 +1143,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
   function advance(dt: number, fx = dt) {
     if (dt > 0) sim.step(dt);
+    { const g = hazard && sim.hazard ? hazard.ground : ZERO3; debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
     effects.update(sim.hazard ? hazard : null, sim, fx);
     meadow.update(fx, hazard && sim.hazard ? hazard.ground : ZERO3, camera);
@@ -995,7 +1158,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const f = h || (hovered && sim.objects.includes(hovered) ? hovered : selected && sim.objects.includes(selected) ? selected : null);
     frameBox.visible = !!f && !(h && !landing);
     if (f) {
-      const v = views.get(f.id)!; frameBox.position.copy(v.mesh.position); frameBox.quaternion.copy(v.mesh.quaternion);
+      frameBox.position.set(f.wp[0], f.wp[1], f.wp[2]); frameBox.quaternion.set(f.wr.x, f.wr.y, f.wr.z, f.wr.w);
       if (h && landing) frameBox.position.set(landing[0], landing[1], landing[2]);     // outline of where it will land
       frameBox.position.add(va.set(f.off[0], f.off[1], f.off[2]).applyQuaternion(frameBox.quaternion));
       frameBox.scale.set(f.half[0] * 2 + 0.03, f.half[1] * 2 + 0.03, f.half[2] * 2 + 0.03);
@@ -1020,7 +1183,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); selected = hovered = null; },
+  (window as unknown as { __lab?: unknown }).__lab = { sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1033,7 +1196,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
     restart: () => { saved = null; starter(); opts.onToast('Project restarted.', 'ok'); },
-    clear: () => { sim.clear(); selected = hovered = null; },
+    clear: () => { sim.clear(); debris.clear(); selected = hovered = null; },
     dispose() {
       alive = false; cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
@@ -1042,7 +1205,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      meadow.dispose(); effects.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      pools.forEach((p) => p.dispose()); debris.dispose(); meadow.dispose(); effects.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
