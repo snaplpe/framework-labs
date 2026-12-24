@@ -1,0 +1,14 @@
+import RAPIER from '/home/claude/framework-labs/node_modules/@dimforge/rapier3d-simd-compat/dist/rapier.mjs';
+import { createSim, isMember } from '/home/claude/framework-labs/src/components/lab/engine/sim.ts';
+import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '/home/claude/framework-labs/src/components/lab/engine/parts.ts';
+import { house, modern } from '/home/claude/framework-labs/src/components/lab/engine/prebuilt.ts';
+import { createHazard } from '/home/claude/framework-labs/src/components/lab/engine/hazards.ts';
+await RAPIER.init(); const HOME = [-10.6, 0, -0.6]; const [kind, level, n = '40', only = ''] = process.argv.slice(2);
+const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), list = modern(HOME);
+const made = list.map((p) => (p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined)));
+sim.assemble(made, undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 90; i++) sim.step(1 / 60);
+let kg = 0; for (const o of made) kg += o.mass; const byKind = {}; for (const o of made) byKind[o.kind] = (byKind[o.kind] ?? 0) + o.mass; console.log('house', (kg / 1000).toFixed(1), 't', Object.entries(byKind).sort((a, b) => b[1] - a[1]).slice(0, 9).map(([k, m]) => `${k} ${(m / 1000).toFixed(1)}`).join(', '));
+const base = sim.links.filter((l) => !l.b || /slab/.test(l.b.kind) || /slab/.test(l.a.kind)); const types = {}; for (const l of sim.links) { const k = `${l.a.kind}-${l.b?.kind ?? 'ground'} ${l.fixing.name}`; (types[k] ??= []).push(l); }
+for (const [k, l] of Object.entries(types).sort((a, b) => b[1].length - a[1].length).slice(0, 24)) console.log(' ', k.padEnd(60), l.length, 'x', (l.reduce((a, x) => a + x.count, 0) / l.length).toFixed(1), 'T', (l.reduce((a, x) => a + x.Tcap, 0) / l.length / 1000).toFixed(1), 'V', (l.reduce((a, x) => a + x.Vcap, 0) / l.length / 1000).toFixed(1), 'kN');
+const h = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level: +level, heading: 20, floorY: 0, at: HOME }); sim.hazard = h; let seen = 0, k = 0, peak = 0;
+for (let i = 0; i < 40 * 60 && !h.done && k < +n; i++) { sim.step(1 / 60); const r = Object.fromEntries(h.readout()); for (const e of sim.events.slice(seen)) { if (only && !e.type.includes(only)) continue; k++; console.log((i / 60).toFixed(2) + 's', r['Ground acceleration'], e.type, e.a ? `${e.a} - ${e.b}: ${e.count} ${e.fixing.name} ${e.how} ${(e.force / 1000).toFixed(1)} of ${(e.cap / 1000).toFixed(1)}` : `${e.label} ${e.hard?.toFixed(1) ?? ''} ${e.mode ?? ''} ${e.sigma ? (e.sigma / 1e6).toFixed(1) + ' of ' + (e.cap / 1e6).toFixed(1) + ' MPa' : ''}`); } seen = sim.events.length; if (i % 60 === 0) console.log('--', i / 60, 's worst fixing', Math.max(...sim.links.map((l) => l.util)).toFixed(2), JSON.stringify(h.readout().slice(2).map((x) => x[1]))); }

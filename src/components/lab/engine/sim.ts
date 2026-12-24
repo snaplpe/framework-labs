@@ -1391,7 +1391,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     // the ground, and everything fixed down to it
     const to = gnext ?? gp, nv: Vec3 = [(to[0] - gp[0]) / DT, (to[1] - gp[1]) / DT, (to[2] - gp[2]) / DT]; ga = [(nv[0] - gv[0]) / DT, (nv[1] - gv[1]) / DT, (nv[2] - gv[2]) / DT]; gnext = null;
     const moving = len(nv) > 1e-9 || shaking; shaking = len(nv) > 1e-9;
-    if (!sim.frozen) clusters.forEach((cl) => { if (cl.asleep && (!cl.calm || moving || sim.hazard)) wake(cl); });
+    if (!sim.frozen) clusters.forEach((cl) => { if (cl.asleep && (!cl.calm || moving || (sim.hazard && cl.parts.some((o) => o.ext.length > 0)))) wake(cl); });
     if (moving) { ground.setNextKinematicTranslation(xyz(to)); clusters.forEach((cl) => { if (cl.anchored) { cl.body.setNextKinematicTranslation(xyz(add(cl.home, to))); cl.calm = false; } }); }
     clusters.forEach((cl) => { cl.pv = cl.v; cl.pw = cl.w; });
     world.step(queue); sim.time += DT; gp = to; gv = nv; meet();
@@ -1528,9 +1528,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const k of smashes) if (objects.includes(k.o)) smash(k.o, k.P, k.n, k.r, k.x, k.v);
     flush();
     // rest: things that touch come to rest together, once none of them has moved for half a second, and are then left alone until something touches them
-    if (!sim.hazard) {
+    if (!shaking) {
       clusters.forEach((cl) => {
-        if (cl.anchored || cl.calm || cl.parts[0].held) return;
+        if (cl.anchored || cl.calm || cl.parts[0].held) return; if (sim.hazard && cl.parts.some((o) => o.ext.length > 0)) { cl.still = 0; return; }        // (what the wind or the water has hold of is not at rest)
         // (still means it has not got anywhere: under a heap a splinter can tremble without moving a hair's breadth)
         const far = Math.abs(cl.t[0] - cl.ref[0]) + Math.abs(cl.t[1] - cl.ref[1]) + Math.abs(cl.t[2] - cl.ref[2]) + 0.3 * (Math.abs(cl.r.x - cl.ref[3]) + Math.abs(cl.r.y - cl.ref[4]) + Math.abs(cl.r.z - cl.ref[5]));
         if (far > 1.2e-3 || (cl.touches === 0 && cl.parts.length < 2)) { cl.ref = [cl.t[0], cl.t[1], cl.t[2], cl.r.x, cl.r.y, cl.r.z]; cl.still = 0; } else if (cl.parts.length < 2 || cl.still > 0 || !cl.st) cl.still += DT;

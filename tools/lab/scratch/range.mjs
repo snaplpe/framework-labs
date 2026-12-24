@@ -1,0 +1,14 @@
+import RAPIER from '/home/claude/framework-labs/node_modules/@dimforge/rapier3d-simd-compat/dist/rapier.mjs';
+import { createSim, isMember } from '/home/claude/framework-labs/src/components/lab/engine/sim.ts';
+import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '/home/claude/framework-labs/src/components/lab/engine/parts.ts';
+import { house, modern } from '/home/claude/framework-labs/src/components/lab/engine/prebuilt.ts';
+import { createHazard, HAZARDS } from '/home/claude/framework-labs/src/components/lab/engine/hazards.ts';
+await RAPIER.init(); const HOME = [-10.6, 0, -0.6]; if (process.env.TIMES) HAZARDS.earthquake.levels[4].times = +process.env.TIMES;
+for (const job of process.argv.slice(2)) { const [kind, level, which = 'modern', secs = '40'] = job.split(':'); const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), list = (which === 'modern' ? modern : house)(HOME);
+  const made = list.map((p) => (p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined)));
+  sim.assemble(made, undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 90; i++) sim.step(1 / 60); const L0 = sim.links.length, n0 = made.length;
+  const h = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level: +level, heading: 20, floorY: 0, at: HOME }); sim.hazard = h; let top = 0, who = '', worst = 0, sum = 0, fr = 0, big = 0; const t0 = performance.now();
+  for (let i = 0; i < +secs * 60 && !h.done; i++) { const t = performance.now(); sim.step(1 / 60); const ms = performance.now() - t; worst = Math.max(worst, ms); sum += ms; fr++; if (ms > 16) big++; if (i % 6 === 0) for (const o of sim.objects) { const v = o.body.linvel(), s = Math.hypot(v.x, v.y, v.z); if (s > top) { top = s; who = o.label; } } }
+  h.stop(); sim.hazard = null; for (let i = 0; i < 120; i++) sim.step(1 / 60);
+  const on = (o) => sim.objects.includes(o) && o.cl.anchored, count = (f) => { const all = made.filter(f); return `${all.filter(on).length}/${all.length}`; }, ev = (t) => sim.events.filter((e) => e.type === t).length;
+  console.log(`${kind} ${level} ${which}`.padEnd(24), 'links', `${sim.links.length}/${L0}`.padEnd(8), 'walls', count((o) => /^(wall|gable|partition)/.test(o.kind)).padEnd(6), 'roof', count((o) => /^roof_(tiles|panel)/.test(o.kind)).padEnd(6), 'tiles', count((o) => o.kind === 'pantiles').padEnd(6), 'glass broken', `${ev('shatter')}`.padEnd(3), 'broke', `${ev('fracture')}`.padEnd(3), 'crushed', ev('crush'), 'lost', ev('lost'), '| top speed', top.toFixed(0), who, '| ms', (sum / fr).toFixed(1), 'worst', worst.toFixed(0), `>16ms ${(100 * big / fr).toFixed(0)}%`, 'took', ((performance.now() - t0) / 1000).toFixed(0) + 's'); }

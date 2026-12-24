@@ -3,7 +3,7 @@
 // Each one acts on the scene the way the real thing acts on a building, and leaves the breaking to the engine that already
 // decides it (sim.ts: member stress, buckling, fixings, glass, crushing):
 //   earthquake  the ground itself is moved, just as it moved under the instruments in real earthquakes (quakes.ts)
-//   wind        pressure on every exposed face, suction on sheltered and roof faces (q = 1/2 rho v^2 x pressure coefficient)
+//   wind        gusts of every size, pressure on what faces them, suction on roofs and edges, and the pressure inside once a window has gone (wind.ts)
 //   storm       the same, in squalls that veer
 //   tornado     a Rankine vortex crossing the scene: tangential wind, inflow, updraft and the pressure drop in its core
 //   flood       the water flows round and into everything on its own (water.ts), leans on it, lifts it and drags it along
@@ -14,6 +14,7 @@ import type { Block, Contact, FireState, Hazard, Member, Part, Sim } from './sim
 import type { Material, SolidSpec } from './parts';
 import { QUAKES } from './quakes.ts';
 import { createWater, type Water } from './water.ts';
+import { createAir, createGusts } from './wind.ts';
 
 type Vec3 = [number, number, number];
 type Rapier = typeof RAPIER;
@@ -154,79 +155,12 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   }
   const solidVolume = (o: Part) => (isMember(o) ? o.sec.A * o.L : 'cells' in o ? o.mass / o.from.rho : (cat.SOLIDS[o.kind] as SolidSpec).model ? o.mass / 2500 : (o as Block).shape === 'cyl' ? Math.PI * o.half[0] * o.half[0] * 2 * o.half[1] : 8 * o.half[0] * o.half[1] * o.half[2]);
 
-  // ---- pressure of a moving fluid on a part ----
-  // Five points along each of its six faces. A face turned into the flow is pushed (Cp +0.8) unless something stands within 8 m
-  // upstream of it; a face turned away is pulled (Cp -0.5) unless it looks into a closed space; a face the flow runs along, with
-  // open air on that side and a closed space behind it (a roof, a side wall), is pulled outwards (Cp -0.7).
-  const FR = [-0.8, -0.4, 0, 0.4, 0.8];
-  const seen = new Map<Part, { at: number; flag: Uint8Array; over?: number }>();
   const ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
-  function clear(o: Part, p: Vec3, d: Vec3, reach: number, sign = 1): number {       // distance to the first thing along d from p, or -1
-    ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = sign * d[0]; ray.dir.y = sign * d[1]; ray.dir.z = sign * d[2];
-    const hit = world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (c) => sim.partOf(c) !== o);
-    return hit ? hit.timeOfImpact : -1;
-  }
   function push(o: Part, p: Vec3, f: Vec3) {
     const F = Math.hypot(f[0], f[1], f[2]); if (F < 0.05) return;
     o.ext.push({ p, f, F, other: -3 });
     o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true);
   }
-  interface Fluid { gain?: number; boost?(p: Vec3): number; rho: number; vel(p: Vec3): Vec3 | null; suction: number; drop?(p: Vec3): number; inside?(p: Vec3): number; head?(p: Vec3): number }
-  function pressure(o: Part, b: Box, fl: Fluid) {
-    let memo = seen.get(o); const fresh = !memo || frameNo - memo.at >= 8 + (o.id % 5);
-    if (!memo) seen.set(o, (memo = { at: frameNo, flag: new Uint8Array(30) })); if (fresh) memo.at = frameNo;
-    let lift = 0;
-    const fixedOn = fresh && sim.links.some((l) => l.a === o || l.b === o);                // fixed to something: a covering, not a thing lying about
-    for (let i = 0; i < 3; i++) {
-      const j = (i + 1) % 3, k = (i + 2) % 3, long = b.h[j] >= b.h[k] ? j : k, dA = 4 * b.h[j] * b.h[k] / 5;
-      if (dA < 2e-4) continue;
-      for (const sg of [-1, 1]) for (let m = 0; m < 5; m++) {
-        const n: Vec3 = [sg * b.ax[i][0], sg * b.ax[i][1], sg * b.ax[i][2]], a = FR[m] * b.h[long], idx = (i * 2 + (sg > 0 ? 1 : 0)) * 5 + m;
-        const p: Vec3 = [b.c[0] + n[0] * b.h[i] + b.ax[long][0] * a, b.c[1] + n[1] * b.h[i] + b.ax[long][1] * a, b.c[2] + n[2] * b.h[i] + b.ax[long][2] * a];
-        const u = fl.vel(p); if (!u) continue;
-        const r: Vec3 = [p[0] - b.t[0], p[1] - b.t[1], p[2] - b.t[2]];
-        const rel: Vec3 = [u[0] - b.v[0] - (b.w[1] * r[2] - b.w[2] * r[1]), u[1] - b.v[1] - (b.w[2] * r[0] - b.w[0] * r[2]), u[2] - b.v[2] - (b.w[0] * r[1] - b.w[1] * r[0])];
-        const U = Math.hypot(rel[0], rel[1], rel[2]); if (U < 0.3) continue;
-        const d: Vec3 = [rel[0] / U, rel[1] / U, rel[2] / U], cos = dot(n, d), q = 0.5 * fl.rho * U * U * (fl.gain ?? 1) * (fl.boost ? fl.boost(p) : 1), start: Vec3 = [p[0] + n[0] * 0.03, p[1] + n[1] * 0.03, p[2] + n[2] * 0.03];
-        if (fresh) {
-          let f = 0;
-          if (cos < -0.05 && clear(o, start, d, 8, -1) < 0) f |= 1;                                   // nothing upstream
-          if (cos > 0.05 && clear(o, start, d, 6) < 0) f |= 2;                                        // open wake behind
-          if (Math.abs(cos) < 0.85 && (fl.suction > 0 || fl.drop || fl.head)) {
-            const back: Vec3 = [p[0] - n[0] * (2 * b.h[i] + 0.03), p[1] - n[1] * (2 * b.h[i] + 0.03), p[2] - n[2] * (2 * b.h[i] + 0.03)], behind = clear(o, back, n, 4.5, -1);
-            const open = clear(o, start, n, 6) < 0;
-            if (open && behind > 0.06) f |= 4;                                                         // open on this side, a closed space on the other
-            else if (open && behind >= 0 && n[1] > 0.5) f |= fixedOn && p[1] > opts.floorY + 1.2 ? 16 : 8;   // lying on something, the flow passing over it: loose on the ground (8), or a roof's covering (16)
-          }
-          memo.flag[idx] = f;
-        }
-        const f = memo.flag[idx];
-        let cp = 0;
-        if (cos < -0.05 && f & 1) cp -= 0.8 * -cos;
-        if (cos > 0.05 && f & 2) cp += 0.5 * cos;
-        if (f & 4) { cp += fl.suction * (1 - Math.abs(cos)) * (1 - Math.abs(cos)); if (fl.drop) cp += fl.drop(p) / q; if (fl.inside) cp += fl.inside(p); }
-        // flow over the top of something lying on the ground lifts it, as it lifts a roof, though less (the pressure under it leaks away)
-        // (a sheet flies when half rho U2 CF passes its weight per square metre, CF about 0.3: Wills, Lee and Wyatt 2002)
-        if (f & 8 && fl.suction > 0) { cp += 0.3 * (1 - Math.abs(cos)) * (1 - Math.abs(cos)); if (fl.drop) cp += 0.15 * fl.drop(p) / q; }
-        // Tiles, slates and panels fixed down over a roof are cladding: the suction on them is the local peak, not the roof's average
-        // (ASCE 7 components and cladding, a roof pitched over 27 degrees: GCp about -1.0 to -1.2). Of a tornado's pressure drop they take
-        // 0.7, the rest leaking through the laps. Once they have gone the deck under them is bare and takes the wind itself.
-        if (f & 16) cp += 1.1 * (1 - Math.abs(cos)) * (1 - Math.abs(cos)) + 0.7 * (fl.drop ? fl.drop(p) / q : 0) + (fl.inside ? fl.inside(p) : 0);
-        let P = cp * q;
-        if (f & 4 && fl.head) P -= fl.head(p);                                                          // deeper water outside than in
-        if (P) push(o, p, [n[0] * P * dA, n[1] * P * dA, n[2] * P * dA]);
-        if (f & 16 && P > 0) lift += P * dA;
-      }
-    }
-    // A covering comes off when the lift on it beats its own weight and the nails holding it down to what is under it, and keeps
-    // beating them for a quarter of a second (a gust that is over sooner only rattles it).
-    if (lift > 0) {
-      let cap = 0; for (const l of sim.links) if (l.a === o || l.b === o) { const other = l.a === o ? l.b : l.a; if (other && other.mat !== o.mat) cap += l.Tcap; }
-      memo.over = lift > 0.85 * o.mass * G + cap ? (memo.over ?? 0) + 1 : 0;
-      if (memo.over > 14) { memo.over = 0; sim.detach(o); }
-    }
-  }
-
   const run: HazardRun = {
     kind: opts.kind, level: L, time: 0, done: false, ground: [0, 0, 0], air: null, rain: 0, water: null, flow: null, vortex: null, flames: null, clock: 0,
     step() { /* set below */ }, frame() { /* set below */ }, readout: () => [],
@@ -267,7 +201,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   // ================= wind, storm, tornado =================
   if (opts.kind === 'wind' || opts.kind === 'storm' || opts.kind === 'tornado') {
     const V = num('v');
-    let speed = 0, gustNow = 0, peak = 0, bearing = th, nextBurst = 6, nextBolt = 3, struck = 0;
+    let speed = 0, now = 0, gustNow = 0, peak = 0, bearing = th, nextBurst = 6, nextBolt = 3, struck = 0;
     let mb: { x: number; z: number; t0: number; v: number } | null = null;
     const ph = [rand() * 6.28, rand() * 6.28, rand() * 6.28, rand() * 6.28, rand() * 6.28];
     // tornado: where its centre is
@@ -288,14 +222,11 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       const up = ramp * (0.5 * V * Math.exp(-(r / (1.2 * rc)) * (r / (1.2 * rc))) + 0.12 * vt) * clamp((p[1] - floor) / 1.5, 0.3, 1);
       return [(-rz / r * vt + rx / r * vr) * k + dir[0] * travel, up, (rx / r * vt + rz / r * vr) * k + dir[2] * travel];
     };
-    // the pressure in a vortex falls towards its centre (cyclostrophic balance of a Rankine vortex); half of it is felt across a building's skin
-    const drop = (p: Vec3) => { const r = Math.hypot(p[0] - tx, p[2] - tz), ramp = smooth(run.time / 2); return 0.5 * ramp * AIR * V * V * (r < rc ? 1 - r * r / (2 * rc * rc) : rc * rc / (2 * r * r)); };
-    // Once a window or door has gone the wind gets in, and the inside of the building is pressurised: everything that encloses
-    // it is pushed outwards as well as pulled (internal pressure coefficient +0.55 with a dominant opening).
-    let holes: Vec3[] = [];
-    const inside = (p: Vec3) => { for (const h of holes) if (Math.hypot(p[0] - h[0], p[1] - h[1], p[2] - h[2]) < 9) return 0.55; return 0; };
-    const air: Fluid = { rho: AIR, vel: windAt, suction: 0.7, drop: opts.kind === 'tornado' ? drop : undefined, inside };
-    run.air = windAt;
+    // the pressure in a vortex falls towards its centre (cyclostrophic balance of a Rankine vortex)
+    const drop = (p: Vec3) => { const r = Math.hypot(p[0] - tx, p[2] - tz), ramp = smooth(run.time / 2); return ramp * AIR * V * V * (r < rc ? 1 - r * r / (2 * rc * rc) : rc * rc / (2 * r * r)); };
+    const gusts = createGusts(rand), calm = windAt, turbulent = (p: Vec3): Vec3 => { const u = calm(p), U = Math.hypot(u[0], u[1], u[2]), I = opts.kind === 'tornado' ? 0.13 : 0.17, g = gusts(p, run.time, opts.kind === 'tornado' ? travel : speed, opts.kind === 'tornado' ? dir : [Math.cos(bearing), 0, Math.sin(bearing)]); return [u[0] + I * U * g[0], u[1] + I * U * g[1], u[2] + I * U * g[2]]; };
+    const air = createAir(R, sim, { floor, vel: turbulent, drop: opts.kind === 'tornado' ? drop : undefined });
+    run.air = turbulent;
     run.rain = opts.kind === 'storm' ? 1 : opts.kind === 'tornado' ? 0.35 : opts.level >= 1 ? 0.5 : 0;
     run.step = () => undefined;
     run.frame = (dt) => {
@@ -326,16 +257,14 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
           }
         }
       } else {
-        gustNow = 1 + num('gust') * turb * 1.6; speed = V * smooth(t / 4) * gustNow; bearing = th + num('veer') * Math.PI / 180 * Math.sin(0.33 * t + ph[4]);
+        gustNow = 1 + 0.5 * num('gust') * turb; speed = V * smooth(t / 4) * gustNow; bearing = th + num('veer') * Math.PI / 180 * Math.sin(0.33 * t + ph[4]);
       }
-      peak = Math.max(peak, speed);
-      holes = sim.objects.filter((o) => !isMember(o) && (o as Block).broken).map((o) => { const t = o.body.translation(); return [t.x, t.y, t.z] as Vec3; });
-      for (const o of sim.objects) if (loose(o)) pressure(o, boxOf(o), air);
+      const g = turbulent([centre[0], floor + 6, centre[2]]); now = Math.hypot(g[0], g[1], g[2]); peak = Math.max(peak, now); air.frame(dt);
     };
     const kmh = (v: number) => `${fmt(v * 3.6, 0)} km/h`;
     run.readout = () => (opts.kind === 'tornado'
-      ? [['Wind at the centre of the scene', kmh(speed)], ['Peak so far', kmh(peak)], ['Wind in the core wall', kmh(V)], ['Pressure drop in the core', `${fmt(AIR * V * V / 1000, 1)} kPa`], ['Distance to the vortex', `${fmt(Math.hypot(tx - centre[0], tz - centre[2]), 0)} m`]]
-      : [['Wind speed at 10 m', kmh(speed)], ['Peak gust so far', kmh(peak)], ...(opts.kind === 'storm' ? [['Lightning strikes', `${struck}`], ['Downburst', mb ? 'now' : `in ${fmt(Math.max(0, nextBurst), 0)} s`]] as [string, string][] : []), ['Pressure on a wall facing it', `${fmt(0.5 * AIR * speed * speed * 0.8 / 1000, 2)} kPa`], ['Lift on a flat roof', `${fmt(0.5 * AIR * speed * speed * 0.7 / 1000, 2)} kPa`]]);
+      ? [['Wind at the centre of the scene', kmh(now)], ['Peak so far', kmh(peak)], ['Wind in the core wall', kmh(V)], ['Pieces in the air', `${air.flying}`], ['Pressure drop in the core', `${fmt(AIR * V * V / 1000, 1)} kPa`], ['Distance to the vortex', `${fmt(Math.hypot(tx - centre[0], tz - centre[2]), 0)} m`]]
+      : [['Mean wind at 10 m', kmh(speed)], ['Now, at roof height', kmh(now)], ['Peak gust so far', kmh(peak)], ...(opts.kind === 'storm' ? [['Lightning strikes', `${struck}`], ['Downburst', mb ? 'now' : `in ${fmt(Math.max(0, nextBurst), 0)} s`]] as [string, string][] : []), ['Pressure on a wall facing it', `${fmt(0.5 * AIR * now * now * 0.85 / 1000, 2)} kPa`], ['Pressure inside the house', air.open > 0.5 ? 'open to the wind' : `${air.cpi >= 0 ? '+' : ''}${fmt(0.5 * AIR * now * now * air.cpi / 1000, 2)} kPa`], ['Pieces in the air', `${air.flying}`]]);
   }
 
   // ================= flood, tsunami, landslide =================

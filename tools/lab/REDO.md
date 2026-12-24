@@ -54,6 +54,32 @@ If the work is interrupted: read this file, look at the unticked boxes, carry on
 - **Cars:** fronts that fold (soft bodies), wheels on springs, new models.
 - **Dust and smoke:** lit puffs from a Blender smoke simulation, coloured by what broke; never brown dots.
 
+## Stopping point (24 Dec, 3:35 am; start again at 6:32 am, without asking)
+
+Done tonight, all on `lab-redo`: broken pieces with their real insides, crumbs, dice and splinters; real recorded earthquakes; the water solver with its
+surface, foam and spray; the new wind (`wind.ts`). Damage to the ready-made house, as it stands now (walls left of 26, roof panels of 4, tile patches of 32):
+
+| | walls | roof | tiles |
+|---|---|---|---|
+| Earthquakes: El Centro, Kobe, Rinaldi | 26 | 4 | 32 |
+| Tarzana 1.8 g | 23 | 4 | 0 |
+| Takatori x 2.5 | 0 | 0 | 0 |
+| Wind: gale, category 1 | 26 | 4 | 32 |
+| category 3 / category 5 | 24 / 25 | 4 | 4 / 0 |
+| Tornado EF1 / EF2 / EF3 / EF5 | 26 / 24 / 12 / 0 | 4 / 4 / 1 / 0 | 0 |
+| Flood 1.2 m / river 2 m / flash flood | 26 / 0 / 0 | 4 / 0 / 0 | 32 / 0 / 0 |
+
+Next, in this order:
+
+1. Look at the new wind and tornado in the page (`/home/claude/labtest/brk.cjs` with a `hazard` job); then the tornado as a lit volume of cloud and dust, better rain, the storm's sky.
+2. Dust: soft lit puffs in the colour of what broke, instead of the old brown dots in `effects.ts` (`dust`, `haze`). A smoke simulation in Blender on the user's PC for the puffs.
+3. Speed. Worst case now about 45 to 75 ms a frame on the slow test machine (two cores): put the water solver in a worker or use SIMD in `fluxes`, `factor` and
+   `solveMember` as WebAssembly, fewer full passes over resting rubble.
+4. Remove what the new water and wind replaced in `effects.ts` (old water mesh, `run.water`), mud texture, wet walls, boulders that look like rock.
+5. Cars with fronts that fold; the two mystery ones brought up to the same standard; fire code with broken pieces (`cat.SOLIDS[o.kind]` near the top of the fire section).
+6. `physics.test.mjs` sections 26 to 37 for the new disasters, breaking checks, `PLAIN=1` run. Then merge the finished physics to `main`.
+7. Models (stage 4), Max and Low; then the switch, lighting and speed; then the final checks.
+
 ## Progress
 
 - [x] Folder on the PC, progress page, branch
@@ -61,8 +87,8 @@ If the work is interrupted: read this file, look at the unticked boxes, carry on
 - [x] 1. Engine core: Rapier 0.21, clusters, structural solver, resting piles that cost nothing (`physics.test.mjs 1-25` passes)
 - [x] 2. Breaking: shards, bonds, glass that goes to dice, splinters, mortar, bars, crumbs (`fracture.ts`, `shards.ts`, `batch.ts`, `debris.ts`, textures from `tools/lab/forge`). Left: furniture in pieces (with the models), chimney as brickwork, fire code with broken pieces
 - [ ] 3. Impacts and cars
-- [ ] 4. Flood / tsunami / landslide solver  <- being written now
-- [ ] 5. Wind, storm, tornado
+- [x] 4. Flood / tsunami / landslide solver (`water.ts`, `torrent.ts`, checked with `swe.mjs`). Left: speed, mud look, tests
+- [x] 5. Wind, storm, tornado: physics (`wind.ts`). Left: how they look, tests
 - [x] 6. Earthquake (recorded ground motions). Left: tests, dust
 - [ ] 7. Mystery ones brought up to the same standard
 - [ ] 8. Disaster visuals
