@@ -927,6 +927,7 @@ const FIXINGS = {
   frame:   { name: 'frame fixings and foam', one: 'frame fixing', tension: 1400, shear: 1100, spacing: 0.45, max: 8, kn: 2.5e5, ks: 1.5e5, give: 0.016 },
   bracket: { name: 'clip-on brackets', one: 'bracket', tension: 450, shear: 350, spacing: 0.9, max: 6, kn: 1.2e5, ks: 0.8e5, give: 0.012 },
   hook:    { name: 'roof hooks', one: 'roof hook', tension: 1800, shear: 1800, spacing: 0.6, max: 6, kn: 8e5, ks: 6e5, give: 0.012 },
+  flash:   { name: 'strips of lead flashing', one: 'strip of flashing', tension: 700, shear: 700, spacing: 0.3, max: 6, kn: 2e4, ks: 1.2e4, give: 0.08 },      // where a chimney goes through a roof: it keeps the rain out and lets the two move
   strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;
 export type FixingKey = keyof typeof FIXINGS;
@@ -942,6 +943,7 @@ const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIAL
 // `ra`, `rb`: what the two parts are always fixed with, if they are such parts; of two, the weaker.
 export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey, cast = false): Fixing {
   if (cast && !b) return FIXINGS.footing;
+  const tiles = (m: Material | null, r?: FixingKey) => r === 'tile' || (!!m && classOf.get(m) === 'tile'), stone = (m: Material | null) => !!m && classOf.get(m) === 'mineral'; if ((tiles(a, ra) && stone(b)) || (tiles(b, rb) && stone(a))) return FIXINGS.flash;
   if (ra || rb) { const x = FIXINGS[(ra ?? rb)!], y = FIXINGS[(rb ?? ra)!]; return x.tension <= y.tension ? x : y; }
   const ca = classOf.get(a), cb = b ? classOf.get(b) : 'mineral';
   if (!ca || !cb) return FIXINGS.strap;

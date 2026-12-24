@@ -15,8 +15,8 @@ import math, os, sys, time
 import bpy
 import numpy as np
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out', 'raw')
-SAMPLES = 6
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out', next((a.split('=')[1] for a in sys.argv if a.startswith('--to=')), 'raw'))
+SAMPLES = next((int(a.split('=')[1]) for a in sys.argv if a.startswith('--samples=')), 6)
 
 
 class Graph:

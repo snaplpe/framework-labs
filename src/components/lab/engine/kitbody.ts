@@ -36,9 +36,16 @@ export function kitBody(spec: KitSpec, dims: Vec3, strength: (key: string) => nu
     let V = 0; for (const n of list) V += cells[n].vol; for (const n of list) cells[n].rho = p.m * k / V; of.push(list);
   });
   const far = (c: Cell, P: Vec3) => { let d = -1e9; for (const f of c.s.f) { const a = c.s.v[f[0]], b = c.s.v[f[1]], e = c.s.v[f[2]], n = cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [e[0] - b[0], e[1] - b[1], e[2] - b[2]]), l = len(n); if (l > 1e-12) d = Math.max(d, ((P[0] - a[0]) * n[0] + (P[1] - a[1]) * n[1] + (P[2] - a[2]) * n[2]) / l); } return d; };
-  for (const [a, b, p, n, t, l, w, T, V] of spec.joints) {
-    const P: Vec3 = [to[0](p[0]), to[1](p[1]), to[2](p[2])], near = (i: number) => of[i].reduce((x, y) => (far(cells[y], P) < far(cells[x], P) ? y : x), of[i][0]), nn = unit(n as Vec3), s = cross(nn, t as Vec3), A = l * w, at = (u: number, v: number): Vec3 => [P[0] + t[0] * u * l + s[0] * v * w, P[1] + t[1] * u * l + s[1] * v * w, P[2] + t[2] * u * l + s[2] * v * w], tt = t as Vec3, S = (i: number, j: number) => A * (l * l * tt[i] * tt[j] + w * w * s[i] * s[j]) / 12, str = (T + V) / 2 / (A * JOINT.ft);
-    if (!of[a].length || !of[b].length) continue; bonds.push({ a: near(a), b: near(b), A, c: P, n: nn, S: [S(0, 0), S(1, 1), S(2, 2), S(0, 1), S(1, 2), S(2, 0)], pts: [at(-.5, -.5), at(.5, -.5), at(.5, .5), at(-.5, .5)], k: str, k0: str, tag: ++tag, fast: false, joint: true, pull: T, shear: V });
+  // A joint that runs along two pieces holds every part of them it runs past: a tread that has been split across lies on the one below with both its halves.
+  for (const [a, b, p, n, t0, l0, w, T0, V0] of spec.joints) {
+    if (!of[a].length || !of[b].length) continue; const P0: Vec3 = [to[0](p[0]), to[1](p[1]), to[2](p[2])], nn = unit(n as Vec3), t = t0 as Vec3, s = cross(nn, t), near = (i: number, P: Vec3) => of[i].reduce((x, y) => (far(cells[y], P) < far(cells[x], P) ? y : x), of[i][0]);
+    const many = (spec.pieces[a].split > 1 || spec.pieces[b].split > 1) && l0 > 0.12 ? 7 : 1, runs: { x: number; y: number; from: number; to: number }[] = [];
+    for (let k = 0; k < many; k++) { const u = many > 1 ? (k + 0.5) / many - 0.5 : 0, Q: Vec3 = [P0[0] + t[0] * u * l0, P0[1] + t[1] * u * l0, P0[2] + t[2] * u * l0], x = near(a, Q), y = near(b, Q), last = runs[runs.length - 1]; if (last && cells[last.x].piece === cells[x].piece && cells[last.y].piece === cells[y].piece) last.to = k + 1; else runs.push({ x, y, from: k, to: k + 1 }); }
+    for (const r of runs) {
+      const share = (r.to - r.from) / many, l = l0 * share, u0 = many > 1 ? (r.from + r.to) / 2 / many - 0.5 : 0, P: Vec3 = [P0[0] + t[0] * u0 * l0, P0[1] + t[1] * u0 * l0, P0[2] + t[2] * u0 * l0], T = T0 * share, V = V0 * share, A = l * w, str = (T + V) / 2 / (A * JOINT.ft);
+      const at = (u: number, v: number): Vec3 => [P[0] + t[0] * u * l + s[0] * v * w, P[1] + t[1] * u * l + s[1] * v * w, P[2] + t[2] * u * l + s[2] * v * w], S = (i: number, j: number) => A * (l * l * t[i] * t[j] + w * w * s[i] * s[j]) / 12;
+      bonds.push({ a: r.x, b: r.y, A, c: P, n: nn, S: [S(0, 0), S(1, 1), S(2, 2), S(0, 1), S(1, 2), S(2, 0)], pts: [at(-.5, -.5), at(.5, -.5), at(.5, .5), at(-.5, .5)], k: str, k0: str, tag: ++tag, fast: false, joint: true, pull: T, shear: V });
+    }
   }
   // what it weighs, where its middle is and how it turns
   let mass = 0; const c: Vec3 = [0, 0, 0]; for (const q of cells) { const m = q.vol * q.rho!; mass += m; for (let i = 0; i < 3; i++) c[i] += m * q.c[i]; } for (let i = 0; i < 3; i++) c[i] /= mass;
