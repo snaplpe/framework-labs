@@ -626,7 +626,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (hit) { P = [hit.point[0], hit.point[1], hit.point[2]]; if (hit.normal.y < 0.6) { P[0] -= hit.normal.x * 0.05; P[2] -= hit.normal.z * 0.05; } }
     else if (d[1] < -1e-3) { const t = -o[1] / d[1]; P = [o[0] + d[0] * t, 0, o[2] + d[2] * t]; }
     else return null;
-    return { x: clamp(P[0], -17, 7), y: P[1], z: clamp(P[2], -8, 8) };
+    return { x: clamp(P[0], -PLATFORM.x / 2 - 2, PLATFORM.x / 2 + 2), y: P[1], z: clamp(P[2], -PLATFORM.z / 2 - 2, PLATFORM.z / 2 + 2) };      // anywhere on the slab, and a step past its edge
   }
   function steer(e: { clientX: number; clientY: number }) {
     const a = aim(e); if (!a || !sim.held) return;
