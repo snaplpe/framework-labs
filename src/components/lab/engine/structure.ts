@@ -1,0 +1,322 @@
+// The structural solver: what passes through every fixing of an assembly, and how the assembly moves under it.
+//
+// Parts fixed together are nodes, each with six degrees of freedom (movement and turn). Every fixing is a spring between two of
+// them, or between one and the ground, with
+//   a stiffness   the slip modulus of its fasteners, along it, across it and in rotation
+//   a strength    tension, shear and moment together, with friction and bearing taking their share first
+//   a limit       how far it can be dragged before it lets go
+// This is the displacement method that frame-analysis programs use, integrated in time:
+//   M a + C v + P(q) = f
+// so an assembly sways at its own natural frequency when the ground shakes it, load finds its way round a fixing that has started
+// to give, and one failing passes its share to its neighbours. Implicit Newmark steps; Newton iterations for the fixings that
+// yield; the equations are solved with a block-sparse Cholesky factorisation ordered to keep it small.
+//
+// Pure arithmetic: nothing here knows about the physics library or the page.
+
+export type Vec3 = [number, number, number];
+
+export interface Node {
+  m: number;                      // mass, kg
+  I: ArrayLike<number>;           // its inertia about its own centre, 3 x 3, in the assembly's frame, kg m2
+  q: Float64Array;                // where it has moved to and turned, against where it was built (6)
+  v: Float64Array;                // how fast (6)
+  a: Float64Array;                // and that is changing (6)
+}
+export const node = (m: number, I: ArrayLike<number>): Node => ({ m, I, q: new Float64Array(6), v: new Float64Array(6), a: new Float64Array(6) });
+
+export interface Joint {
+  a: number; b: number;           // the two nodes it joins (b = -1: the ground)
+  ra: Vec3; rb: Vec3;             // from each node's centre to the fixing (for the ground: anything)
+  n: Vec3; t: Vec3;               // the way it faces, from a towards b; the way it runs, along the two parts
+  kn: number; ks: number;         // stiffness along n (pull and push), and across it, N/m
+  len: number; wide: number;      // how long and how wide a patch it holds, m
+  T: number; V: number;           // what it carries, pulled and across, N (its strength against being levered follows from its size)
+  grip: number;                   // friction between the two where they are pressed together
+  give: number;                   // how far it can be dragged before it lets go, m
+  left: number;                   // what is left of its strength, 0..1 (fire, wear)
+  foot: boolean;                  // not a fixing: something standing on the ground. It presses and grips, and lifts off freely
+  // ---- state, carried from step to step
+  p: Float64Array;                // permanent set, in its own axes: 3 of movement, 3 of turn
+  slip: number;                   // how far the worst-off fastener has been dragged in all, m
+  press: number;                  // how hard the two were pressed together at the end of the last step, N: what friction and bearing go by
+  // ---- results
+  F: Vec3; Mo: Vec3;              // force and moment it puts on a, in the assembly's frame
+  tension: number; shear: number; moment: number; util: number;
+  pull: number; push: number;     // tension and shear as shares of its strength (what is left of `util` is levering)
+  gone: boolean;                  // it has let go (the caller takes it out)
+}
+export const joint = (j: Pick<Joint, 'a' | 'b' | 'ra' | 'rb' | 'n' | 't' | 'kn' | 'ks' | 'len' | 'wide' | 'T' | 'V' | 'grip' | 'give'> & Partial<Joint>): Joint =>
+  ({ left: 1, foot: false, ...j, p: new Float64Array(6), slip: 0, press: 0, F: [0, 0, 0], Mo: [0, 0, 0], tension: 0, shear: 0, moment: 0, util: 0, pull: 0, push: 0, gone: false });
+
+const G = 9.81;
+// Newmark: a little numerical damping (about 3% at 6 Hz), so that what is too quick for the time step dies away instead of ringing
+const GAMMA = 0.6, BETA = 0.3025;
+const VISCOUS = 0.0021;           // stiffness-proportional damping, s: 4% of critical at 6 Hz, as measured in timber houses
+const AIRY = 0.4;                 // mass-proportional damping, 1/s
+const SOFT = 0.02, OPEN = 1e-4;   // the stiffness left in a fixing while it gives, and in a foot that has lifted off, as a share of what it had
+const EASE = 0.4;                 // a pressed joint resists being levered open up to its pressure times this share of its length
+
+export interface Structure {
+  nodes: Node[]; joints: Joint[]; dt: number;
+  settle(f: Float64Array): void;                      // as built: at rest under these loads, nothing in motion
+  ease(e: number): void;                              // a fixing put in just now, between parts that may already have moved: it carries nothing yet
+  step(f: Float64Array): boolean;                     // one step of dt under these loads; true if a fixing let go
+  stats: { blocks: number; factors: number; its: number };
+}
+
+export function createStructure(nodes: Node[], joints: Joint[], dt: number): Structure {
+  const n = nodes.length, m = joints.length;
+
+  // ---------- the order in which to eliminate the nodes: always the one with fewest neighbours left (minimum degree) ----------
+  const near: Set<number>[] = nodes.map(() => new Set());
+  for (const j of joints) if (j.b >= 0 && j.a !== j.b) { near[j.a].add(j.b); near[j.b].add(j.a); }
+  const order = new Int32Array(n), place = new Int32Array(n).fill(-1);
+  const cols: number[][] = [];                        // for each step, the nodes still to come that it touches
+  {
+    const live = near.map((s) => new Set(s)), buckets: Set<number>[] = [];
+    const put = (i: number) => { const d = live[i].size; (buckets[d] ??= new Set()).add(i); }, take = (i: number, d: number) => { buckets[d]?.delete(i); };
+    for (let i = 0; i < n; i++) put(i);
+    for (let k = 0; k < n; k++) {
+      let d = 0; while (!buckets[d]?.size) d++;
+      const i = buckets[d].values().next().value as number; take(i, d); order[k] = i; place[i] = k;
+      const nb = Array.from(live[i]);
+      for (const a of nb) { take(a, live[a].size); live[a].delete(i); }
+      for (let x = 0; x < nb.length; x++) for (let y = x + 1; y < nb.length; y++) { live[nb[x]].add(nb[y]); live[nb[y]].add(nb[x]); }
+      for (const a of nb) put(a);
+      cols.push(nb);
+    }
+  }
+  // where every block below the diagonal is kept, column by column, and the list of updates the factorisation makes
+  const at = new Map<number, number>(), colPtr = new Int32Array(n + 1), rowOf: number[] = [];
+  for (let k = 0; k < n; k++) {
+    const rows = cols[k].map((i) => place[i]).sort((x, y) => x - y);
+    for (const r of rows) { at.set(r * n + k, rowOf.length); rowOf.push(r); }
+    colPtr[k + 1] = rowOf.length;
+  }
+  const nb = rowOf.length, rows = Int32Array.from(rowOf);
+  const upd: number[] = [], updPtr = new Int32Array(n + 1);      // [target block or -1 - diagonal, block i, block j]
+  for (let k = 0; k < n; k++) {
+    for (let x = colPtr[k]; x < colPtr[k + 1]; x++) for (let y = colPtr[k]; y <= x; y++) upd.push(x === y ? -1 - rows[x] : at.get(rows[x] * n + rows[y])!, x, y);
+    updPtr[k + 1] = upd.length / 3;
+  }
+  const up = Int32Array.from(upd), Lo = new Float64Array(36 * nb), Dg = new Float64Array(36 * n);
+
+  // ---------- each fixing's geometry: G takes the movement of its two nodes to its own stretch and turn (6 x 6 each) ----------
+  const Ga = new Float64Array(36 * m), Gb = new Float64Array(36 * m), D = new Float64Array(6 * m), R = new Float64Array(9 * m), cap = new Float64Array(3 * m), soft = new Uint8Array(m), inK = new Uint8Array(m).fill(255);
+  const pa = new Int32Array(m), pb = new Int32Array(m), off = new Int32Array(m);
+  joints.forEach((j, e) => {
+    const [nx, ny, nz] = j.n; let [tx, ty, tz] = j.t;
+    const d = nx * tx + ny * ty + nz * tz; tx -= d * nx; ty -= d * ny; tz -= d * nz; let l = Math.hypot(tx, ty, tz);
+    if (l < 1e-6) { if (Math.abs(nx) < 0.8) { tx = 0; ty = nz; tz = -ny; } else { tx = -nz; ty = 0; tz = nx; } l = Math.hypot(tx, ty, tz); }
+    tx /= l; ty /= l; tz /= l;
+    const ax = [nx, ny, nz, tx, ty, tz, ny * tz - nz * ty, nz * tx - nx * tz, nx * ty - ny * tx];
+    R.set(ax, 9 * e);
+    for (let r = 0; r < 3; r++) {
+      const [x, y, z] = [ax[3 * r], ax[3 * r + 1], ax[3 * r + 2]];
+      for (let c = 0; c < 3; c++) { Ga[36 * e + 6 * r + c] = -ax[3 * r + c]; Gb[36 * e + 6 * r + c] = ax[3 * r + c]; Ga[36 * e + 6 * (r + 3) + c + 3] = -ax[3 * r + c]; Gb[36 * e + 6 * (r + 3) + c + 3] = ax[3 * r + c]; }
+      // row . (theta x r) = theta . (r x row)
+      const w = (g: Float64Array, q: Vec3, s: number) => { g[36 * e + 6 * r + 3] = s * (q[1] * z - q[2] * y); g[36 * e + 6 * r + 4] = s * (q[2] * x - q[0] * z); g[36 * e + 6 * r + 5] = s * (q[0] * y - q[1] * x); };
+      w(Ga, j.ra, -1); w(Gb, j.rb, 1);
+    }
+    // turning about n twists it (across the patch, in shear); about t opens it across its width; about s opens it along its length
+    const L2 = j.len * j.len / 12, W2 = j.wide * j.wide / 12;
+    D.set(j.foot ? [j.kn, j.ks, j.ks, 0, 0, 0] : [j.kn, j.ks, j.ks, j.ks * (L2 + W2), j.kn * W2, j.kn * L2], 6 * e);
+    // levered along its length, across its width, or twisted: the fasteners at the far edge do the work
+    cap.set([j.V * Math.max(Math.hypot(j.len, j.wide) / 3, 0.03), j.T * Math.max(j.wide / 3, 0.015), j.T * Math.max(j.len / 3, 0.03)], 3 * e);
+    pa[e] = place[j.a]; pb[e] = j.b >= 0 ? place[j.b] : -1;
+    off[e] = j.b >= 0 ? (pa[e] > pb[e] ? at.get(pa[e] * n + pb[e])! : at.get(pb[e] * n + pa[e])!) : -1;
+  });
+
+  const cm = 1 / (BETA * dt * dt) + AIRY * GAMMA / (BETA * dt), ck = 1 + VISCOUS * GAMMA / (BETA * dt);
+  const stats = { blocks: nb + n, factors: 0, its: 0 };
+
+  // ---------- assemble and factorise: L Lt = M cm + K ck ----------
+  function factor(inertia: number, viscous: number) {
+    stats.factors++;
+    Lo.fill(0); Dg.fill(0);
+    for (let k = 0; k < n; k++) {
+      const o = nodes[order[k]], d = 36 * k;
+      Dg[d] = Dg[d + 7] = Dg[d + 14] = o.m * inertia;
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) Dg[d + 6 * (r + 3) + c + 3] = o.I[3 * r + c] * inertia;
+    }
+    const K = new Float64Array(6);
+    for (let e = 0; e < m; e++) {
+      // 0: holding, 1: giving, 2: a foot off the ground, 3: a foot sliding
+      const s = (soft[e] === 1 ? SOFT : soft[e] === 2 ? OPEN : 1) * viscous; for (let r = 0; r < 6; r++) K[r] = D[6 * e + r] * s; if (soft[e] === 3) { K[1] *= SOFT; K[2] *= SOFT; }
+      const g = 36 * e, da = 36 * pa[e];
+      for (let r = 0; r < 6; r++) { const k = K[r]; for (let i = 0; i < 6; i++) { const x = k * Ga[g + 6 * r + i]; if (x) for (let j = 0; j < 6; j++) Dg[da + 6 * i + j] += x * Ga[g + 6 * r + j]; } }
+      if (pb[e] < 0) continue;
+      const db = 36 * pb[e], o = 36 * off[e], hi = pa[e] > pb[e] ? Ga : Gb, lo = pa[e] > pb[e] ? Gb : Ga;
+      for (let r = 0; r < 6; r++) { const k = K[r]; for (let i = 0; i < 6; i++) {
+        const x = k * Gb[g + 6 * r + i], y = k * hi[g + 6 * r + i];
+        for (let j = 0; j < 6; j++) { Dg[db + 6 * i + j] += x * Gb[g + 6 * r + j]; Lo[o + 6 * i + j] += y * lo[g + 6 * r + j]; }
+      } }
+    }
+    for (let k = 0; k < n; k++) {
+      const d = 36 * k;
+      for (let c = 0; c < 6; c++) {                   // the diagonal block, in place
+        let s = Dg[d + 7 * c]; for (let j = 0; j < c; j++) s -= Dg[d + 6 * c + j] * Dg[d + 6 * c + j];
+        const l = Math.sqrt(s > 1e-9 ? s : 1e-9); Dg[d + 7 * c] = l;
+        for (let r = c + 1; r < 6; r++) { let t = Dg[d + 6 * r + c]; for (let j = 0; j < c; j++) t -= Dg[d + 6 * r + j] * Dg[d + 6 * c + j]; Dg[d + 6 * r + c] = t / l; }
+      }
+      const l00 = 1 / Dg[d], l10 = Dg[d + 6], l11 = 1 / Dg[d + 7], l20 = Dg[d + 12], l21 = Dg[d + 13], l22 = 1 / Dg[d + 14], l30 = Dg[d + 18], l31 = Dg[d + 19], l32 = Dg[d + 20], l33 = 1 / Dg[d + 21],
+        l40 = Dg[d + 24], l41 = Dg[d + 25], l42 = Dg[d + 26], l43 = Dg[d + 27], l44 = 1 / Dg[d + 28], l50 = Dg[d + 30], l51 = Dg[d + 31], l52 = Dg[d + 32], l53 = Dg[d + 33], l54 = Dg[d + 34], l55 = 1 / Dg[d + 35];
+      for (let b = 36 * colPtr[k], end = 36 * colPtr[k + 1]; b < end; b += 6) {      // each row of the blocks under it
+        const x0 = Lo[b] * l00, x1 = (Lo[b + 1] - x0 * l10) * l11, x2 = (Lo[b + 2] - x0 * l20 - x1 * l21) * l22, x3 = (Lo[b + 3] - x0 * l30 - x1 * l31 - x2 * l32) * l33,
+          x4 = (Lo[b + 4] - x0 * l40 - x1 * l41 - x2 * l42 - x3 * l43) * l44;
+        Lo[b] = x0; Lo[b + 1] = x1; Lo[b + 2] = x2; Lo[b + 3] = x3; Lo[b + 4] = x4; Lo[b + 5] = (Lo[b + 5] - x0 * l50 - x1 * l51 - x2 * l52 - x3 * l53 - x4 * l54) * l55;
+      }
+      for (let u = updPtr[k]; u < updPtr[k + 1]; u++) {
+        const t = up[3 * u], x = 36 * up[3 * u + 1], y = 36 * up[3 * u + 2], T = t < 0 ? Dg : Lo, o = t < 0 ? 36 * (-1 - t) : 36 * t;
+        for (let r = 0; r < 6; r++) {
+          const i = x + 6 * r, w = o + 6 * r, a0 = Lo[i], a1 = Lo[i + 1], a2 = Lo[i + 2], a3 = Lo[i + 3], a4 = Lo[i + 4], a5 = Lo[i + 5];
+          T[w] -= a0 * Lo[y] + a1 * Lo[y + 1] + a2 * Lo[y + 2] + a3 * Lo[y + 3] + a4 * Lo[y + 4] + a5 * Lo[y + 5];
+          T[w + 1] -= a0 * Lo[y + 6] + a1 * Lo[y + 7] + a2 * Lo[y + 8] + a3 * Lo[y + 9] + a4 * Lo[y + 10] + a5 * Lo[y + 11];
+          T[w + 2] -= a0 * Lo[y + 12] + a1 * Lo[y + 13] + a2 * Lo[y + 14] + a3 * Lo[y + 15] + a4 * Lo[y + 16] + a5 * Lo[y + 17];
+          T[w + 3] -= a0 * Lo[y + 18] + a1 * Lo[y + 19] + a2 * Lo[y + 20] + a3 * Lo[y + 21] + a4 * Lo[y + 22] + a5 * Lo[y + 23];
+          T[w + 4] -= a0 * Lo[y + 24] + a1 * Lo[y + 25] + a2 * Lo[y + 26] + a3 * Lo[y + 27] + a4 * Lo[y + 28] + a5 * Lo[y + 29];
+          T[w + 5] -= a0 * Lo[y + 30] + a1 * Lo[y + 31] + a2 * Lo[y + 32] + a3 * Lo[y + 33] + a4 * Lo[y + 34] + a5 * Lo[y + 35];
+        }
+      }
+    }
+    inK.set(soft);
+  }
+  const y = new Float64Array(6 * n);
+  function solve(r: Float64Array, x: Float64Array) {        // r and x are in the nodes' own order
+    for (let k = 0; k < n; k++) { const o = 6 * order[k]; for (let c = 0; c < 6; c++) y[6 * k + c] = r[o + c]; }
+    for (let k = 0; k < n; k++) {
+      const d = 36 * k, o = 6 * k;
+      for (let c = 0; c < 6; c++) { let s = y[o + c]; for (let j = 0; j < c; j++) s -= Dg[d + 6 * c + j] * y[o + j]; y[o + c] = s / Dg[d + 7 * c]; }
+      for (let b = colPtr[k]; b < colPtr[k + 1]; b++) { const w = 6 * rows[b], l = 36 * b; for (let r2 = 0; r2 < 6; r2++) { const i = l + 6 * r2; y[w + r2] -= Lo[i] * y[o] + Lo[i + 1] * y[o + 1] + Lo[i + 2] * y[o + 2] + Lo[i + 3] * y[o + 3] + Lo[i + 4] * y[o + 4] + Lo[i + 5] * y[o + 5]; } }
+    }
+    for (let k = n - 1; k >= 0; k--) {
+      const d = 36 * k, o = 6 * k;
+      for (let b = colPtr[k]; b < colPtr[k + 1]; b++) { const w = 6 * rows[b], l = 36 * b; for (let r2 = 0; r2 < 6; r2++) { const v = y[w + r2], i = l + 6 * r2; y[o] -= Lo[i] * v; y[o + 1] -= Lo[i + 1] * v; y[o + 2] -= Lo[i + 2] * v; y[o + 3] -= Lo[i + 3] * v; y[o + 4] -= Lo[i + 4] * v; y[o + 5] -= Lo[i + 5] * v; } }
+      for (let c = 5; c >= 0; c--) { let s = y[o + c]; for (let j = c + 1; j < 6; j++) s -= Dg[d + 6 * j + c] * y[o + j]; y[o + c] = s / Dg[d + 7 * c]; }
+    }
+    for (let k = 0; k < n; k++) { const o = 6 * order[k]; for (let c = 0; c < 6; c++) x[o + c] = y[6 * k + c]; }
+  }
+
+  // ---------- what every fixing carries for a given movement; past its strength it gives ----------
+  const q = new Float64Array(6 * n), v = new Float64Array(6 * n), acc = new Float64Array(6 * n), res = new Float64Array(6 * n), dq = new Float64Array(6 * n), q0 = new Float64Array(6 * n), v0 = new Float64Array(6 * n);
+  const loc = new Float64Array(6 * m), set = new Float64Array(6 * m), drag = new Float64Array(m);       // forces in each fixing's own axes, its set, how far it was dragged this step
+  function forces(damped: boolean, give: boolean) {
+    for (let e = 0; e < m; e++) {
+      const j = joints[e], ia = 6 * j.a, ib = 6 * j.b, g = 36 * e, o = 6 * e;
+      let f0 = 0, f1 = 0, f2 = 0, f3 = 0, f4 = 0, f5 = 0;
+      for (let r = 0; r < 6; r++) {
+        let s = 0, w = 0;
+        for (let c = 0; c < 6; c++) { s += Ga[g + 6 * r + c] * q[ia + c]; if (damped) w += Ga[g + 6 * r + c] * v[ia + c]; }
+        if (ib >= 0) for (let c = 0; c < 6; c++) { s += Gb[g + 6 * r + c] * q[ib + c]; if (damped) w += Gb[g + 6 * r + c] * v[ib + c]; }
+        const f = D[o + r] * (s - j.p[r] + VISCOUS * w);
+        if (r === 0) f0 = f; else if (r === 1) f1 = f; else if (r === 2) f2 = f; else if (r === 3) f3 = f; else if (r === 4) f4 = f; else f5 = f;
+      }
+      if (j.foot) {
+        // standing on the ground: it can only press, and it slides when pushed across harder than it grips
+        soft[e] = 0; drag[e] = 0; for (let r = 0; r < 6; r++) set[o + r] = 0;
+        if (f0 >= 0) { set[o + 1] = f1 / D[o + 1]; set[o + 2] = f2 / D[o + 2]; f0 = f1 = f2 = 0; soft[e] = 2; }
+        else { const sh = Math.hypot(f1, f2), most = j.press * j.grip; if (sh > most) { const k = most / sh; set[o + 1] = f1 * (1 - k) / D[o + 1]; set[o + 2] = f2 * (1 - k) / D[o + 2]; f1 *= k; f2 *= k; soft[e] = 3; } }
+        loc[o] = f0; loc[o + 1] = f1; loc[o + 2] = f2; loc[o + 3] = loc[o + 4] = loc[o + 5] = 0; continue;
+      }
+      // Pressed together, the two parts bear on each other and grip: friction takes shear first, and the pressure can shift
+      // towards one edge to resist a moment before any fastener is pulled. What is left over falls to the fasteners.
+      const press = j.press, sh = Math.hypot(f1, f2), hold = j.grip * press, e3 = hold * (j.len + j.wide) / 4, e4 = EASE * j.wide * press, e5 = EASE * j.len * press;
+      const a3 = Math.abs(f3), a4 = Math.abs(f4), a5 = Math.abs(f5), te = f0 > 0 ? f0 : 0, ve = sh > hold ? sh - hold : 0, m3 = a3 > e3 ? a3 - e3 : 0, m4 = a4 > e4 ? a4 - e4 : 0, m5 = a5 > e5 ? a5 - e5 : 0;
+      const worn = j.left * (1 - 0.5 * Math.min(1, j.slip / j.give) ** 2);       // a fastener that has been dragged holds less
+      const u = (Math.hypot(te / j.T, ve / j.V) + m3 / cap[3 * e] + m4 / cap[3 * e + 1] + m5 / cap[3 * e + 2]) / Math.max(worn, 1e-3);
+      j.util = u; soft[e] = 0; drag[e] = 0; for (let r = 0; r < 6; r++) set[o + r] = 0;
+      let k = 1;
+      if (u > 1 && give) {
+        // it gives: what it carries is brought back to its strength, and the difference has gone into dragging it
+        k = 1 / u; const ks = sh > 0 ? (ve * k + Math.min(sh, hold)) / sh : 1, n0 = te ? f0 * k : f0, n1 = f1 * ks, n2 = f2 * ks,
+          n3 = Math.sign(f3) * (m3 * k + Math.min(a3, e3)), n4 = Math.sign(f4) * (m4 * k + Math.min(a4, e4)), n5 = Math.sign(f5) * (m5 * k + Math.min(a5, e5));
+        set[o] = (f0 - n0) / D[o]; set[o + 1] = (f1 - n1) / D[o + 1]; set[o + 2] = (f2 - n2) / D[o + 2]; set[o + 3] = (f3 - n3) / D[o + 3]; set[o + 4] = (f4 - n4) / D[o + 4]; set[o + 5] = (f5 - n5) / D[o + 5];
+        f0 = n0; f1 = n1; f2 = n2; f3 = n3; f4 = n4; f5 = n5; soft[e] = 1;
+        drag[e] = Math.hypot(set[o], set[o + 1], set[o + 2]) + Math.hypot(set[o + 3] * j.len / 2, set[o + 4] * j.wide / 2, set[o + 5] * j.len / 2);
+      }
+      j.tension = te * k; j.shear = ve * k; j.moment = Math.hypot(m3, m4, m5) * k; j.pull = te * k / j.T; j.push = ve * k / j.V;
+      loc[o] = f0; loc[o + 1] = f1; loc[o + 2] = f2; loc[o + 3] = f3; loc[o + 4] = f4; loc[o + 5] = f5;
+    }
+  }
+  // the loads less the inertia plus what the fixings put on each node: nothing, when the step is solved
+  function residual(f: Float64Array, moving: boolean) {
+    for (let i = 0; i < n; i++) {
+      const o = nodes[i], k = 6 * i, I = o.I;
+      if (!moving) { for (let c = 0; c < 6; c++) res[k + c] = f[k + c]; continue; }
+      const a = [0, 0, 0, 0, 0, 0]; for (let c = 0; c < 6; c++) a[c] = acc[k + c] + AIRY * v[k + c];
+      res[k] = f[k] - o.m * a[0]; res[k + 1] = f[k + 1] - o.m * a[1]; res[k + 2] = f[k + 2] - o.m * a[2];
+      res[k + 3] = f[k + 3] - I[0] * a[3] - I[1] * a[4] - I[2] * a[5]; res[k + 4] = f[k + 4] - I[3] * a[3] - I[4] * a[4] - I[5] * a[5]; res[k + 5] = f[k + 5] - I[6] * a[3] - I[7] * a[4] - I[8] * a[5];
+    }
+    // the force on a node is minus the gradient of the stretch it causes, times the force in the fixing
+    for (let e = 0; e < m; e++) {
+      const ia = 6 * joints[e].a, ib = 6 * joints[e].b, g = 36 * e, o = 6 * e;
+      for (let r = 0; r < 6; r++) { const s = loc[o + r]; if (!s) continue; for (let c = 0; c < 6; c++) { res[ia + c] -= Ga[g + 6 * r + c] * s; if (ib >= 0) res[ib + c] -= Gb[g + 6 * r + c] * s; } }
+    }
+  }
+  function out() {                                          // the forces back in the assembly's frame, for whoever wants them
+    for (let e = 0; e < m; e++) {
+      const j = joints[e], o = 6 * e, r = 9 * e;
+      for (let c = 0; c < 3; c++) { j.F[c] = R[r + c] * loc[o] + R[r + 3 + c] * loc[o + 1] + R[r + 6 + c] * loc[o + 2]; j.Mo[c] = R[r + c] * loc[o + 3] + R[r + 3 + c] * loc[o + 4] + R[r + 6 + c] * loc[o + 5]; }
+    }
+  }
+  const bear = () => { for (let e = 0; e < m; e++) joints[e].press = Math.max(0, -loc[6 * e]); };
+  const load = (from: 'q' | 'v' | 'a', to: Float64Array) => { for (let i = 0; i < n; i++) to.set(nodes[i][from], 6 * i); };
+  const small = (f: Float64Array, tight: number) => {                      // is what is left over nothing to speak of?
+    for (let i = 0; i < n; i++) { const k = 6 * i, w = tight * (nodes[i].m * G + Math.abs(f[k]) + Math.abs(f[k + 1]) + Math.abs(f[k + 2])) + 100 * tight; for (let c = 0; c < 6; c++) if (Math.abs(res[k + c]) > w) return false; }
+    return true;
+  };
+
+  function settle(f: Float64Array) {
+    // As it stands when it has been built and left: the loads are on, nothing is moving. A trace of inertia keeps an assembly that is
+    // not held to the ground from drifting off (its loads add up to nothing anyway).
+    soft.fill(0); for (let i = 0; i < n; i++) { nodes[i].v.fill(0); nodes[i].a.fill(0); }
+    load('q', q); v.fill(0); acc.fill(0);
+    for (let it = 0; it < 16; it++) {
+      forces(false, true); bear(); forces(false, true); residual(f, false); if (it && small(f, 1e-6)) break;
+      let same = true; for (let e = 0; e < m; e++) if (soft[e] !== inK[e]) { same = false; break; }
+      if (!it || !same) factor(20, 1);
+      solve(res, dq); for (let k = 0; k < q.length; k++) q[k] += dq[k];
+    }
+    forces(false, true);
+    for (let e = 0; e < m; e++) for (let r = 0; r < 6; r++) joints[e].p[r] += set[6 * e + r];        // (settling in does not wear a fixing)
+    bear();
+    for (let i = 0; i < n; i++) for (let c = 0; c < 6; c++) nodes[i].q[c] = q[6 * i + c];
+    out(); inK.fill(255);
+  }
+
+  function ease(e: number) {
+    const j = joints[e], g = 36 * e;
+    for (let r = 0; r < 6; r++) { let s = 0; for (let c = 0; c < 6; c++) { s += Ga[g + 6 * r + c] * nodes[j.a].q[c]; if (j.b >= 0) s += Gb[g + 6 * r + c] * nodes[j.b].q[c]; } j.p[r] = s; }
+  }
+
+  function step(f: Float64Array): boolean {
+    load('q', q0); load('v', v0); load('a', acc);
+    // where it would get to with no change of acceleration forced on it: the starting guess, and Newmark's history terms
+    for (let k = 0; k < q.length; k++) { q0[k] += dt * v0[k] + dt * dt * (0.5 - BETA) * acc[k]; v0[k] += dt * (1 - GAMMA) * acc[k]; }
+    load('q', q);
+    const move = () => { for (let k = 0; k < q.length; k++) { acc[k] = (q[k] - q0[k]) / (BETA * dt * dt); v[k] = v0[k] + GAMMA * dt * acc[k]; } };
+    let it = 0, was = Infinity;
+    for (; it < 8; it++) {
+      move(); forces(true, true); residual(f, true);
+      if (it && small(f, 2e-4)) break;
+      // further off than before: that was too big a step (a foot has just lifted, or come down). Take half of it back.
+      let off2 = 0; for (let i = 0; i < n; i++) { const k = 6 * i, w = nodes[i].m; off2 += (res[k] * res[k] + res[k + 1] * res[k + 1] + res[k + 2] * res[k + 2]) / w; }
+      if (it > 1 && off2 > 4 * was && it < 7) { for (let k = 0; k < q.length; k++) { dq[k] *= 0.5; q[k] -= dq[k]; } was = off2; continue; }
+      was = off2;
+      let same = true; for (let e = 0; e < m; e++) if (soft[e] !== inK[e]) { same = false; break; }
+      if (!same && it < 5) factor(cm, ck);
+      solve(res, dq); for (let k = 0; k < q.length; k++) q[k] += dq[k];
+    }
+    stats.its = it; move(); forces(true, true); out(); bear();
+    let gone = false;
+    for (let e = 0; e < m; e++) {
+      const j = joints[e]; if (!soft[e]) continue;
+      if (j.foot) { for (let r = 0; r < 3; r++) j.p[r] += set[6 * e + r]; continue; }
+      for (let r = 0; r < 6; r++) j.p[r] += set[6 * e + r];
+      j.slip += drag[e]; if (j.slip > j.give) { j.gone = true; gone = true; }
+    }
+    for (let i = 0; i < n; i++) { const o = nodes[i], k = 6 * i; for (let c = 0; c < 6; c++) { o.q[c] = q[k + c]; o.v[c] = v[k + c]; o.a[c] = acc[k + c]; } }
+    return gone;
+  }
+  return { nodes, joints, dt, settle, ease, step, stats };
+}

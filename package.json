@@ -15,7 +15,8 @@
     "test:lab": "node tools/lab/tests/physics.test.mjs"
   },
   "dependencies": {
-    "@dimforge/rapier3d-compat": "0.14.0",
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "@dimforge/rapier3d-simd-compat": "0.21.0",
     "@supabase/ssr": "0.5.1",
     "@supabase/supabase-js": "2.45.1",
     "@upstash/ratelimit": "1.2.1",
