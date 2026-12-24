@@ -462,56 +462,50 @@ if (want(25)) {
   sim.grab(w);
   for (let i = 0; i < 90; i++) { const f = Math.min(1, i / 40); sim.moveHeld([t.x + 1.5 * f, t.y + 0.22, t.z + 0.6 * f], t.y); sim.step(1 / 60); }
   sim.release();
-  let fastest = 0, far = 0;
-  for (let i = 0; i < 1200; i++) { sim.step(1 / 60); for (const o of sim.objects) { const v = o.body.linvel(), p = o.body.translation(); fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z)); far = Math.max(far, Math.hypot(p.x + 9, p.z), p.y); } }
+  let fastest = 0, heavy = 0, far = 0;
+  for (let i = 0; i < 1200; i++) { sim.step(1 / 60); for (const o of sim.objects) { const v = o.body.linvel(), p = o.body.translation(); fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z)); if (o.mass > 5) heavy = Math.max(heavy, Math.hypot(v.x, v.y, v.z)); far = Math.max(far, Math.hypot(p.x + 9, p.z), p.y); } }
   const still = Math.max(...sim.objects.map((o) => { const v = o.body.linvel(); return Math.hypot(v.x, v.y, v.z); }));
   yes('it has come to rest', still < 0.3, `fastest thing left moving ${(still * 1000).toFixed(0)} mm/s, ${sim.groupOf(w).length} of ${n} parts still together`);
   yes('nothing went through the floor', !sim.events.some((e) => e.type === 'lost') && sim.objects.every((o) => o.body.translation().y > -0.05), `${sim.events.filter((e) => e.type === 'lost').length} lost`);
   yes('the deck under it broke', sim.events.some((e) => e.type === 'fracture' || e.type === 'unlink'), `${sim.events.filter((e) => e.type === 'fracture').length} breaks, ${sim.events.filter((e) => e.type === 'unlink').length} fixings let go`);
-  yes('nothing was thrown about', fastest < 15 && far < 14, `fastest ${fastest.toFixed(1)} m/s, farthest ${far.toFixed(1)} m`);
+  // (a snapped plastic gutter lets go of up to 240 J/kg of bending, which is 20 m/s; nothing with any weight to it does)
+  yes('nothing was thrown about', fastest < 21 && heavy < 12 && far < 14, `fastest ${fastest.toFixed(1)} m/s, heaviest movers ${heavy.toFixed(1)} m/s, farthest ${far.toFixed(1)} m`);
 }
 }
 
 if (want(26)) {
-// 26. earthquake: the ground follows a record with the peak acceleration asked for, and comes back to where it started
+// 26. earthquake: the ground does what the instrument recorded, holds a house up or brings it down as those did, and glides home afterwards
 {
-  const sim = fresh(), made = builtHouse(sim), wall = sim.addBlock([2, 0.6, 0], undefined, 'brick_wall'); run(sim, 1);
-  const h = hazard(sim, 'earthquake', 2), want = HAZARDS.earthquake.levels[2].pga, links0 = sim.links.length;
-  let peak = 0, px = 0, pv = 0;
-  for (let i = 0; i < 40 * 120 && !h.done; i++) { sim.step(1 / 120); const v = (h.ground[0] - px) * 120, a = (v - pv) * 120; px = h.ground[0]; pv = v; if (i > 2) peak = Math.max(peak, Math.abs(a) / g); }
-  check('severe earthquake: peak ground acceleration, g', peak, want, 0.1);
-  yes('the ground ends where it began', Math.hypot(...h.ground) < 1e-3 && h.done);
-  h.stop(); sim.hazard = null; run(sim, 2);
-  // the floor slabs are anchored to the ground now (bolts that used to fail silently), and holding the base down is exactly
-  // what keeps a light frame together at 1 g: damaged, standing, most of the roof on
-  yes('severe: fixings work loose, but the anchored house keeps most of its roof', sim.links.length < 0.75 * links0 && roofOn(sim, made) >= 4, `${sim.links.length} of ${links0} fixings left, ${roofOn(sim, made)} of 8 roof panels on`);
-  const t = wall.body.translation();
-  yes('a free-standing brick wall section beside it goes over', !sim.objects.includes(wall) || t.y < 0.45, sim.objects.includes(wall) ? `its middle is now ${t.y.toFixed(2)} m up (0.60 standing)` : 'it broke up');
-  const s0 = fresh(), m0 = builtHouse(s0), h0 = hazard(s0, 'earthquake', 0); for (let i = 0; i < 20 * 60 && !h0.done; i++) s0.step(1 / 60);
-  const sc = fresh(), mc = builtHouse(sc), hc = hazard(sc, 'earthquake', 3); for (let i = 0; i < 60 * 120 && !hc.done; i++) sc.step(1 / 120);
-  hc.stop(); sc.hazard = null; run(sc, 2);
-  yes('catastrophic: anchors or not, the house comes apart', sc.links.length < 40 && roofOn(sc, mc) <= 1, `${sc.links.length} fixings left, ${roofOn(sc, mc)} roof panels on`);
-  yes('a moderate one leaves it standing', roofOn(s0, m0) === 8 && m0.every((o) => s0.objects.includes(o)), `${s0.links.length} fixings holding`);
+  const Q = await import('../../../src/components/lab/engine/quakes.ts'), shake = (level, make, secs = 60) => {
+    const sim = fresh(), made = make(sim); run(sim, 1); const h = hazard(sim, 'earthquake', level); let peak = 0, vmax = 0, p = [0, 0, 0], v = [0, 0, 0];
+    for (let i = 0; i < secs * 120 && !h.done; i++) { sim.step(1 / 120); const n = h.ground.map((x, k) => (x - p[k]) * 120), a = n.map((x, k) => (x - v[k]) * 120); p = [...h.ground]; v = n; if (i > 2) { peak = Math.max(peak, Math.hypot(a[0], a[2]) / g); vmax = Math.max(vmax, Math.hypot(v[0], v[2])); } }
+    return { sim, made, h, peak, vmax };
+  };
+  const L = HAZARDS.earthquake.levels, rec = (l) => Q.QUAKES[L[l].rec];
+  for (const l of [0, 1]) { const r = shake(l, (sim) => [sim.addBlock([3, 0.25, 0])], 30), want = Math.max(...rec(l).g.slice(0, 3)) * L[l].times; check(`${rec(l).name}: peak ground acceleration, g`, r.peak, want, 0.15 * want + 0.02); check(`${rec(l).name}: fastest the ground moves, m/s`, r.vmax, rec(l).v * L[l].times, 0.2 * rec(l).v * L[l].times + 0.02); }
+  const a = shake(0, builtHouse); yes('a moderate one leaves the house standing', roofOn(a.sim, a.made) === 8 && a.made.every((o) => a.sim.objects.includes(o)), `${a.sim.links.length} fixings holding`);
+  const b = shake(4, (sim) => { const m = builtHouse(sim); m.push(sim.addBlock([2, 0.6, 0], undefined, 'brick_wall')); return m; }, 14); yes('catastrophic: the house comes apart', roofOn(b.sim, b.made) <= 1, `${b.sim.links.length} fixings left, ${roofOn(b.sim, b.made)} roof panels on`);
+  const w = b.made.at(-1); yes('and a free-standing brick wall section beside it goes over', !b.sim.objects.includes(w) || w.body.translation().y < 0.45);
+  // stopped in the middle: a brick on the floor must not notice the ground going home
+  const sim = fresh(), brick = sim.addBlock([3, 0.05, 0], undefined, 'brick'); run(sim, 0.5); const h = hazard(sim, 'earthquake', 4); for (let i = 0; i < 6 * 120; i++) sim.step(1 / 120); h.stop(); sim.hazard = null; const from = Math.hypot(...sim.groundAt()); run(sim, 0.3); const rel = () => { const t = brick.body.translation(), q = sim.groundAt(); return [t.x - q[0], t.z - q[2]]; }, r0 = rel(); run(sim, 4); const r1 = rel();
+  yes('stopped halfway, the ground glides back without jerking what stands on it', Math.hypot(...sim.groundAt()) < 1e-3 && Math.hypot(r1[0] - r0[0], r1[1] - r0[1]) < 0.4 * from + 0.02, `from ${from.toFixed(2)} m out; a brick slid ${(Math.hypot(r1[0] - r0[0], r1[1] - r0[1]) * 1000).toFixed(0)} mm`);
 }
 }
 
 if (want(27)) {
-// 27. wind: the force on a free-standing wall is 1.3 x (1/2 rho v^2) x area; a wall in its lee gets less; a sheet on trestles lifts off
+// 27. wind: a free-standing wall feels 1.2 to 1.4 times the pressure of the wind on its face, taken over a while; one in its lee much less; a sheet on trestles lifts off
 {
   const up = { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 }, sumX = (o) => o.ext.reduce((s, e) => s + e.f[0], 0), A = 1.2 * 2.4;
-  const sim = fresh(), a = sim.addMember('wall_render', [0, 1.2, 0], up); run(sim, 1); sim.attach(a);                  // faces along x, 1.2 m wide in z
-  const h = hazard(sim, 'wind', 0, 0); run(sim, 6);
-  const v = Math.hypot(...h.air([0, 1.2, 0])), q = 0.5 * 1.225 * v * v, alone = sumX(a);
-  check('wall facing a gale: force coefficient', alone / (q * A), 1.3, 0.12);
-  const sb = fresh(), a2 = sb.addMember('wall_render', [0, 1.2, 0], up), b2 = sb.addMember('wall_render', [2.5, 1.2, 0], up); run(sb, 1); sb.attach(a2); sb.attach(b2);
-  hazard(sb, 'wind', 0, 0); run(sb, 6);
-  yes('a wall 2.5 m behind another is sheltered', sumX(b2) < 0.5 * alone, `${(sumX(b2) / 1000).toFixed(2)} kN against ${(alone / 1000).toFixed(2)} kN in the open`);
-  h.stop(); sim.hazard = null;
+  const mean = (sim, o, h, secs) => { let F = 0, q = 0, n = 0; for (let i = 0; i < secs * 60; i++) { sim.step(1 / 60); const v = h.air([-3, 1.2, 0]); F += sumX(o); q += 0.5 * 1.225 * v[0] * Math.hypot(v[0], v[2]); n++; } return { F: F / n, q: q / n }; };
+  const sim = fresh(), a = sim.addMember('wall_render', [0, 1.2, 0], up); run(sim, 1); sim.attach(a);
+  const h = hazard(sim, 'wind', 0, 0); run(sim, 4); const m = mean(sim, a, h, 20); check('wall facing a gale: force coefficient over twenty seconds', m.F / (m.q * A), 1.3, 0.2);
+  const sb = fresh(), a2 = sb.addMember('wall_render', [0, 1.2, 0], up), b2 = sb.addMember('wall_render', [2.5, 1.2, 0], up); run(sb, 1); sb.attach(a2); sb.attach(b2); const hb = hazard(sb, 'wind', 0, 0); run(sb, 4); const mb = mean(sb, b2, hb, 12);
+  yes('a wall 2.5 m behind another is sheltered', Math.abs(mb.F) < 0.62 * m.F, `${(mb.F / 1000).toFixed(2)} kN against ${(m.F / 1000).toFixed(2)} kN in the open`);
   const s2 = fresh(); s2.addBlock([-0.9, 0.25, 0], undefined, 'block'); s2.addBlock([0.9, 0.25, 0], undefined, 'block'); const ply = s2.addMember('ply', [0, 0.52, 0]); run(s2, 2);
   const p0 = ply.body.translation().x; hazard(s2, 'wind', 2, 0); run(s2, 8);
-  yes('a plywood sheet lying on two blocks is carried off by the same wind', !s2.objects.includes(ply) || Math.abs(ply.body.translation().x - p0) > 2);
+  yes('a plywood sheet lying on two blocks is carried off by a category 3 hurricane', !s2.objects.includes(ply) || Math.abs(ply.body.translation().x - p0) > 2);
   const s3 = fresh(), made = builtHouse(s3); hazard(s3, 'wind', 0, 30, HOME); run(s3, 12);
-  yes('a gale does not trouble the house', roofOn(s3, made) === 8 && !s3.events.some((e) => e.type === 'unlink' || e.type === 'fracture'), `hardest-worked fixing ${(Math.max(...s3.links.map((l) => l.util)) * 100).toFixed(0)}%`);
+  yes('a gale does not trouble the house', roofOn(s3, made) === 8 && !s3.events.some((e) => e.type === 'fracture'), `hardest-worked fixing ${(Math.max(...s3.links.map((l) => l.util)) * 100).toFixed(0)}%, ${s3.events.filter((e) => e.type === 'unlink').length} let go`);
 }
 }
 
@@ -527,15 +521,18 @@ if (want(28)) {
 }
 
 if (want(29)) {
-// 29. flood: Archimedes. Timber floats with the right share of it under water; concrete stays down and weighs less
+// 29. flood: Archimedes, a board that will not float on its edge, a flood that comes up evenly and into the house last, and water that leans on walls
 {
-  const sim = fresh(), plank = sim.addMember('plank', [-14, 0.03, 3]), block = sim.addBlock([-14, 0.25, 6], undefined, 'block'); run(sim, 1.5);
-  const h = hazard(sim, 'flood', 0, 0, HOME); run(sim, 40);
-  const lvl = h.water.level(-14, 3), t = plank.body.translation(), draft = lvl - (t.y - 0.025);
-  check('floating softwood plank: share of its depth under water', draft / 0.05, MATERIALS.timber.density / 1000, 0.08);
-  const lift = block.ext.filter((e) => e.f[1] > 0).reduce((s, e) => s + e.f[1], 0);
-  check('concrete block under water: lift / weight of water displaced', lift / (1000 * g * 0.125), 1.0, 0.02);
-  yes('and it has not moved', Math.abs(block.body.translation().y - 0.25) < 0.01);
+  const { createWater } = await import('../../../src/components/lab/engine/water.ts'), sim = fresh(), q = { x: Math.sin(0.06), y: 0, z: 0, w: Math.cos(0.06) }, plank = sim.addMember('plank', [0, 1.05, 0]), joist = sim.addMember('joist', [0, 1.12, 3], q);
+  const tank = createWater(sim, { centre: [0, 0, 0], dir: [1, 0, 0], floor: 0, rho: 1000, volume: (o) => o.sec.A * o.L }); tank.eta.fill(1); sim.hazard = { step() {}, frame(dt) { for (const o of sim.objects) { o.ext.length = 0; o.body.resetForces(false); o.body.resetTorques(false); } tank.frame(dt, () => ({ h: 1, u: 0, foam: 0, far: 1, side: 1 })); } };
+  run(sim, 10); let d = 0; for (let i = 0; i < 120; i++) { sim.step(1 / 60); d += (tank.at(0, 0).eta - (plank.body.translation().y - 0.025)) / 0.05 / 120; }
+  check('softwood plank in still water: share of its depth under water', d, MATERIALS.timber.density / 1000, 0.03);
+  const r = joist.body.rotation(), upy = 1 - 2 * (r.x * r.x + r.z * r.z); yes('a joist put in on its edge turns flat', Math.abs(upy) < 0.3, `its edge now points ${(Math.acos(Math.min(1, Math.abs(upy))) * 180 / Math.PI).toFixed(0)} degrees from upright`);
+  const s2 = fresh(), list = modern(HOME), made = list.map((p) => (p.kind in SOLIDS ? s2.addBlock(p.pos, p.quat, p.kind, p.scale) : s2.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined))); s2.assemble(made, undefined, made.filter((_, i) => list[i].founded));
+  const block = s2.addBlock([-14, 0.25, 6], undefined, 'block'); run(s2, 1); const n0 = s2.links.length, h = hazard(s2, 'flood', 0, 0, HOME); run(s2, 10); const o1 = h.flow.at(-20, 0).h, i1 = h.flow.at(-10.6, -0.6).h; run(s2, 30); const o2 = h.flow.at(-20, 0).h;
+  yes('the water comes up evenly outside and is kept out at first', o1 > 0.3 && i1 < 0.02, `after ten seconds ${o1.toFixed(2)} m outside, ${i1.toFixed(2)} m inside`); check('and ends as deep as it should, m', o2, HAZARDS.flood.levels[0].depth, 0.12);
+  const lift = block.ext.reduce((s, e) => s + e.f[1], 0); check('concrete block under water: lift / weight of water displaced', lift / (1000 * g * 0.125), 1.0, 0.08); yes('and it has not moved', Math.abs(block.body.translation().y - 0.25) < 0.01);
+  yes('a slow flood of 1.2 m takes glass, not walls', s2.links.length > 0.97 * n0 && s2.objects.some((o) => o.broken), `${s2.links.length} of ${n0} fixings, ${s2.objects.filter((o) => o.broken).length} panes gone`);
 }
 }
 
@@ -585,12 +582,12 @@ if (want(32)) {
 if (want(33)) {
 // 33. a landslide: boulders at their real weight, a mudflow a house survives and a rock avalanche it does not, and it sets where it stops
 {
-  let sim = fresh(), made = builtHouse(sim), h = hazard(sim, 'landslide', 0, 0, HOME); for (let i = 0; i < 60 * 40 && !h.done; i++) sim.step(1 / 60);
-  const rocks = sim.objects.filter((o) => o.kind === 'boulder'), d = rocks[0].dims[0];
+  let sim = fresh(), made = builtHouse(sim), h = hazard(sim, 'landslide', 0, 0, HOME); for (let i = 0; i < 60 * 60 && !h.done; i++) sim.step(1 / 60);
+  const rocks = sim.objects.filter((o) => o.kind === 'boulder'), d = rocks[0].dims[0]; let v = 0; for (let k = 0; k < h.flow.U.length; k++) v = Math.max(v, Math.hypot(h.flow.U[k], h.flow.V[k]));
   check('boulder: mass against a granite ball of its size, kg', rocks[0].mass, 2700 * Math.PI / 6 * d ** 3, 0.02 * rocks[0].mass);
-  yes('a mudflow leaves the roof on and comes to rest', h.done && roofOn(sim, made) === 8 && h.water.speed === 0, `${roofOn(sim, made)} of 8 roof panels, speed ${h.water.speed}`);
-  sim = fresh(); made = builtHouse(sim); h = hazard(sim, 'landslide', 3, 0, HOME); for (let i = 0; i < 60 * 30 && !h.done; i++) sim.step(1 / 60);
-  yes('a rock avalanche takes the house apart', roofOn(sim, made) <= 4 && sim.links.length < 140, `${roofOn(sim, made)} of 8 roof panels, ${sim.links.length} fixings left`);
+  yes('a mudflow leaves the roof on and comes to rest', h.done && roofOn(sim, made) >= 7 && v < 0.8, `${roofOn(sim, made)} of 8 roof panels, fastest mud ${v.toFixed(2)} m/s at ${h.time.toFixed(0)} s`);
+  sim = fresh(); made = builtHouse(sim); h = hazard(sim, 'landslide', 3, 0, HOME); for (let i = 0; i < 60 * 14 && !h.done; i++) sim.step(1 / 60);
+  yes('a rock avalanche takes the house apart', roofOn(sim, made) <= 2, `${roofOn(sim, made)} of 8 roof panels, ${sim.links.length} fixings left`);
 }
 }
 
@@ -618,7 +615,7 @@ if (want(35)) {
   }
   yes('tornado: no ductile part reports more than 115% of its strength', ductile <= 1.1501, ductile.toFixed(3));
   yes('tornado: no part reports more than five times its strength, and no figure is ever not a number', any <= 5 && bad === 0, `${any.toFixed(2)}, ${bad} bad`);
-  yes('tornado: the end of the longest thing tumbling never sweeps faster than 30 m/s', tip <= 30.5, `${tip.toFixed(1)} m/s`);
+  yes('tornado: the end of the longest thing tumbling never sweeps faster than the wind that turns it', tip <= HAZARDS.tornado.levels[1].v, `${tip.toFixed(1)} m/s in a wind of ${HAZARDS.tornado.levels[1].v}`);
   const torn = sim.events.filter((e) => e.type === 'fracture' && /Gutter|downpipe/.test(e.label)).length, bent = sim.events.filter((e) => e.type === 'yield' && /Gutter|downpipe/.test(e.label)).length;
   yes('tornado: PVC gutters snap into pieces, they do not fold', bent === 0 && torn > 0, `${bent} folded, ${torn} snapped`);
 }

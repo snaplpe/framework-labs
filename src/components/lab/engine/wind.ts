@@ -47,7 +47,7 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
   }
   // ---- one part
   function look(o: Part, m: Memo, c: Vec3, ax: Vec3[], d: Vec3) {
-    m.at = frameNo; m.epoch = epoch; m.p = [...o.wp]; m.d = d; const h = o.half, built = o.cl.parts.length > 12; let front = 0, rear = 0; const leaf: { n: Vec3; p: Vec3; A: number }[] = [];
+    m.at = frameNo; m.epoch = epoch; m.p = [...o.wp]; m.d = d; const h = o.half, built = o.cl.parts.length > 12; const leaf: { n: Vec3; p: Vec3; A: number }[] = [];
     for (let i = 0; i < 3; i++) {
       const j = (i + 1) % 3, k = (i + 2) % 3, long = h[j] >= h[k] ? j : k, dA = 4 * h[j] * h[k] / 5; if (dA < 2e-4) continue; const see = [0, 0];
       for (const s of [0, 1]) for (let q = 0; q < 5; q++) {
@@ -59,7 +59,7 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
         // how far behind the windward edge of this surface it is: the pull is strongest there
         let edge = 3; if (Math.abs(co) < 0.8) { const e = unit([d[0] - co * n[0], d[1] - co * n[1], d[2] - co * n[2]]); for (const x of [0.2, 0.5, 0.9, 1.5]) { if (!cast(null as unknown as Part, [p[0] - e[0] * x + n[0] * 0.12, p[1] - e[1] * x + n[1] * 0.12, p[2] - e[2] * x + n[2] * 0.12], [-n[0], -n[1], -n[2]], 0.4)) { edge = x; break; } } } m.edge[id] = edge;
       }
-      if (see[0] * see[1] < 0 && dA * 5 > 0.15) { const s = see[1] > 0 ? 1 : -1; leaf.push({ n: [s * ax[i][0], s * ax[i][1], s * ax[i][2]], p: [...c], A: dA * 5 }); } void front; void rear;
+      if (see[0] * see[1] < 0 && dA * 5 > 0.15) { const s = see[1] > 0 ? 1 : -1; leaf.push({ n: [s * ax[i][0], s * ax[i][1], s * ax[i][2]], p: [...c], A: dA * 5 }); }
     }
     if (!shell || frameNo <= 2) { shell ??= []; const l = leaf.sort((x, y) => y.A - x.A)[0]; if (l && built && o.cl.anchored) shell.push({ o, ...l, home: [...o.wp] }); }
   }
@@ -83,11 +83,12 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
         const id = (2 * i + s) * 5 + e, see = m.see[id]; if (!see) continue; const sg = s ? 1 : -1, n: Vec3 = [sg * ax[i][0], sg * ax[i][1], sg * ax[i][2]], a = FR[e] * h[long], p: Vec3 = [c[0] + n[0] * h[i] + ax[long][0] * a, c[1] + n[1] * h[i] + ax[long][1] * a, c[2] + n[2] * h[i] + ax[long][2] * a];
         const u = big ? w.vel(p) : u0, r: Vec3 = [p[0] - o.wp[0], p[1] - o.wp[1], p[2] - o.wp[2]], rel: Vec3 = [u[0] - lv.x - (av.y * r[2] - av.z * r[1]), u[1] - lv.y - (av.z * r[0] - av.x * r[2]), u[2] - lv.z - (av.x * r[1] - av.y * r[0])], U = len(rel); if (U < 0.3) continue; const q0 = 0.5 * RHO * U * U, fall = w.drop ? w.drop(p) : 0; let P: number;         // pressure on the face, above that of the still air far off
         if (see === 2) P = cpi * q0 - fall * 0.45;                                            // in a room: a little air always leaks out
-        else { const Cs = o.cl.parts.length > 12 ? 0.62 + (big ? 0.55 : 0.95) * Math.exp(-m.edge[id] / 0.55) : 0.6, co = dot(n, rel) / U; P = cpe(co, Cs) * q0 * m.calm[id] - fall; if (o.cl.parts.length > 12 && !loose && n[1] > 0.25) lift += -P * n[1] * dA; }
+        else { const Cs = o.cl.parts.length > 12 ? 0.62 + (big ? 0.55 : 0.95) * Math.exp(-m.edge[id] / 0.55) : 0.6, co = dot(n, rel) / U; const calm = m.calm[id]; P = (cpe(co, Cs) * calm - (co < -0.3 ? 0.45 * (1 - calm) : 0)) * q0 - fall;          // (in the wake of something else the air pulls on every side alike)
+          if (o.cl.parts.length > 12 && !loose && n[1] > 0.25) lift += -P * n[1] * dA; }
         give(o, p, [-n[0] * P * dA, -n[1] * P * dA, -n[2] * P * dA]);
       }
     }
-    out.peak = Math.max(out.peak, lift / Math.max(1e-3, 4 * Math.max(h[0] * h[1], h[1] * h[2], h[0] * h[2]))); out.push += 0;
+    out.peak = Math.max(out.peak, lift / Math.max(1e-3, 4 * Math.max(h[0] * h[1], h[1] * h[2], h[0] * h[2])));
     // what is laid over a roof comes off when the pull on it has beaten its weight and its nails for a tenth of a second
     if (lift > 0 && o.cl.anchored) { let hold = 0; for (const l of o.links) { const b = l.a === o ? l.b : l.a; if (b && b.mat !== o.mat) hold += l.Tcap; } if (hold > 0 && o.mat.brittle && lift > 0.87 * o.mass * G + hold) { if ((m.over += dt) > 0.1) { m.over = 0; sim.detach(o); } } else m.over = Math.max(0, m.over - dt); }
   }
@@ -99,5 +100,5 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
       for (const o of sim.objects) if (!o.held && !o.ghost) load(o, dt); if (memos.size > sim.objects.length + 200) { const alive = new Set(sim.objects); memos.forEach((_, o) => { if (!alive.has(o)) memos.delete(o); }); }
     },
   };
-  void isMember; return out;
+  return out;
 }

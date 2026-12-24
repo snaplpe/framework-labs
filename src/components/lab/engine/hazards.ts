@@ -275,12 +275,12 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     // what shuts the water out floats higher than it is heavy: a car or a fridge for a minute or two, until it has filled
     const sealed: Record<string, number> = { fridge: 0.7, washer: 0.35, cooker: 0.3, drum_empty: 0.97, drum_full: 0.97, water_tank: 0.9, bin: 0.6, water_butt: 0.9, sofa: 0.5, armchair: 0.5, bed: 0.4, gas_cylinder: 0.9 }, soaked = new Map<Part, number>();
     const volume = (o: Part) => { if (isMember(o) || 'cells' in o) return solidVolume(o); const K = cat.SOLIDS[o.kind] as SolidSpec, box = 8 * o.half[0] * o.half[1] * o.half[2], air = K.model === 'car' ? 0.5 : sealed[o.kind] ?? 0; if (!air) return K.model ? o.mass / (/timber|wood|ply/i.test(K.made ?? '') || K.material === 'timber' ? 520 : 1500) : solidVolume(o); return Math.max(o.mass / 1600, box * air * Math.exp(-(soaked.get(o) ?? 0) / 100)); };
-    const flow = createWater(sim, { centre, dir, floor, rho: RHO, volume, mud: mud ? { turb: 1 / 350, mu: 0.07, plastic: 0.15 } : undefined, up: bore ? 34 : 30, ragged: mud ? 0.3 : bore ? 0.2 : 0.03, sea: D >= 3.5 && !mud }); run.flow = flow;
+    const flow = createWater(sim, { centre, dir, floor, rho: RHO, volume, mud: mud ? { turb: 1 / 350, mu: 0.07, plastic: 0.15 } : undefined, up: bore ? 34 : 30, ragged: mud ? 0.3 : bore ? 0.2 : 0.03, rise: !bore, sea: D >= 3.5 && !mud }); run.flow = flow;
     const bump = (t: number, at: number, w: number) => Math.exp(-(((t - at) / w) ** 2));
     const now = (t: number) => {
       if (mud) { const r = smooth(t / 0.9), k = r * (0.42 + 0.58 * Math.exp(-t / 2.2)) * (1 - smooth((t - 7) / 6)); return { h: D * k, u: U * r * (0.55 + 0.45 * Math.exp(-t / 3)) * (1 - 0.8 * smooth((t - 7) / 6)), foam: 0, far: -1, side: -1 }; }
       if (bore) { const r = smooth(t / 1.1); return { h: D * r * (1 + 0.22 * Math.exp(-t / 6) + 0.25 * bump(t, 15, 2.4) - 0.5 * smooth((t - 24) / 14)), u: U * r * (1 + 0.12 * Math.exp(-t / 6) + 0.2 * bump(t, 15, 2.4) - 0.6 * smooth((t - 24) / 14)), foam: 0.35 * Math.exp(-t / 2.5) + 0.3 * bump(t, 15, 2) + 0.1, far: -1, side: -1 }; }
-      const r = smooth(t / 22), h = D * r; return { h, u: U * smooth(t / 10), foam: 0.05, far: h, side: h };
+      const r = smooth(t / 22), h = D * r; return { h, u: U * smooth(t / 14), foam: 0.05, far: h, side: h };
     };
     const rocks: Block[] = []; let still = 0, biggest = 0;
     run.step = () => undefined;

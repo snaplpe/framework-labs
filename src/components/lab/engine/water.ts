@@ -6,6 +6,7 @@
 //                    A door leaks round its edges; where a window has gone the wall ends at its sill, and the house fills
 //   what floats      every piece of it is lifted by the water it displaces and dragged by the current where it is, and holds the water back as much
 //   what is thin     posts and rails only drag
+//   slow floods     come up everywhere at once outside, first in the hollows of the ground (which is never quite flat), and find their own way indoors
 //
 // Nothing here knows about the page. It runs the same under Node.
 import type { Block, Contact, Member, Part, Sim } from './sim';
@@ -17,7 +18,7 @@ interface Kernel { memory: WebAssembly.Memory; init(nx: number, ny: number, dx: 
 let kernel: WebAssembly.Module | null = null;
 const bytes = (b64: string) => { const s = atob(b64), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
 
-export interface WaterSpec { centre: Vec3; dir: Vec3; floor: number; rho: number; mud?: { turb: number; mu: number; plastic: number }; volume(o: Part): number; ragged?: number; sea?: boolean; up?: number; down?: number; across?: number; cell?: number }
+export interface WaterSpec { centre: Vec3; dir: Vec3; floor: number; rho: number; mud?: { turb: number; mu: number; plastic: number }; volume(o: Part): number; ragged?: number; rise?: boolean; sea?: boolean; up?: number; down?: number; across?: number; cell?: number }
 // what the page draws: the grid, and its surface, speeds and foam as they are now
 export interface Water {
   nx: number; ny: number; dx: number; s0: number; t0: number; centre: Vec3; dir: Vec3; side: Vec3; floor: number;
@@ -33,8 +34,19 @@ interface Bar { o: Part; lo: number; hi: number; open: number }
 export function createWater(sim: Sim, w: WaterSpec): Water {
   if (!kernel) kernel = new WebAssembly.Module(bytes(WATER_WASM)); const K = new WebAssembly.Instance(kernel, {}).exports as unknown as Kernel;
   const dx = w.cell ?? 0.4, up = w.up ?? 30, nx = Math.round((up + (w.down ?? 26)) / dx), ny = Math.round((w.across ?? 44) / dx), N = nx * ny, s0 = -up, t0 = -ny * dx / 2, { dir, centre, floor, rho } = w, side: Vec3 = [-dir[2], 0, dir[0]];
-  K.init(nx, ny, dx); const F = (i: number) => new Float32Array(K.memory.buffer, K.where(i), N), eta = F(0), zb = F(3), bx = F(4), by = F(5), gx = F(6), gy = F(7), svx = F(8), svy = F(9), svk = F(10), foam = F(11), U = F(16), V = F(17), row = new Float32Array(K.memory.buffer, K.where(18), ny);
+  K.init(nx, ny, dx); const F = (i: number) => new Float32Array(K.memory.buffer, K.where(i), N), eta = F(0), hu = F(1), hv = F(2), zb = F(3), bx = F(4), by = F(5), gx = F(6), gy = F(7), svx = F(8), svy = F(9), svk = F(10), foam = F(11), U = F(16), V = F(17), row = new Float32Array(K.memory.buffer, K.where(18), ny);
   if (w.mud) K.ground(0.0016, w.mud.turb, w.mud.mu, w.mud.plastic); else K.ground(0.0009, 0, 0, 0);
+  // the lie of the land: a few centimetres of hollows, so that a rising flood starts as puddles that join up
+  const bed0 = new Float32Array(N); if (w.rise) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = i * dx, y = j * dx; bed0[j * nx + i] = 0.02 + 0.010 * Math.sin(0.55 * x + 1.3 * Math.sin(0.4 * y)) + 0.008 * Math.sin(0.9 * y + 1.1 * Math.sin(0.62 * x + 1)) + 0.005 * Math.sin(1.7 * x - 1.3 * y + 2); } zb.set(bed0); eta.set(bed0);
+  const out0 = new Uint8Array(N), heap = new Int32Array(N); let outAt = -1;
+  // which cells the flood can come up in by itself: those outside, that is, those that can be reached from the edge without going through a wall that still stands clear of the water
+  function outside(level: number) {
+    out0.fill(0); let n = 0; const go = (k: number) => { if (!out0[k]) { out0[k] = 1; heap[n++] = k; } }; for (let i = 0; i < nx; i++) { go(i); go((ny - 1) * nx + i); } for (let j = 0; j < ny; j++) { go(j * nx); go(j * nx + nx - 1); }
+    while (n) { const k = heap[--n], i = k % nx, j = (k - i) / nx; if (i > 0 && bx[k] < level) go(k - 1); if (i < nx - 1 && bx[k + 1] < level) go(k + 1); if (j > 0 && by[k] < level) go(k - nx); if (j < ny - 1 && by[k + nx] < level) go(k + nx); }
+  }
+  function swell(dt: number, level: number, u: number) {
+    if (out.time - outAt > 0.4) { outAt = out.time; outside(level); } const q = 1 - Math.exp(-dt / 0.7); for (let k = 0; k < N; k++) { if (!out0[k]) continue; const d = level - eta[k]; if (level <= zb[k]) continue; if (d < -0.02) { const q2 = 1 - (1 - Math.exp(-dt / 5)) * (-d - 0.02) / Math.max(0.05, eta[k] - zb[k]); eta[k] = zb[k] + (eta[k] - zb[k]) * q2; hu[k] *= q2; hv[k] *= q2; continue; } if (d <= 0) continue; const add = Math.min(d * q, 0.25 * dt); eta[k] += add; hu[k] += add * u; }
+  }
   const was = new Float32Array(N), wet = new Map<Part, number>(), sOf = (x: number, z: number) => (x - centre[0]) * dir[0] + (z - centre[2]) * dir[2] - s0, tOf = (x: number, z: number) => (x - centre[0]) * side[0] + (z - centre[2]) * side[2] - t0;
   const xz = (s: number, t: number): [number, number] => [centre[0] + dir[0] * (s + s0) + side[0] * (t + t0), centre[2] + dir[2] * (s + s0) + side[2] * (t + t0)];
   const mix = (A: Float32Array, s: number, t: number) => { const x = clamp(s / dx - 0.5, 0, nx - 1.001), y = clamp(t / dx - 0.5, 0, ny - 1.001), i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, k = j * nx + i; return (A[k] * (1 - a) + A[k + 1] * a) * (1 - b) + (A[k + nx] * (1 - a) + A[k + nx + 1] * a) * b; };
@@ -58,7 +70,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
   function place() {
     // (worked out again only when something in the way has moved, gone or broken)
     let key = ''; const list: Part[] = []; for (const o of sim.objects) { if (o.held || o.ghost || o.wp[1] - Math.hypot(...o.half) > floor + 9 || !stands(o)) continue; list.push(o); key += `${o.id},${Math.round(o.wp[0] * 20)},${Math.round(o.wp[1] * 20)},${Math.round(o.wp[2] * 20)}${(o as Block).broken ? 'b' : ''};`; }
-    if (key === stamp) return; stamp = key; for (const k of beds) zb[k] = 0; bars[0].forEach((_, m) => { bx[m] = -1e3; gx[m] = 0; }); bars[1].forEach((_, m) => { by[m] = -1e3; gy[m] = 0; }); bars = [new Map(), new Map()]; beds = [];
+    if (key === stamp) return; stamp = key; for (const k of beds) { const h = eta[k] - zb[k]; zb[k] = bed0[k]; if (h <= 0.004) eta[k] = zb[k]; } bars[0].forEach((_, m) => { bx[m] = -1e3; gx[m] = 0; }); bars[1].forEach((_, m) => { by[m] = -1e3; gy[m] = 0; }); bars = [new Map(), new Map()]; beds = [];
     for (const o of list) for (const b of boxes(o)) {
       if (b.hi < floor + 0.03) continue; const P = outline(b); let s1 = Infinity, s2 = -Infinity, t1 = Infinity, t2 = -Infinity; for (const [s, t] of P) { s1 = Math.min(s1, s); s2 = Math.max(s2, s); t1 = Math.min(t1, t); t2 = Math.max(t2, t); }
       if (s2 < 0 || s1 > nx * dx || t2 < 0 || t1 > ny * dx) continue; if (Math.max(s2 - s1, t2 - t1) < 0.25) continue;                  // a post: it only drags
@@ -93,8 +105,8 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
       for (const [a, b] of [[0, 0], [R, 0], [-R, 0], [0, R], [0, -R]]) deep = Math.max(deep, mix(eta, st + a, tt + b)); if (floor + deep < lo) { wet.delete(o); continue; }
       const vol = w.volume(o), total = bs.reduce((s, b) => s + 8 * Math.hypot(...b.ax[0]) * Math.hypot(...b.ax[1]) * Math.hypot(...b.ax[2]), 0), solid = stands(o), v0 = o.body.linvel(), w0 = o.body.angvel(); let lift = 0, under = 0;
       for (const b of bs) {
-        // the box in pieces no longer than about half a metre, each in its own water
-        const L = b.ax.map((a) => Math.hypot(...a)), n = L.map((l) => clamp(Math.round(l / 0.35), 1, 6)); while (n[0] * n[1] * n[2] > 16) { const k = n.indexOf(Math.max(...n)); n[k]--; } const cells = n[0] * n[1] * n[2], V1 = 8 * L[0] * L[1] * L[2] / cells / total * vol, half = b.ax.map((a, i) => [a[0] / n[i], a[1] / n[i], a[2] / n[i]] as Vec3), hy = Math.abs(half[0][1]) + Math.abs(half[1][1]) + Math.abs(half[2][1]);
+        // the box in pieces no longer than about half a metre, each in its own water (two across at least, or it would float at any angle and not turn flat)
+        const L = b.ax.map((a) => Math.hypot(...a)), least = o.mass > 4 || Math.max(...L) > 0.4 ? 2 : 1, n = L.map((l) => clamp(Math.round(l / 0.35), l > 0.02 ? least : 1, 6)); while (n[0] * n[1] * n[2] > 16) { const k = n.indexOf(Math.max(...n)); n[k]--; } const cells = n[0] * n[1] * n[2], V1 = 8 * L[0] * L[1] * L[2] / cells / total * vol, half = b.ax.map((a, i) => [a[0] / n[i], a[1] / n[i], a[2] / n[i]] as Vec3), hy = Math.abs(half[0][1]) + Math.abs(half[1][1]) + Math.abs(half[2][1]);
         for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++) {
           const e = [2 * i + 1 - n[0], 2 * j + 1 - n[1], 2 * k + 1 - n[2]], p: Vec3 = [0, 1, 2].map((q) => b.c[q] + e[0] * half[0][q] + e[1] * half[1][q] + e[2] * half[2][q]) as Vec3, s = sOf(p[0], p[2]), t = tOf(p[0], p[2]); if (s < 0 || t < 0 || s > nx * dx || t > ny * dx) continue;
           const lvl = floor + mix(eta, s, t), wetted = clamp((lvl - (p[1] - hy)) / (2 * hy), 0, 1); if (wetted <= 0 || lvl - floor < 0.004) continue; const y = p[1] - hy + wetted * hy, up2 = rho * G * V1 * wetted; lift += up2; under += wetted / cells; const f: Vec3 = [0, up2, 0];
@@ -118,7 +130,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
     nx, ny, dx, s0, t0, centre, dir, side, floor, eta, U, V, foam, zb, sea: !!w.sea, hits: [], afloat: 0, push: 0, high: 0, time: 0,
     frame(dt, now) {
       out.time += dt; if (count++ % 3 === 0) place(); was.set(eta); const e = now(out.time), a = w.ragged ?? 0, t = out.time; if (a) for (let j = 0; j < ny; j++) { const y = j * dx; row[j] = 1 + a * (0.5 * Math.sin(0.31 * y + 1.1 * t) + 0.35 * Math.sin(0.83 * y - 1.7 * t + 2) + 0.25 * Math.sin(1.9 * y + 2.6 * t + 4)); }      // no wave comes in dead straight
-      K.edges(e.h, e.u, e.foam, e.far, e.side); K.step(dt, 14); press(); carry(dt);
+      if (w.rise) swell(dt, e.h, e.u); K.edges(e.h, e.u, e.foam, e.far, e.side); K.step(dt, 14); press(); carry(dt);
     },
     at(x, z) { const s = sOf(x, z), t = tOf(x, z), k = cell(s, t), e = mix(eta, s, t); return { eta: e, h: Math.max(0, e - zb[k]), u: mix(U, s, t), v: mix(V, s, t), foam: mix(foam, s, t) }; },
   };
