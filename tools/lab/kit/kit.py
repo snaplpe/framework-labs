@@ -63,9 +63,14 @@ def joined(sets):
 def faces(H):
     """The flat faces of a convex body, as lists of its corners going anticlockwise seen from outside."""
     h = ConvexHull(H); out = []; used = np.zeros(len(h.simplices), bool); c = H[h.vertices].mean(0)
+    def closed(fs): E = {(f[i], f[(i + 1) % len(f)]) for f in fs for i in range(len(f))}; return all((b, a) in E for a, b in E) and len(E) == sum(map(len, fs))
     for i, e in enumerate(h.equations):
         if used[i]: continue
         same = (h.equations @ np.append(e[:3], 0) > 0.9998) & (np.abs(h.equations[:, 3] - e[3]) < 4e-4) & ~used; used |= same; ids = np.unique(h.simplices[same]); n = e[:3]; m = H[ids].mean(0); t = H[ids[0]] - m; t -= n * (t @ n); t /= max(np.linalg.norm(t), 1e-9); b = np.cross(n, t); a = np.arctan2((H[ids] - m) @ b, (H[ids] - m) @ t); out.append([int(x) for x in ids[np.argsort(a)]])
+    if closed(out): return out
+    # (faces that are nearly but not quite flat did not fit together: then its triangles as they are)
+    out = []
+    for t, e in zip(h.simplices, h.equations): p, q, r = H[t]; out.append([int(x) for x in (t if np.cross(q - p, r - p) @ e[:3] > 0 else t[::-1])])
     return out
 
 def make(name, q, only=False):

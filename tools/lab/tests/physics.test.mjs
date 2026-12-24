@@ -555,18 +555,34 @@ if (want(30)) {
 }
 
 if (want(31)) {
-// 31. a car crash: the car has its kerb weight, it arrives with m v, and what it breaks does not stop it
+// 31. vehicles: they stand on their springs with their kerb weight, brake as tyres let them, and fold as they do in crash tests
 {
-  const sim = fresh(), up = { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 };
-  const wall = sim.addMember('wall_render', [0, 1.2, 0], up); run(sim, 1); sim.attach(wall);
-  const h = hazard(sim, 'cars', 0, 0, [0, 0, 0]), car = sim.objects.find((o) => o.kind === 'car_hatch');
-  check('hatchback: mass, kg', car.mass, 1150, 1);
-  let v0 = 0, vAfter = 0, pieces = 0;
-  for (let i = 0; i < 60 * 8 && !h.done; i++) { sim.step(1 / 60); const v = car.body.linvel().x; if (car.body.translation().x < -3) v0 = v; if (car.body.translation().x > 1.5 && !vAfter) vAfter = v; }
-  for (const e of sim.events) if (e.type === 'fracture') pieces = Math.max(pieces, e.parts.length);
-  yes('it arrives at 50 km/h, give or take', v0 > 10 && v0 < 17, `${(v0 * 3.6).toFixed(0)} km/h`);
-  yes('the wall panel it hits breaks into several pieces or is torn off its fixings', pieces >= 3 || sim.events.some((e) => e.type === 'unlink'), `${pieces} pieces; ${sim.events.filter((e) => e.type === 'unlink').length} fixings torn out`);
-  yes('and the car carries on, with the momentum the two share', vAfter > 0.6 * v0 * 1150 / (1150 + wall.mass) && vAfter < v0, `${(vAfter * 3.6).toFixed(0)} km/h after, ${(v0 * 3.6 * 1150 / (1150 + wall.mass)).toFixed(0)} km/h if they left together`);
+  const put = (sim, kind, x, z = 0, yaw = 0) => sim.addBlock([x, SOLIDS[kind].dims[1] / 2 + 0.002, z], { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, kind);
+  const go = (o, v) => { o.body.setLinvel({ x: v, y: 0, z: 0 }, true); for (const w of o.car.wheels) w.rate = Math.abs(v) / w.r; };
+  const barrier = (sim, face, half = 3, z = 0) => { const b = sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(face + 1, 2, z)); sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1, 2, half).setFriction(0.4), b); };
+  for (const [kind, kg] of [['car_hatch', 1150], ['car_sedan', 1550], ['car_suv', 2200], ['car_pickup', 2600], ['car_van', 2400], ['car_truck', 9000], ['car_bus', 13000]]) {
+    const sim = fresh(), o = put(sim, kind, 0), y = o.wp[1]; run(sim, 3); const p = sim.ofCar(o.car);
+    yes(`${SOLIDS[kind].label}: parked`, Math.abs(p.mass - kg) < 0.01 * kg && Math.abs(p.wp[1] - y) < 0.012 && p.cl.asleep && !sim.events.length, `${p.mass.toFixed(0)} kg, moved ${((p.wp[1] - y) * 1000).toFixed(1)} mm on its springs`);
+  }
+  { const sim = fresh(), o = put(sim, 'car_sedan', 0), v = 50 / 3.6; go(o, v); o.car.brake = 1; for (let i = 0; i < 300; i++) sim.step(1 / 60); check('braking from 50 km/h on dry asphalt, m', sim.ofCar(o.car).wp[0], v * v / (2 * 0.82 * g), 1.0); }
+  // Full width into a rigid wall at 56 km/h, as the US NCAP does it: 0.5 to 0.7 m of crush, stopped in 60 to 100 ms, 25 to 45 g at the worst
+  for (const kind of ['car_hatch', 'car_sedan', 'car_suv']) {
+    const sim = fresh(), L = SOLIDS[kind].dims[0], o = put(sim, kind, -L / 2 - 0.6), v = 56 / 3.6; barrier(sim, 0); go(o, v); let last = v, t0 = -1, t1 = -1, worst = 0; const gs = [];
+    for (let i = 0; i < 180; i++) { sim.step(sim.world.timestep + 1e-9); const u = sim.ofCar(o.car).cl.v[0]; gs.push((last - u) / sim.world.timestep / g); last = u; if (gs[i] > 2 && t0 < 0) t0 = i; if (t0 >= 0 && t1 < 0 && u < 0.05) t1 = i; worst = Math.max(worst, gs.slice(-4).reduce((a, b) => a + b, 0) / 4); }
+    const crush = Math.max(...o.car.cells.map((c) => c.d[0])), ms = (t1 - t0) * sim.world.timestep * 1000, back = -last * 3.6;
+    yes(`${SOLIDS[kind].label} into a wall at 56 km/h`, crush > 0.45 && crush < 0.75 && worst > 20 && worst < 48 && ms > 50 && ms < 105, `front in by ${crush.toFixed(2)} m, ${worst.toFixed(0)} g over 33 ms, stopped in ${ms.toFixed(0)} ms`);
+    yes('and it is thrown back slowly', back > -1 && back < 9, `${back.toFixed(1)} km/h`); yes('and the cabin holds', Math.max(...o.car.cells.filter((c) => c.sort === 3).map((c) => c.d[0])) < 0.12);
+  }
+  { // head on: the two share what they had, and most of the energy goes into the metal
+    const sim = fresh(), a = put(sim, 'car_sedan', -3.2), b = put(sim, 'car_hatch', 3.0, 0, Math.PI), v = 50 / 3.6; go(a, v); b.body.setLinvel({ x: -v, y: 0, z: 0 }, true); for (const w of b.car.wheels) w.rate = v / w.r; const P0 = (a.mass - b.mass) * v, E0 = 0.5 * (a.mass + b.mass) * v * v;
+    for (let i = 0; i < 12; i++) sim.step(1 / 60); let P = 0, E = 0; for (const o of sim.objects) { P += o.mass * o.cl.v[0]; E += 0.5 * o.mass * (o.cl.v[0] ** 2 + o.cl.v[2] ** 2); }
+    check('two cars head on: momentum gone astray, as a share of what one brought', (P0 - P) / (a.mass * v), 0, 0.05); yes('two cars head on: the energy is in the metal', E / E0 < 0.12, `${(100 * E / E0).toFixed(0)}% still in movement`);
+  }
+  { // into a house wall: the panel breaks or comes off, and the car goes on more slowly
+    const sim = fresh(), wall = sim.addMember('wall_render', [0, 1.2, 0], up); run(sim, 1); sim.attach(wall); const o = put(sim, 'car_sedan', -4), v = 50 / 3.6; go(o, v); let after = 0;
+    for (let i = 0; i < 240; i++) { sim.step(1 / 60); const p = sim.ofCar(o.car); if (!after && p.wp[0] > 1) after = p.cl.v[0]; }
+    yes('through a wall panel', sim.events.some((e) => e.type === 'unlink' || e.type === 'smash' || e.type === 'fracture') && after > 0.4 * v && after < v, `${(after * 3.6).toFixed(0)} km/h left of 50`);
+  }
 }
 }
 

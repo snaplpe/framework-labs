@@ -592,7 +592,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const cl = o.cl; cl.parts.splice(cl.parts.indexOf(o), 1);
     if (!cl.parts.length) { cl.st?.drop(); cl.st = null; touched.delete(cl); clusters.delete(cl); world.removeRigidBody(cl.body); } else touched.add(cl);
   }
-  function clear() { for (const o of [...objects]) remove(o); touched.clear(); resetGround(); }
+  function clear() { for (const o of [...objects]) remove(o); touched.clear(); rests = []; resetGround(); }
 
   // ================= assemblies: who is fixed to whom, and so which parts move as one =================
   const touched = new Set<Cluster>();
@@ -652,6 +652,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         if (!one) { const inv = qinv(cl.r), c = add(cl.t, qrot(cl.r, cl.com)); for (const o of g) if (o.el) { const s = was.get(o)!, dv = qrot(inv, sub(s.v, add(cl.v, cross(cl.w, sub(add(o.wp, qrot(o.wr, o.cm)), c))))), dw = qrot(inv, sub(s.w, cl.w)); o.el.v.set(dv, 0); o.el.v.set(dw, 3); if (!anchored) o.el.a.fill(0); } }
       }
       spare.forEach((c) => { c.st?.drop(); c.st = null; clusters.delete(c); world.removeRigidBody(c.body); });
+      rests = rests.filter((r) => r.a.cl === r.b.cl && clusters.has(r.a.cl) && r.a.cl.parts.includes(r.a) && r.b.cl.parts.includes(r.b));      // (once they are in different assemblies the physics library looks after them)
     }
   }
   // everything fixed to a part, directly or through other parts: the part itself first
@@ -780,6 +781,34 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function link(a: Part, b: Part | null, P: Vec3, n: Vec3, length: number, t?: Vec3, wide?: number) { return makeLink(a, b, P, n, length, t, wide); }      // (the assembly is worked out when the scene next moves)
 
   // ================= the structural model of an assembly =================
+  // Two parts of one assembly that are not fixed to one another, or no longer, but press on each other all the same: a roof whose fixings to the wall under it have gone
+  // still lies on that wall. Within an assembly the physics library looks for no contacts, so the structure has to know: each is held off the other
+  // by the corners of the patch they share, which press and grip but do not pull.
+  interface Rest { a: Part; b: Part; pa: Vec3; pb: Vec3; ab: Quat; na: Vec3; ta: Vec3; len: number; wide: number; kn: number; gap: number; js: Joint[] }      // where it is in each part, how a's axes lie in b's, which way it faces from a to b and how it runs (in a); gap: what is open between them (-1: whatever has opened since they were built together)
+  let rests: Rest[] = [];
+  const restOf = (a: Part, b: Part) => rests.some((r) => (r.a === a && r.b === b) || (r.a === b && r.b === a));
+  function lies(l: Link) {                                    // a fixing has let go: what is left is that the two still lie against each other
+    const { a, b } = l; if (!b || a.cl !== b.cl || restOf(a, b)) return; const at = add(a.lp, qrot(a.lq, l.pa)), inv = qinv(b.lq);
+    rests.push({ a, b, pa: l.pa, pb: qrot(inv, sub(at, b.lp)), ab: qmul(inv, a.lq), na: l.na, ta: l.ta, len: l.len, wide: l.wide, kn: clamp(l.count * l.fixing.kn, 2e6, 2e8), gap: -1, js: [] });
+  }
+  // A part that has sagged or swung inside its assembly may have come up against another that it is not fixed to; and what lay on something may have slid off it.
+  function within(cl: Cluster) {
+    if (cl.parts.length < 2 || cl.calm || cl.green || !cl.st || cl.parts[0].held) return; let news = false;
+    for (let i = rests.length - 1; i >= 0; i--) { const r = rests[i]; if (r.a.cl !== cl) continue; const n = qrot(r.a.wr, r.na), d = sub(add(r.b.wp, qrot(r.b.wr, r.pb)), add(r.a.wp, qrot(r.a.wr, r.pa))), up = dot(d, n), off = len(sub(d, scale(n, up))); if (up > 0.2 || off > 0.5 * Math.max(r.len, r.wide) + 0.05) { rests.splice(i, 1); news = true; } }
+    const moved = cl.parts.filter((o) => { const d = sub(o.dp, o.lp); return dot(d, d) > 2.5e-4 || Math.abs(o.dq.x * o.lq.w - o.dq.w * o.lq.x) + Math.abs(o.dq.y * o.lq.w - o.dq.w * o.lq.y) + Math.abs(o.dq.z * o.lq.w - o.dq.w * o.lq.z) > 0.02; }), went = new Set(moved);
+    if (moved.length) { world.propagateModifiedBodyPositionsToColliders(); const box = new Map(cl.parts.map((o) => [o, bounds(o)]));
+      for (const o of moved) for (const m of cl.parts) {
+        if (m === o || (went.has(m) && m.id < o.id)) continue; const p = box.get(o)!, q = box.get(m)!; if (Math.abs(p.c[0] - q.c[0]) > p.e[0] + q.e[0] || Math.abs(p.c[1] - q.c[1]) > p.e[1] + q.e[1] || Math.abs(p.c[2] - q.c[2]) > p.e[2] + q.e[2]) continue;
+        if (o.links.some((l) => mate(l, o) === m) || restOf(o, m)) continue; let near: RAPIER.ShapeContact | null = null; for (const s of o.shapes) for (const t of m.shapes) { const c = s.c && t.c ? s.c.contactCollider(t.c, 0) : null; if (c && c.distance < -0.001 && (!near || c.distance < near.distance)) near = c; } if (!near) continue;
+        const f = touching(o, m, 0.004), n: Vec3 = [near.normal1.x, near.normal1.y, near.normal1.z], same = !!f && dot(f.n, n) > 0.8, P: Vec3 = same ? f!.p : [(near.point1.x + near.point2.x) / 2, (near.point1.y + near.point2.y) / 2, (near.point1.z + near.point2.z) / 2], io = qinv(o.wr), im = qinv(m.wr), t = same ? f!.t : unit(Math.abs(n[1]) < 0.9 ? cross(n, [0, 1, 0]) : cross(n, [1, 0, 0]));
+        rests.push({ a: o, b: m, pa: qrot(io, sub(P, o.wp)), pb: qrot(im, sub(P, m.wp)), ab: qmul(im, o.wr), na: qrot(io, n), ta: qrot(io, t), len: same ? f!.len : 0.05, wide: same ? f!.wide : 0.05, kn: 2e7, gap: 0, js: [] }); news = true;
+      } }
+    if (news) { cl.st.drop(); cl.st = null; }
+  }
+  // what the ground pushes back with on the parts that stand on it, and those that only lie against each other on one another, for their own stresses
+  function leant(cl: Cluster) {
+    for (const j of cl.feet) { const F = Math.hypot(j.F[0], j.F[1], j.F[2]); if (F <= 1) continue; const o = cl.parts[j.a], m = j.b < 0 ? null : cl.parts[j.b], p = add(cl.t, qrot(cl.r, add(o.lc, j.ra))), f = qrot(cl.r, j.F); o.cs.push({ p, f, F, other: m ? m.id : -2 }); if (m) m.cs.push({ p, f: scale(f, -1), F, other: o.id }); }
+  }
   function raise(cl: Cluster) {
     const no = new Map<Part, number>(), js: Joint[] = [], fresh: number[] = [], inv = qinv(cl.r), down = qrot(inv, [0, -1, 0]), side = qrot(inv, [1, 0, 0]); cl.feet = [];
     cl.parts.forEach((o, i) => { no.set(o, i); const I = turned(qmat(o.lq), o.J); if (o.el) { o.el.I = I; o.el.m = o.mass; } else o.el = node(o.mass, I); });
@@ -797,8 +826,17 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const far = (x: number, z: number) => low.reduce((a, b) => { const p = qrot(cl.r, a), q = qrot(cl.r, b); return q[0] * x + q[2] * z > p[0] * x + p[2] * z + 1e-6 ? b : a; }), ends = Array.from(new Set([far(1, 1), far(1, -1), far(-1, 1), far(-1, -1)])), kn = Math.max(2e7, o.mass * G / 1e-4) / ends.length;
       for (const c of ends) { const j = joint({ a: i, b: -1, ra: sub(c, o.lc), rb: [0, 0, 0], n: down, t: side, kn, ks: kn / 2, len: 0.05, wide: 0.05, T: 1, V: 1, grip: 0.6, give: 1, foot: true }); cl.feet.push(j); js.push(j); }
     });
+    const late: [number, number][] = [];
+    for (const r of rests) {
+      const i = no.get(r.a), k = no.get(r.b); if (i === undefined || k === undefined) continue; const s = cross(r.na, r.ta), us = r.len > 0.25 ? [-0.42 * r.len, 0.42 * r.len] : [0], ws = r.wide > 0.25 ? [-0.42 * r.wide, 0.42 * r.wide] : [0], N = us.length * ws.length; let q = 0;
+      for (const u of us) for (const w of ws) {
+        const d = add(scale(r.ta, u), scale(s, w)), g = { a: i, b: k, ra: sub(add(r.a.lp, qrot(r.a.lq, add(r.pa, d))), r.a.lc), rb: sub(add(r.b.lp, qrot(r.b.lq, add(r.pb, qrot(r.ab, d)))), r.b.lc), n: qrot(r.a.lq, r.na), t: qrot(r.a.lq, r.ta) }, j = r.js[q];
+        if (j) Object.assign(j, g); else { r.js.push(joint({ ...g, kn: r.kn / N, ks: r.kn / N / 2, len: 0.05, wide: 0.05, T: 1, V: 1, grip: GRIP, give: 1, foot: true })); late.push([js.length, r.gap]); } js.push(r.js[q++]); cl.feet.push(r.js[q - 1]);
+      }
+    }
     for (const o of cl.parts) o.lax = null;
     cl.st?.drop(); cl.st = createStructure(cl.parts.map((o) => o.el!), js, DT); if (!cl.green) for (const e of fresh) cl.st.ease(e);
+    for (const [e, gap] of late) { cl.st.ease(e); js[e].p[0] = gap < 0 ? Math.min(js[e].p[0], 0) : js[e].p[0] - gap; }
     cl.f = new Float64Array(6 * cl.parts.length).fill(1e30);
   }
   const quiet = (l: Link) => { l.Fi = [0, 0, 0]; l.Mi = [0, 0, 0]; l.F = [0, 0, 0]; l.M = [0, 0, 0]; l.tension = l.shear = l.moment = l.util = 0; };
@@ -840,7 +878,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const n = cl.parts.length; let f = loadsOn(cl);
     // nothing has changed and nothing is moving: there is nothing to work out
     let same = !cl.green; for (let i = 0; i < n && same; i++) { const tol = (cl.lazy ? 0.05 : 0.002) * cl.parts[i].mass * G + (cl.lazy ? 6 : 0.5); for (let k = 0; k < 6; k++) if (Math.abs(f[6 * i + k] - cl.f[6 * i + k]) > tol) { same = false; break; } }
-    if (same && (cl.calm || (cl.lazy && beat % 4 !== cl.id % 4))) return gone;
+    if (same && (cl.calm || (cl.lazy && beat % 4 !== cl.id % 4))) { leant(cl); return gone; }
     const st = cl.st!;
     for (const o of cl.parts) for (const l of o.links) if (l.a === o && l.j) { l.j.T = Math.max(l.Tcap, 1); l.j.V = Math.max(l.Vcap, 1); l.j.left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1)); }      // a fixing is no better than the weaker of the two parts it is in
     const first = cl.green; if (first) { st.settle(f); cl.green = false; } else { st.step(f); const tries = new Map<Meet, Try>(); for (let k = 0; k < 7 && outran(cl, tries, k === 6); k++) { st.undo(); f = loadsOn(cl); st.step(f); } }
@@ -863,9 +901,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     if (!cl.anchored) centre(cl);
     place(cl);
-    // what the ground pushes back with on the parts that stand on it, for their own stresses
-    for (const j of cl.feet) { const F = Math.hypot(j.F[0], j.F[1], j.F[2]); if (F > 1) { const o = cl.parts[j.a]; o.cs.push({ p: add(cl.t, qrot(cl.r, add(o.lc, j.ra))), f: qrot(cl.r, j.F), F, other: -2 }); } }
-    return gone;
+    leant(cl); return gone;
   }
 
   // ================= internal forces, stress and shape of one member =================
@@ -1402,13 +1438,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const sw = len(cl.w), spin = Math.min(MAX_W, MAX_TIP / reach); if (sw > spin) { cl.w = [cl.w[0] * spin / sw, cl.w[1] * spin / sw, cl.w[2] * spin / sw]; hit = true; }
     if (hit) { cl.body.setLinvel(xyz(cl.v), false); cl.body.setAngvel(xyz(cl.w), false); }
   };
+  // (what a small thing does as it spins reaches no further than its own edge)
+  const lever = (cl: Cluster, r: Vec3): Vec3 => { if (cl.parts.length > 1) return r; const h = cl.parts[0].half, l = len(r), m = Math.hypot(h[0], h[1], h[2]); return l > m ? scale(r, m / l) : r; };
   function honest(awake: Set<Cluster>) {
     const seen = new Set<Cluster>();
     awake.forEach((s) => {
       if (seen.has(s)) return; const pile = island(s, seen); if (pile.some((cl) => cl.parts[0].held)) return;
       let gain = 0, lost = 0, slack = 0; const books = pile.map((cl) => {
         const e0 = heat(cl, cl.pv, cl.pw), e1 = heat(cl, cl.v, cl.w); let W = -cl.m * G * DT * (cl.v[1] + cl.pv[1]) / 2, push = 0.01, live = 0;            // (push: what overlapping things may come apart with, m/s)
-        for (const o of cl.parts) { const more = borne.get(o); if (o.ext.length || more) { const v = speedOf(o); for (const l of [o.ext, more]) if (l) for (const e of l) { W += Math.max(0, dot(e.f, v)) * DT; live += e.F; } } o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (p.deep > 0.004) push = Math.max(push, 0.12); if (m?.cl.anchored && m.el) push = Math.max(push, 1.2 * Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2])); }); }
+        for (const o of cl.parts) { const more = borne.get(o); if (o.ext.length || more) { const v = speedOf(o); for (const l of [o.ext, more]) if (l) for (const e of l) { W += Math.max(0, dot(e.f, v)) * DT; live += e.F; } } o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (p.deep > 0.004) push = Math.max(push, 0.12 * Math.sqrt(Math.min(1, (m && !m.cl.anchored ? m.cl.m : 500) / cl.m)));      // (and a splinter does not lift a house)
+          if (m?.cl.anchored && m.el) push = Math.max(push, 1.2 * Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2])); }); }
         const d = e1 - e0 - W; if (d > 0) gain += d; else lost -= d; slack += 0.5 * cl.m * push * push; return { cl, e0, e1, W, d, live: live / cl.m * DT };
       });
       const k = gain > lost + slack ? (lost + slack) / gain : 1;
@@ -1423,7 +1462,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
           for (const o of cl.parts) {
             keep = Math.max(keep, o.bounce + 0.07); size = Math.max(size, o.half[0], o.half[1], o.half[2]);
             o.touch.forEach((p) => {
-              if (!p.felt) return; met++; const m = p.a === o ? p.b : p.a; if (!m) return; const y = m.cl; let sp = y.anchored ? (m.el ? Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2]) : 0) : len(sub(add(y.pv, cross(y.pw, sub(c, add(y.t, qrot(y.r, y.com))))), gv)); if (isMember(m) && m.defl > 1e-4) sp += Math.max(Math.abs(m.kvz[NS >> 1]), Math.abs(m.kvy[NS >> 1])) * m.L * m.L / 9;
+              if (!p.felt) return; met++; const m = p.a === o ? p.b : p.a; if (!m) return; const y = m.cl; let sp = y.anchored ? (m.el ? Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2]) : 0) : len(sub(add(y.pv, cross(y.pw, lever(y, sub(c, add(y.t, qrot(y.r, y.com)))))), gv)); if (isMember(m) && m.defl > 1e-4) sp += Math.max(Math.abs(m.kvz[NS >> 1]), Math.abs(m.kvy[NS >> 1])) * m.L * m.L / 9;
               if (!y.anchored) sp *= Math.min(1, 2 * y.m / (y.m + cl.m)); near = Math.max(near, sp); if (sp > 0.05) most = Math.max(most, 1.6 * sp + 0.15 + 1.5 * x.live);      // (a heavy thing hardly notices a light one)
             });
           }
@@ -1521,12 +1560,19 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     });
     late.clear();
   }
+  // Something jammed between two parts of a house pushes them apart with great forces that cancel, and moves the house nowhere. So what two assemblies do to one
+  // another is added up over all the places where they touch: if most of it cancels, there is nothing to give back.
+  const nets = new Map<string, { f: Vec3; sum: number; n: number }>(), netKey = (a: Cluster, b: Cluster) => (a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`);
+  function jams(busy: Set<Meet>) {
+    nets.clear(); busy.forEach((m) => { if (!m.a || !m.b || m.a.cl.parts.length + m.b.cl.parts.length < 3) return; const k = netKey(m.a.cl, m.b.cl), d = m.a.cl.id < m.b.cl.id ? 1 : -1; let x = nets.get(k); if (!x) nets.set(k, (x = { f: [0, 0, 0], sum: 0, n: 0 })); x.n++; m.pairs.forEach((p) => { for (const c of p.fa) { x!.sum += c.F; for (let i = 0; i < 3; i++) x!.f[i] += d * c.f[i]; } }); });
+  }
+  const jammed = (m: Meet) => { if (!m.a || !m.b) return false; const x = nets.get(netKey(m.a.cl, m.b.cl)); return !!x && x.n > 1 && len(x.f) < 0.6 * x.sum; };
   // Only the share r of this push was really passed: each of the two gets the rest of it back, up to the speed it had before they met. A loose
   // piece caught between two heavier things gets nothing: it goes along with them, and would only be flung about by the difference of two great pushes.
   function cutTo(m: Meet, r: number, exact = false) {       // exact: nothing else had a hand in it, whatever it looks like
-    const at = push(m); if (!at) return;
+    const at = push(m); if (!at) return; const jam = !exact && jammed(m);
     for (const [o, caught, d] of [[m.a, m.ca, at.n], [m.b, m.cb, [-at.n[0], -at.n[1], -at.n[2]]]] as [Part | null, boolean, Vec3][]) {
-      if (!o || caught || o.cl.anchored || o.cl.asleep) continue; const cl = o.cl, slowed = dot(sub(moving(o, at.P), heading(o, at.P)), d), mid = add(cl.t, qrot(cl.r, cl.com)), J: Vec3 = [0, 0, 0], T: Vec3 = [0, 0, 0];
+      if (!o || caught || o.cl.anchored || o.cl.asleep || (jam && o.cl.m > 2 * (o === m.a ? m.b! : m.a!).cl.m)) continue; const cl = o.cl, slowed = dot(sub(moving(o, at.P), heading(o, at.P)), d), mid = add(cl.t, qrot(cl.r, cl.com)), J: Vec3 = [0, 0, 0], T: Vec3 = [0, 0, 0];
       // (what the solver's push did to it there: its points may face different ways, and off its middle they turn it as well)
       m.pairs.forEach((p) => { for (const c of o === m.a ? p.fa : p.fb) { const t = cross(sub(c.p, mid), c.f); for (let k = 0; k < 3; k++) { J[k] += c.f[k] * DT; T[k] += t[k] * DT; } } }); const did = dot(add(scale(J, 1 / cl.m), cross(qrot(cl.r, mv(cl.Ii, qrot(qinv(cl.r), T))), sub(at.P, mid))), d);
       const q = exact ? (1 - r) * DT : did > 1e-9 ? clamp(slowed / ((1 - r) * did), 0, 1) * (1 - r) * DT : 0; if (!(q > 0)) continue;
@@ -1719,7 +1765,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if ((!p.a || slight(p.a)) && (!p.b || slight(p.b))) { p.felt = true; return; }                     // crumbs on crumbs, or on the ground: nobody needs to know how hard
       read(p); p.felt = p.F > 0; if (p.F > 0 || p.meet.Fw > 0) busy.add(p.meet);
     });
-    busy.forEach(share); if (garage.size) busy.forEach(crash);
+    jams(busy); busy.forEach(share); if (garage.size) busy.forEach(crash);
     // Something at rest has been run into. It was fixed while the step was worked out; now it wakes, and gets the push it should have had, unless
     // there is something behind it that takes the push.
     busy.forEach((m) => {
@@ -1760,8 +1806,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const j = l.j!, lever = j.util - Math.hypot(j.pull, j.push), how = lever > j.pull && lever > j.push ? 'levered off' : j.pull >= j.push ? 'pulled out' : 'sheared off', Mcap = l.Tcap * Math.max(LEVER * l.len, 0.04);
       events.push({ type: 'unlink', point: linkPoint(l), a: l.a.label, b: l.b ? l.b.label : 'the platform', fixing: l.fixing, count: l.count, how, force: how === 'sheared off' ? Math.max(j.shear, l.Vcap) : how === 'pulled out' ? Math.max(j.tension, l.Tcap) : Math.max(j.moment, Mcap), cap: how === 'sheared off' ? l.Vcap : how === 'pulled out' ? l.Tcap : Mcap });
       for (const o of [l.a, l.b]) if (o && hitParts.has(o)) resist.set(o, (resist.get(o) ?? 0) + Math.min(l.Tcap, l.Vcap));
-      unlink(l);
+      lies(l); unlink(l);
     }
+    clusters.forEach((cl) => { if (beat % 3 === cl.id % 3) within(cl); });
     // ---- the members and the lumps
     const crowd = work.length > 160, snap: Member[] = [], smashes: { o: Part; P: Vec3; n: Vec3; r: number; x: number; v: number; m: Meet | null }[] = [], crushed: Block[] = [], fallen: Block[] = [], undone: [Block | Chunk, Set<Bond>][] = [], cracked: [Block | Chunk, Cut][] = [];
     for (const o of work) {
