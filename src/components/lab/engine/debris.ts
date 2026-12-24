@@ -18,7 +18,7 @@ export const BITS: Record<Bit, Kind> = {
 };
 // two directions along a face
 const faceArt = (n: Vec3): [Vec3, Vec3] => { const a = unit(Math.abs(n[1]) < 0.9 ? cross([0, 1, 0], n) : cross([1, 0, 0], n)); return [a, cross(n, a)]; };
-export const bitOf = (mk: string): Bit => (({ concrete: 'concrete', precast: 'concrete', rc: 'concrete', fibrecem: 'concrete', sandstone: 'sandstone', granite: 'granite', brick: 'brick', clay: 'clay', gypsum: 'plaster', studwall: 'plaster', castiron: 'metal', glass: 'dice', acrylic: 'plastic', pvc: 'plastic', gfrp: 'plastic', cfrp: 'plastic', wpc: 'board',
+export const bitOf = (mk: string): Bit => (({ concrete: 'concrete', precast: 'concrete', rc: 'concrete', fibrecem: 'concrete', sandstone: 'sandstone', granite: 'granite', brick: 'brick', clay: 'clay', gypsum: 'plaster', studwall: 'plaster', castiron: 'metal', glass: 'dice', float: 'glass', acrylic: 'plastic', pvc: 'plastic', gfrp: 'plastic', cfrp: 'plastic', wpc: 'board',
   osb: 'board', chipboard: 'board', mdf: 'board', hardboard: 'board', xps: 'foam' }) as Record<string, Bit>)[mk] ?? 'wood';
 
 // One bit's shape, about as big as a ball of radius 1. Every one is a lump with flat sides cut off it, flattened or drawn out.

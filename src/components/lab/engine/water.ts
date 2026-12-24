@@ -31,6 +31,7 @@ export interface Water {
 }
 
 interface Bar { o: Part; lo: number; hi: number; open: number }
+const OPENS = /^(window|door|slider|garage|inner_door|gate|skylight)$/;          // what lets a little water through even when it is shut
 export function createWater(sim: Sim, w: WaterSpec): Water {
   if (!kernel) kernel = new WebAssembly.Module(bytes(WATER_WASM)); const K = new WebAssembly.Instance(kernel, {}).exports as unknown as Kernel;
   const dx = w.cell ?? 0.4, up = w.up ?? 30, nx = Math.round((up + (w.down ?? 26)) / dx), ny = Math.round((w.across ?? 44) / dx), N = nx * ny, s0 = -up, t0 = -ny * dx / 2, { dir, centre, floor, rho } = w, side: Vec3 = [-dir[2], 0, dir[0]];
@@ -74,7 +75,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
     for (const o of list) for (const b of boxes(o)) {
       if (b.hi < floor + 0.03) continue; const P = outline(b); let s1 = Infinity, s2 = -Infinity, t1 = Infinity, t2 = -Infinity; for (const [s, t] of P) { s1 = Math.min(s1, s); s2 = Math.max(s2, s); t1 = Math.min(t1, t); t2 = Math.max(t2, t); }
       if (s2 < 0 || s1 > nx * dx || t2 < 0 || t1 > ny * dx) continue; if (Math.max(s2 - s1, t2 - t1) < 0.25) continue;                  // a post: it only drags
-      const low = b.hi - floor < 0.6 && b.lo < floor + 0.06, bar: Bar = { o, lo: b.lo, hi: b.hi, open: 'breaks' in o && o.breaks ? (o.broken ? 1 : 0.012) : 0 };
+      const low = b.hi - floor < 0.6 && b.lo < floor + 0.06, bar: Bar = { o, lo: b.lo, hi: b.hi, open: 'breaks' in o && o.breaks ? (o.broken ? 1 : 0.012) : OPENS.test('sec' in o ? '' : o.kind) ? 0.012 : 0 };
       if (low) { for (let j = Math.max(0, Math.floor(t1 / dx)); j <= Math.min(ny - 1, Math.floor(t2 / dx)); j++) { const r = span(P, 0, (j + 0.5) * dx); if (!r) continue; for (let i = Math.max(0, Math.ceil(r[0] / dx - 0.5)); i <= Math.min(nx - 1, Math.floor(r[1] / dx - 0.5)); i++) { const k = j * nx + i; if (b.hi - floor > zb[k]) { zb[k] = b.hi - floor; beds.push(k); } } } continue; }        // a slab or a step: the ground is higher there
       if (bar.open === 1) continue;                          // an empty frame lets the water through
       const cross = (a: 0 | 1) => { const m = bars[a], n1 = a ? ny : nx, n2 = a ? nx : ny, [p1, p2] = a ? [s1, s2] : [t1, t2]; for (let j = Math.max(0, Math.floor(p1 / dx)); j <= Math.min(n2 - 1, Math.floor(p2 / dx)); j++) { const r = span(P, a, (j + 0.5) * dx); if (!r) continue; for (let i = Math.max(1, Math.ceil(r[0] / dx - 0.5)); i <= Math.min(n1 - 1, Math.floor(r[1] / dx - 0.5) + 1); i++) { const k = a ? i * nx + j : j * nx + i, l = m.get(k); if (l) l.push(bar); else m.set(k, [bar]); } } }; cross(0); cross(1);

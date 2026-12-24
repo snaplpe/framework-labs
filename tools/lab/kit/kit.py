@@ -10,7 +10,7 @@ from lib import Mesh, merge, C, _p
 
 OUT = '/tmp/kits'; os.makedirs(OUT, exist_ok=True); REG = {}
 # kg per cubic metre, for pieces that are not given a weight. The names are the physics materials (engine/parts.ts)
-RHO = dict(oak=690, timber=450, plywood=600, chipboard=680, mdf=740, steel=7850, alu6063=2700, stainless=7900, castiron=7200, pvc=1400, glass=2500, ceramic=2400, brick=1900, clay=1900, precast=2350, granite=2700, foam=40, cloth=60, rubber=1150, leaf=120, soil=1300, gypsum=800, paper=750, water=1000, acrylic=1180, brass=8500, copper=8900)
+RHO = dict(float=2500, leather=900, oak=690, timber=450, plywood=600, chipboard=680, mdf=740, steel=7850, alu6063=2700, stainless=7900, castiron=7200, pvc=1400, glass=2500, ceramic=2400, brick=1900, clay=1900, precast=2350, granite=2700, foam=40, cloth=60, rubber=1150, leaf=120, soil=1300, gypsum=800, paper=750, water=1000, acrylic=1180, brass=8500, copper=8900)
 
 class Piece:
     def __init__(s, kit, name, key, mass, split): s.kit, s.name, s.key, s.mass, s.split, s.parts, s.bulk = kit, name, key, mass, split, [], []
@@ -37,10 +37,13 @@ def reduced(P, most=20):
     P = np.unique(np.round(P, 4), axis=0); e = P.max(0) - P.min(0)
     if e.min() < 0.004: k = int(np.argmin(e)); P = np.vstack([P, P + np.eye(3)[k] * 0.002, P - np.eye(3)[k] * 0.002])
     H = P[ConvexHull(P).vertices]
-    if len(H) <= most: return H
+    if len(H) <= 8: return H
     # keep the points that stick out furthest in evenly spread directions
     g = (1 + 5 ** 0.5) / 2; i = np.arange(most * 3) + 0.5; th = 2 * math.pi * i / g; z = 1 - 2 * i / (most * 3); d = np.stack([np.sqrt(1 - z * z) * np.cos(th), z, np.sqrt(1 - z * z) * np.sin(th)], 1); s = e / e.max(); idx = []; box = [(x, y, zz) for x in (-1, 1) for y in (-1, 1) for zz in (-1, 1)]
-    for q in np.vstack([box / np.sqrt(3), d]): j = int(np.argmax(H @ (q / np.maximum(s, 0.05)))); (j in idx) or idx.append(j)
+    put = lambda j: None if j in idx else idx.append(int(j)); low = np.flatnonzero(H[:, 1] < H[:, 1].min() + 8e-4)                    # what it stands on comes first: the four corners of its foot, and no more (the contact solver only looks at four points of a face)
+    for a in np.linspace(0, 2 * math.pi, 5)[:-1] + math.pi / 4: put(low[np.argmax(H[low] @ (math.cos(a) / max(e[0], 1e-3), 0, math.sin(a) / max(e[2], 1e-3)))])
+    foot = len(idx); drop = set(low.tolist()) - set(idx); keep = np.array([k for k in range(len(H)) if k not in drop]); G = H[keep]; put = lambda j: None if keep[j] in idx else idx.append(int(keep[j]))
+    for q in np.vstack([[(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)], box / np.sqrt(3), d]): put(np.argmax(G @ (q / np.maximum(s, 0.05))))
     return H[idx[:most]]
 
 def joined(sets):
@@ -67,8 +70,9 @@ def faces(H):
 
 def make(name, q):
     """One version of one model: arrays for the page, and (from the Max one) the table for the physics."""
-    fn, dims, note = REG[name]; L.quality(q); L.reseed(sum(map(ord, name)) * 7 + 1); K = Kit(name); fn(K); lo = np.min([m.lo() for p in K.pieces for m, _, _ in p.parts], 0); hi = np.max([m.hi() for p in K.pieces for m, _, _ in p.parts], 0); size = hi - lo; mid = (lo + hi) / 2; sc = np.ones(3)
-    if dims is not None:
+    fn, dims, note = REG[name]; L.quality(q); L.reseed(sum(map(ord, name)) * 7 + 1); K = Kit(name); fn(K); lo = np.min([m.lo() for p in K.pieces for m, _, _ in p.parts], 0); hi = np.max([m.hi() for p in K.pieces for m, _, _ in p.parts], 0); size = hi - lo; mid = (lo + hi) / 2; sc = np.ones(3); note = dict(note)
+    if 'base' in note: size = np.array(dims, float); mid = np.array(note.pop('base'), float) + (0, size[1] / 2, 0)                  # a sill or a handle may stand out beyond the size it goes by
+    elif dims is not None:
         sc = np.array(dims) / size
         if q and (np.abs(sc - 1) > 0.03).any(): print(f'   {name}: made {np.round(size, 3)}, wanted {dims}; furthest out: ' + ' '.join(f'{"-+"[g]}{"xyz"[k]} {max(K.pieces, key=lambda p: (p.mesh().hi()[k] if g else -p.mesh().lo()[k])).name}' for k in range(3) if abs(sc[k] - 1) > 0.03 for g in (0, 1)))
     size = size * sc; P, N, UV, T, FI, PI, n = [], [], [], [], [], [], 0; fins = []
@@ -83,9 +87,9 @@ def make(name, q):
     order = np.lexsort((PI, FI)); T, FI, PI = T[order], FI[order], PI[order]; cut = np.flatnonzero(np.diff(FI * 1000 + PI)) + 1; a = np.concatenate([[0], cut]); b = np.concatenate([cut, [len(T)]])
     # quantised, equal points made one
     U = max(1.0, np.abs(UV).max()); at = np.abs(N).sum(1); ox, oy = N[:, 0] / at, N[:, 1] / at; f = N[:, 2] < 0; sx, sy = np.where(ox >= 0, 1, -1), np.where(oy >= 0, 1, -1); ox, oy = np.where(f, (1 - np.abs(oy)) * sx, ox), np.where(f, (1 - np.abs(ox)) * sy, oy)
-    Vx = np.zeros(len(P), np.dtype([('p', '<i2', 3), ('a', 'u1'), ('e', 'u1'), ('n', '<i2', 2), ('u', '<i2', 2)])); Vx['p'] = np.round(P / (size / 2) * 32767).clip(-32767, 32767); Vx['a'] = ao; Vx['e'] = np.round(edge * 255); Vx['n'] = np.round(np.stack([ox, oy], 1) * 32767); Vx['u'] = np.round(UV / U * 32767)
-    raw = Vx.view('u1').reshape(len(P), 16); _, first, inv = np.unique(raw.view('V16'), return_index=True, return_inverse=True); Vq = raw[first]; Tq = inv.reshape(-1)[T].astype(np.uint32); base = f"{OUT}/{name}.{'max' if q else 'low'}"
-    Vq.tofile(base + '.v'); Tq.tofile(base + '.i'); json.dump(dict(dims=[round(float(x), 4) for x in size], uv=float(U), nv=len(Vq), nt=len(Tq), ranges=[[fins[FI[x]], int(x), int(y - x), int(PI[x])] for x, y in zip(a, b)], pieces=[p.name for p in K.pieces]), open(base + '.json', 'w'))
+    Vx = np.zeros(len(P), np.dtype([('p', '<i2', 3), ('a', 'u1'), ('e', 'u1'), ('n', '<i2', 2), ('u', '<i2', 2)])); reach = np.maximum(np.abs(P).max(0) * 2, size); Vx['p'] = np.round(P / (reach / 2) * 32767).clip(-32767, 32767); Vx['a'] = ao; Vx['e'] = np.round(edge * 255); Vx['n'] = np.round(np.stack([ox, oy], 1) * 32767); Vx['u'] = np.round(UV / U * 32767)
+    raw = Vx.view('u1').reshape(len(P), 16); who = np.zeros(len(P), np.uint8); who[T.ravel()] = np.repeat(FI, 3) + 1; raw = np.hstack([raw, who[:, None]]).copy(); _, first, inv = np.unique(raw.view('V17'), return_index=True, return_inverse=True); Vq = raw[first][:, :16]; Tq = inv.reshape(-1)[T].astype(np.uint32); base = f"{OUT}/{name}.{'max' if q else 'low'}"
+    Vq.tofile(base + '.v'); Tq.tofile(base + '.i'); json.dump(dict(dims=[round(float(x), 4) for x in size], reach=[float(x) for x in reach], uv=float(U), nv=len(Vq), nt=len(Tq), ranges=[[fins[FI[x]], int(x), int(y - x), int(PI[x])] for x, y in zip(a, b)], pieces=[p.name for p in K.pieces]), open(base + '.json', 'w'))
     if q: json.dump(physics(K, mid, sc, size, note), open(f'{OUT}/{name}.phys.json', 'w'))
     return len(Vq), len(Tq), fins, size
 
@@ -97,7 +101,7 @@ def physics(K, mid, sc, size, note):
             if h is False: continue
             if isinstance(h, Mesh): P = (h.p - mid) * sc
             v = np.prod(np.maximum(P.max(0) - P.min(0), 0.004)); big.append((v, P))
-        big += [(np.prod(np.maximum(b.hi() - b.lo(), 0.004)), (b.p - mid) * sc) for b in p.bulk]; big.sort(key=lambda x: -x[0]); big = [(1, q) for q in joined([P for v, P in big if v > 0.03 * big[0][0]][:16])][:6] if big else [(1, W.p)]; hulls = [reduced(P, 20 if len(big) < 3 else 14) for _, P in big]
+        big += [(np.prod(np.maximum(b.hi() - b.lo(), 0.004)), (b.p - mid) * sc) for b in p.bulk]; big.sort(key=lambda x: -x[0]); big = [(1, q) for q in joined([P for v, P in big if v > 0.03 * big[0][0]][:16])][:8] if big else [(1, W.p)]; hulls = [reduced(P, 24 if len(big) < 3 else 18) for _, P in big]
         vol = sum(ConvexHull(h).volume for h in hulls); mass = p.mass if p.mass is not None else sum(m.vol() for _, m, _ in ms) * float(np.prod(sc)) * RHO.get(p.key, 1000); tot += mass; hulls = [np.round(h, 4) for h in hulls]; pcs.append(dict(n=p.name, k=p.key, m=round(float(mass), 3), split=p.split, h=[[[float(x) for x in q.ravel()], faces(q)] for q in hulls]))
     js = []
     for j in K.joints:

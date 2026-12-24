@@ -58,7 +58,7 @@ def tv(K):
     for sx in (-1, 1):
         for sz in (-1, 1): g = K.p(f'leg_{sx}{sz}', 'oak', 0.35); g.add(taper_leg(H0 + 0.006, 0.036, 0.022, splay=(sx * 0.03, sz * 0.012), round_=True).move(sx * (W / 2 - 0.16), 0, sz * (D / 2 - 0.075)), 'walnut'); K.join(c, g, 1300, 900)
     s = K.p('stand', 'steel', 3.4); y0 = H1; s.add(plate(poly_round([(-0.27, -0.13), (0.27, -0.13), (0.27, 0.13), (-0.27, 0.13)], 0.03, 5), 0.010, bevel=0.002).move(0, y0 + 0.005, 0.0), 'black_metal'); s.add(box((0.14, 0.09, 0.028), 0.004).move(0, y0 + 0.05, -0.03), 'black_metal'); K.rest(c, s, 60, 90)
-    t = K.p('screen', 'glass', 17.5); Y, w, h = 0.865, 1.45, 0.83 - 0.06; Z = -0.015
+    t = K.p('screen', 'float', 17.5); Y, w, h = 0.865, 1.45, 0.83 - 0.06; Z = -0.015
     t.add(box((w, h, 0.010), 0.003).move(0, Y, Z + 0.008), 'black_metal'); t.add(box((w * 0.62, h * 0.52, 0.040), 0.012, 3).move(0, Y - h * 0.17, Z - 0.016), 'plastic_black'); t.add(plate([(-w / 2 + 0.004, -h / 2 + 0.010), (w / 2 - 0.004, -h / 2 + 0.010), (w / 2 - 0.004, h / 2 - 0.004), (-w / 2 + 0.004, h / 2 - 0.004)], 0.001, bevel=0, axis='z').move(0, Y, Z + 0.0135), 'screen'); t.add(sweep([(-.0015, -.0035), (.0035, -.0035), (.0035, .0035), (-.0015, .0035)], [(-w / 2, Y - h / 2, Z + .0115), (w / 2, Y - h / 2, Z + .0115), (w / 2, Y + h / 2, Z + .0115), (-w / 2, Y + h / 2, Z + .0115)], True, up=(0, 0, 1)), 'black_metal', False)
     if L.Q: t.add(louvres(0.5, 0.05, 9, 0.004, 0.0015, 0).move(0, Y - 0.02, Z - 0.036), 'plastic_black', False)
     K.join(s, t, 700, 1100, reach=0.02)

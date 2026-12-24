@@ -1035,7 +1035,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       scatter(ev); if (ev.type === 'crumble') continue;
       if (hazard) {                                        // in a disaster things break by the dozen: they are counted, not announced one by one
         const d = damage;
-        if (ev.type === 'fracture' || ev.type === 'crush' || (ev.type === 'smash' && ev.first)) d.broken++; else if (ev.type === 'unlink') d.loose++; else if (ev.type === 'shatter') d.glass++; else if (ev.type === 'burnt') d.burnt++; else if (ev.type === 'lost') d.gone++;
+        if (ev.type === 'smash' && ev.area > 0 && /^(glass|float)$/.test(matKey.get(ev.mat) ?? '')) d.glass++; else if (ev.type === 'fracture' || ev.type === 'crush' || (ev.type === 'smash' && ev.first)) d.broken++; else if (ev.type === 'unlink') d.loose++; else if (ev.type === 'shatter') d.glass++; else if (ev.type === 'burnt') d.burnt++; else if (ev.type === 'lost') d.gone++;
         continue;
       }
       if (ev.type === 'ignite' || ev.type === 'burnt' || ev.type === 'blast' || ev.type === 'strike') continue;

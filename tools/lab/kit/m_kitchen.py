@@ -57,7 +57,7 @@ def wall_cabinet(K):
     for i, (sh, y) in enumerate((('bottom', 0.018), ('shelf_0', 0.36 * H + 0.009), ('shelf_1', 0.68 * H + 0.009))):               # cups, plates and glasses that fall out when the doors go
         for j, x in enumerate((-0.17, 0.0, 0.17)):
             if (i, j) == (2, 1): continue
-            c = K.p(f'ware_{i}{j}', 'ceramic' if i < 2 else 'glass', 1.4 if i == 0 else 0.5)
+            c = K.p(f'ware_{i}{j}', 'ceramic' if i < 2 else 'float', 1.4 if i == 0 else 0.5)
             if i == 0:
                 for k in range(5): c.add(lathe([(0, 0.002), (0.042, 0.002), (0.045, 0), (0.048, 0.002), (0.070, 0.014), (0.069, 0.016), (0.045, 0.006), (0, 0.005)], 40, 50).move(x, y + k * 0.0075, -0.02), 'ceramic', None if k in (0, 4) else False)
             elif i == 1: c.add(merge(lathe([(0, 0), (0.028, 0), (0.032, 0.004), (0.038, 0.05), (0.039, 0.085), (0.0365, 0.085), (0.035, 0.05), (0.028, 0.008), (0, 0.007)], 36, 50), tube(smooth([(0.036, 0.068, 0), (0.062, 0.066, 0), (0.060, 0.026, 0), (0.034, 0.024, 0)], 0.016, 6), 0.0045, 10)).rot('y', 40 * j).move(x, y, -0.02), 'ceramic_blue' if j == 1 else 'ceramic')

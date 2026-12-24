@@ -18,14 +18,14 @@ import type { Chunk } from './sim.ts';
 export type Quality = 'low' | 'max';
 interface Run { start: number; count: number; m: number; piece: number }
 // One model as it came: places from -1 to 1 across its size, and what every point looks like.
-interface Model { dims: Vec3; nv: number; pos: Int16Array; nor: Int16Array; uv: Float32Array; tint: Uint8Array; surf: Uint8Array; idx: Uint32Array; mats: string[]; runs: Run[]; tris: number }
+interface Model { dims: Vec3; reach: Vec3; nv: number; pos: Int16Array; nor: Int16Array; uv: Float32Array; tint: Uint8Array; surf: Uint8Array; idx: Uint32Array; mats: string[]; runs: Run[]; tris: number }
 export interface KitGeo { geo: THREE_NS.BufferGeometry; mats: string[]; runs: Run[]; q: Quality; key: string }
 
 const toSrgb = (c: number, k: number) => ((c >> (16 - 8 * k)) & 255) / 255, linear = (x: number) => (x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4));
 const keyOf = (n: string, f: Finish) => (f.k === 'picture' ? `|picture|${n}` : `${f.t ?? ''}|${f.k ?? ''}`);
 // what a piece shows where it has broken through, by its material in the physics
 const CORE: Record<string, Finish> = {
-  oak: { t: 'wood_broken', c: 0xd9b88c, r: 1 }, timber: { t: 'wood_broken', c: 0xffffff, r: 1 }, plywood: { t: 'wood_broken', c: 0xe6cfa4, r: 1 }, chipboard: { t: 'wood_broken', c: 0xc7a878, r: 1.1 }, mdf: { c: 0xb08a5e, r: 0.95 }, foam: { t: 'foam_broken', c: 0xefe2b4, r: 1 }, ceramic: { t: 'gypsum_broken', c: 0xfffdf8, r: 0.9 }, brick: { t: 'brick_broken', c: 0xffffff, r: 1 }, clay: { t: 'clay_broken', c: 0xffffff, r: 1 }, precast: { t: 'concrete_broken', c: 0xffffff, r: 1 }, concrete: { t: 'concrete_broken', c: 0xffffff, r: 1 }, granite: { t: 'granite_broken', c: 0xffffff, r: 1 }, gypsum: { t: 'gypsum_broken', c: 0xffffff, r: 1 }, castiron: { t: 'ironcast', c: 0x7b7d80, r: 1, m: 0.7 }, glass: { c: 0x8fc9b8, r: 0.08, m: 0.62, k: 'glass' }, acrylic: { c: 0xe8f1f4, r: 0.12, m: 0.5, k: 'glass' }, paper: { t: 'paper', c: 0xffffff, r: 1 }, soil: { t: 'soil', c: 0xffffff, r: 1 }, pvc: { c: 0x3a3c3f, r: 0.6 } };
+  oak: { t: 'wood_broken', c: 0xd9b88c, r: 1 }, timber: { t: 'wood_broken', c: 0xffffff, r: 1 }, plywood: { t: 'wood_broken', c: 0xe6cfa4, r: 1 }, chipboard: { t: 'wood_broken', c: 0xc7a878, r: 1.1 }, mdf: { c: 0xb08a5e, r: 0.95 }, foam: { t: 'foam_broken', c: 0xefe2b4, r: 1 }, ceramic: { t: 'gypsum_broken', c: 0xfffdf8, r: 0.9 }, brick: { t: 'brick_broken', c: 0xffffff, r: 1 }, clay: { t: 'clay_broken', c: 0xffffff, r: 1 }, precast: { t: 'concrete_broken', c: 0xffffff, r: 1 }, concrete: { t: 'concrete_broken', c: 0xffffff, r: 1 }, granite: { t: 'granite_broken', c: 0xffffff, r: 1 }, gypsum: { t: 'gypsum_broken', c: 0xffffff, r: 1 }, castiron: { t: 'ironcast', c: 0x7b7d80, r: 1, m: 0.7 }, glass: { c: 0x8fc9b8, r: 0.08, m: 0.62, k: 'glass' }, float: { c: 0x7fc0ac, r: 0.06, m: 0.66, k: 'glass' }, acrylic: { c: 0xe8f1f4, r: 0.12, m: 0.5, k: 'glass' }, paper: { t: 'paper', c: 0xffffff, r: 1 }, soil: { t: 'soil', c: 0xffffff, r: 1 }, pvc: { c: 0x3a3c3f, r: 0.6 } };
 const RAGGED: Record<string, [number, number]> = { oak: [0.022, 26], timber: [0.026, 24], plywood: [0.012, 34], chipboard: [0.008, 40], mdf: [0.004, 40], foam: [0.012, 20], paper: [0.008, 30] };        // how far a break wanders, m, and how quickly
 
 export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; ready: (name: string) => void }) {
@@ -36,12 +36,12 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
     const id = `${name}|${q}`; if (asked.has(id)) return; asked.add(id);
     try {
       const [raw] = await Promise.all([fetch(`/models/lab/${q}/${name}.bin`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }), MeshoptDecoder.ready]);
-      const n = new DataView(raw).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, n))) as { dims: Vec3; uv: number; nv: number; nt: number; ranges: [string, number, number, number][]; vb: number; ib: number };
+      const n = new DataView(raw).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, n))) as { dims: Vec3; reach: Vec3; uv: number; nv: number; nt: number; ranges: [string, number, number, number][]; vb: number; ib: number };
       const at = 4 + n, v = new Uint8Array(h.nv * 16), t = new Uint8Array(h.nt * 12); MeshoptDecoder.decodeVertexBuffer(v, h.nv, 16, new Uint8Array(raw, at, h.vb)); MeshoptDecoder.decodeIndexBuffer(t, h.nt * 3, 4, new Uint8Array(raw, at + h.vb + ((4 - (h.vb % 4)) % 4), h.ib));
       models.set(id, dress(h, v, new Uint32Array(t.buffer))); geos.forEach((g, k) => { if (k.startsWith(`${name}|`) && g.q !== q) geos.delete(k); }); env.ready(name);
     } catch (e) { console.warn('3D Lab: no model', name, q, e); }
   }
-  function dress(h: { dims: Vec3; uv: number; nv: number; nt: number; ranges: [string, number, number, number][] }, v: Uint8Array, tri: Uint32Array): Model {
+  function dress(h: { dims: Vec3; reach: Vec3; uv: number; nv: number; nt: number; ranges: [string, number, number, number][] }, v: Uint8Array, tri: Uint32Array): Model {
     // every point belongs to one finish: the few that two of them share are doubled
     const fin = h.ranges.map(([n]) => FINISHES[n] ?? PLAIN), keys = h.ranges.map(([n], i) => keyOf(n, fin[i])), names = Array.from(new Set(keys)).sort((a, b) => Number(/glass/.test(a)) - Number(/glass/.test(b)) || (a < b ? -1 : 1)), order = h.ranges.map((_, i) => i).sort((a, b) => names.indexOf(keys[a]) - names.indexOf(keys[b]) || h.ranges[a][3] - h.ranges[b][3]);
     const look = new Map<string, number>(), lookOf = h.ranges.map(([n]) => { let i = look.get(n); if (i === undefined) look.set(n, (i = look.size)); return i; }), owner = new Int32Array(h.nv).fill(-1), twin = new Map<number, number>(), from: number[] = [], idx = new Uint32Array(tri.length), runs: Run[] = []; let at = 0, nv = h.nv;
@@ -60,20 +60,20 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
       if (f.k === 'picture') for (let i = run.start; i < run.start + run.count; i++) { const p = idx[i]; for (let k = 0; k < 2; k++) { lo[k] = Math.min(lo[k], uv[2 * p + k]); hi[k] = Math.max(hi[k], uv[2 * p + k]); } } else { lo = [0, 0]; hi = whole ? [1, 1] : [T.w, T.h]; }
       for (let i = run.start; i < run.start + run.count; i++) { const p = idx[i]; if (done[p]) continue; done[p] = 1; uv[2 * p] = (uv[2 * p] - lo[0]) / (hi[0] - lo[0]); uv[2 * p + 1] = (uv[2 * p + 1] - lo[1]) / (hi[1] - lo[1]); tint[4 * p] = col[0]; tint[4 * p + 1] = col[1]; tint[4 * p + 2] = col[2]; surf[4 * p] = Math.min(255, f.r * 127.5); surf[4 * p + 1] = 255 * (f.m ?? 0); surf[4 * p + 3] = 255 * w; }
     });
-    return { dims: h.dims, nv, pos, nor, uv, tint, surf, idx, mats: names, runs, tris: h.nt };
+    return { dims: h.dims, reach: h.reach, nv, pos, nor, uv, tint, surf, idx, mats: names, runs, tris: h.nt };
   }
   // the best version there is at the moment, at this size; asks for a better one if there should be one
   function geometry(name: string, dims: Vec3, want: Quality = quality): KitGeo | null {
     if (!PIECES[name]) return null; void fetchModel(name, 'low'); if (want === 'max') void fetchModel(name, 'max');
     const q: Quality | null = want === 'max' && models.has(`${name}|max`) ? 'max' : models.has(`${name}|low`) ? 'low' : models.has(`${name}|max`) ? 'max' : null; if (!q) return null;
     const key = `${name}|${q}|${dims.map((d) => d.toFixed(4)).join('|')}`; let g = geos.get(key); if (g) return g; const m = models.get(`${name}|${q}`)!, spec = PIECES[name], pos = new Float32Array(3 * m.nv); let nor: THREE_NS.BufferAttribute = new THREE.BufferAttribute(m.nor, 4, true);
-    const same = dims.every((d, k) => Math.abs(d - m.dims[k]) < 1e-4); if (same) for (let i = 0; i < m.nv; i++) for (let k = 0; k < 3; k++) pos[3 * i + k] = m.pos[3 * i + k] / 32767 * m.dims[k] / 2;
+    const same = dims.every((d, k) => Math.abs(d - m.dims[k]) < 1e-4); if (same) for (let i = 0; i < m.nv; i++) for (let k = 0; k < 3; k++) pos[3 * i + k] = m.pos[3 * i + k] / 32767 * m.reach[k] / 2;
     else {
-      const to = [0, 1, 2].map((k) => stretch(spec, k, dims[k])), tab = to.map((f, k) => Float32Array.from({ length: 1025 }, (_, i) => f((i / 512 - 1) * m.dims[k] / 2))), n = new Int16Array(4 * m.nv);
-      for (let i = 0; i < m.nv; i++) { const s = [0, 0, 0]; for (let k = 0; k < 3; k++) { const x = (m.pos[3 * i + k] / 32767 + 1) * 512, j = Math.min(1023, Math.max(0, Math.floor(x))), a = tab[k][j], b = tab[k][j + 1]; pos[3 * i + k] = a + (b - a) * (x - j); s[k] = m.nor[4 * i + k] / Math.max(1e-3, (b - a) * 1024 / m.dims[k]); } const l = 32767 / (Math.hypot(s[0], s[1], s[2]) || 1); for (let k = 0; k < 3; k++) n[4 * i + k] = s[k] * l; } nor = new THREE.BufferAttribute(n, 4, true);
+      const to = [0, 1, 2].map((k) => stretch(spec, k, dims[k])), tab = to.map((f, k) => Float32Array.from({ length: 1025 }, (_, i) => f((i / 512 - 1) * m.reach[k] / 2))), n = new Int16Array(4 * m.nv);
+      for (let i = 0; i < m.nv; i++) { const s = [0, 0, 0]; for (let k = 0; k < 3; k++) { const x = (m.pos[3 * i + k] / 32767 + 1) * 512, j = Math.min(1023, Math.max(0, Math.floor(x))), a = tab[k][j], b = tab[k][j + 1]; pos[3 * i + k] = a + (b - a) * (x - j); s[k] = m.nor[4 * i + k] / Math.max(1e-3, (b - a) * 1024 / m.reach[k]); } const l = 32767 / (Math.hypot(s[0], s[1], s[2]) || 1); for (let k = 0; k < 3; k++) n[4 * i + k] = s[k] * l; } nor = new THREE.BufferAttribute(n, 4, true);
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', nor); geo.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2)); geo.setAttribute('aTint', new THREE.BufferAttribute(m.tint, 4, true)); geo.setAttribute('aSurf', new THREE.BufferAttribute(m.surf, 4, true)); geo.setIndex(new THREE.BufferAttribute(m.nv < 65536 ? new Uint16Array(m.idx) : m.idx, 1));
-    group(geo, m.runs); bound(geo, [0, 0, 0], dims); geos.set(key, (g = { geo, mats: m.mats, runs: m.runs, q, key })); return g;
+    group(geo, m.runs); bound(geo, [0, 0, 0], [0, 1, 2].map((k) => dims[k] * m.reach[k] / m.dims[k]) as Vec3); geos.set(key, (g = { geo, mats: m.mats, runs: m.runs, q, key })); return g;
   }
   const bound = (g: THREE_NS.BufferGeometry, c: Vec3, d: Vec3) => { const lo = new THREE.Vector3(c[0] - d[0] / 2, c[1] - d[1] / 2, c[2] - d[2] / 2), hi = new THREE.Vector3(c[0] + d[0] / 2, c[1] + d[1] / 2, c[2] + d[2] / 2); g.boundingBox = new THREE.Box3(lo, hi); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere()); };
   function group(g: THREE_NS.BufferGeometry, runs: Run[]) { g.clearGroups(); let a = -1, n = 0, m = -1; for (const r of runs) { if (r.m === m && r.start === a + n) { n += r.count; continue; } if (n) g.addGroup(a, n, m); a = r.start; n = r.count; m = r.m; } if (n) g.addGroup(a, n, m); }
@@ -86,7 +86,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uClock = clock; sh.vertexShader = 'attribute vec4 aTint; attribute vec4 aSurf; varying vec4 vTint; varying vec4 vSurf;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vTint = vec4( aTint.rgb * aTint.rgb, aTint.a ); vSurf = aSurf;');
       let f = HEAD + sh.fragmentShader; const put = (at: string, code: string) => { f = f.replace(`#include <${at}>`, code.replace('@', `#include <${at}>`)); };
-      put('map_fragment', `@\n diffuseColor.rgb *= max( vTint.rgb, vec3( 0.0 ) );${k === '' ? `
+      put('map_fragment', `@\n diffuseColor.rgb *= max( vTint.rgb, vec3( 0.0 ) );${k === 'glass' ? ' diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.13, 0.42, 0.34 ), smoothstep( 0.3, 0.9, vSurf.z ) );' : ''}${k === '' ? `
         float grit = 0.5;
         #ifdef USE_ROUGHNESSMAP
           grit = texture2D( roughnessMap, vRoughnessMapUv * 0.31 + 0.17 ).g;
@@ -110,7 +110,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
           reflectedLight.directDiffuse += directionalLights[ 0 ].color * max( 0.0, - dot( geometryNormal, directionalLights[ 0 ].direction ) ) * diffuseColor.rgb * vec3( 0.42, 0.5, 0.14 ) * RECIPROCAL_PI * clamp( vTint.a, 0.0, 1.0 );
         #endif` : ''}`);
       // glass: a little of its own colour, and on top of that, undimmed, whatever it mirrors
-      if (k === 'glass') put('opaque_fragment', 'float own = clamp( vSurf.y, 0.0, 1.0 ); vec3 shine = reflectedLight.directSpecular + reflectedLight.indirectSpecular; outgoingLight = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) * own + shine; gl_FragColor = vec4( outgoingLight, clamp( own + ( 1.0 - own ) * max( shine.r, max( shine.g, shine.b ) ) * 0.6, 0.0, 1.0 ) * opacity );');
+      if (k === 'glass') put('opaque_fragment', 'float rim = smoothstep( 0.3, 0.9, vSurf.z ); float own = mix( clamp( vSurf.y, 0.0, 1.0 ), 0.7, rim ); vec3 shine = reflectedLight.directSpecular + reflectedLight.indirectSpecular; outgoingLight = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) * own + shine; gl_FragColor = vec4( outgoingLight, clamp( own + ( 1.0 - own ) * max( shine.r, max( shine.g, shine.b ) ) * 0.6, 0.0, 1.0 ) * opacity );');
       sh.fragmentShader = f;
     }; m.customProgramCacheKey = () => `kit|${k}`;
   }

@@ -253,7 +253,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
           const at: Vec3 = top ? [top.body.translation().x, hi, top.body.translation().z] : [x, floor, z];
           sim.events.push({ type: 'strike', point: at, label: top ? top.label : 'the ground' }); struck++;
           if (top) {
-            if (isMember(top)) { top.k.s = Math.min(top.k.s, 0.1); top.k.e = Math.min(top.k.e, 0.3); } else if ((top as Block).breaks) sim.shatter(top as Block, 'heat');
+            if (isMember(top)) { top.k.s = Math.min(top.k.s, 0.1); top.k.e = Math.min(top.k.e, 0.3); } else if (sim.glazed(top)) sim.shatter(top, 'heat');
             for (const o of sim.objects) { if (!loose(o)) continue; const tr = o.body.translation(), dx = tr.x - at[0], dy = tr.y - at[1] + 0.4, dz = tr.z - at[2], d = Math.hypot(dx, dy, dz); if (d < 3) { const J = Math.min(o.mass * 5, 1400 / (1 + d * d)) / (d || 1); o.body.applyImpulse({ x: dx * J, y: Math.abs(dy) * J, z: dz * J }, true); } }
           }
         }
@@ -475,7 +475,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         let ks = f.ks ? f.ks(s.T) : 1, ke = f.ke ? f.ke(s.T) : ks;
         if (f.char) { const d0 = thick(o), wide = isMember(o) ? 2 * Math.max(o.half[1], o.half[2]) : 2 * Math.max(o.half[0], o.half[2]), a = Math.max(0, 1 - 2 * s.char / d0), w = Math.max(0, 1 - 2 * s.char / wide); ks *= a * a * w; ke *= a * a * a * w; }
         o.k.s = Math.min(o.k.s, clamp(ks, 0.02, 1)); o.k.e = Math.min(o.k.e, clamp(ke, 0.02, 1));       // nothing gets its strength back when it cools
-        if (!isMember(o) && (o as Block).breaks && s.T > 180) sim.shatter(o as Block, 'heat');             // ordinary glass cracks at a difference of about 150 degrees
+        if (!isMember(o) && s.T > 180 && sim.glazed(o)) { sim.shatter(o, 'heat'); if (!sim.objects.includes(o)) continue; }             // ordinary glass cracks at a difference of about 150 degrees
         if (f.melt === -1 && s.T > 380) {                                                                  // a gas cylinder bursts
           const t = o.body.translation(); sim.events.push({ type: 'blast', point: [t.x, t.y, t.z], label: o.label });
           for (const n of all) { const dx = n.b.c[0] - t.x, dy = n.b.c[1] - t.y + 0.3, dz = n.b.c[2] - t.z, d = Math.hypot(dx, dy, dz); if (d < 6 && n.o !== o) { const J = Math.min(n.o.mass * 6, 2500 / (1 + d * d)) / (d || 1); n.o.body.applyImpulse({ x: dx * J, y: dy * J, z: dz * J }, true); if (n.f.ignites && d < 3.5) light(n.o); } }

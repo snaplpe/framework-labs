@@ -244,7 +244,8 @@ export interface Sim {
   groundAt(): Vec3;                                      // where the ground is now
   settleGround(): void;                                  // the shaking is over: let it come gently back to where it belongs
   moveGround(to: Vec3): void;                             // where the ground should be after the next physics step
-  shatter(obj: Block, why?: string): void;                // break a window, door or panel's glass
+  shatter(obj: Part, why?: string): void;                 // break a window, door or panel's glass
+  glazed(obj: Part): boolean;                             // is there glass in it that can still break?
   burn(obj: Part): void;                                  // a part burnt away to nothing
   soft: boolean;                                          // the ground is earth and grass, not concrete
   setFrozen(on: boolean): void;                           // freeze: nothing moves or falls until it is switched off; parts can still be carried and set down
@@ -367,8 +368,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const at = (o: Part, s: Shape): [Vec3, Quat] => [add(o.dp, qrot(o.dq, s.p)), qmul(o.dq, s.q)];
   function lay(o: Part) {                                  // put a part's shapes on the body it belongs to now
     for (const s of o.shapes) {
-      const [p, q] = at(o, s), d = s.make().setDensity(0).setFriction(o.friction).setRestitution(o.bounce).setTranslation(p[0], p[1], p[2]).setRotation(q).setSensor(o.ghost).setActiveEvents(R.ActiveEvents.COLLISION_EVENTS);
-      s.c = world.createCollider(d, o.cl.body); owner.set(s.c.handle, o);
+      const [p, q] = at(o, s), put = (d: RAPIER.ColliderDesc, c: Vec3) => world.createCollider(d.setDensity(0).setFriction(o.friction).setRestitution(o.bounce).setTranslation(c[0], c[1], c[2]).setRotation(q).setSensor(o.ghost).setActiveEvents(R.ActiveEvents.COLLISION_EVENTS), o.cl.body);
+      try { s.c = put(s.make(), p); } catch { const f = o.feel[o.shapes.indexOf(s)] ?? o.feel[0]; s.c = put(R.ColliderDesc.cuboid(...(f.h.map((x) => Math.max(x, 0.002)) as Vec3)), add(o.dp, qrot(o.dq, f.c))); }          // (now and then the library cannot make sense of a set of points: the box round them will do)
+      owner.set(s.c.handle, o);
     }
     o.laidP = o.dp; o.laidQ = o.dq;
   }
@@ -426,7 +428,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const K: SolidSpec = SOLIDS[kind], d: Vec3 = [K.dims[0] * scale[0], K.dims[1] * scale[1], K.dims[2] * scale[2]], round = K.shape === 'cyl', rock = K.model === 'boulder';
     const mat: Material = K.material ? MATERIALS[K.material]
       : { name: K.made ?? K.label, E: 0, strength: Infinity, shear: Infinity, limit: '', density: K.density, friction: K.friction ?? 0.5, brittle: false, ductile: false };
-    const kit = K.model === 'kit' && PIECES[kind] ? bodyOf(kind, d) : null, mass = kit ? kit.mass : K.density * d[0] * d[1] * d[2] * (round ? Math.PI / 4 : 1), o: Block = { ...common(), id: nextId++, kind, shape: K.shape, dims: d, scale, checked: !!K.material && !K.model, breaks: kit ? 0 : K.breaks ?? 0, hit: 0, broken: false, overT: 0, cuts: null, kit, label: K.label, mat, mass, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0] };
+    const kit = PIECES[kind] ? bodyOf(kind, d) : null, mass = kit ? kit.mass : K.density * d[0] * d[1] * d[2] * (round ? Math.PI / 4 : 1), o: Block = { ...common(), id: nextId++, kind, shape: K.shape, dims: d, scale, checked: !!K.material && !K.model, breaks: kit ? 0 : K.breaks ?? 0, hit: 0, broken: false, overT: 0, cuts: null, kit, label: K.label, mat, mass, half: [d[0] / 2, d[1] / 2, d[2] / 2], off: [0, 0, 0] };
     o.friction = K.friction ?? mat.friction; o.bounce = K.bounce ?? 0.03; o.J = boxI(mass, d[0], d[1], d[2]);
     if (kit) {
       // Furniture and fittings: other things meet the pieces it is made of, not the space between them
@@ -522,6 +524,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     let V = 0; const tiled = TILED[o.kind] ?? null; for (const b of tiled ? tiling((o as Member).sec.outer, -L / 2, L / 2, tiled[0], tiled[1]) : bases.map((b) => cellOf(b))) V += b.vol;
     return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases, rho: o.mass / V, L, uo, fullL, scale: [...o.scale], dims: [2 * o.half[0], 2 * o.half[1], 2 * o.half[2]], wall: WALLS[o.kind] ?? null, tiled };
   }
+  // The contact solver only looks at the first four corners of a face. On one with more a piece would teeter: all but four corners, spread as wide as they go, are
+  // set back by a hair, so that it rests on those four.
+  function proud(s: Solid): Float64Array {
+    const out = new Float64Array(3 * s.v.length); for (const f of s.f) {
+      if (f.length < 5) continue; const n = faceNormal(s, f), keep = new Set<number>(); let far = 0, a = f[0], b = f[1]; for (const i of f) for (const j of f) { const d = len(sub(s.v[i], s.v[j])); if (d > far) { far = d; a = i; b = j; } }
+      keep.add(a); keep.add(b); const u = unit(sub(s.v[b], s.v[a])), w: Vec3 = cross(n, u); let hi = -1, lo = 1, p = -1, q = -1; for (const i of f) { const d = dot(sub(s.v[i], s.v[a]), w); if (d > hi) { hi = d; p = i; } if (d < lo) { lo = d; q = i; } } if (p >= 0) keep.add(p); if (q >= 0) keep.add(q);
+      for (const i of f) if (!keep.has(i)) for (let k = 0; k < 3; k++) out[3 * i + k] += 0.0005 * n[k];
+    } return out;
+  }
   function addChunk(from: Whole, cells: Cell[], bonds: Bond[], pos: Vec3, quat: Quat): Chunk {
     let V = 0; const c: Vec3 = [0, 0, 0], lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity], J = [0, 0, 0, 0, 0, 0, 0, 0, 0];
     const rho = (q: Cell) => q.rho ?? from.rho; let mass = 0;
@@ -534,7 +545,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const q of cells) {
       const n = q.s.v.length, pts = new Float32Array(3 * n), a: Vec3 = [Infinity, Infinity, Infinity], b: Vec3 = [-Infinity, -Infinity, -Infinity], v = q.s.v.map((p): Vec3 => sub(p, c)); for (const p of v) for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], p[k]); b[k] = Math.max(b[k], p[k]); }
       const h: Vec3 = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2], f = Math.max(0.94, 1 - 0.0005 / Math.min(h[0], h[1], h[2])), m = sub(q.c, c);        // a hair smaller than it is, so that pieces lying side by side in a crack are not wedged
-      v.forEach((p, i) => pts.set([(p[0] - m[0]) * f, (p[1] - m[1]) * f, (p[2] - m[2]) * f], 3 * i));
+      const e = proud(q.s); v.forEach((p, i) => pts.set([(p[0] - m[0]) * f - e[3 * i], (p[1] - m[1]) * f - e[3 * i + 1], (p[2] - m[2]) * f - e[3 * i + 2]], 3 * i));
       o.shapes.push(shape(() => R.ColliderDesc.convexHull(pts) ?? R.ColliderDesc.cuboid(h[0], h[1], h[2]), m)); o.feel.push({ c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], q: QI, h, exact: false, v });
     }
     rubble++; return register(o, pos, quat);
@@ -1138,8 +1149,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   // What passes through the joints is worked out as for any other assembly (structure.ts): every piece a node, every joint a spring with a strength, dragged along once
   // it is asked for more than it holds, until it lets go. Its loads are what touches it, and the pull of its own pieces on one another as the whole of it is moved.
-  interface Frame { st: Structure; js: Joint[]; of: Bond[]; node: number[]; at: Vec3[]; f: Float64Array; sum: Float64Array; n: number; fresh: boolean; calm: number }
-  const frames = new WeakMap<Part, Frame>(), SKIP = 2;
+  // A pane is also a plate held along its edges, that breaks when the wind, the water or something leaning on it bends it past its strength.
+  interface Pane { cell: number; n: Vec3; cap: number; load: number; hot: number }
+  interface Frame { st: Structure; js: Joint[]; of: Bond[]; node: number[]; at: Vec3[]; f: Float64Array; sum: Float64Array; n: number; fresh: boolean; calm: number; panes: Map<Solid, Pane> }
+  const frames = new WeakMap<Part, Frame>(), SKIP = 2, popped: [Block | Chunk, Pane][] = [];
+  function panesOf(cells: Cell[]): Map<Solid, Pane> {
+    const out = new Map<Solid, Pane>(), size = new Map<Solid, { lo: Vec3; hi: Vec3; m: number; cell: number }>(); cells.forEach((c, i) => { const R = lib[c.mat!] ? ruleOf.get(lib[c.mat!]) : undefined; if (!R || (R.way !== 'dice' && R.way !== 'glass')) return; const e = extent(c.s), had = size.get(c.zone); if (!had) size.set(c.zone, { lo: e.lo, hi: e.hi, m: c.vol * c.rho!, cell: i }); else { had.m += c.vol * c.rho!; for (let k = 0; k < 3; k++) { had.lo[k] = Math.min(had.lo[k], e.lo[k]); had.hi[k] = Math.max(had.hi[k], e.hi[k]); } } });
+    size.forEach((q, z) => { const e = [0, 1, 2].map((k) => q.hi[k] - q.lo[k]), t = e.indexOf(Math.min(...e)), [a, b] = e.filter((_, k) => k !== t).sort((x, y) => y - x), M = lib[cells[q.cell].mat!], A = a * b, thick = q.m / (M.density * A); if (b < 0.12 || e[t] > 0.05) return;
+      // (a sealed unit shares the load between its two panes; the numbers are those for a plate held along four sides)
+      const n: Vec3 = [0, 0, 0]; n[t] = 1; out.set(z, { cell: q.cell, n, cap: M.strength * thick * thick / ((e[t] > 1.6 * thick ? 2 : 1) * 0.75 / (1 + 1.61 * (b / a) ** 3) * b * b) * A, load: 0, hot: 0 }); }); return out;
+  }
   function frameOf(o: Block | Chunk, cells: Cell[], bonds: Bond[]): Frame {
     let fr = frames.get(o); if (fr) return fr; const ids = new Map<Solid, number>(), no: number[] = [], m: number[] = [], at: Vec3[] = []; for (const c of cells) { let i = ids.get(c.zone); if (i === undefined) { ids.set(c.zone, (i = m.length)); m.push(0); at.push([0, 0, 0]); } no.push(i); const w = c.vol * c.rho!; m[i] += w; for (let k = 0; k < 3; k++) at[i][k] += w * c.c[k]; }
     for (let i = 0; i < m.length; i++) for (let k = 0; k < 3; k++) at[i][k] /= m[i];
@@ -1151,14 +1170,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       // (a piece that is split across is as strong in bending as its section: a sixth of its depth against the solver's lever arm for fixings)
       const H = holds(b) * (b.joint ? 1 : 0.4), loose = b.joint && H < 25; js.push(joint({ a: p, b: q, ra: sub(b.c, at[p]), rb: sub(b.c, at[q]), n: scale(b.n, d), t, kn: Math.max(2e5, H * 900), ks: Math.max(1.5e5, H * 700), len: l, wide, T: H, V: H, grip: 0.45, give: loose ? 0.06 : b.joint ? 0.014 : 0.004 })); of.push(b);
     }
-    const n = 6 * m.length; fr = { st: createStructure(m.map((x, i) => node(x, I[i])), js, SKIP * DT), js, of, node: no, at, f: new Float64Array(n).fill(1e30), sum: new Float64Array(n), n: 0, fresh: true, calm: 0 }; frames.set(o, fr); return fr;
+    const n = 6 * m.length; fr = { st: createStructure(m.map((x, i) => node(x, I[i])), js, SKIP * DT), js, of, node: no, at, f: new Float64Array(n).fill(1e30), sum: new Float64Array(n), n: 0, fresh: true, calm: 0, panes: panesOf(cells) }; frames.set(o, fr); return fr;
   }
   function strainKit(o: Block | Chunk, cells: Cell[], bonds: Bond[]): Set<Bond> | null {
     const fr = frameOf(o, cells, bonds); if (!fr.js.length) return null; const n = fr.at.length, f = fr.sum, inv = qinv(o.wr), mid: Vec3 = isChunk(o) ? add(o.home, o.cm) : o.cm;
     const put = (i: number, p: Vec3, q: Vec3) => { const x = cross(sub(p, fr.at[i]), q); for (let k = 0; k < 3; k++) { f[6 * i + k] += q[k]; f[6 * i + 3 + k] += x[k]; } };
-    for (const c of o.cs) if (c.F > 1e-3) { const p = inKit(o, c.p); put(fr.node[nearestCell(cells, p)], p, qrot(inv, c.f)); }
+    for (const c of o.cs) if (c.F > 1e-3) { const p = inKit(o, c.p), i = nearestCell(cells, p), f = qrot(inv, c.f), g = fr.panes.size ? fr.panes.get(cells[i].zone) : undefined; put(fr.node[i], p, f); if (g) g.load += dot(f, g.n) * (c.other === -3 ? 1 : 3); }
     for (const l of o.links) { const sg = l.a === o ? 1 : -1, p = inKit(o, linkPoint(l)), i = fr.node[nearestCell(cells, p)], M = qrot(inv, l.Mi); put(i, p, scale(qrot(inv, l.Fi), sg)); for (let k = 0; k < 3; k++) f[6 * i + 3 + k] += sg * M[k]; }
-    if (++fr.n < SKIP) return null; for (let i = 0; i < f.length; i++) f[i] /= fr.n; fr.n = 0;
+    if (++fr.n < SKIP) return null; for (let i = 0; i < f.length; i++) f[i] /= fr.n;
+    fr.panes.forEach((g) => { const u = Math.abs(g.load) / fr.n / (g.cap * o.k.s); g.load = 0; g.hot = u >= 1 ? g.hot + SKIP * DT * Math.min(u * u, 80) : Math.max(0, g.hot - DT); if (g.hot > 0.05) { g.hot = 0; popped.push([o, g]); } }); fr.n = 0;
     // what they come to speeds the whole of it up, and every piece takes its share of that along
     const F: Vec3 = [0, 0, 0], M: Vec3 = [0, 0, 0]; for (let i = 0; i < n; i++) { const q: Vec3 = [f[6 * i], f[6 * i + 1], f[6 * i + 2]], y = cross(sub(fr.at[i], mid), q); for (let k = 0; k < 3; k++) { F[k] += q[k]; M[k] += f[6 * i + 3 + k] + y[k]; } }
     const a = scale(F, 1 / o.mass), al = mv(inv3(o.J), M), w = qrot(inv, o.cl.w), nodes = fr.st.nodes; let same = 0, big = o.mass * G;
@@ -1178,6 +1198,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const drift = (g: number[]): [Vec3, Vec3] => { let m = 0; const v: Vec3 = [0, 0, 0], u: Vec3 = [0, 0, 0]; for (const i of g) { const nd = fr.st.nodes[fr.node[i]], k = cells[i].vol * cells[i].rho!; m += k; for (let j = 0; j < 3; j++) { v[j] += k * nd.v[j]; u[j] += k * nd.v[3 + j]; } } const s = 1 / m, c = Math.min(1, 1.5 / Math.max(1e-6, len(v) * s)), d = Math.min(1, 6 / Math.max(1e-6, len(u) * s)); return [qrot(q, scale(v, s * c)), qrot(q, scale(u, s * d))]; };
     const first = !isChunk(o), parts = apart(o, w, cells, bonds, null, 0, drift); events.push({ type: 'smash', point: P, dir, speed: 0.3, label: o.label, mat: lib[cells[b0.a].mat!] ?? o.mat, area: 0, size: 0.05, hard: 1, first, parts }); return parts;
   }
+  function pop(o: Block | Chunk, cell: number): Part[] { const w = wholeOf(o); if (!w?.kit) return []; const c = (isChunk(o) ? o.cells : w.kit.cells)[cell]; if (!c) return []; blows.set(o, cell); const e = extent(c.s), d = [0, 1, 2].map((k) => e.hi[k] - e.lo[k]), n: Vec3 = [0, 0, 0]; n[d.indexOf(Math.min(...d))] = 1; return smashKit(o, w, add(o.wp, qrot(o.wr, sub(c.c, isChunk(o) ? o.home : [0, 0, 0]))), qrot(o.wr, n), 0.05, 2.2, 0.6); }
+  const brittle = (c: Cell) => { const R = lib[c.mat!] ? ruleOf.get(lib[c.mat!]) : undefined; return !!R && (R.way === 'dice' || R.way === 'glass'); }, glassIn = (o: Part) => { const K = kitOf(o); return !K ? -1 : (isChunk(o) ? o.cells : K.cells).findIndex((c) => brittle(c) && c.vol * c.rho! > 0.25 && !!K.zones[c.piece!] && K.cells.some((q) => q.zone === c.zone)); };
   // More weight on it than it was made to carry: the joints under the load give, most of them at once
   function collapse(o: Block): Part[] {
     const w = wholeOf(o)!, K = o.kit!, rand = rng(o.id * 17 + 3), bonds = K.bonds.map((b) => (b.fast || rand() < 0.3 ? { ...b } : { ...b, k: 0 })), top = add(o.wp, [0, o.half[1] * 0.6, 0]), parts = apart(o, w, K.cells, bonds, null, 0); events.push({ type: 'smash', point: top, dir: [0, -1, 0], speed: 0.5, label: o.label, mat: o.mat, area: 0.02, size: 0.1, hard: 1, first: true, parts }); return parts;
@@ -1637,6 +1659,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (resist.size) for (const k of knocks) for (const o of [k.m.a, k.m.b]) { const m = k.m; if (!o || !resist.has(o) || met.has(m) || !(m.F > 0)) continue; met.add(m); cutTo(m, clamp(2 * resist.get(o)! / m.F, 0, 1)); const e = hitParts.get(o)?.el; if (e && o.el) { o.el.q.set(e[0]); o.el.v.set(e[1]); } }
     if (met.size) catchUp();
     for (const [o, l] of undone) if (objects.includes(o)) undo(o, l);
+    for (const [o, g] of popped.splice(0)) if (objects.includes(o)) pop(o, g.cell);
     for (const k of smashes) if (objects.includes(k.o)) smash(k.o, k.P, k.n, k.r, k.x, k.v);
     flush();
     // rest: things that touch come to rest together, once none of them has moved for half a second, and are then left alone until something touches them
@@ -1692,10 +1715,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     });
     if (on) for (const l of links) quiet(l);
   }
-  function shatter(o: Block, why = 'force') { if (o.broken || !o.breaks) return; o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: why === 'heat' ? 0 : o.load, cap: o.breaks, part: o }); }
+  function shatter(o: Part, why = 'force') {
+    const g = glassIn(o); if (g >= 0) { pop(o as Block | Chunk, g); flush(); return; } if (isMember(o) || isChunk(o) || o.broken || !o.breaks) return; o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: why === 'heat' ? 0 : o.load, cap: o.breaks, part: o }); }
   function burn(o: Part) { events.push({ type: 'burnt', point: [...o.wp], label: o.label }); remove(o); }
   const sim: Sim = {
-    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, burn, link, moveGround, settleGround, groundAt: () => gp,
+    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn, link, moveGround, settleGround, groundAt: () => gp,
     addBlock, addMember, addChunk, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, partOf: (c) => owner.get(c.handle) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };
