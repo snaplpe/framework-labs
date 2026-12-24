@@ -21,6 +21,7 @@ import { CRACK, RULES, type Bond, type Cell, type Way } from './fracture.ts';
 import { cutMesh, isHollow, noise, rod, roughMesh, stub, zonesOf, type Bar, type Dress, type Patchwork, type Source } from './shards';
 import { bitOf, BITS, createDebris } from './debris';
 import { createTorrent } from './torrent';
+import { createPost } from './post';
 import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
@@ -107,6 +108,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   Object.assign(sun.shadow.camera, { left: -24, right: 18, top: 16, bottom: -13, near: 1, far: 54 });      // wide enough for the whole slab, house included
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4;
   scene.add(sun);
+
+  const picture = createPost(THREE, renderer, '/textures/lab');
 
   // ---------- materials (maps baked in Blender, see tools/lab) ----------
   // Maps load the first time a part that uses them is put down. Until they arrive the part shows the map's average colour.
@@ -896,10 +899,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const yaw = (a: number): Quat => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
   let hazard: HazardRun | null = null;               // the disaster being simulated (see further down)
   let picked = false;                                // has the user chosen a part themselves since the scene was set up?
+  const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
+  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, post: picture, maps: '/textures/lab', drops: 9000, hueOf });
   function starter() {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
     hazard = null; picked = false;
-    sim.clear(); debris.clear();
+    sim.clear(); debris.clear(); effects.clear();
     sim.addBlock([-1.25, 0.25, 0.5]); sim.addBlock([1.25, 0.25, 0.5]);
     selected = sim.addMember('plank', [0, 0.53, 0.5]);
     sim.addBlock([0, 0.807, 0.5]);
@@ -1085,7 +1090,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (const k of Array.from(solidGeo.keys())) if ((SOLIDS[k.split('|')[0] as SolidKind] as { model?: string }).model === 'kit') solidGeo.delete(k);
     for (const p of sim.objects) { const v = views.get(p.id); if (v && !isMember(p) && !isChunk(p) && (SOLIDS[p.kind] as { model?: string }).model === 'kit') v.mesh.geometry = solidLook(p.kind, p.dims, false, !!p.broken).geo; }
   }).catch(() => { /* the simple versions stay */ });
-  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick });
   let damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   function summary() {
@@ -1107,7 +1111,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   function restore(s: Saved) {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
-    hazard = null; sim.clear(); debris.clear(); selected = hovered = null; picked = false;
+    hazard = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false;
     const made = s.parts.map((p) => {
       if (p.piece) { const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat); c.k = { ...p.k }; return c as Part; }
       if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b as Part; }
@@ -1180,12 +1184,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       });
     }
     if (post) post();
-    renderer.render(scene, camera);
+    if (effects.plain()) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air());
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { picture, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1198,7 +1202,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
     restart: () => { saved = null; starter(); opts.onToast('Project restarted.', 'ok'); },
-    clear: () => { sim.clear(); debris.clear(); selected = hovered = null; },
+    clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; },
     dispose() {
       alive = false; cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
@@ -1207,7 +1211,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      pools.forEach((p) => p.dispose()); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      pools.forEach((p) => p.dispose()); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };

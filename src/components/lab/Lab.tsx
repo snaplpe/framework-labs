@@ -149,7 +149,7 @@ export default function Lab() {
         if (new URLSearchParams(window.location.search).get('view') === 'stress') { lab.setView('util'); setView('util'); }
         setPhase('ready');
       })
-      .catch(() => { if (!cancelled) setPhase('failed'); });
+      .catch((e) => { console.error('3D Lab:', e); if (!cancelled) setPhase('failed'); });
     return () => { cancelled = true; engine.current?.dispose(); engine.current = null; };
   }, []);
 

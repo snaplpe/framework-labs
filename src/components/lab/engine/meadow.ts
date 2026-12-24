@@ -1,5 +1,6 @@
 // A hidden place to stand the house: a grassy hill at golden hour. The physics does not change (the hilltop is the same flat
 // ground); this is only what is drawn round it. Every blade of grass is its own instance and leans with the wind.
+import { SCREEN, UNPRINT } from './post.ts';
 import type * as THREE_NS from 'three';
 
 export interface Meadow { on: boolean; toggle(keepOff: [number, number, number, number][]): boolean; update(dt: number, ground: number[], camera: THREE_NS.Camera): void; dispose(): void }
@@ -14,9 +15,9 @@ export function createMeadow(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene;
   const SUN = new THREE.Vector3(-0.64, 0.36, 0.68).normalize();
 
   // ---- sky: a dome with the sun low in it
-  const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { sunDir: { value: SUN } },
+  const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { sunDir: { value: SUN }, ...SCREEN },
     vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform vec3 sunDir; varying vec3 vDir;
+    fragmentShader: `${UNPRINT} uniform vec3 sunDir; varying vec3 vDir;
       void main() { vec3 d = normalize(vDir); float h = max(d.y, 0.0), s = max(dot(d, sunDir), 0.0);
         vec3 zenith = vec3(0.20, 0.38, 0.72), mid = vec3(0.55, 0.70, 0.90), low = vec3(1.0, 0.80, 0.58);
         vec3 col = mix(low, mid, smoothstep(0.0, 0.22, h)); col = mix(col, zenith, smoothstep(0.15, 0.85, h));
@@ -25,7 +26,7 @@ export function createMeadow(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene;
         float c = sin(d.x * 9.0 / (h + 0.25) + 1.7) * sin(d.z * 7.0 / (h + 0.25)) + 0.5 * sin(d.x * 21.0 / (h + 0.25) + d.z * 17.0 / (h + 0.25));
         col = mix(col, vec3(1.0, 0.93, 0.85), smoothstep(0.55, 1.4, c) * 0.35 * smoothstep(0.03, 0.3, h));
         if (d.y < 0.0) col = mix(low, vec3(0.42, 0.5, 0.36), smoothstep(0.0, -0.12, d.y));
-        gl_FragColor = vec4(col, 1.0); }` });
+        gl_FragColor = vec4(unprint(col) + hdr * vec3(60.0, 52.0, 40.0) * smoothstep(0.9995, 0.9998, s), 1.0); }` });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), skyMat); sky.frustumCulled = false; sky.renderOrder = -10; group.add(sky);
 
   // ---- the hill
