@@ -289,7 +289,7 @@ def brick_pack(K):
     for (x, y, z), p in G.items():
         for d in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
             q = G.get((x + d[0], y + d[1], z + d[2]))
-            if q: K.join(p, q, 260, 260, n=d, reach=0.02, at=((x - 1.5 + d[0] / 2) * gx, (y + 0.5 + d[1] / 2) * 2 * bh, (z - 0.5 + d[2] / 2) * 3 * gz), size=(0.12, 0.10))
+            if q: K.join(p, q, 1100, 1300, n=d, reach=0.02, at=((x - 1.5 + d[0] / 2) * gx, (y + 0.5 + d[1] / 2) * 2 * bh, (z - 0.5 + d[2] / 2) * 3 * gz), size=(0.12, 0.10))
     for x in (-0.24, 0.24):                                                        # two bands over the top and down the sides, in a length for every handful they pass
         ix = 0 if x < 0 else 3; ix = min(3, max(0, int((x + 0.45) / gx)))
         for iy in range(6):
