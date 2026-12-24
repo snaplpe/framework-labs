@@ -483,7 +483,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
   // A vehicle is the blocks it folds up in; its wheels are felt for with rays (see roll)
   const garage = new Map<Car, Block | Chunk>();
-  const free = () => leaving.forEach((o) => { if (!objects.includes(o)) { leaving.delete(o); return; } const r = Math.max(0.05, Math.min(...o.half) * 0.7); let inside = false; garage.forEach((c) => { if (inside || !objects.includes(c)) return; const d = qrot(qinv(c.wr), sub(add(o.wp, qrot(o.wr, o.off)), c.wp)); for (const f of c.feel) if (Math.abs(d[0] - f.c[0]) < f.h[0] + r && Math.abs(d[1] - f.c[1]) < f.h[1] + r && Math.abs(d[2] - f.c[2]) < f.h[2] + r) { inside = true; break; } }); if (!inside) { leaving.delete(o); for (const s of o.shapes) s.c?.setCollisionGroups(0xffffffff); } });
+  // (the body, the cabin and a truck's box each as one block: what is in there falls through it, and comes out below or beside it)
+  const free = () => {
+    const rooms: { c: Block | Chunk; lo: Vec3; hi: Vec3 }[] = []; garage.forEach((c, car) => { if (!objects.includes(c)) return; const by = new Map<number, { c: Block | Chunk; lo: Vec3; hi: Vec3 }>(); for (const s of c.shapes) { if (s.cell === undefined) continue; const q = car.cells[s.cell], k = q.sort === 3 || q.sort === 4 ? q.sort : 0, { h } = boxOf(q); let b = by.get(k); if (!b) { b = { c, lo: [9e9, 9e9, 9e9], hi: [-9e9, -9e9, -9e9] }; by.set(k, b); rooms.push(b); } for (let a = 0; a < 3; a++) { b.lo[a] = Math.min(b.lo[a], s.p[a] - h[a]); b.hi[a] = Math.max(b.hi[a], s.p[a] + h[a]); } } });
+    leaving.forEach((o) => { if (!objects.includes(o)) { leaving.delete(o); return; } const r = 0.01 + 0.8 * Math.min(...o.half), at = add(o.wp, qrot(o.wr, o.off)); if (rooms.some(({ c, lo, hi }) => { const d = qrot(qinv(c.wr), sub(at, c.wp)); return d[0] > lo[0] - r && d[0] < hi[0] + r && d[1] > lo[1] - r && d[1] < hi[1] + r && d[2] > lo[2] - r && d[2] < hi[2] + r; })) return; leaving.delete(o); for (const s of o.shapes) s.c?.setCollisionGroups(0xffffffff); });
+  };
   function carShapes(o: Block | Chunk, car: Car, home: Vec3) {
     o.shapes = []; o.feel = []; car.cells.forEach((c, i) => { if (c.gone) return; const { p, h } = boxOf(c), at = sub(p, home), s = shape(() => { const b = boxOf(c); return R.ColliderDesc.cuboid(b.h[0], b.h[1], b.h[2]); }, at); s.cell = i; o.shapes.push(s); o.feel.push({ c: at, q: QI, h, exact: true }); });
   }
@@ -1230,7 +1234,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function strainKit(o: Block | Chunk, cells: Cell[], bonds: Bond[]): Set<Bond> | null {
     const fr = frameOf(o, cells, bonds); if (!fr.js.length) return null; const n = fr.at.length, f = fr.sum, inv = qinv(o.wr), mid: Vec3 = isChunk(o) ? add(o.home, o.cm) : o.cm;
     const put = (i: number, p: Vec3, q: Vec3) => { const x = cross(sub(p, fr.at[i]), q); for (let k = 0; k < 3; k++) { f[6 * i + k] += q[k]; f[6 * i + 3 + k] += x[k]; } };
-    const car = carOf(o); if (car) { const by = (piece: number) => { const K = kitOf(o)!, i = cells.findIndex((c) => K.zones[c.piece!].piece === piece); return i < 0 ? -1 : fr.node[i]; }, core = by(car.core), feet = stands.get(car) ?? []; for (const c of o.cs) if (c.F > 1e-3) { const w = feet.find((x) => x.c === c), i = w ? by(car.wheels[w.w].piece) : core; put(i < 0 ? core : i, inKit(o, c.p), qrot(inv, c.f)); } }
+    const car = carOf(o); if (car) { const by = (piece: number) => { const K = kitOf(o)!, i = cells.findIndex((c) => K.zones[c.piece!].piece === piece); return i < 0 ? -1 : fr.node[i]; }, core = by(car.core), feet = stands.get(car) ?? []; for (const c of o.cs) if (c.F > 1e-3) { const w = feet.find((x) => x.c === c), i = w ? by(car.wheels[w.w].piece) : core; put(i < 0 ? core : i, inKit(o, c.p), scale(qrot(inv, c.f), w ? 1 : Math.min(1, 60 * o.mass * G / c.F))); } }
     else for (const c of o.cs) if (c.F > 1e-3) { const p = inKit(o, c.p), i = nearestCell(cells, p), f = qrot(inv, c.f), g = fr.panes.size ? fr.panes.get(cells[i].zone) : undefined; put(fr.node[i], p, f); if (g) press(g, f, c.other === -3 ? 1 : 3); }
     // (a fixing over a wide patch, four legs on a floor or the length of a frame in a wall, holds whichever pieces lie within that patch)
     for (const l of o.links) {
@@ -1517,10 +1521,13 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   // Only the share r of this push was really passed: each of the two gets the rest of it back, up to the speed it had before they met. A loose
   // piece caught between two heavier things gets nothing: it goes along with them, and would only be flung about by the difference of two great pushes.
-  function cutTo(m: Meet, r: number) {
-    const at = push(m); if (!at) return; const spare = (1 - r) * m.F * DT;
+  function cutTo(m: Meet, r: number, exact = false) {       // exact: nothing else had a hand in it, whatever it looks like
+    const at = push(m); if (!at) return;
     for (const [o, caught, d] of [[m.a, m.ca, at.n], [m.b, m.cb, [-at.n[0], -at.n[1], -at.n[2]]]] as [Part | null, boolean, Vec3][]) {
-      if (!o || caught || o.cl.anchored || o.cl.asleep) continue; const cl = o.cl, slowed = dot(sub(moving(o, at.P), heading(o, at.P)), d), q = clamp(slowed / (whole(cl, at.P, d) * spare), 0, 1) * (1 - r) * DT; if (!(q > 0)) continue;
+      if (!o || caught || o.cl.anchored || o.cl.asleep) continue; const cl = o.cl, slowed = dot(sub(moving(o, at.P), heading(o, at.P)), d), mid = add(cl.t, qrot(cl.r, cl.com)), J: Vec3 = [0, 0, 0], T: Vec3 = [0, 0, 0];
+      // (what the solver's push did to it there: its points may face different ways, and off its middle they turn it as well)
+      m.pairs.forEach((p) => { for (const c of o === m.a ? p.fa : p.fb) { const t = cross(sub(c.p, mid), c.f); for (let k = 0; k < 3; k++) { J[k] += c.f[k] * DT; T[k] += t[k] * DT; } } }); const did = dot(add(scale(J, 1 / cl.m), cross(qrot(cl.r, mv(cl.Ii, qrot(qinv(cl.r), T))), sub(at.P, mid))), d);
+      const q = exact ? (1 - r) * DT : did > 1e-9 ? clamp(slowed / ((1 - r) * did), 0, 1) * (1 - r) * DT : 0; if (!(q > 0)) continue;
       m.pairs.forEach((p) => { for (const c of o === m.a ? p.fa : p.fb) cl.body.applyImpulseAtPoint({ x: -c.f[0] * q, y: -c.f[1] * q, z: -c.f[2] * q }, xyz(c.p), true); });
       const v = cl.body.linvel(), w = cl.body.angvel(), v0 = Math.max(len(cl.pv), len(cl.v)) + 0.03, w0 = Math.max(len(cl.pw), len(cl.w)) + 0.3; if (!late.has(cl)) { late.add(cl); cl.dv = cl.v; cl.dw = cl.w; } cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z];
       // (never more than it had: wedged between several faces a splinter would be shot out by the sum of what each gives back)
@@ -1543,7 +1550,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         for (let i = 0; i < mf.numContacts(); i++) { const gap = mf.contactDist(i); if (gap > 0.008 + go) continue; const l = mine !== flipped ? mf.localContactPoint1(i) : mf.localContactPoint2(i); if (!l) continue; const at: Vec3 = [sh.p[0] + home[0] + l.x, sh.p[1] + home[1] + l.y, sh.p[2] + home[2] + l.z]; let e = seen.get(c); if (!e) seen.set(c, (e = { s, lo: [...at], hi: [...at], gap })); e.gap = Math.min(e.gap, gap); for (let k = 0; k < 3; k++) { e.lo[k] = Math.min(e.lo[k], at[k]); e.hi[k] = Math.max(e.hi[k], at[k]); } }
       });
     });
-    const out: Struck[] = []; seen.forEach((e, c) => { const a = axisOf(e.s), b = boxOf(c); let share = 1; for (let k = 0; k < 3; k++) if (k !== a) share *= clamp((e.hi[k] - e.lo[k] + 0.12) / (2 * b.h[k]), 0.3, 1); out.push({ c, s: e.s, share: Math.max(0.15, share), P: add(o.wp, qrot(o.wr, sub(scale(add(e.lo, e.hi), 0.5), home))), cos: Math.max(0.5, Math.abs(q[a])), gap: Math.max(0, e.gap), late: e.gap > 0.004 && go > 0 ? clamp(1 - e.gap / go, 0.02, 1) : 1 }); }); return out;
+    const out: Struck[] = []; seen.forEach((e, c) => { const a = axisOf(e.s), b = boxOf(c); let share = 1; for (let k = 0; k < 3; k++) if (k !== a) share *= clamp((e.hi[k] - e.lo[k] + 0.14 + 1.6 * c.d[e.s]) / (2 * b.h[k]), 0.3, 1); out.push({ c, s: e.s, share: Math.max(0.15, share), P: add(o.wp, qrot(o.wr, sub(scale(add(e.lo, e.hi), 0.5), home))), cos: Math.max(0.5, Math.abs(q[a])), gap: Math.max(0, e.gap), late: e.gap > 0.004 && go > 0 ? clamp(1 - e.gap / go, 0.02, 1) : 1 }); }); return out;
   }
   // Two cars run into one another block by block. Where they will be at the end of this step no block of one may be inside a block of the other, looking along the push:
   // both are driven in until none is, the softer more than the harder. (Left overlapping, the blocks would push each other out sideways with the force of a press.)
@@ -1559,8 +1566,14 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   // Two things meet, and one of them is a car (or both are). The solver has stopped them dead, as if they were blocks of iron. What is folding can push back only as
   // hard as it takes to fold it: the rest of the push is taken back, they go on into one another at the speed that is left, and the sides that were pressed go in by as much.
+  // Every way they push is dealt with by itself: a wing may be scraping along what the bumper has run into.
   function crash(m: Meet) {
-    const A = carOf(m.a), B = carOf(m.b); if ((!A && !B) || !(m.F > 0) || m.a?.held || m.b?.held) return; const got = push(m); if (!got) return; const { P, n } = got, back: Vec3 = [-n[0], -n[1], -n[2]];
+    if ((!carOf(m.a) && !carOf(m.b)) || !(m.F > 0) || m.a?.held || m.b?.held) return; const ways: { n: Vec3; pairs: Set<Pair>; F: number }[] = [];
+    m.pairs.forEach((p) => { let n: Vec3 | null = null; world.contactPair(p.c1, p.c2, (mf, flipped) => { if (n || !mf.numContacts()) return; const q = mf.normal(), sg = flipped ? 1 : -1; n = [sg * q.x, sg * q.y, sg * q.z]; }); if (!n) return; let w = ways.find((x) => dot(x.n, n!) > 0.93); if (!w) ways.push((w = { n, pairs: new Set(), F: 0 })); w.pairs.add(p); w.F += p.F; });
+    if (ways.length < 2) { fold(m, []); return; } let F = 0, peak = 0; ways.sort((a, b) => b.F - a.F); for (const w of ways) { const part: Meet = { ...m, pairs: w.pairs, F: w.F }; if (w.F > 0) fold(part, ways.filter((x) => x !== w).map((x) => x.n)); F += part.F; peak = Math.max(peak, part.peak ?? 0); } m.F = m.Fw = F; m.peak = peak;
+  }
+  function fold(m: Meet, others: Vec3[]) {
+    const A = carOf(m.a), B = carOf(m.b), got = push(m); if (!got) return; const { P, n } = got, back: Vec3 = [-n[0], -n[1], -n[2]];
     const v0 = -dot(sub(heading(m.a, P), heading(m.b, P)), n), go = Math.max(0, v0) * DT, la = A ? struck(m.a as Block, A, m, n, go) : [], lb = B ? struck(m.b as Block, B, m, back, go) : [], ma = m.a && !m.a.cl.anchored ? m.a.cl : null, mb = m.b && !m.b.cl.anchored ? m.b.cl : null, S = (ma ? whole(ma, P, n) : 0) + (mb ? whole(mb, P, n) : 0), take = (l: Struck[], x: number) => { if (!l.length) return Infinity; let F = 0; for (const e of l) F += yields(e.c, e.s, e.share, x * e.cos) / e.cos * e.late; return F; };
     let x = 0, F = Math.min(take(la, 0), take(lb, 0)); if (F === Infinity) return; if (v0 > 0.4) for (let i = 0; i < 4; i++) { x = Math.max(0, v0 - F * DT * S) * DT / 2; F = Math.min(take(la, x), take(lb, x)); }
     if (m.F <= F) {
@@ -1569,10 +1582,10 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       return;
     }
     const r = F / m.F; m.peak = Math.max(m.peak ?? 0, v0);
-    const most = 0.45 * (1 - r) * m.F * DT; cutTo(m, r); m.Fw = m.F;
+    const most = 0.45 * (1 - r) * m.F * DT; cutTo(m, r, true); m.Fw = m.F;
     // (the solver's friction went with a push that was never that big: what is left of it, over and above its share, is taken back too)
     for (const o of [m.a, m.b]) {
-      if (!o || o.cl.anchored || o.cl.asleep) continue; const cl = o.cl, e = sub(moving(o, P), heading(o, P)), d = sub(e, scale(n, dot(e, n))), l = len(d); if (l < 0.02) continue; const u = scale(d, 1 / l), J = -Math.min(most, (1 - r) * l / whole(cl, P, u)); if (!late.has(cl)) { late.add(cl); cl.dv = cl.v; cl.dw = cl.w; }
+      if (!o || o.cl.anchored || o.cl.asleep) continue; const cl = o.cl; let d = sub(moving(o, P), heading(o, P)); for (const x of [n, ...others]) d = sub(d, scale(x, dot(d, x))); const l = len(d); if (l < 0.02) continue; const u = scale(d, 1 / l), J = -Math.min(most, (1 - r) * l / whole(cl, P, u)); if (!late.has(cl)) { late.add(cl); cl.dv = cl.v; cl.dw = cl.w; }
       cl.body.applyImpulseAtPoint({ x: u[0] * J, y: u[1] * J, z: u[2] * J }, xyz(P), true); const v = cl.body.linvel(), w = cl.body.angvel(); cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z];
     }
     // how far each side goes in: the weaker of two cars first, and once they push back equally hard both

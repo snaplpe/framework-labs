@@ -275,7 +275,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     const mud = opts.kind === 'landslide', bore = mud || num('front') > 0, RHO = mud ? 2000 : bore ? 1100 : WATER, D = num('depth'), U = num('u');      // (a surge carries silt: 1100 kg/m3, ASCE 7 chapter 6)
     // what shuts the water out floats higher than it is heavy: a car or a fridge for a minute or two, until it has filled
     const sealed: Record<string, number> = { fridge: 0.7, washer: 0.35, cooker: 0.3, drum_empty: 0.97, drum_full: 0.97, water_tank: 0.9, bin: 0.6, water_butt: 0.9, sofa: 0.5, armchair: 0.5, bed: 0.4, gas_cylinder: 0.9 }, soaked = new Map<Part, number>();
-    const volume = (o: Part) => { if (isMember(o) || ('cells' in o && !stuff(o))) return solidVolume(o); if ('cells' in o) return stuff(o); const K = cat.SOLIDS[o.kind] as SolidSpec, box = 8 * o.half[0] * o.half[1] * o.half[2], air = K.model === 'car' ? 0.5 : sealed[o.kind] ?? 0; if (!air) return (o as Block).kit ? stuff(o) : K.model ? o.mass / (/timber|wood|ply/i.test(K.made ?? '') || K.material === 'timber' ? 520 : 1500) : solidVolume(o); return Math.max(o.mass / 1600, box * air * Math.exp(-(soaked.get(o) ?? 0) / 100)); };
+    const volume = (o: Part) => { if (isMember(o) || ('cells' in o && !stuff(o))) return solidVolume(o); if ('cells' in o) return stuff(o); const K = cat.SOLIDS[o.kind] as SolidSpec, box = 8 * o.half[0] * o.half[1] * o.half[2], air = (o as Block).car ? 0.5 : sealed[o.kind] ?? 0; if (!air) return (o as Block).kit ? stuff(o) : K.model ? o.mass / (/timber|wood|ply/i.test(K.made ?? '') || K.material === 'timber' ? 520 : 1500) : solidVolume(o); return Math.max(o.mass / 1600, box * air * Math.exp(-(soaked.get(o) ?? 0) / 100)); };
     // What fittings push aside is what they are made of, not the space they enclose: water gets into a cupboard or a heat pump as fast as it rises round it
     const WETS: Record<string, number> = { leaf: 850, cloth: 800, paper: 850, foam: 55 }, stuff = (o: Part) => { const cells = 'cells' in o ? o.cells : (o as Block).kit?.cells; if (!cells || cells[0].rho === undefined) return 0; let V = 0; for (const c of cells) V += c.vol * c.rho! / (WETS[c.mat!] ?? (cat.MATERIALS as Record<string, { density: number }>)[c.mat!]?.density ?? 1500); return V; };
     const flow = createWater(sim, { centre, dir, floor, rho: RHO, volume, mud: mud ? { turb: 1 / 350, mu: 0.07, plastic: 0.15 } : undefined, up: bore ? 34 : 30, ragged: mud ? 0.3 : bore ? 0.2 : 0.03, rise: !bore, sea: D >= 3.5 && !mud }); run.flow = flow;
@@ -309,52 +309,37 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   // ================= car crashes =================
   if (opts.kind === 'cars') {
     const N = num('n'), V = num('v'), mix = (L.mix as string).split(','), ring = num('ring') > 0;
-    interface Car { o: Block; d: Vec3; v: number; hit: boolean; hitV: number; wait: number }
-    const cars: Car[] = [];
-    let momentum = 0, energy = 0, crashes = 0, worstG = 0, t = 0, quiet = 0;
+    // the colours cars really come in, by how many there are of each
+    const COLOURS = [0xf2f2ef, 0xf2f2ef, 0xe4e5e3, 0x0e0f11, 0x0e0f11, 0x15171a, 0x55595e, 0x6b6f73, 0xa9adb1, 0xa9adb1, 0x1d3f73, 0x27476e, 0xa3141d, 0xb01c22, 0x24443a, 0xc9b79c, 0xd2571b], OF: Record<string, number[]> = { van: [0xf4f4f1, 0xf4f4f1, 0xf4f4f1, 0xa9adb1, 0x1d3f73, 0xe9b213], truck: [0xf4f4f1, 0xa3141d, 0x1f4f8f, 0x2c5d43], bus: [0xb3161c, 0x1f5aa0, 0x2f7d4f, 0xe08a1e] };
+    interface Driven { car: NonNullable<Block['car']>; v: number; hit: boolean }
+    const cars: Driven[] = [], now = (c: Driven) => sim.ofCar(c.car);
+    let momentum = 0, energy = 0, crashes = 0, worstG = 0, t = 0, quiet = 0, last = 0, tonnes = 0;
     for (let i = 0; i < N; i++) {
-      const kind = `car_${mix[i % mix.length]}`, K = cat.SOLIDS[kind] as SolidSpec, a = th + (ring ? (i / N) * 2 * Math.PI + (rand() - 0.5) * 0.3 : (rand() - 0.5) * 0.12);
-      const d: Vec3 = [Math.cos(a), 0, Math.sin(a)], sd: Vec3 = [-d[2], 0, d[0]], lane = ring ? (rand() - 0.5) * 3 : ((i % 4) - (Math.min(N, 4) - 1) / 2) * 2.6 + (rand() - 0.5) * 0.8, back = 30 + (ring ? rand() * 14 : Math.floor(i / 4) * 13 + rand() * 4);
-      const v = V * (0.82 + 0.3 * rand()) * (K.style === 'truck' || K.style === 'bus' ? 0.72 : 1);
-      const pos: Vec3 = [centre[0] - d[0] * back + sd[0] * lane, floor + K.dims[1] / 2 + 0.02, centre[2] - d[2] * back + sd[2] * lane];
-      const o = sim.addBlock(pos, { x: 0, y: Math.sin(-a / 2), z: 0, w: Math.cos(-a / 2) }, kind as never) as Block;
-      o.body.setLinvel({ x: d[0] * v, y: 0, z: d[2] * v }, true);
-      cars.push({ o, d, v, hit: false, hitV: 0, wait: 0 }); momentum += o.mass * v; energy += 0.5 * o.mass * v * v;
+      const style = mix[i % mix.length], kind = `car_${style}`, K = cat.SOLIDS[kind] as SolidSpec, a = th + (ring ? (i / N) * 2 * Math.PI + (rand() - 0.5) * 0.3 : (rand() - 0.5) * 0.12);
+      const d: Vec3 = [Math.cos(a), 0, Math.sin(a)], sd: Vec3 = [-d[2], 0, d[0]], lane = ring ? (rand() - 0.5) * 3 : ((i % 4) - (Math.min(N, 4) - 1) / 2) * 2.8 + (rand() - 0.5) * 0.6, back = 30 + (ring ? rand() * 14 : Math.floor(i / 4) * 15 + rand() * 4);
+      const v = V * (0.82 + 0.3 * rand()) * (style === 'truck' || style === 'bus' ? 0.72 : 1);
+      const pos: Vec3 = [centre[0] - d[0] * back + sd[0] * lane, floor + K.dims[1] / 2 + 0.002, centre[2] - d[2] * back + sd[2] * lane];
+      const o = sim.addBlock(pos, { x: 0, y: Math.sin(-a / 2), z: 0, w: Math.cos(-a / 2) }, kind as never) as Block, car = o.car!, pool = OF[style] ?? COLOURS;
+      car.paint = pool[Math.floor(rand() * pool.length)]; car.way = { v, d, from: pos }; car.brake = 0; for (const w of car.wheels) w.rate = v / w.r; o.body.setLinvel({ x: d[0] * v, y: 0, z: d[2] * v }, true);
+      cars.push({ car, v, hit: false }); momentum += o.mass * v; energy += 0.5 * o.mass * v * v; tonnes += o.mass / 1000;
     }
-    // Each is driven at its speed until it first hits something; from then on it is a free body with its brakes on, and
-    // whatever it struck has its momentum.
+    // Each is driven down its line at its speed until it runs into something: then its brakes come on (or its wheels are jammed), and the rest is up to what it struck.
+    const done = (c: Driven) => { c.hit = true; c.car.way = null; c.car.brake = 0.8; };
     run.step = () => {
-      for (const c of cars) {
-        if (!sim.objects.includes(c.o)) continue;
-        const v = c.o.body.linvel(), along = v.x * c.d[0] + v.z * c.d[2], sp = Math.hypot(v.x, v.z);
-        if (!c.hit && along < c.v - 1.2 && t > 0.3) { c.hit = true; c.hitV = c.v; crashes++; c.o.body.setLinearDamping(0.7); c.o.body.setAngularDamping(1.2); }
-        // its suspension: it rides up a kerb, a deck or the edge of the platform (anything up to knee height) instead of stopping
-        // against it. This only ever lifts it; it adds nothing to its speed.
-        let lift = v.y;
-        if (sp > 1.5) {
-          const tr = c.o.body.translation(), hh = c.o.half[1], ahead = c.o.half[0] + Math.min(1.6, sp * 0.08 + 0.3), ux = c.hit ? v.x / sp : c.d[0], uz = c.hit ? v.z / sp : c.d[2];
-          ray.origin.x = tr.x + ux * ahead; ray.origin.y = tr.y - hh + 0.5; ray.origin.z = tr.z + uz * ahead; ray.dir.x = 0; ray.dir.y = -1; ray.dir.z = 0;
-          const under = world.castRay(ray, 3, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (k) => sim.partOf(k) !== c.o);
-          if (under && under.timeOfImpact > 0.02) { const want = ray.origin.y - under.timeOfImpact + hh + 0.03; if (want > tr.y - 0.02) lift = Math.max(v.y, (want - tr.y) * 14); }
-        }
-        if (c.hit) { if (lift !== v.y) c.o.body.setLinvel({ x: v.x, y: lift, z: v.z }, true); continue; }
-        c.o.body.setLinvel({ x: c.d[0] * c.v, y: lift, z: c.d[2] * c.v }, true); const w = c.o.body.angvel(); c.o.body.setAngvel({ x: w.x * 0.8, y: 0, z: w.z * 0.8 }, true);
-      }
+      for (const c of cars) { if (c.hit) continue; const o = now(c); if (!o) { c.hit = true; continue; } const v = o.body.linvel(), w = c.car.way!; if (t > 0.3 && (c.car.hit > 2 || v.x * w.d[0] + v.z * w.d[2] < c.v - 2.5)) { done(c); crashes++; } }
     };
     run.frame = (dt) => {
-      run.time += dt; t += dt; let moving = 0, fastest = 0;
+      run.time += dt; t += dt; let moving = 0; last = 0;
       for (const c of cars) {
-        if (!sim.objects.includes(c.o)) continue;
-        const v = c.o.body.linvel(), sp = Math.hypot(v.x, v.y, v.z); fastest = Math.max(fastest, sp); if (sp > 0.6) moving++;
-        if (c.hit) worstG = Math.max(worstG, Math.hypot(v.x - c.o.pv[0], v.y - c.o.pv[1], v.z - c.o.pv[2]) / dt / G);
-        else if (Math.hypot(c.o.body.translation().x - centre[0], c.o.body.translation().z - centre[2]) > 75) { c.hit = true; c.o.body.setLinearDamping(0.9); }     // missed everything
+        const o = now(c); if (!o) continue; const v = o.body.linvel(), sp = Math.hypot(v.x, v.y, v.z); last = Math.max(last, sp); if (sp > 0.6) moving++;
+        if (c.hit) worstG = Math.max(worstG, Math.hypot(v.x - o.pv[0], v.y - o.pv[1], v.z - o.pv[2]) / dt / G);
+        else { const p = o.body.translation(); if (Math.hypot(p.x - centre[0], p.z - centre[2]) > 34 && (p.x - centre[0]) * c.car.way!.d[0] + (p.z - centre[2]) * c.car.way!.d[2] > 0) done(c); }     // missed everything: it stops
       }
       quiet = moving ? 0 : quiet + dt; if (quiet > 2.5 || t > 40) run.done = true;
-      last = fastest;
     };
-    let last = 0;
-    run.readout = () => [['Vehicles', `${N}, ${fmt(cars.reduce((m, c) => m + c.o.mass, 0) / 1000, 1)} t in all`], ['Fastest now', `${fmt(last * 3.6, 0)} km/h`], ['Momentum they arrived with', `${fmt(momentum / 1000, 0)} kN s`],
-      ['Energy they arrived with', `${fmt(energy / 1e6, 2)} MJ`], ['Crashed', `${crashes} of ${N}`], ['Hardest stop', `${fmt(worstG, 0)} g`]];
+    const deepest = () => { let d = 0; for (const c of cars) for (const q of c.car.cells) for (const s of [0, 1, 4, 5]) d = Math.max(d, q.d[s]); return d; };
+    run.readout = () => [['Vehicles', `${N}, ${fmt(tonnes, 1)} t in all`], ['Fastest now', `${fmt(last * 3.6, 0)} km/h`], ['Momentum they arrived with', `${fmt(momentum / 1000, 0)} kN s`],
+      ['Energy they arrived with', `${fmt(energy / 1e6, 2)} MJ`], ['Crashed', `${crashes} of ${N}`], ['Hardest stop', `${fmt(worstG, 0)} g`], ['Deepest crumple', `${fmt(deepest() * 100, 0)} cm`]];
   }
 
   // ================= ??? =================

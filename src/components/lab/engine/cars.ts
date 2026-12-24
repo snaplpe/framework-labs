@@ -38,8 +38,10 @@ export function newCar(kind: string, kit: KitSpec, seed: number, cm: Vec3): Car 
   const cells = spec.cells.map((q): Crush => {
     const [x0, x1, y0, y1, z0, z1, free, slab, row, col, piece, sort] = q, b = [x0, x1, up(y0), up(y1), z0, z1], e = [x1 - x0, y1 - y0, z1 - z0], p0 = [0, 0, 0, 0, 0, 0], p1 = [0, 0, 0, 0, 0, 0], most = [0, 0, 0, 0, 0, 0], gap = [1e9, 1e9, 1e9, 1e9, 1e9, 1e9], nr = rows(slab), nc = cols(slab), low = nr === 1 ? 1 : nr === 2 ? [1.35, 0.65][row] : [1.6, 0.9, 0.5][row], rail = nc === 5 ? [0.72, 1.3, 0.96, 1.3, 0.72][col] : nc === 4 ? [0.85, 1.15, 1.15, 0.85][col] : 1;
     for (let s = 0; s < 6; s++) {
-      if (!(free & (1 << s)) || s === 3) continue; const a = AXIS[s], A = e[(a + 1) % 3] * e[(a + 2) % 3]; let q0 = 0, q1 = 0, m = 0;       // pressure to start with, Pa; how it grows, Pa/m; how deep it can go, m
+      const a = AXIS[s], A = e[(a + 1) % 3] * e[(a + 2) % 3]; if (!(free & (1 << s))) { p0[s] = 7e4 * A * k; p1[s] = 1.2e6 * A * k; most[s] = 0.35 * e[a]; continue; }       // (a side with a neighbour: something may get in between once the neighbour has gone in)
+      let q0 = 0, q1 = 0, m = 0;       // pressure to start with, Pa; how it grows, Pa/m; how deep it can go, m
       if (sort === 5) { q0 = 2.5e6; q1 = 2e7; m = 0.12; }                                                                                  // the channels of a frame
+      else if (s === 3) { q0 = 4e4; q1 = 9e5; m = 0.16; }                                                                                  // the floor pan
       else if (sort === 4) { q0 = 2.5e3; q1 = 2.2e4; m = 0.75 * Math.min(e[a], 1.4); }                                                     // sheets on a light frame
       else if (sort === 3) { if (s === 2) { q0 = 6e3; q1 = 9.5e4; m = 0.82 * e[a]; } else if (a === 0) { q0 = 9e3; q1 = 1.1e5; m = 0.55 * e[a]; } else { q0 = 9e3; q1 = 1.5e5; m = 0.6 * e[a]; } }       // the cabin: posts and glass
       else if (a === 0) { const f = sort === 0 || s === 0, w = (f ? 1 : 0.9) * low * rail / tall; q0 = (f ? 52e3 : 58e3) * w; q1 = (f ? 372e3 : 262e3) * w; m = 0.94 * e[0]; if (sort === 1) { q0 *= 1.5; q1 *= 2; m = 0.4 * e[0]; } }
@@ -76,7 +78,7 @@ function pull(cells: Crush[], p: Vec3): [number, Vec3][] {
   for (let s = 0; s < 6; s++) {
     const a = AXIS[s], sg = SIGN[s], u = (a + 1) % 3, v = (a + 2) % 3, list: { i: number; t: number; w: number }[] = []; let sum = 0;
     cells.forEach((c, i) => {
-      if (!(c.most[s] > 0)) return; const base = sg > 0 ? c.b[2 * a] : c.b[2 * a + 1], l = c.b[2 * a + 1] - c.b[2 * a], t = sg * (p[a] - base) / l; if (t <= 0) return;
+      if (!(c.free & (1 << s))) return; const base = sg > 0 ? c.b[2 * a] : c.b[2 * a + 1], l = c.b[2 * a + 1] - c.b[2 * a], t = sg * (p[a] - base) / l; if (t <= 0) return;
       const over = Math.max(0, (t - 1) * l - 0.12), du = Math.max(c.b[2 * u] - p[u], 0, p[u] - c.b[2 * u + 1]), dv = Math.max(c.b[2 * v] - p[v], 0, p[v] - c.b[2 * v + 1]), w = Math.exp(-(du * du + dv * dv) / 0.0095 - over * over / 0.03); if (w > 1e-5) { list.push({ i, t, w }); sum += w; }
     });
     if (!list.length) continue; const lone = Math.max(sum, 0.25);
