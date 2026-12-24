@@ -31,7 +31,7 @@ def kit(name, dims=None, **note):
     return deco
 
 def samples(m, k=5000):
-    a, b, c = m.p[m.t[:, 0]], m.p[m.t[:, 1]], m.p[m.t[:, 2]]; w = np.linalg.norm(np.cross(b - a, c - a), axis=1); r = np.random.default_rng(1); i = r.choice(len(w), k, p=w / w.sum()); u, v = r.random(k), r.random(k); f = u + v > 1; u[f], v[f] = 1 - u[f], 1 - v[f]; return np.vstack([m.p, a[i] + (b[i] - a[i]) * u[:, None] + (c[i] - a[i]) * v[:, None]])
+    a, b, c = m.p[m.t[:, 0]], m.p[m.t[:, 1]], m.p[m.t[:, 2]]; w = np.linalg.norm(np.cross(b - a, c - a), axis=1); r = np.random.default_rng(1); mp = m.p if len(m.p) < 9000 else m.p[r.choice(len(m.p), 9000, replace=False)]; i = r.choice(len(w), k, p=w / w.sum()); u, v = r.random(k), r.random(k); f = u + v > 1; u[f], v[f] = 1 - u[f], 1 - v[f]; return np.vstack([mp, a[i] + (b[i] - a[i]) * u[:, None] + (c[i] - a[i]) * v[:, None]])
 def reduced(P, most=20):
     """The corner points of the smallest convex body round these points, not too many of them."""
     P = np.unique(np.round(P, 4), axis=0); e = P.max(0) - P.min(0)
@@ -68,13 +68,14 @@ def faces(H):
         same = (h.equations @ np.append(e[:3], 0) > 0.9998) & (np.abs(h.equations[:, 3] - e[3]) < 4e-4) & ~used; used |= same; ids = np.unique(h.simplices[same]); n = e[:3]; m = H[ids].mean(0); t = H[ids[0]] - m; t -= n * (t @ n); t /= max(np.linalg.norm(t), 1e-9); b = np.cross(n, t); a = np.arctan2((H[ids] - m) @ b, (H[ids] - m) @ t); out.append([int(x) for x in ids[np.argsort(a)]])
     return out
 
-def make(name, q):
+def make(name, q, only=False):
     """One version of one model: arrays for the page, and (from the Max one) the table for the physics."""
-    fn, dims, note = REG[name]; L.quality(q); L.reseed(sum(map(ord, name)) * 7 + 1); K = Kit(name); fn(K); lo = np.min([m.lo() for p in K.pieces for m, _, _ in p.parts], 0); hi = np.max([m.hi() for p in K.pieces for m, _, _ in p.parts], 0); size = hi - lo; mid = (lo + hi) / 2; sc = np.ones(3); note = dict(note)
+    fn, dims, note = REG[name]; L.quality(q); L.reseed(sum(map(ord, name)) * 7 + 1); K = Kit(name); fn(K); lo = np.min([m.lo() for p in K.pieces for m, _, _ in p.parts], 0); hi = np.max([m.hi() for p in K.pieces for m, _, _ in p.parts], 0); size = hi - lo; mid = (lo + hi) / 2; sc = np.ones(3); note = {**note, **K.note}
     if 'base' in note: size = np.array(dims, float); mid = np.array(note.pop('base'), float) + (0, size[1] / 2, 0)                  # a sill or a handle may stand out beyond the size it goes by
     elif dims is not None:
         sc = np.array(dims) / size
         if q and (np.abs(sc - 1) > 0.03).any(): print(f'   {name}: made {np.round(size, 3)}, wanted {dims}; furthest out: ' + ' '.join(f'{"-+"[g]}{"xyz"[k]} {max(K.pieces, key=lambda p: (p.mesh().hi()[k] if g else -p.mesh().lo()[k])).name}' for k in range(3) if abs(sc[k] - 1) > 0.03 for g in (0, 1)))
+    if only: json.dump(physics(K, mid, sc, size * sc, note), open(f'{OUT}/{name}.phys.json', 'w')); return 0, 0, [], size * sc
     size = size * sc; P, N, UV, T, FI, PI, n = [], [], [], [], [], [], 0; fins = []
     for i, p in enumerate(K.pieces):
         for m, f, _ in p.parts:
@@ -157,9 +158,9 @@ def physics(K, mid, sc, size, note):
                 k = (h[:, 1] < low + 0.0025) | ((h[:, 1] < low + 0.004) & (gap > 0.0008))
                 if k.any() and np.abs(h[k, 1] + size[1] / 2).max() > 1e-5: h[k, 1] = -size[1] / 2; hs[i] = reduced(h, 24)
     for q, hs in zip(pcs, H): hs = [np.round(h, 4) for h in hs]; q['h'] = [[[float(x) for x in h.ravel()], faces(h)] for h in hs]
-    js = []
+    js = []; kept = {}
     for j in K.joints:
-        a, b = (K.pieces.index(x) if isinstance(x, Piece) else next(i for i, p in enumerate(K.pieces) if p.name == x) for x in (j['a'], j['b'])); A, B = samples(whole[a]), samples(whole[b])
+        a, b = (K.pieces.index(x) if isinstance(x, Piece) else next(i for i, p in enumerate(K.pieces) if p.name == x) for x in (j['a'], j['b'])); A, B = (kept.setdefault(x, None) if kept.get(x) is not None else kept.__setitem__(x, samples(whole[x])) or kept[x] for x in (a, b))
         if j['at'] is None:
             d, _ = cKDTree(B).query(A); r = j['reach']; near = A[d < r]
             while len(near) < 4: r *= 1.8; near = A[d < r]

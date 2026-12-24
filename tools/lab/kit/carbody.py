@@ -88,7 +88,7 @@ class Net:
     def refine(s, bend=8.0, least=0.006, most=0.10, rounds=9, dense=None):
         """Edges are halved until the skin turns less than `bend` degrees along any of them, and until they are short along the lines."""
         for _ in range(rounds):
-            e, of = s.edges(); d = np.linalg.norm(s.p[e[:, 0]] - s.p[e[:, 1]], axis=1); turn = (s.n[e[:, 0]] * s.n[e[:, 1]]).sum(1); mark = (d > most) | ((turn < math.cos(rad(bend))) & (d > least))
+            e, of = s.edges(); d = np.linalg.norm(s.p[e[:, 0]] - s.p[e[:, 1]], axis=1); turn = (s.n[e[:, 0]] * s.n[e[:, 1]]).sum(1); mark = (d > most) | ((turn < math.cos(rad(bend))) & (d > (least((s.p[e[:, 0]] + s.p[e[:, 1]]) / 2) if callable(least) else least)))
             mid = None
             for k, c in enumerate(s.cuts):
                 g = s.a[e, k]; i = np.flatnonzero(~mark & (d > 0.004) & ((np.abs(g).min(1) < 0.006) | (g[:, 0] * g[:, 1] < 0)))
@@ -175,6 +175,11 @@ class Panel:
             if len(e):
                 a, b = e[:, 0], e[:, 1]; A, B = s.p[a], s.p[b]; A1, B1 = A - s.base[a] * deep, B - s.base[b] * deep; k = len(e); P = np.concatenate([A, B, B1, A1]); N = np.concatenate([s.out[a], s.out[b], s.out[b], s.out[a]]); i = np.arange(k); t = np.concatenate([np.stack([i, i + 3 * k, i + 2 * k], 1), np.stack([i, i + 2 * k, i + k], 1)]); f = Mesh(P, N, P[:, list(uv)], t); m.append(L.fix(f))
         return merge(m)
+    def folds(s, deep):
+        """Only the turned-in edges: their mesh (two triangles to each free edge) and, for each of them, the distances of its place from every line."""
+        e = s.rim(); ok = np.linalg.norm(s.out[e], axis=2).min(1) > 0.5; e = e[ok]
+        if not len(e): return None, None
+        a, b = e[:, 0], e[:, 1]; A, B = s.p[a], s.p[b]; A1, B1 = A - s.base[a] * deep, B - s.base[b] * deep; k = len(e); i = np.arange(k); P = np.concatenate([A, B, B1, A1]); return L.fix(Mesh(P, np.concatenate([s.out[a], s.out[b], s.out[b], s.out[a]]), P[:, :2], np.concatenate([np.stack([i, i + 3 * k, i + 2 * k], 1), np.stack([i, i + 2 * k, i + k], 1)]))), np.tile((s.a[a] + s.a[b]) / 2, (2, 1))
     def inside(s, name):
         """Which triangles lie within one of the lines (a mark, or another panel's outline)."""
         k = [c.name for c in s.cuts].index(name); return s.a[s.t][:, :, k].mean(1) < 0

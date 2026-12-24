@@ -32,6 +32,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Fixing, FixingKey, Material, MemberKind, MemberSpec, PartKind, Section, SolidKind, SolidSpec } from './parts';
 import { PIECES } from './pieces.ts';
 import { JOINT, kitBody, type KitBody } from './kitbody.ts';
+import { axisOf, boxOf, dentOf, holds as yields, hurtAt, limitOf, luck, newCar, reshape, shatters, shiftAt, sideOf, type Car, type Crush, type Dent } from './cars.ts';
 import { createStructure, joint, LEVER, node, type Joint, type Node, type Structure } from './structure.ts';
 import { add, clamp, cross, dot, inv3, len, mv, principal, QI, qaxis, qinv, qmat, qmul, qnorm, qrot, qturn, rng, scale, sub, turned, unit, xyz, type Quat, type Vec3, type XYZ } from './math.ts';
 import { box, cut as cutSolid, faceNormal, facePatch, patch, prism, type OBB, type Patch, type Solid } from './solid.ts';
@@ -84,7 +85,7 @@ interface Carried {
   target: Vec3; restY: number; grabX: number; released: number; born: number;
 }
 // one convex piece of a part's collision shape, in the part's own frame. A long part that bends is a chain of them, and they follow the bend.
-interface Shape { make(): RAPIER.ColliderDesc; feel: Vec3; p: Vec3; q: Quat; c: RAPIER.Collider | null; seg: { x: number; y0: number; z0: number; q0: Quat; p: Vec3; a: number; b: number; on: [number, number]; look: number } | null }
+interface Shape { cell?: number; make(): RAPIER.ColliderDesc; feel: Vec3; p: Vec3; q: Quat; c: RAPIER.Collider | null; seg: { x: number; y0: number; z0: number; q0: Quat; p: Vec3; a: number; b: number; on: [number, number]; look: number } | null }
 // a box round one piece of a part, for finding what it touches (`exact`: the piece is that box)
 interface Feel { c: Vec3; q: Quat; h: Vec3; exact: boolean; v?: Vec3[] }
 interface Common extends Carried {
@@ -108,6 +109,7 @@ interface Common extends Carried {
   shapes: Shape[]; feel: Feel[]; friction: number; bounce: number;
   touch: Set<Pair>; cs: Contact[];   // what it is touching, and the forces on it this step
   worn: number;                      // how much of its resistance to a knock earlier knocks have used up, 0..1
+  car?: Car | null; dent?: Dent | null;      // a vehicle: how it folds and rolls (cars.ts); or a piece that has come off one, in the shape it had then
 }
 export interface Block extends Common {
   kind: SolidKind; shape: 'box' | 'cyl'; dims: Vec3; scale: Vec3;
@@ -174,7 +176,7 @@ export interface Contact { p: Vec3; f: Vec3; F: number; other: number; deep?: nu
 interface Pair { key: string; c1: RAPIER.Collider; c2: RAPIER.Collider; a: Part | null; b: Part | null; fa: Contact[]; fb: Contact[]; F: number; felt: boolean; deep: number; meet: Meet; woke: number }
 // Everything two parts touch one another at. F: how hard they push in all; Fw: how hard last step; live: counts down from the last blow; met: how
 // fast the two would run into one another this step if they did not push. ca, cb: the first (the second) is a loose part caught between this and something else.
-interface Meet { a: Part | null; b: Part | null; pairs: Set<Pair>; F: number; Fw: number; live: number; met: number; since: number; ca: boolean; cb: boolean }
+interface Meet { a: Part | null; b: Part | null; pairs: Set<Pair>; F: number; Fw: number; live: number; met: number; since: number; ca: boolean; cb: boolean; peak?: number }
 // An assembly: parts fixed to one another, moving as one rigid body. Fixed down to the ground it rides on it.
 export interface Cluster {
   id: number; body: RAPIER.RigidBody; parts: Part[]; anchored: boolean;
@@ -234,6 +236,7 @@ export interface Sim {
   clear(): void;
   raycast(o: Vec3, d: Vec3, exclude?: Part | null): { obj: Part | null; point: Vec3; normal: { x: number; y: number; z: number } } | null;
   partOf(c: RAPIER.Collider): Part | null;                // whose collision shape is this?
+  ofCar(car: Car): Part | null;                           // what a vehicle is now: bits come off it, and what is left is a new part
   worldHalfHeight(obj: Part): number;
   restHeight(obj: Part, cx: number, cz: number): number | null;
   grab(obj: Part, worldPoint?: Vec3 | null, also?: Part[]): void;   // `also`: other parts (and what they are fixed to) that travel with it
@@ -367,12 +370,13 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
 
   // ---------- collision shapes ----------
+  const leaving = new Set<Part>();                         // pieces of vehicles that have only just come off
   const owner = new Map<number, Part>(), pairs = new Map<string, Pair>(), meets = new Map<string, Meet>(), queue = new R.EventQueue(true);
   const pkey = (a: number, b: number) => (a < b ? `${a}|${b}` : `${b}|${a}`);
   const at = (o: Part, s: Shape): [Vec3, Quat] => [add(o.dp, qrot(o.dq, s.p)), qmul(o.dq, s.q)];
   function lay(o: Part) {                                  // put a part's shapes on the body it belongs to now
     for (const s of o.shapes) {
-      const [p, q] = at(o, s), put = (d: RAPIER.ColliderDesc, c: Vec3) => world.createCollider(d.setDensity(0).setFriction(o.friction).setRestitution(o.bounce).setTranslation(c[0], c[1], c[2]).setRotation(q).setSensor(o.ghost).setActiveEvents(R.ActiveEvents.COLLISION_EVENTS), o.cl.body);
+      const [p, q] = at(o, s), put = (d: RAPIER.ColliderDesc, c: Vec3) => world.createCollider(d.setDensity(0).setFriction(o.friction).setRestitution(o.bounce).setTranslation(c[0], c[1], c[2]).setRotation(q).setSensor(o.ghost).setCollisionGroups(carOf(o) ? 0x0002ffff : leaving.has(o) ? 0xfffffffd : 0xffffffff).setActiveEvents(R.ActiveEvents.COLLISION_EVENTS), o.cl.body);
       try { s.c = put(s.make(), p); } catch { const f = o.feel[o.shapes.indexOf(s)] ?? o.feel[0]; s.c = put(R.ColliderDesc.cuboid(...(f.h.map((x) => Math.max(x, 0.002)) as Vec3)), add(o.dp, qrot(o.dq, f.c))); }          // (now and then the library cannot make sense of a set of points: the box round them will do)
       owner.set(s.c.handle, o);
     }
@@ -390,7 +394,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (!c1 || !c2 || (!a && !b) || (a && b && a.cl === b.cl)) return;
       if (!a || (b && b.id < a.id)) { [a, b] = [b, a]; [c1, c2] = [c2, c1]; }          // always the older of the two first, and the ground last
       const mk = `${a ? a.id : 0}|${b ? b.id : 0}`; let meet = meets.get(mk); if (!meet) meets.set(mk, meet = { a, b, pairs: new Set(), F: 0, Fw: 0, live: 0, met: 0, since: 0, ca: false, cb: false });
-      const p: Pair = { key, c1, c2, a, b, fa: [], fb: [], F: 0, felt: false, deep: 0, meet, woke: 0 }; meet.pairs.add(p); pairs.set(key, p); a?.touch.add(p); b?.touch.add(p); if (a) stir(a.cl); if (b) stir(b.cl);
+      const p: Pair = { key, c1, c2, a, b, fa: [], fb: [], F: 0, felt: true, deep: 0, meet, woke: 0 }; meet.pairs.add(p); pairs.set(key, p); a?.touch.add(p); b?.touch.add(p); if (a) stir(a.cl); if (b) stir(b.cl);
     });
   }
   // Of a patch with more than four points the library solves four, and the others go on showing an old figure: so its choice is made over again here, in the
@@ -449,7 +453,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     o.friction = K.friction ?? mat.friction; o.bounce = K.bounce ?? 0.03; o.J = boxI(mass, d[0], d[1], d[2]);
     if (kit) {
       // Furniture and fittings: other things meet the pieces it is made of, not the space between them
-      o.cm = [...kit.c]; o.J = [...kit.I]; const every = kit.cells.map((q) => { const e = extent(q.s); return { q, e, l: Math.max(e.hi[0] - e.lo[0], e.hi[1] - e.lo[1], e.hi[2] - e.lo[2]), out: false }; });
+      o.cm = [...kit.c]; o.J = [...kit.I]; if (kit.spec.car) { o.car = newCar(kind, kit.spec, o.id, o.cm); if (K.paint !== undefined) o.car.paint = K.paint; o.friction = 0.45; o.maxUtil = 0; carShapes(o, o.car, [0, 0, 0]); garage.set(o.car, o); return register(o, pos, quat); } const every = kit.cells.map((q) => { const e = extent(q.s); return { q, e, l: Math.max(e.hi[0] - e.lo[0], e.hi[1] - e.lo[1], e.hi[2] - e.lo[2]), out: false }; });
       // (all that it stands on or sticks out with, and of what lies between only the bigger pieces)
       for (let k = 0; k < 3; k++) { const lo = Math.min(...every.map((x) => x.e.lo[k])), hi = Math.max(...every.map((x) => x.e.hi[k])); for (const x of every) if (x.l > 0.03 && (x.e.lo[k] < lo + (k === 1 ? 0.012 : 0.004) || x.e.hi[k] > hi - 0.004)) x.out = true; }
       if (kit.spec.solid) { o.shapes.push(shape(() => R.ColliderDesc.cuboid(d[0] / 2, d[1] / 2, d[2] / 2))); o.feel.push({ c: [0, 0, 0], q: QI, h: [d[0] / 2, d[1] / 2, d[2] / 2], exact: true }); every.length = 0; }
@@ -458,11 +462,6 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         const pts = new Float32Array(3 * q.s.v.length), h: Vec3 = [(e.hi[0] - e.lo[0]) / 2, (e.hi[1] - e.lo[1]) / 2, (e.hi[2] - e.lo[2]) / 2], c: Vec3 = [...q.c]; q.s.v.forEach((v, i) => pts.set([v[0] - c[0], v[1] - c[1], v[2] - c[2]], 3 * i));
         o.shapes.push(shape(() => R.ColliderDesc.convexHull(pts) ?? R.ColliderDesc.cuboid(h[0], h[1], h[2]), c)); o.feel.push({ c: [(e.lo[0] + e.hi[0]) / 2, (e.lo[1] + e.hi[1]) / 2, (e.lo[2] + e.hi[2]) / 2], q: QI, h, exact: false, v: q.s.v.map((v): Vec3 => [...v]) });
       }
-    } else if (K.model === 'car') {
-      // A vehicle: its body rides clear of the ground on four wheels, so it mounts a kerb instead of stopping dead against it.
-      const wheel = Math.min(0.5, d[1] * 0.2), clear = wheel * 0.85, hb = (d[1] - clear) / 2; o.friction = K.friction ?? 0.6; o.bounce = 0.05; o.cm = [0, -d[1] * 0.12, 0];
-      o.shapes.push(shape(() => R.ColliderDesc.cuboid(d[0] / 2, hb, d[2] / 2), [0, clear / 2, 0]));
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) o.shapes.push(shape(() => R.ColliderDesc.ball(wheel).setFrictionCombineRule(R.CoefficientCombineRule.Min), [sx * (d[0] / 2 - wheel * 1.9), -d[1] / 2 + wheel, sz * (d[2] / 2 - wheel * 0.6)]));
     } else if (K.hit?.length) {
       // A fitting or a piece of furniture that is not simply a box: a table is a top on four legs, a parasol a base, a pole and a
       // canopy. Other things bump into those boxes, not into the space between them. (None of them lies outside what is drawn.)
@@ -481,6 +480,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (!o.feel.length) o.feel.push({ c: [0, 0, 0], q: QI, h: o.half, exact: !round && !rock, v: round ? ring(d[0] / 2).flatMap(([a, b]): Vec3[] => [[a, -d[1] / 2, b], [a, d[1] / 2, b]]) : undefined });
     return register(o, pos, quat);
   }
+
+  // A vehicle is the blocks it folds up in; its wheels are felt for with rays (see roll)
+  const garage = new Map<Car, Block | Chunk>();
+  const free = () => leaving.forEach((o) => { if (!objects.includes(o)) { leaving.delete(o); return; } const r = Math.max(0.05, Math.min(...o.half) * 0.7); let inside = false; garage.forEach((c) => { if (inside || !objects.includes(c)) return; const d = qrot(qinv(c.wr), sub(add(o.wp, qrot(o.wr, o.off)), c.wp)); for (const f of c.feel) if (Math.abs(d[0] - f.c[0]) < f.h[0] + r && Math.abs(d[1] - f.c[1]) < f.h[1] + r && Math.abs(d[2] - f.c[2]) < f.h[2] + r) { inside = true; break; } }); if (!inside) { leaving.delete(o); for (const s of o.shapes) s.c?.setCollisionGroups(0xffffffff); } });
+  function carShapes(o: Block | Chunk, car: Car, home: Vec3) {
+    o.shapes = []; o.feel = []; car.cells.forEach((c, i) => { if (c.gone) return; const { p, h } = boxOf(c), at = sub(p, home), s = shape(() => { const b = boxOf(c); return R.ColliderDesc.cuboid(b.h[0], b.h[1], b.h[2]); }, at); s.cell = i; o.shapes.push(s); o.feel.push({ c: at, q: QI, h, exact: true }); });
+  }
+  const homeOf = (o: Block | Chunk): Vec3 => (isChunk(o) ? o.home : [0, 0, 0]), carOf = (o: Part | null): Car | null => (o && !isMember(o) ? o.car ?? null : null);
+  function refit(o: Block | Chunk, car: Car) { const home = homeOf(o); o.shapes.forEach((s, k) => { if (s.cell === undefined) return; const { p, h } = boxOf(car.cells[s.cell]); s.p = sub(p, home); o.feel[k] = { c: s.p, q: QI, h, exact: true }; if (s.c) { s.c.setHalfExtents(xyz(h)); s.c.setTranslationWrtParent(xyz(at(o, s)[0])); } }); }
 
   const bodies = new Map<string, KitBody>();
   function bodyOf(kind: string, d: Vec3): KitBody { const key = `${kind}|${d.map((x) => x.toFixed(4)).join('|')}`; let b = bodies.get(key); if (!b) bodies.set(key, (b = kitBody(PIECES[kind], d, (k) => { const m = (MATERIALS as Record<string, Material>)[k]; return m ? (/crush/.test(m.limit) ? m.strength / 8 : m.strength) : 10e6; }))); return b; }
@@ -551,7 +559,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       for (const i of f) if (!keep.has(i)) for (let k = 0; k < 3; k++) out[3 * i + k] += 0.0005 * n[k];
     } return out;
   }
-  function addChunk(from: Whole, cells: Cell[], bonds: Bond[], pos: Vec3, quat: Quat): Chunk {
+  // car: this piece is the rest of a vehicle; warp: it has been bent out of the shape its cells have
+  function addChunk(from: Whole, cells: Cell[], bonds: Bond[], pos: Vec3, quat: Quat, car: Car | null = null, warp: ((p: Vec3) => Vec3) | null = null, off = false): Chunk {
     let V = 0; const c: Vec3 = [0, 0, 0], lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity], J = [0, 0, 0, 0, 0, 0, 0, 0, 0];
     const rho = (q: Cell) => q.rho ?? from.rho; let mass = 0;
     for (const q of cells) { V += q.vol; const w = q.vol * rho(q); mass += w; for (let k = 0; k < 3; k++) c[k] += w * q.c[k]; for (const v of q.s.v) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], v[k]); hi[k] = Math.max(hi[k], v[k]); } } for (let k = 0; k < 3; k++) c[k] /= mass; void V;
@@ -559,14 +568,14 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const q of cells) { const d = sub(q.c, c), d2 = dot(d, d); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) J[3 * i + j] += rho(q) * (q.I[3 * i + j] + q.vol * ((i === j ? d2 : 0) - d[i] * d[j])); }
     const half: Vec3 = [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2], most = Math.max(half[0], half[1], half[2]), ways = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]).filter((_, i) => half[i] > 0.4 * most);
     const o: Chunk = { ...common(), id: nextId++, kind: from.kind, label: from.label, mat, mass, half, off: [(hi[0] + lo[0]) / 2 - c[0], (hi[1] + lo[1]) / 2 - c[1], (hi[2] + lo[2]) / 2 - c[2]], from, cells, bonds, home: c, dims: [2 * half[0], 2 * half[1], 2 * half[2]], cuts: mass > CRUMB && !from.kit ? sections(cells, bonds, ways, 4) : [], crumb: mass < CRUMB && cells.every((q) => q.zone === cells[0].zone), worst: null };
-    o.J = J; o.friction = mat.friction; o.bounce = 0.04;
-    for (const q of cells) {
-      const n = q.s.v.length, pts = new Float32Array(3 * n), a: Vec3 = [Infinity, Infinity, Infinity], b: Vec3 = [-Infinity, -Infinity, -Infinity], v = q.s.v.map((p): Vec3 => sub(p, c)); for (const p of v) for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], p[k]); b[k] = Math.max(b[k], p[k]); }
+    o.J = J; o.friction = mat.friction; o.bounce = 0.04; if (car) { o.car = car; o.friction = 0.45; carShapes(o, car, c); garage.set(car, o); }
+    if (!car) for (const q of cells) {
+      const n = q.s.v.length, pts = new Float32Array(3 * n), a: Vec3 = [Infinity, Infinity, Infinity], b: Vec3 = [-Infinity, -Infinity, -Infinity], v = q.s.v.map((p): Vec3 => sub(warp ? add(p, warp(p)) : p, c)); for (const p of v) for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], p[k]); b[k] = Math.max(b[k], p[k]); }
       const h: Vec3 = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2], f = Math.max(0.94, 1 - 0.0005 / Math.min(h[0], h[1], h[2])), m = sub(q.c, c);        // a hair smaller than it is, so that pieces lying side by side in a crack are not wedged
       const e = proud(q.s); v.forEach((p, i) => pts.set([(p[0] - m[0]) * f - e[3 * i], (p[1] - m[1]) * f - e[3 * i + 1], (p[2] - m[2]) * f - e[3 * i + 2]], 3 * i));
       o.shapes.push(shape(() => R.ColliderDesc.convexHull(pts) ?? R.ColliderDesc.cuboid(h[0], h[1], h[2]), m)); o.feel.push({ c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], q: QI, h, exact: false, v });
     }
-    rubble++; return register(o, pos, quat);
+    rubble++; if (off) leaving.add(o); return register(o, pos, quat);
   }
 
   function remove(o: Part) {
@@ -1090,11 +1099,14 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // `out`: how fast the pieces round the blow fly apart, m/s.
   function apart(o: Part, w: Whole, cells: Cell[], bonds: Bond[], blow: Blow | null, out: number, drift?: (g: number[]) => [Vec3, Vec3]): Part[] {
     const home: Vec3 = isChunk(o) ? o.home : [0, 0, 0], t = o.wp, q = o.wr, inv = qinv(q), mid = add(t, qrot(q, o.cm)), lv = speedOf(o), av = spinOf(o), kept = keep(o), rand = rng(o.id * 31 + 7), parts: Part[] = [], owns = new Array<Part | null>(cells.length).fill(null);
+    // of a vehicle, whatever its core is in goes on being the vehicle, less what has come off it
+    const car = carOf(o), dent: Dent | null = car ? dentOf(car) : isMember(o) ? null : o.dent ?? null, ofPiece = (i: number) => w.kit!.zones[cells[i].piece!].piece, warp = dent && dent.ver ? (p: Vec3) => shiftAt(dent, p) : null;
     remove(o);
     for (const g of groups(cells, bonds)) {
       let m = 0; const c: Vec3 = [0, 0, 0]; for (const i of g) { const q = cells[i].vol * (cells[i].rho ?? w.rho); m += q; for (let k = 0; k < 3; k++) c[k] += q * cells[i].c[k]; } for (let k = 0; k < 3; k++) c[k] /= m;
       if (m < 0.03 || (m < 1.2 && rubble > RUBBLE) || (m < 6 && rubble > 1.4 * RUBBLE)) continue;      // too small to matter: it is dust and grit from here on
-      const no = new Map(g.map((i, j) => [i, j])), bs = bonds.filter((b) => b.k > 0 && no.has(b.a) && no.has(b.b)).map((b): Bond => ({ ...b, a: no.get(b.a)!, b: no.get(b.b)! })), pos = add(t, qrot(q, sub(c, home))), p = addChunk(w, g.map((i) => cells[i]), bs, pos, q);
+      const no = new Map(g.map((i, j) => [i, j])), bs = bonds.filter((b) => b.k > 0 && no.has(b.a) && no.has(b.b)).map((b): Bond => ({ ...b, a: no.get(b.a)!, b: no.get(b.b)! })), pos: Vec3 = add(t, qrot(q, sub(c, home))), rest = car && g.some((i) => ofPiece(i) === car.core) ? car : null; if (rest) { const have = new Set(g.map(ofPiece)); for (const x of rest.cells) if (!have.has(x.piece)) x.gone = true; for (const x of rest.wheels) if (!have.has(x.piece)) x.gone = true; }
+      const p = addChunk(w, g.map((i) => cells[i]), bs, pos, q, rest, rest ? null : warp, !!dent && !rest); if (dent && !rest) p.dent = dent;
       let v = add(lv, cross(av, sub(pos, mid))), spin = av; if (drift) { const [dv, dw] = drift(g); v = add(v, dv); spin = add(spin, dw); }
       if (blow && out > 0) {
         const d = sub(c, blow.P), a = dot(d, blow.n), side = sub(d, scale(blow.n, a)), r = len(d), near = Math.exp(-r / (0.25 + 2 * blow.r)) * out, u = unit(side); if (g.length < 4) { v = add(v, qrot(q, add(scale(u, near * (0.5 + rand())), scale(blow.n, near * (rand() - 0.35))))); spin = add(av, qrot(q, scale(cross(u, blow.n), -near * (2 + 5 * rand())))); }
@@ -1218,7 +1230,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function strainKit(o: Block | Chunk, cells: Cell[], bonds: Bond[]): Set<Bond> | null {
     const fr = frameOf(o, cells, bonds); if (!fr.js.length) return null; const n = fr.at.length, f = fr.sum, inv = qinv(o.wr), mid: Vec3 = isChunk(o) ? add(o.home, o.cm) : o.cm;
     const put = (i: number, p: Vec3, q: Vec3) => { const x = cross(sub(p, fr.at[i]), q); for (let k = 0; k < 3; k++) { f[6 * i + k] += q[k]; f[6 * i + 3 + k] += x[k]; } };
-    for (const c of o.cs) if (c.F > 1e-3) { const p = inKit(o, c.p), i = nearestCell(cells, p), f = qrot(inv, c.f), g = fr.panes.size ? fr.panes.get(cells[i].zone) : undefined; put(fr.node[i], p, f); if (g) press(g, f, c.other === -3 ? 1 : 3); }
+    const car = carOf(o); if (car) { const by = (piece: number) => { const K = kitOf(o)!, i = cells.findIndex((c) => K.zones[c.piece!].piece === piece); return i < 0 ? -1 : fr.node[i]; }, core = by(car.core), feet = stands.get(car) ?? []; for (const c of o.cs) if (c.F > 1e-3) { const w = feet.find((x) => x.c === c), i = w ? by(car.wheels[w.w].piece) : core; put(i < 0 ? core : i, inKit(o, c.p), qrot(inv, c.f)); } }
+    else for (const c of o.cs) if (c.F > 1e-3) { const p = inKit(o, c.p), i = nearestCell(cells, p), f = qrot(inv, c.f), g = fr.panes.size ? fr.panes.get(cells[i].zone) : undefined; put(fr.node[i], p, f); if (g) press(g, f, c.other === -3 ? 1 : 3); }
     // (a fixing over a wide patch, four legs on a floor or the length of a frame in a wall, holds whichever pieces lie within that patch)
     for (const l of o.links) {
       const sg = l.a === o ? 1 : -1, p = inKit(o, linkPoint(l)), F = scale(qrot(inv, l.Fi), sg), M = scale(qrot(inv, l.Mi), sg), t = qrot(inv, qrot(l.a.wr, l.ta)), q = cross(qrot(inv, qrot(l.a.wr, l.na)), t), u = l.len > 0.25 ? [-0.46 * l.len, 0.46 * l.len] : [0], v = l.wide > 0.25 ? [-0.46 * l.wide, 0.46 * l.wide] : [0], k = u.length * v.length;
@@ -1234,7 +1247,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const a = scale(F, 1 / o.mass), al = mv(inv3(o.J), M), w = qrot(inv, o.cl.w), nodes = fr.st.nodes; let same = 0, big = o.mass * G;
     for (let i = 0; i < n; i++) { const nd = nodes[i], r = sub(fr.at[i], mid), ac = add(a, add(cross(al, r), cross(w, cross(w, r)))), Ia = mv(nd.I as number[], al); for (let k = 0; k < 3; k++) { f[6 * i + k] -= nd.m * ac[k]; f[6 * i + 3 + k] -= Ia[k]; } } for (let i = 0; i < f.length; i++) { same = Math.max(same, Math.abs(f[i] - fr.f[i])); big = Math.max(big, Math.abs(f[i])); }
     if (same < 0.02 * big + 0.5 && fr.calm > 12) { f.fill(0); return null; } fr.calm = same < 0.02 * big + 0.5 ? fr.calm + 1 : 0; fr.f.set(f); f.fill(0);
-    for (let i = 0; i < n; i++) for (let k = 0; k < 6; k++) fr.was[6 * i + k] = nodes[i].v[k]; for (const j of fr.js) j.left = o.k.s; if (fr.fresh && len(o.cl.v) < 0.1) fr.st.settle(fr.f); else { fr.st.retime(SKIP * DT); fr.st.step(fr.f); } fr.fresh = false;
+    for (let i = 0; i < n; i++) for (let k = 0; k < 6; k++) fr.was[6 * i + k] = nodes[i].v[k]; fr.js.forEach((j, i) => { j.left = o.k.s * (car ? car.left.get(fr.of[i].tag) ?? 1 : 1); }); if (fr.fresh && len(o.cl.v) < 0.1) fr.st.settle(fr.f); else { fr.st.retime(SKIP * DT); fr.st.step(fr.f); } fr.fresh = false;
     // only what the pieces do against one another counts: anything that moves or turns them all alike belongs to the body
     for (const key of ['v', 'q'] as const) {
       const p: Vec3 = [0, 0, 0], h: Vec3 = [0, 0, 0]; for (let i = 0; i < n; i++) { const nd = nodes[i], e = nd[key], q: Vec3 = [e[0] * nd.m, e[1] * nd.m, e[2] * nd.m], y = cross(sub(fr.at[i], mid), q), z = mv(nd.I as number[], [e[3], e[4], e[5]]); for (let k = 0; k < 3; k++) { p[k] += q[k]; h[k] += y[k] + z[k]; } }
@@ -1318,19 +1331,19 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // how stiff a thing is where it is touched, Pa: of two that knock together the softer takes more of the energy
   const SOFT: Record<string, number> = { sandbag: 5e6, cement_bag: 8e6, bulk_bag: 6e6, water_tank: 4e7, drum_empty: 1e8, drum_full: 3e8, gas_cylinder: 5e9, timber_pack: 4e8, ply_pack: 6e8 };
   const stiff = (o: Part | null): number => {
-    if (!o) return sim.soft ? 3e7 : 2.5e10; if (isMember(o) || isChunk(o) || o.checked) return ruleOf.get(o.mat)?.hard ?? Math.min(o.mat.E / 2, 1e11);
-    const K = SOLIDS[o.kind] as SolidSpec; return SOFT[o.kind] ?? (K.model === 'car' ? 3e7 : K.model === 'duck' ? 2e5 : K.model === 'boulder' ? 4e10 : 3e8);
+    if (!o) return sim.soft ? 3e7 : 2.5e10; if (carOf(o)) return 6e7; if (isMember(o) || isChunk(o) || o.checked) return ruleOf.get(o.mat)?.hard ?? Math.min(o.mat.E / 2, 1e11);
+    const K = SOLIDS[o.kind] as SolidSpec; return SOFT[o.kind] ?? (K.model === 'duck' ? 2e5 : K.model === 'boulder' ? 4e10 : 3e8);
   };
-  const crumple = (o: Part | null) => (o && !isMember(o) && !isChunk(o) && (SOLIDS[o.kind] as SolidSpec).model === 'car' ? 230 * o.mass : Infinity);        // the front of a car folds at about twenty-odd g
   // How far past what it can take a knock is (1: it just breaks). Lumps go by the energy each kilogram has to soak up; a sheet or a wall can
   // also be driven through, against its shear strength round the edge of what hits it.
   function harm(o: Part, h: Hit): number {
+    if (carOf(o)) return 0;                                  // (it folds: see crash)
     const kit = kitOf(o); if (kit) return harmKit(o as Block | Chunk, h, kit);
     const R = ruleOf.get(o.mat), w = R ? wholeOf(o) : null; if (!R || !w) return 0;
     if (R.way === 'dice' && isChunk(o)) return h.v > 0.9 ? h.v : 0;
     const E = 0.5 * h.F * DT * h.v, other = stiff(h.by), mine = E * other / (other + R.hard), local = Math.min(o.mass, h.by ? 2.5 * Math.min(h.by.cl.anchored ? h.by.mass : h.by.cl.m, 50 * h.by.mass) : Infinity), e = [...o.half].sort((a, b) => a - b), slim = R.way === 'grain' || R.way === 'dice' ? clamp(3 * e[0] / e[1], 0.2, 1) : 1;
     const joints = w.wall ? 0.25 : w.tiled ? 0.5 : 1; let x = mine / (local * R.e50 * slim * joints * o.k.s * Math.max(0.1, 1 - o.worn));
-    const t = thinAxis(o.half), n = qrot(qinv(o.wr), h.n); if (isPlate(o.half) && Math.abs(n[t]) > 0.6) { const d = 2 * o.half[t], Fp = R.punch * (w.wall ? MORTAR : 1) * o.k.s * d * Math.PI * (2 * h.r + d); x = Math.max(x, mine / (Fp * d / 3), Math.min(h.F, crumple(h.by)) / Fp); }
+    const t = thinAxis(o.half), n = qrot(qinv(o.wr), h.n); if (isPlate(o.half) && Math.abs(n[t]) > 0.6) { const d = 2 * o.half[t], Fp = R.punch * (w.wall ? MORTAR : 1) * o.k.s * d * Math.PI * (2 * h.r + d); x = Math.max(x, mine / (Fp * d / 3), h.F / Fp); }
     if (x < 1 && x > 0.3) o.worn = Math.min(0.85, o.worn + 0.3 * x * x);       // it held, but it is not what it was
     return x;
   }
@@ -1389,7 +1402,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (seen.has(s)) return; const pile = island(s, seen); if (pile.some((cl) => cl.parts[0].held)) return;
       let gain = 0, lost = 0, slack = 0; const books = pile.map((cl) => {
         const e0 = heat(cl, cl.pv, cl.pw), e1 = heat(cl, cl.v, cl.w); let W = -cl.m * G * DT * (cl.v[1] + cl.pv[1]) / 2, push = 0.01, live = 0;            // (push: what overlapping things may come apart with, m/s)
-        for (const o of cl.parts) { if (o.ext.length) { const v = speedOf(o); for (const e of o.ext) { W += Math.max(0, dot(e.f, v)) * DT; live += e.F; } } o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (p.deep > 0.004) push = Math.max(push, 0.12); if (m?.cl.anchored && m.el) push = Math.max(push, 1.2 * Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2])); }); }
+        for (const o of cl.parts) { const more = borne.get(o); if (o.ext.length || more) { const v = speedOf(o); for (const l of [o.ext, more]) if (l) for (const e of l) { W += Math.max(0, dot(e.f, v)) * DT; live += e.F; } } o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (p.deep > 0.004) push = Math.max(push, 0.12); if (m?.cl.anchored && m.el) push = Math.max(push, 1.2 * Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2])); }); }
         const d = e1 - e0 - W; if (d > 0) gain += d; else lost -= d; slack += 0.5 * cl.m * push * push; return { cl, e0, e1, W, d, live: live / cl.m * DT };
       });
       const k = gain > lost + slack ? (lost + slack) / gain : 1;
@@ -1519,6 +1532,101 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (!o) return gv; const cl = o.cl, v = cl.anchored ? gv : add(cl.v, cross(cl.w, sub(P, add(cl.t, qrot(cl.r, cl.com)))));
     return o.el && (cl.parts.length > 1 || cl.anchored) ? add(v, add(qrot(cl.r, [o.el.v[0], o.el.v[1], o.el.v[2]]), cross(qrot(cl.r, [o.el.v[3], o.el.v[4], o.el.v[5]]), sub(P, add(o.wp, qrot(o.wr, o.cm)))))) : v;
   };
+  // ================= vehicles =================
+  // Which blocks of a car a push comes through, and how much of each of their faces it covers. n: the way it pushes the car.
+  interface Struck { c: Crush; s: number; share: number; P: Vec3; cos: number; gap: number; late: number }          // gap: how far apart they still were when the step began; late: the part of the step they are then in touch
+  function struck(o: Block | Chunk, car: Car, m: Meet, n: Vec3, go: number): Struck[] {
+    const q = qrot(qinv(o.wr), n), home = homeOf(o), seen = new Map<Crush, { s: number; lo: Vec3; hi: Vec3; gap: number }>();
+    m.pairs.forEach((p) => {
+      const mine = m.a === o, h = (mine ? p.c1 : p.c2).handle, sh = o.shapes.find((x) => x.c?.handle === h); if (!sh || sh.cell === undefined) return; const c = car.cells[sh.cell], s = sideOf(c, q); if (s < 0) return;
+      world.contactPair(p.c1, p.c2, (mf, flipped) => {
+        for (let i = 0; i < mf.numContacts(); i++) { const gap = mf.contactDist(i); if (gap > 0.008 + go) continue; const l = mine !== flipped ? mf.localContactPoint1(i) : mf.localContactPoint2(i); if (!l) continue; const at: Vec3 = [sh.p[0] + home[0] + l.x, sh.p[1] + home[1] + l.y, sh.p[2] + home[2] + l.z]; let e = seen.get(c); if (!e) seen.set(c, (e = { s, lo: [...at], hi: [...at], gap })); e.gap = Math.min(e.gap, gap); for (let k = 0; k < 3; k++) { e.lo[k] = Math.min(e.lo[k], at[k]); e.hi[k] = Math.max(e.hi[k], at[k]); } }
+      });
+    });
+    const out: Struck[] = []; seen.forEach((e, c) => { const a = axisOf(e.s), b = boxOf(c); let share = 1; for (let k = 0; k < 3; k++) if (k !== a) share *= clamp((e.hi[k] - e.lo[k] + 0.12) / (2 * b.h[k]), 0.3, 1); out.push({ c, s: e.s, share: Math.max(0.15, share), P: add(o.wp, qrot(o.wr, sub(scale(add(e.lo, e.hi), 0.5), home))), cos: Math.max(0.5, Math.abs(q[a])), gap: Math.max(0, e.gap), late: e.gap > 0.004 && go > 0 ? clamp(1 - e.gap / go, 0.02, 1) : 1 }); }); return out;
+  }
+  // Two cars run into one another block by block. Where they will be at the end of this step no block of one may be inside a block of the other, looking along the push:
+  // both are driven in until none is, the softer more than the harder. (Left overlapping, the blocks would push each other out sideways with the force of a press.)
+  function nest(a: Block | Chunk, A: Car, b: Block | Chunk, B: Car, n: Vec3, part: number) {
+    const u = unit(Math.abs(n[1]) < 0.8 ? cross([0, 1, 0], n) : cross([1, 0, 0], n)), w = cross(n, u), see = (o: Block | Chunk, car: Car) => {
+      const cl = o.cl, on = late.has(cl) ? scale(sub(cl.v, cl.dv), DT) : ([0, 0, 0] as Vec3), home = homeOf(o), ax = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]).map((e) => qrot(o.wr, e)), out: { c: Crush; m: number[]; r: number[] }[] = [];
+      for (const c of car.cells) { if (c.gone) continue; const { p, h } = boxOf(c), P = add(add(o.wp, on), qrot(o.wr, sub(p, home))), l = [n, u, w]; out.push({ c, m: l.map((x) => dot(P, x)), r: l.map((x) => h[0] * Math.abs(dot(ax[0], x)) + h[1] * Math.abs(dot(ax[1], x)) + h[2] * Math.abs(dot(ax[2], x))) }); } return out;
+    }, la = see(a, A), lb = see(b, B), needA = new Float64Array(la.length), needB = new Float64Array(lb.length);
+    la.forEach((x, i) => lb.forEach((y, j) => { if (x.m[0] < y.m[0]) return; for (const k of [1, 2]) if (Math.abs(x.m[k] - y.m[k]) > x.r[k] + y.r[k] - 0.012) return; const d = y.m[0] + y.r[0] - (x.m[0] - x.r[0]) - 1e-3; if (d > 0) { needA[i] = Math.max(needA[i], d); needB[j] = Math.max(needB[j], d); } }));
+    for (const [o, car, l, need, k, sg] of [[a, A, la, needA, part, 1], [b, B, lb, needB, 1 - part, -1]] as [Block | Chunk, Car, typeof la, Float64Array, number, number][]) {
+      const q = qrot(qinv(o.wr), scale(n, sg)); let any = false; l.forEach((x, i) => { if (!(need[i] > 1e-4) || !(k > 0)) return; const s = sideOf(x.c, q); if (s < 0) return; x.c.d[s] = Math.min(x.c.d[s] + need[i] * k / Math.max(0.5, Math.abs(q[axisOf(s)])), 1.02 * x.c.most[s]); any = true; }); if (any) { car.fresh = car.pressed = true; refit(o, car); }
+    }
+  }
+  // Two things meet, and one of them is a car (or both are). The solver has stopped them dead, as if they were blocks of iron. What is folding can push back only as
+  // hard as it takes to fold it: the rest of the push is taken back, they go on into one another at the speed that is left, and the sides that were pressed go in by as much.
+  function crash(m: Meet) {
+    const A = carOf(m.a), B = carOf(m.b); if ((!A && !B) || !(m.F > 0) || m.a?.held || m.b?.held) return; const got = push(m); if (!got) return; const { P, n } = got, back: Vec3 = [-n[0], -n[1], -n[2]];
+    const v0 = -dot(sub(heading(m.a, P), heading(m.b, P)), n), go = Math.max(0, v0) * DT, la = A ? struck(m.a as Block, A, m, n, go) : [], lb = B ? struck(m.b as Block, B, m, back, go) : [], ma = m.a && !m.a.cl.anchored ? m.a.cl : null, mb = m.b && !m.b.cl.anchored ? m.b.cl : null, S = (ma ? whole(ma, P, n) : 0) + (mb ? whole(mb, P, n) : 0), take = (l: Struck[], x: number) => { if (!l.length) return Infinity; let F = 0; for (const e of l) F += yields(e.c, e.s, e.share, x * e.cos) / e.cos * e.late; return F; };
+    let x = 0, F = Math.min(take(la, 0), take(lb, 0)); if (F === Infinity) return; if (v0 > 0.4) for (let i = 0; i < 4; i++) { x = Math.max(0, v0 - F * DT * S) * DT / 2; F = Math.min(take(la, x), take(lb, x)); }
+    if (m.F <= F) {
+      // it holds. What had been bent without giving way springs back, and they part at a tenth of the speed they met with, more after a tap
+      if (!((m.peak ?? 0) > 0.8) || !(S > 0)) return; const u = m.peak! * (0.09 + 0.32 * Math.exp(-m.peak! / 2.5)), J = Math.max(0, u + -dot(sub(moving(m.a, P), moving(m.b, P)), n)) / S; m.peak = 0; if (J > 0) for (const [cl, d] of [[ma, 1], [mb, -1]] as [Cluster | null, number][]) if (cl && !cl.asleep) { cl.body.applyImpulseAtPoint({ x: n[0] * J * d, y: n[1] * J * d, z: n[2] * J * d }, xyz(P), true); const v = cl.body.linvel(), w = cl.body.angvel(); cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z]; }
+      return;
+    }
+    const r = F / m.F; m.peak = Math.max(m.peak ?? 0, v0);
+    const most = 0.45 * (1 - r) * m.F * DT; cutTo(m, r); m.Fw = m.F;
+    // (the solver's friction went with a push that was never that big: what is left of it, over and above its share, is taken back too)
+    for (const o of [m.a, m.b]) {
+      if (!o || o.cl.anchored || o.cl.asleep) continue; const cl = o.cl, e = sub(moving(o, P), heading(o, P)), d = sub(e, scale(n, dot(e, n))), l = len(d); if (l < 0.02) continue; const u = scale(d, 1 / l), J = -Math.min(most, (1 - r) * l / whole(cl, P, u)); if (!late.has(cl)) { late.add(cl); cl.dv = cl.v; cl.dw = cl.w; }
+      cl.body.applyImpulseAtPoint({ x: u[0] * J, y: u[1] * J, z: u[2] * J }, xyz(P), true); const v = cl.body.linvel(), w = cl.body.angvel(); cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z];
+    }
+    // how far each side goes in: the weaker of two cars first, and once they push back equally hard both
+    const past = (e: Struck) => Math.max(0, -dot(sub(moving(m.a, e.P), moving(m.b, e.P)), n) * DT - e.gap), deep = (l: Struck[]) => l.reduce((a, e) => a + past(e), 0) / l.length; let part = la.length ? 1 : 0;
+    if (la.length && lb.length) { const d = deep(la), Fa = take(la, 0), Fb = take(lb, 0), Ka = (take(la, 0.01) - Fa) / 0.01, Kb = (take(lb, 0.01) - Fb) / 0.01, first = Fa < Fb ? Math.min(d, (Fb - Fa) / Ka) : 0, second = Fb < Fa ? Math.min(d, (Fa - Fb) / Kb) : 0, rest = Math.max(0, d - first - second); part = d > 0 ? (first + rest * Kb / (Ka + Kb)) / d : 0.5; }
+    if (A && B) { if (la.length && lb.length) nest(m.a as Block, A, m.b as Block, B, n, part); A.hit = Math.max(A.hit, v0); B.hit = Math.max(B.hit, v0); return; }
+    for (const [car, o, l, k] of [[A, m.a, la, part], [B, m.b, lb, 1 - part]] as [Car | null, Block | Chunk, Struck[], number][]) {
+      if (!car || !l.length || !(k > 0)) continue; let any = false; for (const e of l) { const d = past(e) * k * e.cos; if (d > 2e-5) { e.c.d[e.s] = Math.min(e.c.d[e.s] + d, 1.02 * e.c.most[e.s]); any = true; } }
+      if (any) { car.fresh = car.pressed = true; car.hit = Math.max(car.hit, v0); refit(o, car); }
+    }
+  }
+  // What the folding does to the rest of it. Joints in bent metal hold less, and in the end nothing; toughened glass goes when its frame is bent a hand's breadth, lamps when they are pushed in.
+  function crease(car: Car, o: Block | Chunk) {
+    if (car.fresh) { car.fresh = false; reshape(car); }
+    const K = kitOf(o)!, cells = isChunk(o) ? o.cells : K.cells, name = (i: number) => K.spec.pieces[K.zones[cells[i].piece!].piece].n; let more = false;
+    for (const b of isChunk(o) ? o.bonds : K.bonds) { if (!b.joint) continue; const i = K.zones[cells[b.b].piece!].piece === car.core ? b.a : b.b, at = b.c, s = hurtAt(car, at); car.left.set(b.tag, clamp(1.2 - s / (limitOf(name(i)) * (0.7 + 0.7 * luck(car, b.tag))), 0, 1)); }
+    const seen = new Set<Solid>(); for (let i = 0; i < cells.length && !more; i++) { const c = cells[i]; if (seen.has(c.zone)) continue; seen.add(c.zone); const lim = shatters(name(i)); if (lim === Infinity || !K.cells.some((q) => q.zone === c.zone)) continue; if (hurtAt(car, c.c) > lim * (0.7 + 0.8 * luck(car, i + 7))) { popped.push([o, { cell: i } as Pane]); more = true; } }
+    car.pressed = more;                                      // (one at a time: the car is a new thing after each)
+  }
+  // ---- how they roll
+  // Every wheel stands on whatever is under it by a spring and a damper, and holds the road by its tyre: sideways as hard as it is dragged sideways, lengthways as
+  // the driver or the brakes want, and both together no more than mu times what it carries.
+  const pushes: { b: RAPIER.RigidBody; f: Vec3; t: Vec3 }[] = [], shove = (cl: Cluster, f: Vec3, P: Vec3) => { const t = cross(sub(P, add(cl.t, qrot(cl.r, cl.com))), f); cl.body.addForce(xyz(f), true); cl.body.addTorque(xyz(t), true); pushes.push({ b: cl.body, f, t }); };
+  const unshove = () => { for (const { b, f, t } of pushes) { b.addForce({ x: -f[0], y: -f[1], z: -f[2] }, false); b.addTorque({ x: -t[0], y: -t[1], z: -t[2] }, false); } pushes.length = 0; };
+  const borne = new Map<Part, Contact[]>(), stands = new Map<Car, { on: Part | null; c: Contact; w: number }[]>(), MU = 0.82;
+  function roll() {
+    borne.clear(); if (!garage.size) return;
+    garage.forEach((o, car) => {
+      if (!objects.includes(o) || carOf(o) !== car) { garage.delete(car); stands.delete(car); return; } const cl = o.cl, had = stands.get(car);
+      if (cl.asleep && had && beat % 8 === 0 && had.some((x) => x.on && !objects.includes(x.on))) rouse(cl);
+      if (o.held || cl.asleep || cl.anchored) { if (had && cl.asleep) lean(o, had); return; } const list: { on: Part | null; c: Contact; w: number }[] = [], up = qrot(o.wr, [0, 1, 0]), ahead = qrot(o.wr, [1, 0, 0]), home = homeOf(o), way = car.way; let turn = 0, gas = 0;
+      if (way) { const side: Vec3 = [-way.d[2], 0, way.d[0]], off = dot(sub(o.wp, way.from), side), e = Math.atan2(dot(ahead, side), dot(ahead, way.d)), v = dot(cl.v, way.d); turn = clamp(1.1 * e + 0.06 * off, -0.5, 0.5); gas = clamp((way.v - v) * 2, -5, 3.5) * cl.m; }
+      const live = car.wheels.filter((w) => !w.gone).length || 1;
+      car.wheels.forEach((w, k) => {
+        if (w.gone) return; const hub = add(o.wp, qrot(o.wr, sub(add(w.p, w.push), home))), from = add(hub, scale(up, 0.25)), reach = 0.25 + w.r; if (w.steers) w.turn += clamp(turn - w.turn, -2.5 * DT, 2.5 * DT);
+        w.locked = Math.hypot(w.push[0], w.push[2]) > 0.09; const hit = up[1] > 0.12 ? world.castRayAndGetNormal(new R.Ray(xyz(from), { x: -up[0], y: -up[1], z: -up[2] }), reach + 0.12, true, undefined, undefined, undefined, undefined, (c) => owner.get(c.handle)?.cl !== cl && !c.isSensor()) : null;
+        if (!hit) { w.on = false; w.up += (-0.11 - w.up) * 0.12; w.rate *= 0.999; w.spin += w.rate * DT; return; }
+        const on = owner.get(hit.collider.handle) ?? null, h = reach - hit.timeOfImpact, Q = add(from, scale(up, -hit.timeOfImpact)), nr: Vec3 = [hit.normal.x, hit.normal.y, hit.normal.z], v = sub(moving(o, Q), moving(on, Q)), k0 = w.m * G / w.give, rise = dot(v, nr), damp = 2 * Math.sqrt(k0 * w.m) * (rise < 0 ? 0.28 : 0.5), F = clamp(k0 * (w.give + h) + (h > 0.07 ? 14 * k0 * (h - 0.07) : 0) - damp * rise, 0, 6.5 * w.m * G);
+        w.on = true; w.up = clamp(h, -0.12, 0.14); if (dot(nr, up) < 0.35) return;
+        const d = qrot(qaxis(up, w.turn), ahead), f = unit(sub(d, scale(nr, dot(d, nr)))), side = cross(f, nr), vf = dot(v, f), vs = dot(v, side), most = MU * F * DT;
+        let jf = w.locked ? -clamp(0.5 * vf * w.m, -most, most) : car.brake > 0 ? -clamp(0.5 * vf * w.m, -car.brake * most, car.brake * most) : gas / live * DT - clamp(vf * w.m, -0.012 * F * DT, 0.012 * F * DT), js = -clamp(0.35 * vs * w.m, -most, most); const j = Math.hypot(jf, js); if (j > most && j > 0) { jf *= most / j; js *= most / j; }
+        const slides = w.locked || (car.brake > 0.9 && Math.abs(vf) > 0.5); w.rate = slides ? 0 : vf / w.r; w.spin += w.rate * DT;
+        const J: Vec3 = [nr[0] * F * DT + f[0] * jf + side[0] * js, nr[1] * F * DT + f[1] * jf + side[1] * js, nr[2] * F * DT + f[2] * jf + side[2] * js]; shove(cl, scale(J, 1 / DT), Q);
+        const c: Contact = { p: Q, f: scale(J, 1 / DT), F: len(J) / DT, other: on ? on.id : -2, deep: 0 }; list.push({ on, c, w: k });
+        if (on && !on.cl.anchored && !on.cl.asleep) shove(on.cl, scale(J, -1 / DT), Q); else if (on && !on.cl.anchored && !had?.some((x) => x.on === on)) rouse(on.cl);
+      });
+      stands.set(car, list); lean(o, list);
+    });
+  }
+  function lean(o: Part, l: { on: Part | null; c: Contact; w: number }[]) {
+    const put = (p: Part, c: Contact) => { const x = borne.get(p); if (x) x.push(c); else borne.set(p, [c]); };
+    for (const { on, c } of l) { put(o, c); if (on) put(on, { ...c, f: scale(c.f, -1), other: o.id }); }
+  }
+
   // Nothing that is pushed can run ahead of what pushes it. If a part did in the step just taken (its fixings had begun to give, so it went
   // more easily than it promised), the push was too big, and the right one lies between nothing and that: it is narrowed down until the two
   // keep pace, which is how hard a part that is giving way still pushes back. True if the step has to be taken again.
@@ -1571,7 +1679,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const resetGround = () => { gnext = glide = null; gp = [0, 0, 0]; gv = [0, 0, 0]; ga = [0, 0, 0]; ground.setTranslation({ x: 0, y: 0, z: 0 }, true); ground.setNextKinematicTranslation({ x: 0, y: 0, z: 0 }); };
   function tick() {
     if (sim.hazard && !sim.frozen) sim.hazard.step(DT);
-    flush(); holdStep(); rolling();
+    flush(); holdStep(); rolling(); roll(); if (leaving.size && beat % 4 === 0) free();
     // the ground, and everything fixed down to it
     if (!gnext && glide) { const g = glide, x = Math.min(1, (g.t += DT) / GLIDE), a = 1 - x * x * x * (10 - x * (15 - 6 * x)), b = GLIDE * (x - x * x * x * (6 - x * (8 - 3 * x))); gnext = [g.p[0] * a + g.v[0] * b, g.p[1] * a + g.v[1] * b, g.p[2] * a + g.v[2] * b]; if (x >= 1) { gnext = [0, 0, 0]; glide = null; } }
     const to = gnext ?? gp, nv: Vec3 = [(to[0] - gp[0]) / DT, (to[1] - gp[1]) / DT, (to[2] - gp[2]) / DT]; ga = [(nv[0] - gv[0]) / DT, (nv[1] - gv[1]) / DT, (nv[2] - gv[2]) / DT]; gnext = null;
@@ -1579,7 +1687,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (!sim.frozen) clusters.forEach((cl) => { if (cl.asleep && (!cl.calm || moving || (sim.hazard && cl.parts.some((o) => o.ext.length > 0)))) wake(cl); });
     if (moving) { ground.setNextKinematicTranslation(xyz(to)); clusters.forEach((cl) => { if (cl.anchored) { cl.body.setNextKinematicTranslation(xyz(add(cl.home, to))); cl.calm = false; } }); }
     clusters.forEach((cl) => { cl.pv = cl.v; cl.pw = cl.w; cl.pt = cl.t; cl.pr = cl.r; });
-    world.step(queue); sim.time += DT; gp = to; gv = nv; meet();
+    world.step(queue); unshove(); sim.time += DT; gp = to; gv = nv; meet();
     if (sim.frozen) { carried().forEach((cl) => sync(cl)); settleHeld(); return; }
 
     const awake = new Set<Cluster>(), alpha = 1 - Math.exp(-DT / TAU);
@@ -1596,7 +1704,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if ((!p.a || slight(p.a)) && (!p.b || slight(p.b))) { p.felt = true; return; }                     // crumbs on crumbs, or on the ground: nobody needs to know how hard
       read(p); p.felt = p.F > 0; if (p.F > 0 || p.meet.Fw > 0) busy.add(p.meet);
     });
-    busy.forEach(share);
+    busy.forEach(share); if (garage.size) busy.forEach(crash);
     // Something at rest has been run into. It was fixed while the step was worked out; now it wakes, and gets the push it should have had, unless
     // there is something behind it that takes the push.
     busy.forEach((m) => {
@@ -1618,9 +1726,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     settleHeld();
     const work: Part[] = [];
     clusters.forEach((cl) => {
-      if (cl.anchored && cl.calm && !sim.hazard) { let live = false; for (const o of cl.parts) if (!live) o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (m && awake.has(m.cl)) live = true; }); if (!live) return; }
+      if (cl.anchored && cl.calm && !sim.hazard) { let live = false; for (const o of cl.parts) { if (borne.has(o)) live = true; if (!live) o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (m && awake.has(m.cl)) live = true; }); } if (!live) return; }
       else if (!cl.anchored && !awake.has(cl)) return;
-      cl.touches = 0; for (const o of cl.parts) { const cs: Contact[] = []; o.touch.forEach((p) => { if (p.felt) cl.touches++; for (const c of p.a === o ? p.fa : p.fb) cs.push(c); }); for (const e of o.ext) cs.push(e); o.cs = cs; work.push(o); }
+      cl.touches = 0; for (const o of cl.parts) { const cs: Contact[] = []; o.touch.forEach((p) => { if (p.felt) cl.touches++; for (const c of p.a === o ? p.fa : p.fb) cs.push(c); }); for (const e of o.ext) cs.push(e); const more = borne.get(o); if (more) { for (const e of more) cs.push(e); if (carOf(o)) cl.touches += more.length; } o.cs = cs; work.push(o); }
     });
     // what was struck, and what it was doing before (a part that is knocked out did not first take off with the whole of the blow)
     const hitParts = new Map<Part, Hit>();
@@ -1684,6 +1792,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         const k = heavy > 4 * o.mass ? clamp(Math.min(o.load / (o.mass * G * 25), heavy / o.mass), 1, 2000) : 1; if (k > 1.6 * o.cl.stout || k < o.cl.stout / 2) tell(o.cl, k);
       }
       if (x >= 1 && (isChunk(o) || !o.breaks)) { smashes.push({ o, ...hit!, x }); continue; }
+      if (carOf(o)) { o.sigma = 0; o.maxUtil = 0; if (age > 0.05 && !o.held) { const K = kitOf(o)!, l = strainKit(o as Block, isChunk(o) ? o.cells : K.cells, isChunk(o) ? o.bonds : K.bonds); if (l) undone.push([o as Block, l]); } continue; }
       if (!isChunk(o) && o.kit) {
         const u = o.load / (o.kit.spec.carry * o.k.s); o.sigma = 0; o.maxUtil = Math.min(U_MAX, u); o.overT = u >= 1 && settled ? o.overT + DT : 0; if (o.overT > 0.15) { fallen.push(o); continue; }
         if (settled) { const l = strainKit(o, o.kit.cells, o.kit.bonds); if (l) undone.push([o, l]); o.maxUtil = Math.min(U_MAX, Math.max(u, o.kitU ?? 0)); } continue;
@@ -1709,7 +1818,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const [o, c] of cracked) if (objects.includes(o)) crackAt(o, c);
     for (const o of crushed) if (objects.includes(o)) crush(o);
     for (const o of fallen) if (objects.includes(o)) collapse(o);
-    for (const [o, l] of undone) if (hitParts.has(o)) { let H = 0; l.forEach((b) => { H += holds(b); }); const h = hitParts.get(o)!, cells = isChunk(o) ? o.cells : o.kit!.cells, z = cells[nearestCell(cells, inKit(o, h.P))].zone; let m = 0; for (const c of cells) if (c.zone === z) m += c.vol * c.rho!; resist.set(o, (resist.get(o) ?? 0) + (H + m * h.v / DT) / 2); }
+    for (const [o, l] of undone) if (hitParts.has(o) && !carOf(o)) { let H = 0; l.forEach((b) => { H += holds(b); }); const h = hitParts.get(o)!, cells = isChunk(o) ? o.cells : o.kit!.cells, z = cells[nearestCell(cells, inKit(o, h.P))].zone; let m = 0; for (const c of cells) if (c.zone === z) m += c.vol * c.rho!; resist.set(o, (resist.get(o) ?? 0) + (H + m * h.v / DT) / 2); }
     // a net of cracks holds a big piece of toughened glass together for a moment, no more
     for (const o of work) if (isChunk(o) && ruleOf.get(o.mat)?.way === 'dice' && sim.time - o.born > 0.12 + 0.5 * ((o.id * 0.618) % 1) && Math.max(o.half[0], o.half[1], o.half[2]) > 0.09 && objects.includes(o)) crumble(o, [0, -1, 0], 0);
     const met = new Set<Meet>();
@@ -1718,6 +1827,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const k of smashes) if (k.m && k.m.F > 0 && !met.has(k.m)) { met.add(k.m); if (k.x > 1.02) cutTo(k.m, 1 - Math.sqrt(1 - 1 / k.x)); }      // (breaking it took a share 1/x of the energy there was)
     if (resist.size) for (const k of knocks) for (const o of [k.m.a, k.m.b]) { const m = k.m; if (!o || !resist.has(o) || met.has(m) || !(m.F > 0)) continue; met.add(m); cutTo(m, clamp(2 * resist.get(o)! / m.F, 0, 1)); const e = hitParts.get(o)?.el; if (e && o.el) { o.el.q.set(e[0]); o.el.v.set(e[1]); } }
     if (met.size) catchUp();
+    garage.forEach((o, car) => { if (car.pressed && objects.includes(o)) crease(car, o); });
     for (const [o, l] of undone) if (objects.includes(o)) undo(o, l);
     for (const [o, g] of popped.splice(0)) if (objects.includes(o)) pop(o, g.cell);
     for (const k of smashes) if (objects.includes(k.o)) smash(k.o, k.P, k.n, k.r, k.x, k.v);
@@ -1792,7 +1902,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
     world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn, link, moveGround, settleGround, groundAt: () => gp,
-    addBlock, addMember, addChunk, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, partOf: (c) => owner.get(c.handle) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
+    addBlock, addMember, addChunk, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };
   return sim;
