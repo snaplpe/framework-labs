@@ -17,8 +17,9 @@ export const CRACK = 100;                 // face tags from here up are broken f
 
 // I: its inertia about its own middle, for a density of one. zone: the patch of the pattern it lies in. A solid part has one cell in each; a pipe or
 // a curved tile, which is several convex strips side by side, has a few, and they never come apart from each other.
-export interface Cell { s: Solid; vol: number; c: Vec3; I: number[]; zone: Solid }
-export interface Bond { a: number; b: number; A: number; c: Vec3; n: Vec3; S: number[]; pts: Vec3[]; k: number; k0: number; tag: number; fast: boolean }   // S: second moments of the face about its middle; k: what is left of its strength, k0: what it had before anything cracked; tag: the crack they share; fast: inside one zone
+// rho, mat, piece: of what stuff it is and which piece it belongs to, where a thing is made of several (furniture); otherwise it is as the whole
+export interface Cell { s: Solid; vol: number; c: Vec3; I: number[]; zone: Solid; rho?: number; mat?: string; piece?: number }
+export interface Bond { a: number; b: number; A: number; c: Vec3; n: Vec3; S: number[]; pts: Vec3[]; k: number; k0: number; tag: number; fast: boolean; joint?: boolean }   // S: second moments of the face about its middle; k: what is left of its strength, k0: what it had before anything cracked; tag: the crack they share; fast: inside one zone; joint: a glued or screwed joint of a piece of furniture
 // A straight section: its plane (x along `ax` = at), which cells are on the near side, and the bonds across it as one cross-section.
 // u, s, how: how hard it is working, the stress there, and whether that is being pulled apart (0), crushed (1) or sheared (2).
 export interface Cut { ax: Vec3; at: number; near: Uint8Array; m: number; mc: Vec3; J: number[]; A: number; c: Vec3; t1: Vec3; t2: Vec3; Q: [number, number, number]; pts: [number, number][]; k: number; bonds: Bond[]; hot: number; u: number; s: number; how: 0 | 1 | 2 }
@@ -39,7 +40,7 @@ export const RULES: Record<string, Rule> = {
   concrete: { ...rule('grain', 21, 3.0e6, 30e9), flex: 4e6 }, precast: rule('grain', 26, 2.8e6, 32e9), rc: rule('grain', 45, 3.2e6, 32e9, 0.12, 1, 0.35),
   sandstone: rule('grain', 24, 3.5e6, 18e9), granite: { ...rule('grain', 60, 8e6, 45e9), flex: 13e6 }, brick: { ...rule('brick', 15, 2.2e6, 12e9, 0.07), flex: 4e6 }, clay: rule('grain', 14, 2.5e6, 12e9, 0.06),
   fibrecem: rule('grain', 60, 4e6, 10e9, 0.08, 1, 0.1), gypsum: rule('grain', 60, 0.9e6, 2e9, 0.08, 1, 0.12), studwall: rule('grain', 90, 0.1e6, 0.3e9, 0.11, 1, 0.2), castiron: rule('grain', 260, 90e6, 90e9, 0.1),
-  glass: rule('dice', 22, 30e6, 60e9, 0.05), acrylic: rule('plastic', 60, 25e6, 3e9, 0.12), pvc: rule('plastic', 260, 20e6, 2.5e9, 0.12), gfrp: rule('plastic', 400, 40e6, 5e9, 0.12, 2, 0.1), cfrp: rule('plastic', 500, 60e6, 8e9, 0.1, 2, 0.05), wpc: rule('plastic', 160, 9e6, 2e9, 0.1, 2),
+  ceramic: rule('grain', 12, 12e6, 60e9, 0.07), glass: rule('dice', 22, 30e6, 60e9, 0.05), acrylic: rule('plastic', 60, 25e6, 3e9, 0.12), pvc: rule('plastic', 260, 20e6, 2.5e9, 0.12), gfrp: rule('plastic', 400, 40e6, 5e9, 0.12, 2, 0.1), cfrp: rule('plastic', 500, 60e6, 8e9, 0.1, 2, 0.05), wpc: rule('plastic', 160, 9e6, 2e9, 0.1, 2),
   timber: rule('wood', 320, 4e6, 0.45e9, 0.05, 6), oak: rule('wood', 480, 6e6, 0.9e9, 0.05, 6), glulam: rule('wood', 320, 4e6, 0.45e9, 0.06, 6), lvl: rule('wood', 380, 5e6, 0.5e9, 0.06, 5), bamboo: rule('wood', 500, 6e6, 0.8e9, 0.04, 9),
   plywood: rule('layers', 300, 6e6, 0.6e9, 0.1, 2, 0.1), softply: rule('layers', 220, 4.5e6, 0.45e9, 0.1, 2, 0.1),
   clt: rule('layers', 260, 2.1e6, 0.45e9, 0.13, 3, 0.12), clt_render: rule('layers', 260, 2.1e6, 0.45e9, 0.13, 3, 0.12), clt_brick: rule('layers', 260, 2.1e6, 0.45e9, 0.13, 3, 0.12), clt_clad: rule('layers', 260, 2.1e6, 0.45e9, 0.13, 3, 0.12), clt_tiles: rule('layers', 260, 2.1e6, 0.45e9, 0.13, 3, 0.12),
@@ -244,8 +245,8 @@ export function sections(cells: Cell[], bonds: Bond[], ways: Vec3[], n: number):
 export function section(cells: Cell[], live: Bond[], ax: Vec3, at: number): Cut | null {
   const near = Uint8Array.from(cells, (c) => (dot(c.c, ax) < at ? 1 : 0)), over = live.filter((b) => near[b.a] !== near[b.b]); if (!over.length) return null;
   let A = 0, m = 0; const c: Vec3 = [0, 0, 0], mc: Vec3 = [0, 0, 0]; for (const b of over) { const w = Math.abs(dot(b.n, ax)) * b.A * b.k + 1e-9; A += w; for (let i = 0; i < 3; i++) c[i] += w * b.c[i]; } for (let i = 0; i < 3; i++) c[i] /= A;
-  cells.forEach((q, i) => { if (near[i]) { m += q.vol; for (let k = 0; k < 3; k++) mc[k] += q.vol * q.c[k]; } }); for (let k = 0; k < 3; k++) mc[k] /= m || 1;
-  const J = [0, 0, 0, 0, 0, 0, 0, 0, 0]; cells.forEach((q, i) => { if (!near[i]) return; const d = sub(q.c, mc), d2 = dot(d, d); for (let r = 0; r < 3; r++) for (let s = 0; s < 3; s++) J[3 * r + s] += q.I[3 * r + s] + q.vol * ((r === s ? d2 : 0) - d[r] * d[s]); });
+  cells.forEach((q, i) => { if (near[i]) { const w = q.vol * (q.rho ?? 1); m += w; for (let k = 0; k < 3; k++) mc[k] += w * q.c[k]; } }); for (let k = 0; k < 3; k++) mc[k] /= m || 1;
+  const J = [0, 0, 0, 0, 0, 0, 0, 0, 0]; cells.forEach((q, i) => { if (!near[i]) return; const d = sub(q.c, mc), d2 = dot(d, d); for (let r = 0; r < 3; r++) for (let s = 0; s < 3; s++) J[3 * r + s] += (q.rho ?? 1) * (q.I[3 * r + s] + q.vol * ((r === s ? d2 : 0) - d[r] * d[s])); });
   const t1 = unit(Math.abs(ax[1]) < 0.8 ? cross([0, 1, 0], ax) : cross([0, 0, 1], ax)), t2 = cross(ax, t1); let q11 = 0, q12 = 0, q22 = 0, k = 0; const pts: [number, number][] = [];
   const on = (S: number[], a: Vec3, b: Vec3) => a[0] * (S[0] * b[0] + S[3] * b[1] + S[5] * b[2]) + a[1] * (S[3] * b[0] + S[1] * b[1] + S[4] * b[2]) + a[2] * (S[5] * b[0] + S[4] * b[1] + S[2] * b[2]);
   for (const b of over) { const f = Math.abs(dot(b.n, ax)) * b.k + 1e-9 / b.A, d = sub(b.c, c), u = dot(d, t1), v = dot(d, t2), w = f * b.A; q11 += f * on(b.S, t1, t1) + w * u * u; q12 += f * on(b.S, t1, t2) + w * u * v; q22 += f * on(b.S, t2, t2) + w * v * v; k += b.A; for (const p of b.pts) { const e = sub(p, c); pts.push([dot(e, t1), dot(e, t2)]); } }

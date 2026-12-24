@@ -1,0 +1,107 @@
+"""Puts a model together: named pieces with a material, a weight and joints, how much sky every point sees, and the files for the page and for the physics.
+
+    python3 build.py chair table ...      makes the raw files in /tmp/kits, then `node pack.mjs` writes public/models/lab/{max,low}/*.bin and the physics table
+"""
+import ctypes, json, math, os
+import numpy as np
+from scipy.spatial import ConvexHull, cKDTree
+import lib as L
+from lib import Mesh, merge, C, _p
+
+OUT = '/tmp/kits'; os.makedirs(OUT, exist_ok=True); REG = {}
+# kg per cubic metre, for pieces that are not given a weight. The names are the physics materials (engine/parts.ts)
+RHO = dict(oak=690, timber=450, plywood=600, chipboard=680, mdf=740, steel=7850, alu6063=2700, stainless=7900, castiron=7200, pvc=1400, glass=2500, ceramic=2400, brick=1900, clay=1900, precast=2350, granite=2700, foam=40, cloth=60, rubber=1150, leaf=120, soil=1300, gypsum=800, paper=750, water=1000, acrylic=1180, brass=8500, copper=8900)
+
+class Piece:
+    def __init__(s, kit, name, key, mass, split): s.kit, s.name, s.key, s.mass, s.split, s.parts, s.bulk = kit, name, key, mass, split, [], []
+    def add(s, m, fin, hull=None):
+        """hull: False for small things nobody can bump into, a mesh to stand in for this one, or left out: decided by size."""
+        if m is None: return s
+        s.parts.append((m, fin, hull)); return s
+    def mesh(s): return merge([m for m, _, _ in s.parts])
+
+class Kit:
+    def __init__(s, name): s.name, s.pieces, s.joints, s.note = name, [], [], {}
+    def p(s, name, key, mass=None, split=1): q = Piece(s, name, key, mass, split); s.pieces.append(q); return q
+    def join(s, a, b, T=800, V=None, at=None, n=None, size=None, reach=0.006): s.joints.append(dict(a=a, b=b, T=T, V=T * 1.3 if V is None else V, at=at, n=n, size=size, reach=reach))
+    def rest(s, a, b, T=3, V=5, reach=0.012): s.join(a, b, T, V, n=(0, 1, 0), reach=reach)          # b just stands or lies on a: its own weight and friction keep it there
+
+def kit(name, dims=None, **note):
+    def deco(fn): REG[name] = (fn, dims, note); return fn
+    return deco
+
+def samples(m, k=5000):
+    a, b, c = m.p[m.t[:, 0]], m.p[m.t[:, 1]], m.p[m.t[:, 2]]; w = np.linalg.norm(np.cross(b - a, c - a), axis=1); r = np.random.default_rng(1); i = r.choice(len(w), k, p=w / w.sum()); u, v = r.random(k), r.random(k); f = u + v > 1; u[f], v[f] = 1 - u[f], 1 - v[f]; return np.vstack([m.p, a[i] + (b[i] - a[i]) * u[:, None] + (c[i] - a[i]) * v[:, None]])
+def reduced(P, most=20):
+    """The corner points of the smallest convex body round these points, not too many of them."""
+    P = np.unique(np.round(P, 4), axis=0); e = P.max(0) - P.min(0)
+    if e.min() < 0.004: k = int(np.argmin(e)); P = np.vstack([P, P + np.eye(3)[k] * 0.002, P - np.eye(3)[k] * 0.002])
+    H = P[ConvexHull(P).vertices]
+    if len(H) <= most: return H
+    # keep the points that stick out furthest in evenly spread directions
+    g = (1 + 5 ** 0.5) / 2; i = np.arange(most * 3) + 0.5; th = 2 * math.pi * i / g; z = 1 - 2 * i / (most * 3); d = np.stack([np.sqrt(1 - z * z) * np.cos(th), z, np.sqrt(1 - z * z) * np.sin(th)], 1); s = e / e.max(); idx = []; box = [(x, y, zz) for x in (-1, 1) for y in (-1, 1) for zz in (-1, 1)]
+    for q in np.vstack([box / np.sqrt(3), d]): j = int(np.argmax(H @ (q / np.maximum(s, 0.05)))); (j in idx) or idx.append(j)
+    return H[idx[:most]]
+
+def faces(H):
+    """The flat faces of a convex body, as lists of its corners going anticlockwise seen from outside."""
+    h = ConvexHull(H); out = []; used = np.zeros(len(h.simplices), bool); c = H[h.vertices].mean(0)
+    for i, e in enumerate(h.equations):
+        if used[i]: continue
+        same = (h.equations @ np.append(e[:3], 0) > 0.9998) & (np.abs(h.equations[:, 3] - e[3]) < 4e-4) & ~used; used |= same; ids = np.unique(h.simplices[same]); n = e[:3]; m = H[ids].mean(0); t = H[ids[0]] - m; t -= n * (t @ n); t /= max(np.linalg.norm(t), 1e-9); b = np.cross(n, t); a = np.arctan2((H[ids] - m) @ b, (H[ids] - m) @ t); out.append([int(x) for x in ids[np.argsort(a)]])
+    return out
+
+def make(name, q):
+    """One version of one model: arrays for the page, and (from the Max one) the table for the physics."""
+    fn, dims, note = REG[name]; L.quality(q); L.reseed(sum(map(ord, name)) * 7 + 1); K = Kit(name); fn(K); lo = np.min([m.lo() for p in K.pieces for m, _, _ in p.parts], 0); hi = np.max([m.hi() for p in K.pieces for m, _, _ in p.parts], 0); size = hi - lo; mid = (lo + hi) / 2; sc = np.ones(3)
+    if dims is not None:
+        sc = np.array(dims) / size
+        if q and (np.abs(sc - 1) > 0.03).any(): print(f'   {name}: made {np.round(size, 3)}, wanted {dims}; furthest out: ' + ' '.join(f'{"-+"[g]}{"xyz"[k]} {max(K.pieces, key=lambda p: (p.mesh().hi()[k] if g else -p.mesh().lo()[k])).name}' for k in range(3) if abs(sc[k] - 1) > 0.03 for g in (0, 1)))
+    size = size * sc; P, N, UV, T, FI, PI, n = [], [], [], [], [], [], 0; fins = []
+    for i, p in enumerate(K.pieces):
+        for m, f, _ in p.parts:
+            if f not in fins: fins.append(f)
+            P.append((m.p - mid) * sc); nn = m.n / sc; N.append(nn / np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9)); UV.append(m.uv); T.append(m.t + n); FI.append(np.full(len(m.t), fins.index(f))); PI.append(np.full(len(m.t), i)); n += len(m.p)
+    P, N, UV, T, FI, PI = map(np.concatenate, (P, N, UV, T, FI, PI)); ground = -size[1] / 2 - (0.001 if not note.get('floats') else 9)
+    # the light a point gets from all round, from a tree over the whole model; and how sharply the surface turns outwards there
+    ao = np.zeros(len(P), np.uint8); pf, tf, nf = P.astype(np.float32), T.astype(np.int32), N.astype(np.float32); C.sky(_p(pf, ctypes.c_float), _p(tf, ctypes.c_int), len(tf), _p(pf, ctypes.c_float), _p(nf, ctypes.c_float), len(pf), 128 if q else 64, ctypes.c_float(0.45), ctypes.c_float(ground if ground > -8 else -1e9), _p(ao, ctypes.c_ubyte))
+    _, w = np.unique(np.round(P * 1e5).astype(np.int64), axis=0, return_inverse=True); w = w.reshape(-1); e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]); d = P[e[:, 1]] - P[e[:, 0]]; l = np.linalg.norm(d, axis=1); ok = l > 1e-6; e, d, l = e[ok], d[ok], l[ok]; s = np.zeros(w.max() + 1); c = np.zeros(w.max() + 1); np.add.at(s, w[e[:, 0]], -(N[e[:, 0]] * d).sum(1) / l); np.add.at(c, w[e[:, 0]], 1); np.add.at(s, w[e[:, 1]], (N[e[:, 1]] * d).sum(1) / l); np.add.at(c, w[e[:, 1]], 1); edge = np.clip(s / np.maximum(c, 1) * 2.4, 0, 1)[w]
+    order = np.lexsort((PI, FI)); T, FI, PI = T[order], FI[order], PI[order]; cut = np.flatnonzero(np.diff(FI * 1000 + PI)) + 1; a = np.concatenate([[0], cut]); b = np.concatenate([cut, [len(T)]])
+    # quantised, equal points made one
+    U = max(1.0, np.abs(UV).max()); at = np.abs(N).sum(1); ox, oy = N[:, 0] / at, N[:, 1] / at; f = N[:, 2] < 0; sx, sy = np.where(ox >= 0, 1, -1), np.where(oy >= 0, 1, -1); ox, oy = np.where(f, (1 - np.abs(oy)) * sx, ox), np.where(f, (1 - np.abs(ox)) * sy, oy)
+    Vx = np.zeros(len(P), np.dtype([('p', '<i2', 3), ('a', 'u1'), ('e', 'u1'), ('n', '<i2', 2), ('u', '<i2', 2)])); Vx['p'] = np.round(P / (size / 2) * 32767).clip(-32767, 32767); Vx['a'] = ao; Vx['e'] = np.round(edge * 255); Vx['n'] = np.round(np.stack([ox, oy], 1) * 32767); Vx['u'] = np.round(UV / U * 32767)
+    raw = Vx.view('u1').reshape(len(P), 16); _, first, inv = np.unique(raw.view('V16'), return_index=True, return_inverse=True); Vq = raw[first]; Tq = inv.reshape(-1)[T].astype(np.uint32); base = f"{OUT}/{name}.{'max' if q else 'low'}"
+    Vq.tofile(base + '.v'); Tq.tofile(base + '.i'); json.dump(dict(dims=[round(float(x), 4) for x in size], uv=float(U), nv=len(Vq), nt=len(Tq), ranges=[[fins[FI[x]], int(x), int(y - x), int(PI[x])] for x, y in zip(a, b)], pieces=[p.name for p in K.pieces]), open(base + '.json', 'w'))
+    if q: json.dump(physics(K, mid, sc, size, note), open(f'{OUT}/{name}.phys.json', 'w'))
+    return len(Vq), len(Tq), fins, size
+
+def physics(K, mid, sc, size, note):
+    pcs, tot = [], 0; whole = [Mesh((m.p - mid) * sc, m.n, m.uv, m.t) for p in K.pieces for m in [p.mesh()]]
+    for p, W in zip(K.pieces, whole):
+        ms = [((m.p - mid) * sc, m, h) for m, _, h in p.parts]; ext = W.hi() - W.lo(); big = []
+        for P, m, h in ms:
+            if h is False: continue
+            if isinstance(h, Mesh): P = (h.p - mid) * sc
+            v = np.prod(np.maximum(P.max(0) - P.min(0), 0.004)); big.append((v, P))
+        big += [(np.prod(np.maximum(b.hi() - b.lo(), 0.004)), (b.p - mid) * sc) for b in p.bulk]; big.sort(key=lambda x: -x[0]); big = [x for x in big if x[0] > 0.03 * big[0][0]][:6] if big else [(1, W.p)]; hulls = [reduced(P, 20 if len(big) < 3 else 14) for _, P in big]
+        vol = sum(ConvexHull(h).volume for h in hulls); mass = p.mass if p.mass is not None else sum(m.vol() for _, m, _ in ms) * float(np.prod(sc)) * RHO.get(p.key, 1000); tot += mass; hulls = [np.round(h, 4) for h in hulls]; pcs.append(dict(n=p.name, k=p.key, m=round(float(mass), 3), split=p.split, h=[[[float(x) for x in q.ravel()], faces(q)] for q in hulls]))
+    js = []
+    for j in K.joints:
+        a, b = (K.pieces.index(x) if isinstance(x, Piece) else next(i for i, p in enumerate(K.pieces) if p.name == x) for x in (j['a'], j['b'])); A, B = samples(whole[a]), samples(whole[b])
+        if j['at'] is None:
+            d, _ = cKDTree(B).query(A); r = j['reach']; near = A[d < r]
+            while len(near) < 4: r *= 1.8; near = A[d < r]
+            if r > j['reach'] * 4: print(f"   {K.name}: {K.pieces[a].name} and {K.pieces[b].name} are {d.min() * 1000:.0f} mm apart")
+            at = (near.max(0) + near.min(0)) / 2; X = near - near.mean(0); w, v = np.linalg.eigh(X.T @ X); n = v[:, 0]; ln, wd = np.ptp(near @ v[:, 2]), np.ptp(near @ v[:, 1]); t = v[:, 2]
+        else: at = (np.array(j['at'], float) - mid) * sc; n = np.array(j['n'], float); ln, wd = j['size']; t = np.cross(n, (0, 1, 0)); t = t if np.linalg.norm(t) > 0.1 else np.cross(n, (1, 0, 0)); t = t / np.linalg.norm(t)
+        if j['n'] is not None: n = np.array(j['n'], float)
+        n = n / np.linalg.norm(n); ca, cb = whole[a].p.mean(0), whole[b].p.mean(0)
+        if j['n'] is None and n @ (cb - ca) < 0: n = -n                 # (from a towards b; given by hand it is taken as it is)
+        r4 = lambda x: [round(float(y), 4) for y in x]; js.append([a, b, r4(at), r4(n), r4(t), round(float(max(ln, 0.012)), 4), round(float(max(wd, 0.012)), 4), j['T'], round(j['V'])])
+    seen = {0}; go = True
+    while go:
+        go = False
+        for j in js:
+            if (j[0] in seen) != (j[1] in seen): seen |= {j[0], j[1]}; go = True
+    if len(seen) < len(pcs): print(f"   {K.name}: not joined to the rest: {[p['n'] for i, p in enumerate(pcs) if i not in seen]}")
+    return dict(dims=[round(float(x), 4) for x in size], mass=round(float(tot), 2), pieces=pcs, joints=js, **note)

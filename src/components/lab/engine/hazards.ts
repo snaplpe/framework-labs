@@ -153,7 +153,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     const ext = Math.abs(ax[0][1]) * o.half[0] + Math.abs(ax[1][1]) * o.half[1] + Math.abs(ax[2][1]) * o.half[2], lv = o.body.linvel(), av = o.body.angvel();
     return { c: [t.x + off[0], t.y + off[1], t.z + off[2]], ax, h: o.half, lo: t.y + off[1] - ext, hi: t.y + off[1] + ext, v: [lv.x, lv.y, lv.z], w: [av.x, av.y, av.z], t: [t.x, t.y, t.z] };
   }
-  const solidVolume = (o: Part) => (isMember(o) ? o.sec.A * o.L : 'cells' in o ? o.mass / o.from.rho : (cat.SOLIDS[o.kind] as SolidSpec).model ? o.mass / 2500 : (o as Block).shape === 'cyl' ? Math.PI * o.half[0] * o.half[0] * 2 * o.half[1] : 8 * o.half[0] * o.half[1] * o.half[2]);
+  const solidVolume = (o: Part) => (isMember(o) ? o.sec.A * o.L : 'cells' in o ? o.cells.reduce((s, c) => s + c.vol, 0) : (o as Block).kit ? (o as Block).kit!.cells.reduce((s, c) => s + c.vol, 0) : (cat.SOLIDS[o.kind] as SolidSpec).model ? o.mass / 2500 : (o as Block).shape === 'cyl' ? Math.PI * o.half[0] * o.half[0] * 2 * o.half[1] : 8 * o.half[0] * o.half[1] * o.half[2]);
 
   const ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
   function push(o: Part, p: Vec3, f: Vec3) {
@@ -275,7 +275,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     const mud = opts.kind === 'landslide', bore = mud || num('front') > 0, RHO = mud ? 2000 : bore ? 1100 : WATER, D = num('depth'), U = num('u');      // (a surge carries silt: 1100 kg/m3, ASCE 7 chapter 6)
     // what shuts the water out floats higher than it is heavy: a car or a fridge for a minute or two, until it has filled
     const sealed: Record<string, number> = { fridge: 0.7, washer: 0.35, cooker: 0.3, drum_empty: 0.97, drum_full: 0.97, water_tank: 0.9, bin: 0.6, water_butt: 0.9, sofa: 0.5, armchair: 0.5, bed: 0.4, gas_cylinder: 0.9 }, soaked = new Map<Part, number>();
-    const volume = (o: Part) => { if (isMember(o) || 'cells' in o) return solidVolume(o); const K = cat.SOLIDS[o.kind] as SolidSpec, box = 8 * o.half[0] * o.half[1] * o.half[2], air = K.model === 'car' ? 0.5 : sealed[o.kind] ?? 0; if (!air) return K.model ? o.mass / (/timber|wood|ply/i.test(K.made ?? '') || K.material === 'timber' ? 520 : 1500) : solidVolume(o); return Math.max(o.mass / 1600, box * air * Math.exp(-(soaked.get(o) ?? 0) / 100)); };
+    const volume = (o: Part) => { if (isMember(o) || 'cells' in o) return solidVolume(o); const K = cat.SOLIDS[o.kind] as SolidSpec, box = 8 * o.half[0] * o.half[1] * o.half[2], air = K.model === 'car' ? 0.5 : sealed[o.kind] ?? 0; if (!air) return (o as Block).kit ? solidVolume(o) : K.model ? o.mass / (/timber|wood|ply/i.test(K.made ?? '') || K.material === 'timber' ? 520 : 1500) : solidVolume(o); return Math.max(o.mass / 1600, box * air * Math.exp(-(soaked.get(o) ?? 0) / 100)); };
     const flow = createWater(sim, { centre, dir, floor, rho: RHO, volume, mud: mud ? { turb: 1 / 350, mu: 0.07, plastic: 0.15 } : undefined, up: bore ? 34 : 30, ragged: mud ? 0.3 : bore ? 0.2 : 0.03, rise: !bore, sea: D >= 3.5 && !mud }); run.flow = flow;
     const bump = (t: number, at: number, w: number) => Math.exp(-(((t - at) / w) ** 2));
     const now = (t: number) => {

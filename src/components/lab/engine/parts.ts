@@ -66,6 +66,17 @@ export const MATERIALS = {
   rc:        { name: 'Reinforced concrete C40',    E: 35e9,  strength: 15e6,  comp: 40e6, shear: 2.0e6, limit: 'equivalent bending strength', density: 2500, friction: 0.60, brittle: false, ductile: true, hingeAtLimit: true },
   sandstone: { name: 'Sandstone',                  E: 20e9,  strength: 7e6,   comp: 70e6, shear: 4.0e6, limit: 'flexural strength', density: 2300, friction: 0.60, brittle: true, ductile: false },
 
+// what furniture and fittings are made of besides
+  ceramic:   { name: 'Glazed ceramic',             E: 60e9,  strength: 45e6,  comp: 400e6, shear: 25e6, limit: 'flexural strength', density: 2400, friction: 0.45, brittle: true, ductile: false },
+  brass:     { name: 'Brass',                      E: 100e9, strength: 200e6, shear: 115e6, limit: 'yield strength', density: 8500, friction: 0.40, brittle: false, ductile: true, elong: 0.25 },
+  copper:    { name: 'Copper',                     E: 120e9, strength: 200e6, shear: 115e6, limit: 'yield strength', density: 8900, friction: 0.40, brittle: false, ductile: true, elong: 0.2 },
+  foam:      { name: 'Foam and cloth',             E: 0.2e6, strength: 0.1e6, shear: 0.1e6, limit: 'tearing strength', density: 40, friction: 0.70, brittle: false, ductile: false },
+  cloth:     { name: 'Cloth',                      E: 100e6, strength: 20e6,  shear: 10e6,  limit: 'tearing strength', density: 300, friction: 0.60, brittle: false, ductile: false },
+  leather:   { name: 'Leather',                    E: 100e6, strength: 20e6,  shear: 10e6,  limit: 'tearing strength', density: 860, friction: 0.60, brittle: false, ductile: false },
+  rubber:    { name: 'Rubber',                     E: 5e6,   strength: 15e6,  shear: 5e6,   limit: 'tearing strength', density: 1150, friction: 0.85, brittle: false, ductile: false },
+  paper:     { name: 'Books and paper',            E: 50e6,  strength: 2e6,   shear: 1e6,   limit: 'tearing strength', density: 750, friction: 0.45, brittle: false, ductile: false },
+  leaf:      { name: 'Leaves and twigs',           E: 50e6,  strength: 2e6,   shear: 1e6,   limit: 'tearing strength', density: 120, friction: 0.70, brittle: false, ductile: false },
+  soil:      { name: 'Earth',                      E: 20e6,  strength: 0.05e6, shear: 0.03e6, limit: 'shear strength', density: 1300, friction: 0.70, brittle: false, ductile: false },
   softply:   { name: 'Spruce plywood',             E: 8e9,   strength: 21e6,  shear: 1.6e6, limit: 'bending strength', density: 460, friction: 0.50, brittle: true, ductile: false },
   mdf:       { name: 'MDF',                        E: 3.0e9, strength: 22e6,  shear: 1.5e6, limit: 'bending strength', density: 730, friction: 0.45, brittle: true, ductile: false },
   chipboard: { name: 'Chipboard P5',               E: 2.4e9, strength: 14e6,  shear: 1.2e6, limit: 'bending strength', density: 680, friction: 0.45, brittle: true, ductile: false },

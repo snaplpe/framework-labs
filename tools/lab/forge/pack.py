@@ -19,7 +19,7 @@ def normal(z, W, H, k=1.):
     gx = (np.roll(z, -1, 1) - np.roll(z, 1, 1)) * k * z.shape[1] / (2 * W); gy = (np.roll(z, -1, 0) - np.roll(z, 1, 0)) * k * z.shape[0] / (2 * H)      # rows run up the wall
     n = np.dstack([-gx, -gy, np.ones_like(z)]); return n / np.linalg.norm(n, axis=2, keepdims=True)
 def raking(col, n, ao, r):
-    l = np.array([-.62, .45, .64]); l = l / np.linalg.norm(l); d = np.clip((n * l).sum(2), 0, 1); hv = l + np.array([0, 0, 1.]); hv /= np.linalg.norm(hv); s = np.clip((n * hv).sum(2), 0, 1) ** (2 / np.maximum(r, .08) ** 2) * (.25 * (1 - r)); return srgb(col * (2.3 * d + .55 * ao)[..., None] + s[..., None])
+    l = np.array([-.62, .45, .64]); l = l / np.linalg.norm(l); d = np.clip((n * l).sum(2), 0, 1); hv = l + np.array([0, 0, 1.]); hv /= np.linalg.norm(hv); s = np.clip((n * hv).sum(2), 0, 1) ** (2 / np.maximum(r, .08) ** 2) * (.25 * (1 - r)); return srgb(col * (1.25 * d + .30 * ao)[..., None] + s[..., None])
 def write(name, dest, W, H, z, c, r, ao, metal, size, sheet, crop=None, q=86):
     n = normal(z, W, H); n = small(n.astype(np.float32), size); n /= np.linalg.norm(n, axis=2, keepdims=True); c, r, ao = small(c, size), small(r, size), small(ao, size); mt = metal if np.isscalar(metal) else small(metal, size)
     f = lambda a: Image.fromarray(a[::-1])                     # pictures are stored top row first, maps count from the bottom

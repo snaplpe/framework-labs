@@ -9,8 +9,8 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { KITS, FINISH, GLASS } from './kits';
-import { loadKits, type BakedKit } from './kitmesh';
+import { createKitView, type KitGeo } from './kitview';
+import { PIECES } from './pieces';
 import { createMeadow } from './meadow';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
@@ -251,14 +251,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
   // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
   type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck' | 'boulder' | 'kit';
-  let baked: Map<string, BakedKit> | null = null;           // the Blender-made fittings, once they have loaded
+  const kits = createKitView(THREE, { aniso, ready: (name) => arrived(name) });
   function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean, style = '') {
-    const b = model === 'kit' && baked ? baked.get(style) : null;
-    if (b) {
-      const g = b.geo.clone(); g.scale(W / b.dims[0], H / b.dims[1], D / b.dims[2]);
-      if (broken) { const keep = g.groups.filter((q) => q.materialIndex !== GLASS); g.clearGroups(); for (const q of keep) g.addGroup(q.start, q.count, q.materialIndex); }
-      return g;
-    }
     const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
     const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
     const rod = (x: number, y: number, z: number, r: number, len: number, m: number) => { const g = new THREE.CylinderGeometry(r, r, len, 12); g.translate(x, y, z); geos.push(g); mi.push(m); };
@@ -336,15 +330,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         for (const dy of [-0.3, 0.3]) box(0, y + dy * ih / 4, 0.024, iw, 0.01, 0.004, 0);
       }
       box(0, -H / 2 + ih * 0.3, 0.035, 0.16, 0.03, 0.03, 3);
-    } else if (model === 'kit') {                            // a fitting or a piece of furniture, out of simple solids (kits.ts)
-      (KITS[style] ?? (() => undefined))((shape, x, y, z, sx, sy, sz, m) => {
-        let g: THREE.BufferGeometry;
-        if (shape === 'b') g = new THREE.BoxGeometry(sx * W, sy * H, sz * D);
-        else if (shape === 'r') g = new RoundedBoxGeometry(sx * W, sy * H, sz * D, 3, Math.min(0.06, sx * W / 2.3, sy * H / 2.3, sz * D / 2.3));
-        else if (shape === 's') { g = new THREE.SphereGeometry(0.5, 20, 14); g.scale(sx * W, sy * H, sz * D); }
-        else { g = shape === 'k' ? new THREE.ConeGeometry(0.5, 1, 24) : new THREE.CylinderGeometry(0.5, 0.5, 1, 20); if (shape === 'x') g.rotateZ(Math.PI / 2); if (shape === 'z') g.rotateX(Math.PI / 2); g.scale(sx * W, sy * H, sz * D); }
-        g.translate(x * W, y * H, z * D); geos.push(g); mi.push(m);
-      });
     } else frame(0, 0, W, H, F, D, 0, 0);
     if (model === 'window') {
       const two = W >= 0.9, iw = (W - 2 * F - (two ? F : 0)) / (two ? 2 : 1), ih = H - 2 * F;
@@ -375,13 +360,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     geo.groups.forEach((g, i) => { g.materialIndex = mi[keep[i]]; });
     return geo;
   }
-  const kitSets = new Map<string, THREE.Material[]>();
-  const kitMats = (ghost: boolean): THREE.Material[] => {
-    const lit = !!baked, key = `${ghost ? 1 : 0}${lit ? 1 : 0}`; let set = kitSets.get(key);
-    if (!set) kitSets.set(key, (set = FINISH.map(([color, roughness, metalness, glow], i) => i === GLASS ? glassMat(ghost, false, 0x9cc3d4)
-      : new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive: glow ? color : 0x000000, emissiveIntensity: glow ?? 0, envMapIntensity: 1.1, vertexColors: lit, transparent: ghost, opacity: ghost ? 0.5 : 1 }))));
-    return set;
-  };
+  // Until a model has arrived the bodies the physics knows stand in for it.
+  const plainKit = (ghost: boolean) => plain(0xb9bcc0, ghost, false, 'kit');
+  function standIn(kind: string, dims: Vec3): THREE.BufferGeometry {
+    const key = `stand|${kind}|${dims.join('|')}`; let g = solidGeo.get(key); if (g) return g; const S = PIECES[kind], k = dims.map((d, i) => d / S.dims[i]), pos: number[] = []; for (const p of S.pieces) for (const [v, f] of p.h) for (const q of f) for (let i = 1; i + 1 < q.length; i++) for (const a of [q[0], q[i], q[i + 1]]) pos.push(v[3 * a] * k[0], v[3 * a + 1] * k[1], v[3 * a + 2] * k[2]);
+    g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); solidGeo.set(key, g); return g;
+  }
   const paintMat = (color: number, ghost: boolean, gloss: boolean) => {
     const key = `paint|${color}|${ghost ? 1 : 0}|${gloss ? 1 : 0}`; let m = matCache.get(key);
     if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: gloss ? 0.55 : 0, roughness: gloss ? 0.28 : 0.35, envMapIntensity: 1.4, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
@@ -391,7 +375,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     plain(0x141c33, ghost, true), plain(0x4a4f56, ghost, false),       // 5 solar glass, 6 garage door sections
     paintMat(paint, ghost, model === 'car'), plain(0xb3121a, ghost, false), plain(0xff7a00, ghost, false), paintMat(0x11181d, ghost, true), plain(0xf1f1ee, ghost, false)];   // 7 paint, 8 tail lights, 9 a bill, 10 tinted glass, 11 a box body
 
-  function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false) {
+  function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false): { geo: THREE.BufferGeometry; mats: THREE.Material[]; kit?: KitGeo } {
+    if (PIECES[kind]) { const g = kits.geometry(kind, dims); return g ? { geo: g.geo, mats: kits.materials(g.mats, ghost), kit: g } : { geo: standIn(kind, dims), mats: [plainKit(ghost)] }; }
     const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
     const names = (K as { model?: string }).model ? [] : K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
     const bare = (n: string) => n.replace(/[!^]/g, '');
@@ -399,7 +384,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const key = `${kind}|${dims.join('|')}|${broken ? 1 : 0}`;
     let geo = solidGeo.get(key);
     const model = (K as { model?: Model }).model;
-    if (model) { const sp = K as { style?: string; paint?: number }; if (!geo) solidGeo.set(key, (geo = unitModel(model, dims, broken, sp.style))); return { geo, mats: model === 'kit' ? kitMats(ghost) : unitMats(ghost, sp.paint, model) }; }
+    if (model) { const sp = K as { style?: string; paint?: number }; if (!geo) solidGeo.set(key, (geo = unitModel(model, dims, broken, sp.style))); return { geo, mats: unitMats(ghost, sp.paint, model) }; }
     if (!geo) {
       const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!'), turned = (n: string) => n.endsWith('^');     // ^: a wall map, drawn with x running up
       if (K.shape === 'cyl') {
@@ -556,7 +541,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   interface PartView {
-    o: Part; mesh: THREE.Mesh; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    o: Part; mesh: THREE.Mesh; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
     geo?: THREE.BufferGeometry; vk?: Uint8Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
   }
 
@@ -688,6 +673,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (mode === (v.shade ?? '')) return; v.shade = mode; const c = mode === '' ? WHITE : viewMode === 'util' ? ramp(o.maxUtil) : viewMode === 'tension' ? diverge(-o.maxUtil) : tmpC.setScalar(1 - 0.93 * Math.min(1, o.fire!.char / 0.004)); for (const s of v.slots!) s.pool.mesh.setColorAt(s.at, c);
   }
   const views = new Map<number, PartView>();
+  // The shadow of a detailed model is thrown by its light version: the same outline for a tenth of the work, all in one go.
+  const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+  function casts(v: PartView, geo: THREE.BufferGeometry, own = false) { if (v.caster?.geometry === geo) return; if (!v.caster) { v.caster = new THREE.Mesh(geo, unseen); v.caster.castShadow = true; v.caster.renderOrder = -1; v.mesh.add(v.caster); } v.caster.geometry = geo; v.caster.userData.own = own; v.mesh.castShadow = false; }
+  function lose(v: PartView, id: number) {
+    if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); views.delete(id);
+  }
+  // a model has come in, or a better version of it: what was drawn without it is drawn again
+  function arrived(name: string) { views.forEach((v, id) => { if (v.home && isChunk(v.o) && v.o.from.kind === name) lose(v, id); }); }
   let viewMode: ViewMode = 'material', pinsOn = true;
   let selected: Part | null = null, hovered: Part | null = null;
   function makeView(o: Part): PartView {
@@ -696,9 +689,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       const m = buildMember(o);
       v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind).mats) };
       v.mesh.frustumCulled = false;
+    } else if (isChunk(o) && o.from.kit) {
+      const g = kits.pieces(o), low = g && kits.quality === 'max' ? kits.pieces(o, 'low') : null; v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(g?.geo ?? new THREE.BoxGeometry(...o.dims).translate(...o.home), g ? kits.materials(g.mats) : [plainKit(false)]), home: o.home, own: g?.own ?? true }; v.mats = v.mesh.material as THREE.Material[]; if (low) casts(v, low.geo, low.own);
     } else if (isChunk(o)) { const v2: PartView = { o, stress: stressMat, mesh: NOTHING, slots: buildChunk(o, false) }; if (!isHollow(o.from)) rough.push(v2); return v2; }
     else { const l = solidLook(o.kind, o.dims, false); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
-    v.mesh.castShadow = v.mesh.receiveShadow = true;
+    v.mesh.castShadow = !v.caster; v.mesh.receiveShadow = true;
     scene.add(v.mesh);
     return v;
   }
@@ -707,29 +702,33 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (const o of sim.objects) {
       let v = views.get(o.id);
       if (!v) views.set(o.id, (v = makeView(o)));
-      seen.add(o.id); if (isChunk(o)) { syncChunk(o, v); continue; }
-      const t = o.body.translation(), q = o.body.rotation();
-      v.mesh.position.set(t.x, t.y, t.z); v.mesh.quaternion.set(q.x, q.y, q.z, q.w);
-      if (!isMember(o) && o.broken && !v.broken) { v.broken = true; v.mesh.geometry = solidLook(o.kind, o.dims, false, true).geo; }
-      v.mesh.material = viewMode !== 'material' && !o.ghost ? v.stress : isMember(o) ? (o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats) : solidLook(o.kind, o.dims, o.ghost).mats;
+      seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
+      v.mesh.position.set(o.wp[0], o.wp[1], o.wp[2]); v.mesh.quaternion.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
+      let mats: THREE.Material | THREE.Material[];
+      if (isMember(o)) mats = o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats; else if (isChunk(o)) mats = v.mats!;
+      else {
+        const l = solidLook(o.kind, o.dims, o.ghost, o.broken); mats = l.mats; if (v.mesh.geometry !== l.geo) { v.mesh.geometry = l.geo; v.burnt?.forEach((m) => m.dispose()); v.burnt = undefined; }
+        if (l.kit?.q === 'max') { const low = kits.geometry(o.kind, o.dims, 'low'); if (low) casts(v, low.geo); }
+      }
+      v.mesh.material = viewMode !== 'material' && !o.ghost ? v.stress : mats;
       // in a fire: charred black, glowing where it is hot enough
       const fs = o.fire;
       if (fs && viewMode === 'material' && !o.ghost && (fs.char > 0.0004 || fs.T > 420)) {
-        if (!v.burnt) { const base = v.mesh.material as THREE.Material | THREE.Material[]; v.burnt = (Array.isArray(base) ? base : [base]).map((m) => { const c = m.clone() as THREE.MeshStandardMaterial; c.userData.base = c.color ? c.color.clone() : null; return c; }); v.burntOne = !Array.isArray(base); }
+        if (!v.burnt) { const base = v.mesh.material as THREE.Material | THREE.Material[]; v.burnt = (Array.isArray(base) ? base : [base]).map((m) => { const c = m.clone() as THREE.MeshStandardMaterial; c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; c.userData.base = c.color ? c.color.clone() : null; return c; }); v.burntOne = !Array.isArray(base); }
         // timber goes black as it chars, with a dull ember glow while it burns; bare metal glows from dull red (550 C) to orange (950 C)
         const black = Math.min(1, fs.char / 0.004), heat = Math.min(1, Math.max(0, (fs.T - 520) / 430)), glowing = fs.burning ? 0.1 + 0.14 * heat : fs.char > 0 ? 0.04 * heat : 0.9 * heat * heat;
         for (const m of v.burnt) { const b = m.userData.base as THREE.Color | null; if (b) m.color.copy(b).multiplyScalar(1 - 0.93 * black); if (m.emissive) { m.emissive.setRGB(1, 0.16 + 0.3 * heat, 0.02); m.emissiveIntensity = glowing; } }
         v.mesh.material = v.burntOne ? v.burnt[0] : v.burnt;
       }
-      v.mesh.castShadow = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass);
+      const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
       if (isMember(o)) updateMember(o, v);
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
       else if (viewMode === 'tension') diverge(-o.maxUtil, v.stress.color);      // a block is only ever squeezed
     }
-    refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.material : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
+    kits.tick(sim.time); refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.material : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
     views.forEach((v, id) => {
       if (seen.has(id)) return;
-      if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !isChunk(v.o)) v.stress.dispose(); v.burnt?.forEach((m) => m.dispose()); views.delete(id);
+      lose(v, id);
       if (selected === v.o) selected = null; if (hovered === v.o) hovered = null;
     });
   }
@@ -1086,10 +1085,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (lo[1] < -PLATFORM.thick + 0.3 && hi[0] - lo[0] > 0.15 && hi[2] - lo[2] > 0.15) off.push([lo[0] - 0.04, hi[0] + 0.04, lo[2] - 0.04, hi[2] + 0.04]); }
     const on = meadow.toggle(off); opts.onToast(on ? 'You found the hill.' : 'Back in the lab.', 'ok');
   };
-  loadKits(THREE).then((m) => { if (!alive) return; baked = m;
-    for (const k of Array.from(solidGeo.keys())) if ((SOLIDS[k.split('|')[0] as SolidKind] as { model?: string }).model === 'kit') solidGeo.delete(k);
-    for (const p of sim.objects) { const v = views.get(p.id); if (v && !isMember(p) && !isChunk(p) && (SOLIDS[p.kind] as { model?: string }).model === 'kit') v.mesh.geometry = solidLook(p.kind, p.dims, false, !!p.broken).geo; }
-  }).catch(() => { /* the simple versions stay */ });
   let damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   function summary() {
@@ -1189,7 +1184,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { restart: () => { saved = null; starter(); }, picture, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1211,7 +1206,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      pools.forEach((p) => p.dispose()); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
