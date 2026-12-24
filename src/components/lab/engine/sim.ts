@@ -90,6 +90,7 @@ interface Shape { cell?: number; make(): RAPIER.ColliderDesc; feel: Vec3; p: Vec
 // a box round one piece of a part, for finding what it touches (`exact`: the piece is that box)
 interface Feel { c: Vec3; q: Quat; h: Vec3; exact: boolean; v?: Vec3[] }
 interface Common extends Carried {
+  lot?: number;         // which ready-made building it came with, until somebody moves it by itself
   id: number; label: string; mat: Material; body: Body; mass: number;
   half: Vec3; off: Vec3;  // bounding box: half sizes, and its centre measured from the body's origin (the centroid)
   pv: Vec3;             // its velocity at the last reading (for its acceleration)
@@ -688,12 +689,22 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   let carry: Part[] = [];                  // the held part and everything travelling with it
   const carried = () => new Set(carry.map((g) => g.cl));
   function dropCarry() { for (const g of carry) { g.held = false; g.releasing = false; g.lowering = null; } carry = []; sim.held = null; }
+  // Who comes along when something is picked up. With a building go the things that came with it (the porch, the planters by the door) as long as nobody has moved them,
+  // and whatever stands on its floor. A single beam or slab is still pulled away from under what it carries.
+  function company(obj: Part, also: Part[]): Part[] {
+    const set = new Set([obj, ...also].map((o) => o.cl)); let n = 0; set.forEach((cl) => { n += cl.parts.length; });
+    if (n <= 12) { set.forEach((cl) => cl.parts.forEach((o) => { o.lot = undefined; })); return Array.from(set).flatMap((cl) => cl.parts); }
+    if (obj.lot) for (const o of objects) if (o.lot === obj.lot) set.add(o.cl);
+    const byId = new Map(objects.map((g) => [g.id, g])); for (let more = true; more;) {
+      more = false; clusters.forEach((cl) => { if (cl.anchored || set.has(cl)) return; let on = 0, sum = 0; for (const g of cl.parts) for (const c of g.cs) { if (!(c.f[1] > 0)) continue; sum += c.f[1]; const q = byId.get(c.other); if (q && set.has(q.cl)) on += c.f[1]; } if (on > 0.9 * sum && sum > 0) { set.add(cl); more = true; } });
+    } return Array.from(set).flatMap((cl) => cl.parts);
+  }
   // A carried part is a ghost: it touches nothing and nothing touches it until it is set down.
   function grab(obj: Part, worldPoint: Vec3 | null = null, also: Part[] = []) {
     flush(); if (sim.held) finishRelease(sim.held);
-    regrip = [];
-    for (const cl of Array.from(new Set([obj, ...also].map((o) => o.cl)))) for (const o of cl.parts) for (const l of [...o.links]) if (!l.b) { regrip.push(o); unlink(l); }      // lifting it pulls it off the ground; set down again, it is fixed down again
-    flush(); carry = Array.from(new Set([obj, ...also].map((o) => o.cl))).flatMap((c) => c.parts);          // a ready-made assembly in several pieces travels as one
+    regrip = []; const all = company(obj, also);
+    for (const o of all) for (const l of [...o.links]) if (!l.b) { regrip.push(o); unlink(l); }      // lifting it pulls it off the ground; set down again, it is fixed down again
+    flush(); carry = Array.from(new Set(all.map((o) => o.cl))).flatMap((c) => c.parts);          // a ready-made assembly in several pieces travels as one
     carry.sort((a, b) => (a === obj ? -1 : b === obj ? 1 : 0));
     sim.held = obj; obj.releasing = false; obj.lowering = null; obj.relT = 0; obj.target = [...obj.wp]; obj.restY = obj.wp[1];
     for (const g of carry) { g.held = true; g.grabX = g === obj && worldPoint && isMember(g) ? clamp(dot(sub(worldPoint, g.wp), qrot(g.wr, [1, 0, 0])), -g.L / 2, g.L / 2) : 0; wakeMates(g); setGhost(g, true); }

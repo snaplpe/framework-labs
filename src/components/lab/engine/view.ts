@@ -862,13 +862,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     build(PREBUILT.house.build([-10.6, -PLATFORM.thick, -0.6]));
   }
   // put a list of parts into the scene and fix together the ones that touch
+  let lots = 0;
   function build(list: Placed[]) {
     const made: Part[] = [];
     for (const p of list) {
       if (isSolidKind(p.kind)) made.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
       else made.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
     }
-    sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded));
+    sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); lots++; made.forEach((o) => { o.lot = lots; });
     return made;
   }
   // a prebuilt assembly dragged out of the panel: built where the cursor is and carried like a single part
@@ -1091,11 +1092,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // The scene as it stood when a simulation was started, so that Reset can put it back: every part, where it was and what
   // state it was in, and every fixing.
-  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; broken?: boolean; piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null] }[]; links: { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number }[] }
+  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; lot?: number; broken?: boolean; piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null] }[]; links: { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number }[] }
   let saved: Saved | null = null;
   function save(): Saved {
     const index = new Map<Part, number>();
-    const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k } };
+    const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot };
       return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken }; });
     const links = sim.links.map((l) => { const q = l.a.body.rotation(); qa.set(q.x, q.y, q.z, q.w); const n = new THREE.Vector3(...l.na).applyQuaternion(qa), t = new THREE.Vector3(...l.ta).applyQuaternion(qa);
       return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: [n.x, n.y, n.z] as Vec3, t: [t.x, t.y, t.z] as Vec3, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap }; });
@@ -1108,7 +1109,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (p.piece) { const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat); c.k = { ...p.k }; return c as Part; }
       if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b as Part; }
       const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; if (p.ends) m.ends = p.ends; return m as Part;
-    });
+    }); made.forEach((o, i) => { o.lot = s.parts[i].lot; });
     for (const l of s.links) { const k = sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len, l.t, l.wide); k.Tcap = l.T; k.Vcap = l.V; }
   }
   function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
