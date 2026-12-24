@@ -40,7 +40,7 @@ type Rapier = typeof RAPIER;
 export interface Catalogue {
   MEMBERS: Record<MemberKind, MemberSpec>; SOLIDS: Record<SolidKind, SolidSpec>; MATERIALS: Record<string, Material>;
   scaleSection(s: Section, sy: number, sz: number): Section;
-  fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey): Fixing;
+  fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey, cast?: boolean): Fixing;
 }
 
 const G = 9.81;
@@ -675,7 +675,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return { p: [c[0] / A, c[1] / A, c[2] / A], n, t, len: Math.max(L - reach, 0.01), wide: Math.max(span(cross(n, t)) - reach, 0.01) };
   }
   function makeLink(a: Part, b: Part | null, P: Vec3, n: Vec3, length: number, t: Vec3 = [1, 0, 0], wide = 0.1): Link {
-    const inv = qinv(a.wr), role = (o: Part | null) => (o ? (o.kind in MEMBERS ? MEMBERS[o.kind as MemberKind] : SOLIDS[o.kind as SolidKind] as SolidSpec).fix : undefined), fixing = cat.fixingFor(a.mat, b ? b.mat : null, role(a), role(b)), count = clamp(1 + Math.floor(length / fixing.spacing), length > 0.2 && wide > 0.08 ? Math.min(fixing.one === 'structural screw' ? 6 : 4, fixing.max) : 2, fixing.max);
+    const inv = qinv(a.wr), role = (o: Part | null) => (o ? (o.kind in MEMBERS ? MEMBERS[o.kind as MemberKind] : SOLIDS[o.kind as SolidKind] as SolidSpec).fix : undefined), fixing = cat.fixingFor(a.mat, b ? b.mat : null, role(a), role(b), !b && a.kind in SOLIDS && !!SOLIDS[a.kind as SolidKind].cast), count = clamp(1 + Math.floor(length / fixing.spacing), length > 0.2 && wide > 0.08 ? Math.min(fixing.one === 'structural screw' ? 6 : 4, fixing.max) : 2, fixing.max);
     const l: Link = { id: nextId++, a, b, pa: qrot(inv, sub(P, a.wp)), na: qrot(inv, unit(n)), ta: qrot(inv, unit(t)), len: length, wide, fixing, count, Tcap: FIX * count * fixing.tension, Vcap: FIX * count * fixing.shear,
       F: [0, 0, 0], M: [0, 0, 0], Fi: [0, 0, 0], Mi: [0, 0, 0], tension: 0, shear: 0, moment: 0, util: 0, slip: 0, j: null };
     links.push(l); a.links.push(l); b?.links.push(l); touched.add(a.cl); if (b) touched.add(b.cl); wakeMates(a); if (b) wakeMates(b);
@@ -697,10 +697,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (!made.length && toPlatform && !obj.links.length) { const l = anchor(obj, reach); if (l) made.push(l); }
     flush(); return made;
   }
-  // Parts placed as a ready-made assembly are fixed where they stand, before anything has started to fall.
+  // Parts placed as a ready-made assembly are fixed where they stand, before anything has started to fall. No two joints on a real site are equally
+  // well made: their strengths scatter by a fifth or so either way, which is why a building gives way in one place first and not all at once.
   function assemble(parts: Part[], reach = 0.006, founded: Part[] = []) {
     world.propagateModifiedBodyPositionsToColliders();
-    for (let i = 0; i < parts.length; i++) for (let j = 0; j < i; j++) { const a = parts[i], b = parts[j]; if (a.links.some((l) => mate(l, a) === b)) continue; const p = touching(a, b, reach); if (p) makeLink(a, b, p.p, p.n, p.len, p.t, p.wide); }
+    for (let i = 0; i < parts.length; i++) for (let j = 0; j < i; j++) { const a = parts[i], b = parts[j]; if (a.links.some((l) => mate(l, a) === b)) continue; const p = touching(a, b, reach); if (p) { const l = makeLink(a, b, p.p, p.n, p.len, p.t, p.wide), r = rng(7919 * (i + 1) + 104729 * (j + 1)), f = Math.exp(0.2 * clamp(Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(6.2832 * r()), -2, 2)); l.Tcap *= f; l.Vcap *= f; } }
     for (const o of founded) anchor(o, reach);
     flush();
   }

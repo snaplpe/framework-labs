@@ -764,6 +764,7 @@ export interface SolidSpec {
   hidden?: boolean;       // not in the parts list: it arrives with a simulation
     // a made-up unit (frame, glass, leaf) drawn in detail; it behaves as one rigid piece
   breaks?: number;                 // the force through such a unit that breaks it, N
+  cast?: boolean;                  // a slab that is cast where it lies: fixed to the ground, it has footings in it
   fix?: FixingKey;                 // what it is always fixed with, when that is not decided by what it is made of
   hit?: number[][];                // what other things bump into, when it is not simply its box: boxes [cx, cy, cz, sx, sy, sz] as fractions of it
   skin: { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
@@ -795,7 +796,7 @@ export const SOLIDS = {
   water_tank:   { label: 'Water tank (IBC), full', shape: 'box', dims: [1.2, 1.16, 1.0],      density: 761, made: '1000 litre tank of water in a steel cage', round: 0.02, skin: { top: '#e3e8e8', side: 'ibc!', end: 'ibc!' } },
   timber_pack:  { label: 'Pack of timber',         shape: 'box', dims: [2.4, 0.75, 1.2],      density: 450, made: 'Banded pack of softwood', friction: 0.5, round: 0.003, skin: { top: 'clt', side: 'clt', end: 'packend!' } },
   ply_pack:     { label: 'Stack of plywood',       shape: 'box', dims: [2.4, 0.3, 1.2],       density: 680, made: 'Stack of 18 mm birch plywood', friction: 0.5, round: 0.002, skin: { top: 'plywood', side: 'plywood_edge', end: 'plywood_edge' } },
-  floor_slab:   { label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
+  floor_slab:   { cast: true, label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
   window:       { fix: 'frame', label: 'Window',                 shape: 'box', dims: [1.2, 1.2, 0.12],      density: 260, material: 'alu6063', model: 'window', breaks: 4000, skin: { top: '#2c3035' } },
   door:         { fix: 'frame', label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 230, material: 'alu6063', model: 'door', breaks: 10000, skin: { top: '#2c3035' } },
   slider:       { fix: 'frame', label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 270, material: 'alu6063', model: 'slider', breaks: 6000, skin: { top: '#2c3035' } },
@@ -896,10 +897,15 @@ export interface Fixing { name: string; one: string; tension: number; shear: num
 const FIXINGS = {
   foam:    { name: 'dabs of foam adhesive', one: 'dab of adhesive', tension: 150, shear: 150, spacing: 0.3, max: 12, kn: 1e5, ks: 0.6e5, give: 0.004 },
   board:   { name: 'drywall screws', one: 'drywall screw', tension: 250, shear: 400, spacing: 0.2, max: 16, kn: 0.6e6, ks: 0.5e6, give: 0.01 },
-  tile:    { name: 'tile nails and clips', one: 'tile nail', tension: 360, shear: 400, spacing: 0.2, max: 16, kn: 0.5e6, ks: 0.4e6, give: 0.01 },
+  tile:    { name: 'tile nails and nibs', one: 'tile nail', tension: 110, shear: 95, spacing: 0.2, max: 16, kn: 0.5e6, ks: 0.4e6, give: 0.01 },
   gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16, kn: 3e6, ks: 2e6, give: 0.012 },
   sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8, kn: 6e6, ks: 4e6, give: 0.006 },
   wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.3, max: 16, kn: 5.7e6, ks: 2.5e6, give: 0.02 },
+  // Cross-laminated timber is put together with long screws, and stood on heavy brackets nailed to it (characteristic strengths of 8 mm screws and
+  // of angle brackets as tested on CLT walls: Gavric, Fragiacomo and Ceccotti 2015). Both stretch a long way before they let go.
+  clt:     { name: 'long timber screws (8 × 200)', one: 'long screw', tension: 5400, shear: 3300, spacing: 0.3, max: 16, kn: 9e6, ks: 3.6e6, give: 0.03 },
+  plate:   { name: 'heavy angle brackets', one: 'angle bracket', tension: 11500, shear: 15000, spacing: 0.6, max: 8, kn: 1.1e7, ks: 8e6, give: 0.028 },
+  footing: { name: 'metres of footing cast in the ground', one: 'metre of footing', tension: 40000, shear: 120000, spacing: 1, max: 12, kn: 3e8, ks: 2e8, give: 0.02 },
   foot:    { name: 'steel angle brackets, anchored', one: 'angle bracket', tension: 9000, shear: 11000, spacing: 0.6, max: 8, kn: 9e6, ks: 6e6, give: 0.022 },
   mineral: { name: 'resin anchors (M10)', one: 'resin anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 4e7, ks: 2.5e7, give: 0.007 },
   metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6, kn: 1.5e8, ks: 0.8e8, give: 0.012 },
@@ -911,20 +917,23 @@ const FIXINGS = {
   strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;
 export type FixingKey = keyof typeof FIXINGS;
-const RANK = ['foam', 'board', 'tile', 'gauge', 'sheet', 'wood', 'mineral', 'metal'] as const;
+const RANK = ['foam', 'board', 'tile', 'gauge', 'sheet', 'wood', 'clt', 'mineral', 'metal'] as const;
 const CLASS: Record<string, (typeof RANK)[number]> = {
   xps: 'foam', gypsum: 'board', studwall: 'wood', galv: 'gauge', glass: 'sheet', acrylic: 'sheet', polycarb: 'sheet', pvc: 'sheet', gfrp: 'sheet', cfrp: 'sheet', wpc: 'sheet',
-  timber: 'wood', plywood: 'wood', softply: 'wood', oak: 'wood', glulam: 'wood', lvl: 'wood', clt: 'wood', clt_render: 'wood', clt_brick: 'wood', clt_clad: 'wood', clt_tiles: 'wood', osb: 'wood', bamboo: 'wood', mdf: 'wood', chipboard: 'wood', hardboard: 'wood',
+  timber: 'wood', plywood: 'wood', softply: 'wood', oak: 'wood', glulam: 'wood', lvl: 'wood', clt: 'clt', clt_render: 'clt', clt_brick: 'clt', clt_clad: 'clt', clt_tiles: 'clt', osb: 'wood', bamboo: 'wood', mdf: 'wood', chipboard: 'wood', hardboard: 'wood',
   concrete: 'mineral', precast: 'mineral', clay: 'tile', rc: 'mineral', sandstone: 'mineral', granite: 'mineral', brick: 'mineral', fibrecem: 'mineral',
 };
 const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIALS).map(([k, m]) => [m, CLASS[k] ?? 'metal']));
 // `b` is null for the platform (concrete). A load that is not one solid material (a bag, a drum) can only be strapped down.
+// `cast`: the part is a slab cast on the ground it is fixed to.
 // `ra`, `rb`: what the two parts are always fixed with, if they are such parts; of two, the weaker.
-export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey): Fixing {
+export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey, cast = false): Fixing {
+  if (cast && !b) return FIXINGS.footing;
   if (ra || rb) { const x = FIXINGS[(ra ?? rb)!], y = FIXINGS[(rb ?? ra)!]; return x.tension <= y.tension ? x : y; }
   const ca = classOf.get(a), cb = b ? classOf.get(b) : 'mineral';
   if (!ca || !cb) return FIXINGS.strap;
   if ((ca === 'wood' && cb === 'mineral') || (cb === 'wood' && ca === 'mineral')) return FIXINGS.foot;          // timber on concrete stands on brackets
+  if ((ca === 'clt' && cb === 'mineral') || (cb === 'clt' && ca === 'mineral')) return FIXINGS.plate;
   return FIXINGS[RANK[Math.min(RANK.indexOf(ca), RANK.indexOf(cb))]];
 }
 

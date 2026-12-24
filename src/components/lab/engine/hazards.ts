@@ -2,7 +2,7 @@
 //
 // Each one acts on the scene the way the real thing acts on a building, and leaves the breaking to the engine that already
 // decides it (sim.ts: member stress, buckling, fixings, glass, crushing):
-//   earthquake  the ground itself is moved, along a synthetic record scaled to a peak ground acceleration
+//   earthquake  the ground itself is moved, just as it moved under the instruments in real earthquakes (quakes.ts)
 //   wind        pressure on every exposed face, suction on sheltered and roof faces (q = 1/2 rho v^2 x pressure coefficient)
 //   storm       the same, in squalls that veer
 //   tornado     a Rankine vortex crossing the scene: tangential wind, inflow, updraft and the pressure drop in its core
@@ -12,6 +12,7 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Block, Contact, FireState, Hazard, Member, Part, Sim } from './sim';
 import type { Material, SolidSpec } from './parts';
+import { QUAKES } from './quakes.ts';
 
 type Vec3 = [number, number, number];
 type Rapier = typeof RAPIER;
@@ -23,11 +24,12 @@ export const FIRE_RATE = 90;             // a fire is shown ninety times faster 
 interface Level { name: string; note: string; [k: string]: number | string }
 // What each setting means in real units. Tornado cores are drawn to the lab's scale (a real one is 50 to 500 m across).
 export const HAZARDS: Record<HazardKind, { label: string; reveal?: string; blurb: string; aim: 'none' | 'from' | 'path' | 'point'; levels: Level[] }> = {
-  earthquake: { label: 'Earthquake', aim: 'none', blurb: 'The ground moves under everything, and a building shakes harder the higher up it is. What is not tied down slides, topples or is thrown; what is tied down tears at its fixings.', levels: [
-    { name: 'Moderate', note: 'M 6 · peak 0.3 g', pga: 0.3, fg: 2.6, dur: 16 },
-    { name: 'Strong', note: 'M 7 · peak 0.6 g', pga: 0.6, fg: 2.0, dur: 22 },
-    { name: 'Severe', note: 'M 7.5 · peak 1.0 g', pga: 1.0, fg: 1.6, dur: 28 },
-    { name: 'Catastrophic', note: 'M 8+, on the fault · peak 1.8 g', pga: 1.8, fg: 1.2, dur: 34 }] },
+  earthquake: { label: 'Earthquake', aim: 'none', blurb: 'The ground moves exactly as instruments recorded it in real earthquakes, all three ways at once. A building sways at its own rhythm on top of that and shakes harder the higher up it is. What is not tied down slides, topples or is thrown; what is tied down tears at its fixings.', levels: [
+    { name: 'Moderate', note: 'El Centro 1940 · 0.28 g', rec: 'elcentro', times: 1 },
+    { name: 'Strong', note: 'Kobe 1995 · 0.83 g', rec: 'kobe', times: 1 },
+    { name: 'Severe', note: 'Northridge 1994, Rinaldi · 0.87 g, one great lurch', rec: 'rinaldi', times: 1 },
+    { name: 'Extreme', note: 'Northridge 1994, Tarzana · 1.8 g', rec: 'tarzana', times: 1 },
+    { name: 'Catastrophic', note: 'Kobe, Takatori, at double strength · 1.2 g, 2.5 m/s', rec: 'takatori', times: 2 }] },
   wind: { label: 'Intense wind', aim: 'from', blurb: 'Steady wind with gusts, on everything in the scene. It pushes on what faces it, pulls on what is behind, lifts roofs and anything it can get under.', levels: [
     { name: 'Gale', note: '90 km/h sustained', v: 25, gust: 0.15, veer: 6 },
     { name: 'Hurricane, category 1', note: '130 km/h sustained', v: 36, gust: 0.18, veer: 8 },
@@ -235,39 +237,29 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   const loose = (o: Part) => !o.held && !o.ghost;
   // ================= earthquake =================
   if (opts.kind === 'earthquake') {
-    const pga = num('pga') * G, fg = num('fg'), dur = num('dur'), N = 28;
-    const env = (t: number) => (t < 0 || t > dur ? 0 : smooth(t / (0.18 * dur)) * (t < 0.55 * dur ? 1 : Math.exp(-3.2 * (t - 0.55 * dur) / (0.45 * dur))) * smooth((dur - t) / 1.5));
-    // each axis: a sum of sines whose acceleration spectrum peaks at the ground's own frequency (Kanai-Tajimi), with no drift
-    const axis = (scale: number, shift: number) => {
-      const c: { w: number; a: number; ph: number }[] = [];
-      for (let i = 0; i < N; i++) {
-        const f = 0.35 * Math.pow(12 / 0.35, (i + rand() * 0.8) / N), x = f / (fg * shift), z = 0.6;
-        const acc = Math.sqrt((1 + 4 * z * z * x * x) / ((1 - x * x) * (1 - x * x) + 4 * z * z * x * x)) * (f * f / (f * f + 0.25));
-        c.push({ w: 2 * Math.PI * f, a: acc / (4 * Math.PI * Math.PI * f * f), ph: rand() * 2 * Math.PI });
-      }
-      let peak = 0;
-      for (let t = 0; t < dur; t += 1 / 240) { let a = 0; for (const s of c) a -= s.a * s.w * s.w * Math.sin(s.w * t + s.ph); peak = Math.max(peak, Math.abs(a * env(t))); }
-      for (const s of c) s.a *= scale * pga / peak;
-      return (t: number) => { let d = 0; for (const s of c) d += s.a * Math.sin(s.w * t + s.ph); return d * env(t); };
-    };
-    // The P wave arrives first and is mostly up and down; the S waves, which do the damage, come a few seconds behind it and shake
-    // sideways. Peak vertical acceleration is taken as two thirds of the horizontal (Newmark and Hall). Right on the fault the
-    // ground also lurches once, out and back, at around a metre a second: the long pulse that brings down what the shaking loosened.
-    const lag = 0.07 * dur, hx = axis(1, 1), hz = axis(0.85, 1.1), dy = axis(0.67, 1.6);
-    const Tp = 2.0, t0 = lag + 0.3 * dur, lurch = pga >= 1.5 * G ? 0.5 : pga >= 0.95 * G ? 0.25 : 0;
-    const pulse = (t: number) => { const k = (t - t0) / Tp; return k <= 0 || k >= 1 ? 0 : lurch * Math.sin(Math.PI * k) * Math.sin(Math.PI * k); };
-    const dx = (t: number) => hx(t - lag) + pulse(t), dz = (t: number) => hz(t - lag) + 0.35 * pulse(t);
-    let t = 0, acc = 0, peak = 0, slide = 0; const v0: Vec3 = [0, 0, 0];
+    // The ground is moved as it moved under the instrument: a smooth curve through the recorded positions, fifty of them a second
+    // (a cubic spline, so the acceleration changes without jumps and comes out as it was recorded).
+    const rec = QUAKES[L.rec as string], times = num('times'), raw = atob(rec.data), n = raw.length / 6, FS = 50, dur = (n - 1) / FS, Y: Float64Array[] = [], M: Float64Array[] = [];
+    for (let c = 0; c < 3; c++) {
+      const y = new Float64Array(n), m = new Float64Array(n), u = new Float64Array(n); for (let i = 0; i < n; i++) { const k = 6 * i + 2 * c, v = raw.charCodeAt(k) | (raw.charCodeAt(k + 1) << 8); y[i] = (v > 32767 ? v - 65536 : v) * 1e-4 * times; }
+      for (let i = 1; i < n - 1; i++) { const p = 0.5 * m[i - 1] + 2; m[i] = -0.5 / p; u[i] = (3 * (y[i + 1] - 2 * y[i] + y[i - 1]) * FS * FS - 0.5 * u[i - 1]) / p; } for (let i = n - 2; i > 0; i--) m[i] = m[i] * m[i + 1] + u[i]; Y.push(y); M.push(m);
+    }
+    const at = (c: number, t: number) => { const x = clamp(t * FS, 0, n - 1.0001), i = Math.floor(x), b = x - i, a = 1 - b; return a * Y[c][i] + b * Y[c][i + 1] + ((a * a * a - a) * M[c][i] + (b * b * b - b) * M[c][i + 1]) / (6 * FS * FS); };
+    let t = 0, acc = 0, peak = 0, slide = 0, top = 0, tip = 0, fast = 0; const v0: Vec3 = [0, 0, 0];
     run.step = (dt) => {
-      t += dt; const g: Vec3 = [dx(t), dy(t), dz(t)], v: Vec3 = [(g[0] - run.ground[0]) / dt, (g[1] - run.ground[1]) / dt, (g[2] - run.ground[2]) / dt];
-      acc = Math.max(Math.abs(v[0] - v0[0]), Math.abs(v[2] - v0[2])) / dt / G; if (t > 2 * dt) peak = Math.max(peak, acc);
+      t += dt; const g: Vec3 = [at(1, t), at(2, t), at(0, t)], v: Vec3 = [(g[0] - run.ground[0]) / dt, (g[1] - run.ground[1]) / dt, (g[2] - run.ground[2]) / dt];
+      acc = Math.hypot(v[0] - v0[0], v[2] - v0[2]) / dt / G; if (t > 2 * dt) peak = Math.max(peak, acc); fast = Math.max(fast, Math.hypot(v[0], v[2]));
       v0[0] = v[0]; v0[1] = v[1]; v0[2] = v[2]; slide = Math.max(slide, Math.hypot(g[0], g[2]));
       run.ground = g; sim.moveGround(g);
-      if (t > dur + lag + 0.5) run.done = true;
+      if (t > dur) run.done = true;
     };
     // (the assembly standing on the ground is worked out as a structure: it sways at its own frequency, and shakes harder the higher up it is)
-    run.frame = (dt) => { run.time += dt; begin(); };
-    run.readout = () => [['Time', `${fmt(Math.min(t, dur))} of ${fmt(dur, 0)} s`], ['Ground acceleration', `${fmt(acc, 2)} g`], ['Peak so far', `${fmt(peak, 2)} g`], ['At roof height', `${fmt(peak * 3, 1)} g`], ['Largest ground movement', `${fmt(slide * 1000, 0)} mm`]];
+    run.frame = (dt) => {
+      run.time += dt; begin();
+      // what somebody standing on the highest thing still fixed to the ground would feel
+      let hi: Part | null = null; for (const o of sim.objects) if (o.cl.anchored && o.el && (!hi || o.wp[1] > hi.wp[1])) hi = o; tip = 0; if (hi && hi.wp[1] > 1) { const a = hi.el!.a; tip = Math.hypot((v0[0] - was[0]) / dt + a[0], (v0[2] - was[2]) / dt + a[2]) / G; top = Math.max(top, tip); } was = [v0[0], v0[1], v0[2]];
+    }; let was: Vec3 = [0, 0, 0];
+    run.readout = () => [['Recorded at', rec.name], ['Time', `${fmt(Math.min(t, dur))} of ${fmt(dur, 0)} s`], ['Ground acceleration', `${fmt(acc, 2)} g`], ['Peak so far', `${fmt(peak, 2)} g`], ['Fastest the ground has gone', `${fmt(fast * 100, 0)} cm/s`], ['Largest ground movement', `${fmt(slide * 1000, 0)} mm`], ...(top > 0 ? [['Peak at the top of the building', `${fmt(top, 1)} g`]] as [string, string][] : [])];
   }
 
   // ================= wind, storm, tornado =================
