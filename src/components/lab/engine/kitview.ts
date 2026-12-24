@@ -14,6 +14,7 @@ import { faceNormal, type Solid } from './solid.ts';
 import { cross, dot, unit, type Vec3 } from './math.ts';
 import { noise } from './shards.ts';
 import type { Chunk } from './sim.ts';
+import type { Car, Dent } from './cars.ts';
 
 export type Quality = 'low' | 'max';
 interface Run { start: number; count: number; m: number; piece: number }
@@ -56,7 +57,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
       uv[2 * i] = dv.getInt16(s + 12, true) / 32767 * h.uv; uv[2 * i + 1] = dv.getInt16(s + 14, true) / 32767 * h.uv;
     }
     const done = new Uint8Array(nv); order.forEach((r, o) => {
-      const f = fin[r], run = runs[o], T = f.t ? TEXTURES[f.t] ?? { w: 1, h: 1 } : { w: 1, h: 1 }, whole = f.k === 'leaf' && f.t, col = [0, 1, 2].map((k) => Math.round(255 * Math.sqrt(linear(toSrgb(f.c, k))))), w = f.k === 'coat' ? f.cc ?? 1 : f.w ?? 0; let lo = [9e9, 9e9], hi = [-9e9, -9e9];
+      const f = fin[r], run = runs[o], T = f.t ? TEXTURES[f.t] ?? { w: 1, h: 1 } : { w: 1, h: 1 }, whole = f.k === 'leaf' && f.t, col = [0, 1, 2].map((k) => Math.round(255 * Math.sqrt(linear(toSrgb(f.c, k))))), w = f.k === 'coat' || f.k === 'paint' ? f.cc ?? 1 : f.w ?? 0; let lo = [9e9, 9e9], hi = [-9e9, -9e9];
       if (f.k === 'picture') for (let i = run.start; i < run.start + run.count; i++) { const p = idx[i]; for (let k = 0; k < 2; k++) { lo[k] = Math.min(lo[k], uv[2 * p + k]); hi[k] = Math.max(hi[k], uv[2 * p + k]); } } else { lo = [0, 0]; hi = whole ? [1, 1] : [T.w, T.h]; }
       for (let i = run.start; i < run.start + run.count; i++) { const p = idx[i]; if (done[p]) continue; done[p] = 1; uv[2 * p] = (uv[2 * p] - lo[0]) / (hi[0] - lo[0]); uv[2 * p + 1] = (uv[2 * p + 1] - lo[1]) / (hi[1] - lo[1]); tint[4 * p] = col[0]; tint[4 * p + 1] = col[1]; tint[4 * p + 2] = col[2]; surf[4 * p] = Math.min(255, f.r * 127.5); surf[4 * p + 1] = 255 * (f.m ?? 0); surf[4 * p + 3] = 255 * w; }
     });
@@ -73,6 +74,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
       for (let i = 0; i < m.nv; i++) { const s = [0, 0, 0]; for (let k = 0; k < 3; k++) { const x = (m.pos[3 * i + k] / 32767 + 1) * 512, j = Math.min(1023, Math.max(0, Math.floor(x))), a = tab[k][j], b = tab[k][j + 1]; pos[3 * i + k] = a + (b - a) * (x - j); s[k] = m.nor[4 * i + k] / Math.max(1e-3, (b - a) * 1024 / m.reach[k]); } const l = 32767 / (Math.hypot(s[0], s[1], s[2]) || 1); for (let k = 0; k < 3; k++) n[4 * i + k] = s[k] * l; } nor = new THREE.BufferAttribute(n, 4, true);
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', nor); geo.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2)); geo.setAttribute('aTint', new THREE.BufferAttribute(m.tint, 4, true)); geo.setAttribute('aSurf', new THREE.BufferAttribute(m.surf, 4, true)); geo.setIndex(new THREE.BufferAttribute(m.nv < 65536 ? new Uint16Array(m.idx) : m.idx, 1));
+    if (spec.car) { const on = new Uint8Array(m.nv); spec.car.wheels.forEach((w, i) => { for (const r of m.runs) if (r.piece === w[5]) for (let k = r.start; k < r.start + r.count; k++) on[m.idx[k]] = i + 1; }); geo.setAttribute('aWheel', new THREE.BufferAttribute(on, 1)); }
     group(geo, m.runs); bound(geo, [0, 0, 0], [0, 1, 2].map((k) => dims[k] * m.reach[k] / m.dims[k]) as Vec3); geos.set(key, (g = { geo, mats: m.mats, runs: m.runs, q, key })); return g;
   }
   const bound = (g: THREE_NS.BufferGeometry, c: Vec3, d: Vec3) => { const lo = new THREE.Vector3(c[0] - d[0] / 2, c[1] - d[1] / 2, c[2] - d[2] / 2), hi = new THREE.Vector3(c[0] + d[0] / 2, c[1] + d[1] / 2, c[2] + d[2] / 2); g.boundingBox = new THREE.Box3(lo, hi); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere()); };
@@ -82,7 +84,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
   const loader = new THREE.TextureLoader(), maps = new Map<string, THREE_NS.Texture>();
   const map = (name: string, kind: 'color' | 'normal' | 'orm', use: (t: THREE_NS.Texture) => void) => { const url = `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${kind}.webp`; let t = maps.get(url); if (!t) { t = loader.load(url); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = env.aniso; if (kind === 'color') t.colorSpace = THREE.SRGBColorSpace; maps.set(url, t); } use(t); };
   const HEAD = 'varying vec4 vTint; varying vec4 vSurf; uniform float uClock;\n';
-  function treat(m: THREE_NS.MeshStandardMaterial, k: string) {
+  function treat(m: THREE_NS.MeshStandardMaterial, k: string, rig: Rig | null = null) {
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uClock = clock; sh.vertexShader = 'attribute vec4 aTint; attribute vec4 aSurf; varying vec4 vTint; varying vec4 vSurf;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vTint = vec4( aTint.rgb * aTint.rgb, aTint.a ); vSurf = aSurf;');
       let f = HEAD + sh.fragmentShader; const put = (at: string, code: string) => { f = f.replace(`#include <${at}>`, code.replace('@', `#include <${at}>`)); };
@@ -98,7 +100,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
         #endif
         roughnessFactor = clamp( roughnessFactor, 0.03, 1.0 );`);
       put('metalnessmap_fragment', `float metalnessFactor = ${k === 'glass' || k === 'lit' ? '0.0' : 'vSurf.y'};`);
-      if (k === 'coat') put('lights_physical_fragment', '@\n material.clearcoat *= vSurf.w;');
+      if (k === 'coat' || k === 'paint') put('lights_physical_fragment', '@\n material.clearcoat *= vSurf.w;');
       if (k === 'lit') put('emissivemap_fragment', '@\n totalEmissiveRadiance += diffuseColor.rgb * vSurf.y * 3.2;');
       // how much of the sky a place sees: hollows and undersides get less light from all round, and mirror less of it
       put('aomap_fragment', `@\n float seen = mix( 0.42, 1.0, pow( clamp( vTint.a, 0.0, 1.0 ), 0.85 ) ); reflectedLight.indirectDiffuse *= seen;
@@ -111,19 +113,65 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
         #endif` : ''}`);
       // glass: a little of its own colour, and on top of that, undimmed, whatever it mirrors
       if (k === 'glass') put('opaque_fragment', 'float rim = smoothstep( 0.3, 0.9, vSurf.z ); float own = mix( clamp( vSurf.y, 0.0, 1.0 ), 0.7, rim ); vec3 shine = reflectedLight.directSpecular + reflectedLight.indirectSpecular; outgoingLight = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) * own + shine; gl_FragColor = vec4( outgoingLight, clamp( own + ( 1.0 - own ) * max( shine.r, max( shine.g, shine.b ) ) * 0.6, 0.0, 1.0 ) * opacity );');
-      sh.fragmentShader = f;
-    }; m.customProgramCacheKey = () => `kit|${k}`;
+      sh.fragmentShader = f; if (rig) ride(sh, rig, k);
+    }; m.customProgramCacheKey = () => `kit|${k}${rig ? '|car' : ''}`;
   }
-  function material(key: string, ghost = false): THREE_NS.Material {
-    const id = `${key}|${quality}|${ghost ? 1 : 0}`, had = mats.get(id); if (had) return had; const [t, k, name] = key.split('|'), see = { transparent: ghost, opacity: ghost ? 0.5 : 1 };
-    if (k === 'flame') { const m = flame(ghost); mats.set(id, m); return m; }
-    const m = k === 'coat' ? new THREE.MeshPhysicalMaterial({ clearcoat: 1, clearcoatRoughness: 0.05, ...see }) : new THREE.MeshStandardMaterial(see); m.metalness = 1; m.roughness = 1; m.envMapIntensity = 1.15;
+  function material(key: string, ghost = false, rig: Rig | null = null): THREE_NS.Material {
+    const store = rig ? rig.mats : mats, id = `${key}|${quality}|${ghost ? 1 : 0}`, had = store.get(id); if (had) return had; const [t, k, name] = key.split('|'), see = { transparent: ghost, opacity: ghost ? 0.5 : 1 };
+    if (k === 'flame') { const m = flame(ghost); store.set(id, m); return m; }
+    const m = k === 'coat' || k === 'paint' ? new THREE.MeshPhysicalMaterial({ clearcoat: 1, clearcoatRoughness: 0.05, ...see }) : new THREE.MeshStandardMaterial(see); m.metalness = 1; m.roughness = 1; m.envMapIntensity = 1.15;
     if (k === 'leaf') { m.side = THREE.DoubleSide; m.shadowSide = THREE.DoubleSide; }
     if (k === 'glass') { m.transparent = true; m.depthWrite = false; m.envMapIntensity = 1.9; m.blending = THREE.CustomBlending; m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor; }
     if (t) { map(t, 'color', (x) => { m.map = x; }); map(t, 'normal', (x) => { m.normalMap = x; }); map(t, 'orm', (x) => { m.roughnessMap = m.aoMap = x; }); m.normalScale.setScalar(t === 'satin' ? 0.6 : 1); if (t === 'leaf') m.aoMap = null; }
     if (k === 'picture') { const x = art(name); if (name === 'picture') m.map = x; else { m.color.set(0x050505); m.emissive.set(0xffffff); m.emissiveMap = x; m.emissiveIntensity = name === 'screen' ? 1.5 : 1.25; } }
-    treat(m, k); mats.set(id, m); return m;
+    treat(m, k, rig); store.set(id, m); return m;
   }
+  // ---------- vehicles ----------
+  // A car's own state for the graphics card: how far every point of it has been bent (a small block of numbers it looks itself up in), where its wheels are and what
+  // colour it is. Whatever has come off it keeps the state it had then. All of them are drawn with the same programs.
+  interface Rig { u: { uDent: { value: THREE_NS.Data3DTexture | null }; uDentLo: { value: THREE_NS.Vector3 }; uDentSize: { value: THREE_NS.Vector3 }; uDentN: { value: THREE_NS.Vector3 }; uBent: { value: number }; uHub: { value: THREE_NS.Vector4[] }; uTurn: { value: THREE_NS.Vector4[] }; uPush: { value: THREE_NS.Vector3[] }; uPaint: { value: THREE_NS.Color } }; ver: number; mats: Map<string, THREE_NS.Material>; depth: THREE_NS.MeshDepthMaterial; users: number }
+  const rigs = new Map<Car | Dent, Rig>(), WHEELS = 6;
+  const MOVE = `uniform highp sampler3D uDent; uniform vec3 uDentLo; uniform vec3 uDentSize; uniform vec3 uDentN; uniform float uBent; uniform vec4 uHub[ ${WHEELS} ]; uniform vec4 uTurn[ ${WHEELS} ]; uniform vec3 uPush[ ${WHEELS} ]; attribute float aWheel;
+    vec4 dentAt( vec3 p ) { vec3 t = clamp( ( p - uDentLo ) / uDentSize, 0.0, 1.0 ); return texture( uDent, ( t * ( uDentN - 1.0 ) + 0.5 ) / uDentN ); }
+    float carMove( inout vec3 p, inout vec3 n ) {
+      if ( aWheel > 0.5 ) {
+        int i = int( aWheel + 0.5 ) - 1; vec4 t = uTurn[ i ]; vec3 q = p - uHub[ i ].xyz; float c = cos( t.x ), s = sin( t.x );
+        q.xy = vec2( c * q.x + s * q.y, c * q.y - s * q.x ); n.xy = vec2( c * n.x + s * n.y, c * n.y - s * n.x ); c = cos( t.y ); s = sin( t.y ); q.xz = vec2( c * q.x + s * q.z, c * q.z - s * q.x ); n.xz = vec2( c * n.x + s * n.z, c * n.z - s * n.x );
+        p = uHub[ i ].xyz + q + uPush[ i ] + vec3( 0.0, t.z, 0.0 ); return 0.0;
+      }
+      if ( uBent < 0.5 ) return 0.0; vec4 d = dentAt( p ); vec3 h = 0.45 * uDentSize / ( uDentN - 1.0 );
+      vec3 a = vec3( 1.0, 0.0, 0.0 ) + ( dentAt( p + vec3( h.x, 0.0, 0.0 ) ).xyz - dentAt( p - vec3( h.x, 0.0, 0.0 ) ).xyz ) / ( 2.0 * h.x ), b = vec3( 0.0, 1.0, 0.0 ) + ( dentAt( p + vec3( 0.0, h.y, 0.0 ) ).xyz - dentAt( p - vec3( 0.0, h.y, 0.0 ) ).xyz ) / ( 2.0 * h.y ), c = vec3( 0.0, 0.0, 1.0 ) + ( dentAt( p + vec3( 0.0, 0.0, h.z ) ).xyz - dentAt( p - vec3( 0.0, 0.0, h.z ) ).xyz ) / ( 2.0 * h.z );
+      vec3 m = cross( b, c ) * n.x + cross( c, a ) * n.y + cross( a, b ) * n.z; if ( dot( a, cross( b, c ) ) < 0.0 ) m = - m; n = normalize( m + n * 1e-4 ); p += d.xyz; return d.a;
+    }\n`;
+  // Bent sheet metal is a net of sharp little folds; where it is bent hard the paint has cracked off them. Laminated glass is crazed all over and hangs together.
+  const FOLDS = `varying vec4 vRest; uniform vec3 uPaint;
+    float hashK( vec3 p ) { p = fract( p * 0.3183099 + vec3( 0.71, 0.113, 0.419 ) ); p *= 17.0; return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) ); }
+    float bumpK( vec3 x ) { vec3 i = floor( x ), f = fract( x ); f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( mix( hashK( i ), hashK( i + vec3( 1, 0, 0 ) ), f.x ), mix( hashK( i + vec3( 0, 1, 0 ) ), hashK( i + vec3( 1, 1, 0 ) ), f.x ), f.y ), mix( mix( hashK( i + vec3( 0, 0, 1 ) ), hashK( i + vec3( 1, 0, 1 ) ), f.x ), mix( hashK( i + vec3( 0, 1, 1 ) ), hashK( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z ); }
+    vec3 facetK( vec3 x, out float edge ) { vec3 c = floor( x ), id = c; float a = 9.0, b = 9.0; for ( int k = -1; k <= 1; k++ ) for ( int j = -1; j <= 1; j++ ) for ( int i = -1; i <= 1; i++ ) { vec3 q = c + vec3( i, j, k ), r = q + vec3( hashK( q ), hashK( q + 31.7 ), hashK( q + 71.3 ) ) - x; float d = dot( r, r ); if ( d < a ) { b = a; a = d; id = q; } else if ( d < b ) b = d; } edge = sqrt( b ) - sqrt( a ); return vec3( hashK( id + 5.1 ), hashK( id + 11.9 ), hashK( id + 23.3 ) ) - 0.5; }
+    vec2 crazeK( vec3 x ) { vec3 c = floor( x ); float a = 9.0, b = 9.0; for ( int k = -1; k <= 1; k++ ) for ( int j = -1; j <= 1; j++ ) for ( int i = -1; i <= 1; i++ ) { vec3 q = c + vec3( i, j, k ); vec3 r = q + vec3( hashK( q ), hashK( q + 31.7 ), hashK( q + 71.3 ) ) - x; float d = dot( r, r ); if ( d < a ) { b = a; a = d; } else if ( d < b ) b = d; } return sqrt( vec2( a, b ) ); }\n`;
+  function ride(sh: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }, rig: Rig, k: string) {
+    Object.assign(sh.uniforms, rig.u); const metal = k === 'paint' || k === 'coat' || k === '';
+    sh.vertexShader = MOVE + 'varying vec4 vRest;\n' + sh.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n vec3 carP = position; float carHurt = carMove( carP, objectNormal ); vRest = vec4( position, carHurt );').replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed = carP;');
+    let f = FOLDS + sh.fragmentShader; const put = (at: string, code: string) => { f = f.replace(`#include <${at}>`, code.replace('@', `#include <${at}>`)); };
+    if (k === 'paint') f = f.replace('diffuseColor.rgb *= max( vTint.rgb, vec3( 0.0 ) );', 'diffuseColor.rgb *= uPaint * vTint.rgb; float bareK = smoothstep( 0.30, 0.95, vRest.w * 0.9 + bumpK( vRest.xyz * vec3( 7.0, 38.0, 38.0 ) ) * 0.55 - 0.22 ) * smoothstep( 0.16, 0.42, vRest.w ); diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.23, 0.235, 0.245 ), bareK );');
+    if (metal) put('normal_fragment_maps', `@\n if ( vRest.w > 0.02 ) { float e1, e2; vec3 w = vRest.xyz + 0.05 * ( vec3( bumpK( vRest.xyz * 6.0 ), bumpK( vRest.xyz * 6.0 + 19.0 ), bumpK( vRest.xyz * 6.0 + 43.0 ) ) - 0.5 ); vec3 g = facetK( w * vec3( 7.5, 6.5, 4.2 ), e1 ) * 0.62; g += facetK( w * vec3( 17.0, 15.0, 11.0 ) + 3.7, e2 ) * 0.24; g += ( vec3( bumpK( vRest.xyz * 11.0 ), bumpK( vRest.xyz * 11.0 + 7.0 ), bumpK( vRest.xyz * 11.0 + 29.0 ) ) - 0.5 ) * 0.5; vec3 gv = ( viewMatrix * vec4( g, 0.0 ) ).xyz; float amt = smoothstep( 0.03, 0.55, vRest.w ); normal = normalize( normal + amt * ( gv - normal * dot( gv, normal ) ) ); }`);
+    if (k === 'paint') { put('lights_physical_fragment', '@\n material.clearcoat *= 1.0 - bareK; material.roughness = mix( material.roughness, 0.42, bareK );'); }
+    if (k === 'glass') f = f.replace('float rim = smoothstep( 0.3, 0.9, vSurf.z );', 'float rim = smoothstep( 0.3, 0.9, vSurf.z ); vec2 ck = vRest.w > 0.04 ? crazeK( vRest.xyz * 17.0 ) : vec2( 0.0, 1.0 ), cf = vRest.w > 0.12 ? crazeK( vRest.xyz * 52.0 ) : vec2( 0.0, 1.0 ); float craze = max( ( 1.0 - smoothstep( 0.0, 0.07, ck.y - ck.x ) ) * smoothstep( 0.04, 0.14, vRest.w ), 0.75 * ( 1.0 - smoothstep( 0.0, 0.10, cf.y - cf.x ) ) * smoothstep( 0.12, 0.4, vRest.w ) );').replace('gl_FragColor = vec4( outgoingLight, clamp( own', 'outgoingLight += craze * 0.55 * ( reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 0.02 ) ) + reflectedLight.directDiffuse / max( diffuseColor.rgb, vec3( 0.02 ) ) ); own = max( own, craze * 0.8 ); gl_FragColor = vec4( outgoingLight, clamp( own');
+    sh.fragmentShader = f;
+  }
+  function rigOf(key: Car | Dent): Rig {
+    let r = rigs.get(key); if (r) return r; const none = () => Array.from({ length: WHEELS }, () => new THREE.Vector4()), b = key.base;
+    r = { u: { uDent: { value: null }, uDentLo: { value: new THREE.Vector3(...b.lo) }, uDentSize: { value: new THREE.Vector3(...b.size) }, uDentN: { value: new THREE.Vector3(...b.n) }, uBent: { value: 0 }, uHub: { value: none() }, uTurn: { value: none() }, uPush: { value: Array.from({ length: WHEELS }, () => new THREE.Vector3()) }, uPaint: { value: new THREE.Color(key.paint) } }, ver: -1, mats: new Map(), depth: new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), users: 0 };
+    const rig = r; r.depth.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, rig.u); sh.vertexShader = MOVE + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vec3 carN = vec3( 0.0, 1.0, 0.0 ); carMove( transformed, carN );'); }; r.depth.customProgramCacheKey = () => 'kit|depth|car'; rigs.set(key, r); turnOut(key, r); return r;
+  }
+  function turnOut(key: Car | Dent, r: Rig) {
+    key.wheels.forEach((w, i) => { if (i >= WHEELS) return; r.u.uHub.value[i].set(w.p[0], w.p[1], w.p[2], w.r); r.u.uTurn.value[i].set(w.spin % (2 * Math.PI), w.turn, w.up, 0); r.u.uPush.value[i].set(w.push[0], w.push[1], w.push[2]); }); r.u.uPaint.value.set(key.paint);
+    if (key.ver === r.ver) return; r.ver = key.ver; const { n } = key.base, N = n[0] * n[1] * n[2]; let t = r.u.uDent.value;
+    if (!t) { t = new THREE.Data3DTexture(new Uint16Array(4 * N), n[0], n[1], n[2]); t.format = THREE.RGBAFormat; t.type = THREE.HalfFloatType; t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping; t.unpackAlignment = 1; r.u.uDent.value = t; }
+    const d = t.image.data as unknown as Uint16Array, half = THREE.DataUtils.toHalfFloat; for (let i = 0; i < N; i++) { for (let k = 0; k < 3; k++) d[4 * i + k] = half(key.u[3 * i + k]); d[4 * i + 3] = half(key.hurt[i]); } t.needsUpdate = true; r.u.uBent.value = key.ver > 0 ? 1 : 0;
+  }
+  const hire = (key: Car | Dent) => { const r = rigOf(key); r.users++; return r; }, quit = (key: Car | Dent) => { const r = rigs.get(key); if (r && --r.users <= 0) { r.u.uDent.value?.dispose(); r.mats.forEach((m) => m.dispose()); r.depth.dispose(); rigs.delete(key); } };
+
   const sets = new Map<string, THREE_NS.Material[]>(), materials = (keys: string[], ghost = false) => { const id = `${quality}|${ghost ? 1 : 0}|${keys.join('#')}`; let l = sets.get(id); if (!l) sets.set(id, (l = keys.map((k) => material(k, ghost)))); return l; };
   function flame(ghost: boolean) {
     const m = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, opacity: ghost ? 0.4 : 1 }); m.defines = { USE_UV: '' };
@@ -153,13 +201,13 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
     const w = o.from, K = w.kit as KitBody, base = geometry(w.kind, w.dims as Vec3, want); if (!base) return null; const whole = new Set<number>(), broken: { piece: number; zone: Solid; key: string }[] = [], seen = new Set<Solid>(), by = new Map<number, Set<number>>();
     for (const c of o.cells) { const z = K.zones[c.piece!], split = K.spec.pieces[z.piece].split, fresh = !K.cells.some((q) => q.zone === c.zone); if (fresh) { if (!seen.has(c.zone)) { seen.add(c.zone); broken.push({ piece: z.piece, zone: c.zone, key: c.mat! }); } } else if (split > 1) { const s = by.get(z.piece) ?? new Set(); s.add(z.part); by.set(z.piece, s); if (!seen.has(c.zone)) { seen.add(c.zone); } } else whole.add(z.piece); }
     by.forEach((s, p) => { if (s.size === K.spec.pieces[p].split) whole.add(p); else for (const c of o.cells) { const z = K.zones[c.piece!]; if (z.piece === p && seen.has(c.zone)) { seen.delete(c.zone); broken.push({ piece: p, zone: c.zone, key: c.mat! }); } } });
-    if (!broken.length) { const g = new THREE.BufferGeometry(); for (const n of ['position', 'normal', 'uv', 'aTint', 'aSurf']) g.setAttribute(n, base.geo.attributes[n]); g.setIndex(base.geo.index); group(g, base.runs.filter((r) => whole.has(r.piece))); bound(g, o.home, o.dims); return { geo: g, mats: base.mats, own: false }; }
+    if (!broken.length) { const g = new THREE.BufferGeometry(); for (const n of ['position', 'normal', 'uv', 'aTint', 'aSurf', 'aWheel']) if (base.geo.attributes[n]) g.setAttribute(n, base.geo.attributes[n]); g.setIndex(base.geo.index); group(g, base.runs.filter((r) => whole.has(r.piece))); bound(g, o.home, o.dims); return { geo: g, mats: base.mats, own: false }; }
     return { ...cutUp(base, whole, broken), own: true };
   }
   function cutUp(base: KitGeo, whole: Set<number>, broken: { piece: number; zone: Solid; key: string }[]) {
-    const A = base.geo.attributes, P = A.position.array, N = A.normal.array, U = A.uv.array, T = A.aTint.array, S = A.aSurf.array, I = base.geo.index!.array, names = [...base.mats], pos: number[] = [], nor: number[] = [], uv: number[] = [], tint: number[] = [], surf: number[] = [], idx = new Map<number, number[]>(), list = (m: number) => { let l = idx.get(m); if (!l) idx.set(m, (l = [])); return l; };
-    type Vx = number[]; const vx = (i: number): Vx => [P[3 * i], P[3 * i + 1], P[3 * i + 2], N[4 * i] / 32767, N[4 * i + 1] / 32767, N[4 * i + 2] / 32767, U[2 * i], U[2 * i + 1], T[4 * i], T[4 * i + 1], T[4 * i + 2], T[4 * i + 3], S[4 * i], S[4 * i + 1], S[4 * i + 2], S[4 * i + 3]];
-    const put = (v: Vx) => { pos.push(v[0], v[1], v[2]); nor.push(v[3], v[4], v[5]); uv.push(v[6], v[7]); tint.push(v[8], v[9], v[10], v[11]); surf.push(v[12], v[13], v[14], v[15]); return pos.length / 3 - 1; }, mid = (a: Vx, b: Vx, t: number): Vx => a.map((x, k) => (k >= 8 && k < 11 ? x : k > 11 ? x : x + (b[k] - x) * t));
+    const A = base.geo.attributes, P = A.position.array, N = A.normal.array, U = A.uv.array, T = A.aTint.array, S = A.aSurf.array, I = base.geo.index!.array, names = [...base.mats], pos: number[] = [], nor: number[] = [], uv: number[] = [], tint: number[] = [], surf: number[] = [], on: number[] = [], idx = new Map<number, number[]>(), list = (m: number) => { let l = idx.get(m); if (!l) idx.set(m, (l = [])); return l; };
+    type Vx = number[]; const vx = (i: number): Vx => [P[3 * i], P[3 * i + 1], P[3 * i + 2], N[4 * i] / 32767, N[4 * i + 1] / 32767, N[4 * i + 2] / 32767, U[2 * i], U[2 * i + 1], T[4 * i], T[4 * i + 1], T[4 * i + 2], T[4 * i + 3], S[4 * i], S[4 * i + 1], S[4 * i + 2], S[4 * i + 3], A.aWheel ? A.aWheel.array[i] : 0];
+    const put = (v: Vx) => { pos.push(v[0], v[1], v[2]); nor.push(v[3], v[4], v[5]); uv.push(v[6], v[7]); tint.push(v[8], v[9], v[10], v[11]); surf.push(v[12], v[13], v[14], v[15]); on.push(v[16] ?? 0); return pos.length / 3 - 1; }, mid = (a: Vx, b: Vx, t: number): Vx => a.map((x, k) => (k >= 8 && k < 11 ? x : k > 11 ? x : x + (b[k] - x) * t));
     const known = new Map<number, number>(), keep = (i: number) => { let k = known.get(i); if (k === undefined) known.set(i, (k = put(vx(i)))); return k; };
     for (const r of base.runs) if (whole.has(r.piece)) { const l = list(r.m); for (let i = r.start; i < r.start + r.count; i++) l.push(keep(I[i])); }
     for (const { piece, zone, key } of broken) {
@@ -191,16 +239,17 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
         }
       });
     }
-    const g = new THREE.BufferGeometry(), all: number[] = []; g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aTint', new THREE.BufferAttribute(Uint8Array.from(tint), 4, true)); g.setAttribute('aSurf', new THREE.BufferAttribute(Uint8Array.from(surf), 4, true));
+    const g = new THREE.BufferGeometry(), all: number[] = []; g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aTint', new THREE.BufferAttribute(Uint8Array.from(tint), 4, true)); g.setAttribute('aSurf', new THREE.BufferAttribute(Uint8Array.from(surf), 4, true)); if (A.aWheel) g.setAttribute('aWheel', new THREE.BufferAttribute(Uint8Array.from(on), 1));
     idx.forEach((l, m) => { if (l.length) { g.addGroup(all.length, l.length, m); for (const x of l) all.push(x); } }); g.setIndex(all); g.computeBoundingSphere(); g.computeBoundingBox(); return { geo: g, mats: names };
   }
   // a mesh that shared the model's buffers lets go of them before it is thrown away
   const drop = (g: THREE_NS.BufferGeometry, own: boolean) => { if (!own) { g.setIndex(null); for (const n of Object.keys(g.attributes)) g.deleteAttribute(n); } g.dispose(); };
 
   return {
+    hire, quit, turnOut: (key: Car | Dent) => { const r = rigs.get(key); if (r) turnOut(key, r); }, livery: (key: Car | Dent, keys: string[]) => { const r = rigOf(key); return keys.map((k) => material(k, false, r)); }, depth: (key: Car | Dent) => rigOf(key).depth,
     geometry, pieces, drop, has: (name: string) => !!PIECES[name], material, materials, tick: (t: number) => { clock.value = t; },
     get quality() { return quality; }, set quality(q: Quality) { quality = q; },
-    dispose() { geos.forEach((g) => g.geo.dispose()); mats.forEach((m) => m.dispose()); maps.forEach((t) => t.dispose()); },
+    dispose() { geos.forEach((g) => g.geo.dispose()); mats.forEach((m) => m.dispose()); maps.forEach((t) => t.dispose()); rigs.forEach((r) => { r.u.uDent.value?.dispose(); r.mats.forEach((m) => m.dispose()); r.depth.dispose(); }); rigs.clear(); },
   };
 }
 export type KitView = ReturnType<typeof createKitView>;

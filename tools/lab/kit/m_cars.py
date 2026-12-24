@@ -167,6 +167,9 @@ class Car:
     def nose_path(s, pts, off, tail=False): p = np.array([s.nose(u, y, tail) for u, y in pts]); return p + s.skin.normal(p) * off
     def face(s, y, zw, off, n=24, tail=False): z = np.linspace(-zw, zw, seg(n, 5) + 1); p = s.skin.ahead(y, z, -1 if tail else 1); return p + s.skin.normal(p) * off
     def piece(s, name, key, mass, split=1): q = s.K.p(name, key, mass, split); s.made[name] = q; return q
+    def inner(s, piece, name, fin, d=0.045):
+        """What one sees of a door or a lid from inside."""
+        if name in s.pan: p = s.pan[name]; piece.add(Mesh(p.p - p.base * d, -p.base, p.p[:, :2], p.t[:, ::-1]), fin, False)
     def panel(s, piece, name, fin, deep=0.014, marks=()):
         """Puts a panel on a piece. marks: (line, finish) for what lies inside a line."""
         if name not in s.pan: return
@@ -179,7 +182,7 @@ class Car:
                 free = np.ones(len(f.t), bool); names = [c.name for c in p.cuts]
                 for ln, f2 in marks: w = free & (a[:, names.index(ln)] < 0); free &= ~w; w.any() and piece.add(Mesh(f.p, f.n, f.uv, f.t[w]), f2, False)
                 free.any() and piece.add(Mesh(f.p, f.n, f.uv, f.t[free]), fin, False)
-    def lining(s, d=0.028, holes=('glass', 'windscreen', 'backlight', 'arch', 'grille', 'intake', 'lamp', 'tail')):
+    def lining(s, d=0.028, holes=('glass', 'windscreen', 'backlight', 'arch', 'grille', 'intake', 'lamp', 'tail', 'door', 'bonnet', 'gate', 'boot', 'bumper', 'slide')):
         """The dark inside of the shell, seen through the gaps from outside and through the windows from within."""
         cuts = [Cut(c.name, c.g, gap=0, roll=0, near=0.3, true=0.004) for c in lines_of(s.P) if any(c.name.startswith(h) for h in holes) and not c.mark]; n = Net(s.skin, 0.16 if L.Q else 0.35); n.lines(cuts); n.refine(18 if L.Q else 40, 0.07 if L.Q else 0.16, 0.30 if L.Q else 0.7); b = n.panels(False)['body']; m = Mesh(b.p - b.base * d, b.base, b.p[:, :2], b.t); return m
 
@@ -212,7 +215,7 @@ def car(K, P, shape_=shape):
     # ---- doors with their glass, handles and mirrors
     for n, _, _ in X['doors']:
         for s_, sg in (('l', -1), ('r', 1)):
-            d = c.piece(f'{n}_{s_}', 'steel', kg['door']); c.panel(d, f'{n}_{s_}', paint, 0.018, [('frame', blk)] + ([('skirt', clad)] if P.get('skirt') else [])); gate_x = X['doors'][0 if n == 'door_f' else -1]
+            d = c.piece(f'{n}_{s_}', 'steel', kg['door']); c.panel(d, f'{n}_{s_}', paint, 0.018, [('frame', blk)] + ([('skirt', clad)] if P.get('skirt') else [])); c.inner(d, f'{n}_{s_}', P.get('door_lining', 'cabin_grey')); gate_x = X['doors'][0 if n == 'door_f' else -1]
             K.join(b, d, 22000, 26000, reach=0.05); hx, hyy = X['handles'][n]; p = c.flank([hx], [hyy], 0.0, sg)[0]; nn = c.skin.normal(c.flank([hx], [hyy]))[0]; tilt_ = math.degrees(math.atan2(nn[1], nn[2]))
             if hi: cup = plate(circle(0.036, 36) * (1.45, 0.62), 0.0016, bevel=0.0006, axis='z').rot('x', -tilt_); d.add((cup if sg > 0 else cup.mirror('z')).move(*(p + nn * (1, 1, sg) * 0.0004)), blk, False)
             h = box((0.185, 0.026, 0.014), 0.0065, 3).rot('x', -tilt_).move(0, 0, 0.026); h = h if sg > 0 else h.mirror('z'); d.add(h.move(*p), P.get('handle', paint), False); d.add(merge([(lambda q: q if sg > 0 else q.mirror('z'))(box((0.018, 0.016, 0.026), 0.003, 1).move(x, 0, 0.012)) for x in (-0.078, 0.078)]).move(*p), blk, False)
@@ -223,12 +226,16 @@ def car(K, P, shape_=shape):
                 for g_, fn in ((q, paint), (arm, blk), (face, 'mirror')): g_ = g_ if sg > 0 else g_.mirror('z'); mm.add(g_.move(mx, my, sg * mz), fn, None if fn == paint else False)
                 if hi: ind = box((0.010, 0.012, 0.10), 0.004, 2).rot('y', -14).move(0.055, 0.004, 0.020); mm.add((ind if sg > 0 else ind.mirror('z')).move(mx, my, sg * mz), 'amber', False)
                 mm.parts = [(m.bend(lambda p: (p - (mx, my, sg * mz)) * big + (mx, my, sg * mz)) if big != (1, 1, 1) else m, a_, h_ if not isinstance(h_, Mesh) else h_) for m, a_, h_ in mm.parts]; K.join(d, mm, 420, 420, reach=0.05)
-        if hi and n == 'door_f':
-            for sg in (-1, 1): bx = np.linspace(*X['belt_trim'], 40); by = cur(X['belt_y'])(bx); b.add(tube(c.flank(bx, by, 0.0015, sg), 0.0034, 6), P.get('trim', 'chrome'), False)
+    if hi and X['doors']:                                                         # the strip under the windows, each door with its own length of it
+        bx = np.linspace(*X['belt_trim'], 60); by = cur(X['belt_y'])(bx); own = np.array([next((i for i, (n, o, rr) in enumerate(X['doors']) if dist(outline(o, rr), np.array([[x, y]]))[0] < -0.004), -1) for x, y in zip(bx, by)])
+        for i in set(own.tolist()):
+            k = np.flatnonzero(own == i)
+            if len(k) < 3: continue
+            for s_, sg in (('l', -1), ('r', 1)): (b if i < 0 else c.made[f"{X['doors'][i][0]}_{s_}"]).add(tube(c.flank(bx[k], by[k], 0.0015, sg), 0.0034, 6), P.get('trim', 'chrome'), False)
     # ---- lids
-    if 'bonnet' in c.pan: q = c.piece('bonnet', 'steel', kg['bonnet']); c.panel(q, 'bonnet', paint, 0.02, [('cowl', clad)]); K.join(b, q, 7000, 9000, reach=0.05)
+    if 'bonnet' in c.pan: q = c.piece('bonnet', 'steel', kg['bonnet']); c.panel(q, 'bonnet', paint, 0.02, [('cowl', clad)]); c.inner(q, 'bonnet', dark, 0.022); K.join(b, q, 7000, 9000, reach=0.05)
     for n in ('gate', 'boot'):
-        if n in c.pan: q = c.piece(n, 'steel', kg['gate']); c.panel(q, n, paint, 0.02); K.join(b, q, 14000, 16000, reach=0.05)
+        if n in c.pan: q = c.piece(n, 'steel', kg['gate']); c.panel(q, n, paint, 0.02); c.inner(q, n, 'cabin_grey' if P.get('gate_on') != 'engine' else dark, 0.03); K.join(b, q, 14000, 16000, reach=0.05)
     # ---- bumpers, with the mouths in the front one
     f = c.piece('bumper_f', 'pvc', kg['bumper']); c.panel(f, 'bumper_f', paint, 0.02, [(n, clad) for n in ('lip', 'skirt') if n in have][:1]); K.join(b, f, 4200, 5200, reach=0.05); e = b
     if 'bumper_b' in c.pan: e = c.piece('bumper_b', 'pvc', kg['bumper'] * 0.9); c.panel(e, 'bumper_b', paint, 0.02, [('valance', clad)] if any(m[0] == 'valance' for m in X.get('tail_marks', [])) else [('skirt', clad)]); K.join(b, e, 4200, 5200, reach=0.05)
@@ -258,6 +265,13 @@ def car(K, P, shape_=shape):
     for sg, who, at in ((1, f, X['plate_f']),) + (((-1, 'gate' if X.get('plate_on') == 'gate' and 'gate' in c.made else e, X['plate_b']),) if 'plate_b' in X else ()):
         who = c.made[who] if isinstance(who, str) else who; y = at; p = c.skin.ahead(y, 0.0, sg)[0]; nn = c.skin.normal(p[None])[0]; tl = math.degrees(math.atan2(nn[1], abs(nn[0]))); g = [(box((0.520, 0.112, 0.007), 0.003, 1), 'plate_white'), (box((0.534, 0.126, 0.030), 0.004, 1).move(0, 0, -0.014), 'plastic_black')] + [(letters(P.get('reg', 'LAB 2612'), 0.072).move(0, -0.036, 0.0032), 'plate_ink')]
         for m, fn in g: who.add(m.rot('x', -min(12, tl) * 0.6).rot('y', 90 * sg).move(*(p + (0.012 * sg, 0, 0))), fn, False)
+    if 'bonnet' in c.pan or P.get('radiator'):
+        fr = float(c.skin.ahead((X['plate_f'] + y0) / 2 + 0.05, 0.0)[0][0]); yb_ = (X['plate_f'] + y0) / 2 + 0.06; W_ = min(W2 * 1.35, 1.5); bow_ = np.linspace(-W_ / 2, W_ / 2, seg(14, 4)); b.add(sweep([(-0.028, -0.055), (0.028, -0.055), (0.028, 0.055), (-0.028, 0.055)], np.stack([fr - 0.13 - 0.11 * (bow_ / (W_ / 2)) ** 2, np.full(len(bow_), yb_), bow_], 1)), 'galv', False); b.add(merge([box((0.42, 0.10, 0.075), 0.004, 1).move(fr - 0.42, yb_, s * W2 * 0.52) for s in (-1, 1)]), 'steel_dark', False)
+        rh = min(0.44, 0.62 * ((float(cur(P['top'])(fr - 0.4)) if 'top' in P else 1.2) - y0)); ry = y0 + 0.07 + rh / 2; b.add(box((0.035, rh, W2 * 0.80), 0.004, 1).move(fr - 0.30, ry, 0), 'plastic_black', False); b.add(box((0.020, rh * 0.88, W2 * 0.70), 0, 0).move(fr - 0.278, ry, 0), 'grey_metal', False)
+        if 'bonnet' in c.pan: xw = xd + 0.27; yw = np.linspace(y0 + 0.02, float(cur(P['top'])(xw)) - 0.045, 6); zw = c.flank([xw], np.minimum(yw, 9))[:, 2] - 0.05; b.add(plate([(a, q) for a, q in zip(-zw, yw)][::-1] + [(a, q) for a, q in zip(zw, yw)], 0.012, bevel=0, axis='x').move(xw, 0, 0), dark, False)      # the wall between engine and feet
+        if hi:
+            b.add(merge([box((0.004, 0.0035, W2 * 0.70), 0, 0).move(fr - 0.266, y, 0) for y in np.arange(ry - rh * 0.43, ry + rh * 0.43, 0.012)]), 'alu', False); b.add(merge([lathe([(0.150, -0.02), (0.160, -0.02), (0.160, 0.02), (0.150, 0.02)], 40).rot('z', 90).move(fr - 0.335, ry, s * W2 * 0.19) for s in (-1, 1)]), 'plastic_black', False)
+            if 'bonnet' in c.pan: hx_ = xf + 0.05; hy_ = float(cur(P['top'])(hx_)) - 0.16; b.add(box((0.17, 0.19, 0.24), 0.008, 2).move(hx_ - 0.10, hy_ - 0.06, -W2 * 0.55), 'plastic_black', False); b.add(cyl(0.055, 0.13, n=20, bevel=0.012).move(hx_ - 0.05, hy_ - 0.02, W2 * 0.52), 'white', False); b.add(cyl(0.032, 0.03, n=16, bevel=0.006).move(hx_ - 0.05, hy_ + 0.055, W2 * 0.52), 'plastic_black', False); b.add(tube(smooth([(fr - 0.34, ry + rh * 0.4, 0.18), (hx_ + 0.20, hy_ - 0.02, 0.22), (hx_ + 0.02, hy_ - 0.03, 0.10)], 0.08, 6), 0.021, 10), 'rubber', False); b.add(tube(smooth([(hx_ - 0.16, hy_ + 0.02, -0.28), (hx_ - 0.02, hy_ + 0.04, -0.12), (hx_ + 0.10, hy_ + 0.02, -0.16)], 0.06, 6), 0.030, 12), 'plastic_black', False)
     # ---- wheels, engine, pipe
     z = P['track'] / 2
     for n, q, s_ in (('wheel_fl', xf, -1), ('wheel_fr', xf, 1), ('wheel_bl', xr, -1), ('wheel_br', xr, 1)) if not P.get('own_wheels') else ():
@@ -423,7 +437,7 @@ VAN.update(L_end=2.45, crease=0.06, mirror_size=(1.0, 1.55, 1.05), paint='car_pa
 def van(K):
     c = car(K, VAN); b = c.made['shell']
     for n in ('gate_l', 'gate_r'):
-        q = c.piece(n, 'steel', 30); c.panel(q, n, 'car_paint', 0.018); K.join(b, q, 16000, 18000, reach=0.05); s = -1 if n[-1] == 'l' else 1; p = c.skin.ahead(1.08, s * 0.10, -1)[0]; q.add(box((0.026, 0.19, 0.030), 0.008, 2).move(*(p - (0.014, 0, 0))), 'plastic_black', False)
+        q = c.piece(n, 'steel', 30); c.panel(q, n, 'car_paint', 0.018); c.inner(q, n, 'cabin_grey'); K.join(b, q, 16000, 18000, reach=0.05); s = -1 if n[-1] == 'l' else 1; p = c.skin.ahead(1.08, s * 0.10, -1)[0]; q.add(box((0.026, 0.19, 0.030), 0.008, 2).move(*(p - (0.014, 0, 0))), 'plastic_black', False)
         for y in (0.62, 1.25, 1.95): p = c.skin.ahead(y, s * 0.785, -1)[0]; q.add(box((0.020, 0.10, 0.050), 0.006, 2).move(*(p - (0.004, 0, 0))), 'plastic_black', False)
     y = np.linspace(0.42, 2.24, 14); z = c.flank([0.55], y)[:, 2] - 0.035; b.add(plate([(a, q) for a, q in zip(-z, y)][::-1] + [(a, q) for a, q in zip(z, y)], 0.02, bevel=0, axis='x').move(0.55, 0, 0), 'cabin_grey', False)                         # the bulkhead behind the seats
     if L.Q: b.add(merge([tube(c.flank([-0.52, -2.45], [1.215, 1.215], 0.002, s), 0.007, 8) for s in (-1, 1)]), 'plastic_black', False)       # the rails the doors slide on
@@ -463,7 +477,7 @@ TRUCK['lines'] = dict(
     marks=[('frame', [(3.424, 1.300, 0.03), (3.108, 2.206, 0.10), (2.190, 2.226, 0.06), (2.180, 1.412, 0.05), (2.75, 1.392, 0.3)], 0.05)], nose_marks=[('mask', [(0.80, 0.985), (0.93, 1.355)], 0.05)],
     handles=dict(door_f=(2.270, 1.265)), window_of=dict(glass_f='door_f'), belt_trim=(2.2, 2.21), belt_y=[(2.1, 1.30), (3.4, 1.30)],
     beams=[(-3.04, 0.775, 0.050), (-2.87, 0.780, 0.040)], drl=[(-3.15, 0.716), (-2.80, 0.706), (-2.53, 0.790), (-2.49, 0.890)], wipers=[(-0.80, -0.10, 0.06), (0.02, 0.72, 0.06)], badge=(0, 1.285), plate_f=0.815)
-TRUCK.update(paint='car_paint', track=1.80, roof_len=(3.0, 2.1), rims='truck', spokes=10, hub=2.1, wheel_kg=62, dish=-0.030, bulk=[box((1.45, 0.36, 1.95), 0, 0).move(2.72, 1.14, 0), box((0.10, 1.05, 1.90), 0, 0).move(2.01, 1.80, 0), box((1.10, 0.07, 1.70), 0, 0).move(2.55, 2.44, 0)], floor_at=(2.02, 3.55, 1.00), tray=False, engine_at=(2.72, 0.82), pipe=False, own_wheels=True, handle='plastic_black', body_marks=[('mask', 'gloss_black')], own_mirrors=True,
+TRUCK.update(radiator=True, paint='car_paint', track=1.80, roof_len=(3.0, 2.1), rims='truck', spokes=10, hub=2.1, wheel_kg=62, dish=-0.030, bulk=[box((1.45, 0.36, 1.95), 0, 0).move(2.72, 1.14, 0), box((0.10, 1.05, 1.90), 0, 0).move(2.01, 1.80, 0), box((1.10, 0.07, 1.70), 0, 0).move(2.55, 2.44, 0)], floor_at=(2.02, 3.55, 1.00), tray=False, engine_at=(2.72, 0.82), pipe=False, own_wheels=True, handle='plastic_black', body_marks=[('mask', 'gloss_black')], own_mirrors=True,
     cabin=dict(dash=(3.33, 1.360), drive=0.52, width=1.86, floor=0.50, seats=[(2.62, -0.55, dict(w=0.52, rake=-14)), (2.62, 0.20, dict(w=0.46, rake=-12)), (2.62, 0.68, dict(w=0.46, rake=-12))]), kg=dict(shell=560, windscreen=24, door=44, pane=6.0, bumper=36, engine=480))
 
 CRATE = [(-3.15 + 1.10 * i, 1.175 + 0.46 + 0.925 * j, s * 0.57) for j in range(2) for i in range(5) for s in (-1, 1) if not (j == 1 and i == 4)]
@@ -534,7 +548,7 @@ BUS['lines'] = dict(windows=[], doors=[], one_side=[(f'glass_l{i}', _pane(a, b, 
     bumper_f=[(5.490, 0.05), (6.6, 0.05), (6.6, 0.930), (5.490, 0.930, 0.02)], bumper_b=[(-5.450, 0.05), (-6.6, 0.05), (-6.6, 0.640), (-5.450, 0.640, 0.02)],
     marks=[('frame', [(5.440, 0.862, 0.06), (5.440, 2.408, 0.09), (-4.945, 2.408, 0.09), (-4.945, 0.984, 0.09), (4.24, 0.984, 0.04), (4.24, 0.862, 0.04)], 0.05), ('skirt', [(-7, 0.0), (7, 0.0), (7, 0.405), (-7, 0.405)], 0.02)], nose_marks=[('mask', [(0.80, 0.905), (1.115, 1.135)], 0.05)],
     handles={}, window_of={}, belt_trim=(0, 1), belt_y=[(0, 1), (1, 1)], beams=[(-5.07, 0.690, 0.048), (-4.90, 0.705, 0.042)], drl=[(-5.18, 0.614), (-4.86, 0.597), (-4.55, 0.680), (-4.52, 0.845)], tail_lines=[[(-4.86, 0.83), (-4.86, 1.39)], [(-4.74, 0.83), (-4.74, 1.40)]], wipers=[(-0.98, -0.08, 0.05), (0.06, 0.96, 0.05)], badge=(0, 0.985), plate_f=0.660, plate_b=0.520)
-BUS.update(paint='car_paint', track=2.1, roof_len=(5.0, -5.0), skirt=True, rims='truck', spokes=10, hub=2.4, nuts=(10, 0.142), wheel_kg=88, bulk=[box((9.8, 0.50, 2.35), 0, 0).move(0, 0.66, 0), box((10.6, 0.06, 2.2), 0, 0).move(0, 2.90, 0)] + [box((9.8, 0.10, 0.06), 0, 0).move(0, 2.55, s * 1.17) for s in (-1, 1)], floor_at=(-5.6, 5.5, 0.385), tray=True, engine_at=(-4.95, 0.86), pipe=False, own_wheels=True, body_marks=[('mask', 'gloss_black')], own_mirrors=True, headlining='white',
+BUS.update(gate_on='engine', paint='car_paint', track=2.1, roof_len=(5.0, -5.0), skirt=True, rims='truck', spokes=10, hub=2.4, nuts=(10, 0.142), wheel_kg=88, bulk=[box((9.8, 0.50, 2.35), 0, 0).move(0, 0.66, 0), box((10.6, 0.06, 2.2), 0, 0).move(0, 2.90, 0)] + [box((9.8, 0.10, 0.06), 0, 0).move(0, 2.55, s * 1.17) for s in (-1, 1)], floor_at=(-5.6, 5.5, 0.385), tray=True, engine_at=(-4.95, 0.86), pipe=False, own_wheels=True, body_marks=[('mask', 'gloss_black')], own_mirrors=True, headlining='white',
     cabin=dict(dash=(5.22, 1.060), drive=0.66, off=-0.66, width=1.10, floor=0.34, seats=[(4.62, -0.66, dict(w=0.54, rake=-10))]), kg=dict(shell=7300, windscreen=72, backlight=22, gate=46, bumper=40, engine=950))
 
 def bus_seat(sides=2):

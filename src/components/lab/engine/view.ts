@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createKitView, type KitGeo } from './kitview';
+import type { Car, Dent } from './cars';
 import { PIECES } from './pieces';
 import { createMeadow } from './meadow';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -542,7 +543,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   interface PartView {
-    o: Part; mesh: THREE.Mesh; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
     geo?: THREE.BufferGeometry; vk?: Uint8Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
   }
 
@@ -678,7 +679,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   function casts(v: PartView, geo: THREE.BufferGeometry, own = false) { if (v.caster?.geometry === geo) return; if (!v.caster) { v.caster = new THREE.Mesh(geo, unseen); v.caster.castShadow = true; v.caster.renderOrder = -1; v.mesh.add(v.caster); } v.caster.geometry = geo; v.caster.userData.own = own; v.mesh.castShadow = false; }
   function lose(v: PartView, id: number) {
-    if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); views.delete(id);
+    if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); if (v.rig) kits.quit(v.rig); views.delete(id);
   }
   // a model has come in, or a better version of it: what was drawn without it is drawn again
   function arrived(name: string) { views.forEach((v, id) => { if (v.home && isChunk(v.o) && v.o.from.kind === name) lose(v, id); }); }
@@ -691,10 +692,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind).mats) };
       v.mesh.frustumCulled = false;
     } else if (isChunk(o) && o.from.kit) {
-      const g = kits.pieces(o), low = g && kits.quality === 'max' ? kits.pieces(o, 'low') : null; v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(g?.geo ?? new THREE.BoxGeometry(...o.dims).translate(...o.home), g ? kits.materials(g.mats) : [plainKit(false)]), home: o.home, own: g?.own ?? true }; v.mats = v.mesh.material as THREE.Material[]; if (low) casts(v, low.geo, low.own);
+      const g = kits.pieces(o), low = g && kits.quality === 'max' ? kits.pieces(o, 'low') : null; v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(g?.geo ?? new THREE.BoxGeometry(...o.dims).translate(...o.home), g ? (o.car || o.dent ? kits.livery(o.car ?? o.dent!, g.mats) : kits.materials(g.mats)) : [plainKit(false)]), home: o.home, own: g?.own ?? true }; v.mats = v.mesh.material as THREE.Material[]; if (low) casts(v, low.geo, low.own);
     } else if (isChunk(o)) { const v2: PartView = { o, stress: stressMat, mesh: NOTHING, slots: buildChunk(o, false) }; if (!isHollow(o.from)) rough.push(v2); return v2; }
     else { const l = solidLook(o.kind, o.dims, false); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
-    v.mesh.castShadow = !v.caster; v.mesh.receiveShadow = true;
+    v.mesh.castShadow = !v.caster; v.mesh.receiveShadow = true; const rig = isMember(o) ? null : o.car ?? o.dent; if (rig) { kits.hire(rig); v.rig = rig; v.mesh.customDepthMaterial = kits.depth(rig); v.mesh.frustumCulled = false; if (v.caster) { v.caster.customDepthMaterial = kits.depth(rig); v.caster.frustumCulled = false; } }
     scene.add(v.mesh);
     return v;
   }
@@ -709,9 +710,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (isMember(o)) mats = o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats; else if (isChunk(o)) mats = v.mats!;
       else {
         const l = solidLook(o.kind, o.dims, o.ghost, o.broken); mats = l.mats; if (v.mesh.geometry !== l.geo) { v.mesh.geometry = l.geo; v.burnt?.forEach((m) => m.dispose()); v.burnt = undefined; }
-        if (l.kit?.q === 'max') { const low = kits.geometry(o.kind, o.dims, 'low'); if (low) casts(v, low.geo); }
+        if (l.kit?.q === 'max') { const low = kits.geometry(o.kind, o.dims, 'low'); if (low) { casts(v, low.geo); if (v.rig && v.caster) { v.caster.customDepthMaterial = kits.depth(v.rig); v.caster.frustumCulled = false; } } }
+        if (v.rig && l.kit) mats = kits.livery(v.rig, l.kit.mats);
       }
-      v.mesh.material = viewMode !== 'material' && !o.ghost ? v.stress : mats;
+      if (v.rig) kits.turnOut(v.rig); v.mesh.material = viewMode !== 'material' && !o.ghost && !v.rig ? v.stress : mats;
       // in a fire: charred black, glowing where it is hot enough
       const fs = o.fire;
       if (fs && viewMode === 'material' && !o.ghost && (fs.char > 0.0004 || fs.T > 420)) {

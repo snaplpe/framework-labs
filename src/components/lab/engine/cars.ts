@@ -28,7 +28,7 @@ export interface Car {
 // The net of points the field is worked out on, and for each of them which depths move it, and how much. The same for every car of a kind.
 export interface Basis { lo: Vec3; size: Vec3; n: Vec3; at: Int32Array; key: Uint16Array; c: Float32Array; jit: Float32Array }
 // A piece that has come off keeps the shape it had then
-export interface Dent { base: Basis; u: Float32Array; hurt: Float32Array; paint: number; ver: number }
+export interface Dent { base: Basis; u: Float32Array; hurt: Float32Array; paint: number; ver: number; wheels: Pick<Wheel, 'p' | 'r' | 'spin' | 'turn' | 'up' | 'push'>[] }
 
 const softer: Record<string, number> = { car_truck: 0.6, car_bus: 0.55, car_van: 0.9 }, bases = new Map<string, Basis>();
 
@@ -118,7 +118,7 @@ function spots(b: Basis, p: Vec3): { i: number; w: number }[] {
 // how far a point of the car (in the kit's axes, as it was built) has been moved, and how badly it has been bent there: 0 not at all, 1 folded flat
 export function shiftAt(o: { base: Basis; u: Float32Array }, p: Vec3): Vec3 { const r: Vec3 = [0, 0, 0]; for (const { i, w } of spots(o.base, p)) for (let k = 0; k < 3; k++) r[k] += w * o.u[3 * i + k]; return r; }
 export function hurtAt(o: { base: Basis; hurt: Float32Array }, p: Vec3): number { let r = 0; for (const { i, w } of spots(o.base, p)) r += w * o.hurt[i]; return r; }
-export const dentOf = (car: Car): Dent => ({ base: car.base, u: car.u.slice(), hurt: car.hurt.slice(), paint: car.paint, ver: car.ver });
+export const dentOf = (car: Car): Dent => ({ base: car.base, u: car.u.slice(), hurt: car.hurt.slice(), paint: car.paint, ver: car.ver, wheels: car.wheels.map((w) => ({ p: w.p, r: w.r, spin: w.spin, turn: w.turn, up: 0, push: [...w.push] as Vec3 })) });
 
 // ---------- what lets go ----------
 // How much of its strength a joint keeps when the metal round it is bent so far. Every one has its own luck.
