@@ -22,6 +22,7 @@ import { CRACK, RULES, type Bond, type Cell, type Way } from './fracture.ts';
 import { cutMesh, isHollow, noise, rod, roughMesh, stub, zonesOf, type Bar, type Dress, type Patchwork, type Source } from './shards';
 import { bitOf, BITS, createDebris } from './debris';
 import { createTorrent } from './torrent';
+import { createSkyLight } from './sky';
 import { createPost } from './post';
 import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
@@ -115,6 +116,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   scene.add(sun);
 
   const picture = createPost(THREE, renderer, '/textures/lab');
+  // Every material that has no treatment of its own asks how much of the sky it sees; those that have one ask in it.
+  const light = createSkyLight(THREE), untreated = THREE.Material.prototype.onBeforeCompile; THREE.Material.prototype.onBeforeCompile = function (sh) { light.give(sh as never); };
 
   // ---------- materials (maps baked in Blender, see tools/lab) ----------
   // Maps load the first time a part that uses them is put down. Until they arrive the part shows the map's average colour.
@@ -150,7 +153,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (m) return m;
     const relief = o.relief ?? 1, metal = /steel|galv|stainless|alumin|iron|rebar|checker|lead/.test(name), tint = o.tint ?? 0xffffff;
     m = new THREE.MeshStandardMaterial({ color: TEXTURES[name]?.tint ?? 0x999999, roughness: metal ? 0.45 : 0.8, metalness: metal ? 0.9 : 0, envMapIntensity: o.shine ?? 1,
-      transparent: !!o.ghost, opacity: o.ghost ? 0.5 : 1 });
+      transparent: !!o.ghost, opacity: o.ghost ? 0.5 : 1, shadowSide: THREE.DoubleSide });
     const mat = m, mirror = !!o.mirror;
     tex(name, 'color', mirror, (t) => { mat.map = t; mat.color.set(tint); mat.needsUpdate = true; });
     tex(name, 'normal', mirror, (t) => { mat.normalMap = t; mat.normalScale.set(relief, relief); mat.needsUpdate = true; });
@@ -261,7 +264,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // Windows and doors: built from their real pieces (frame members, sashes, glazing, leaf, handle, sill) at whatever size they are made.
   // Materials: 0 dark powder-coated aluminium, 1 glass, 2 the door leaf, 3 stainless steel, 4 rubber gasket.
   type Model = 'window' | 'door' | 'slider' | 'garage' | 'solar' | 'car' | 'duck' | 'boulder' | 'kit';
-  const kits = createKitView(THREE, { aniso, ready: (name) => arrived(name) });
+  const kits = createKitView(THREE, { aniso, ready: (name) => arrived(name), light: light.give });
   function unitModel(model: Model, [W, H, D]: Vec3, broken: boolean, style = '') {
     const geos: THREE.BufferGeometry[] = [], mi: number[] = [];
     const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, m: number) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, z); geos.push(g); mi.push(m); };
@@ -515,7 +518,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let crazed: THREE.MeshStandardMaterial | null = null;
   const crazedMat = () => {
     if (crazed) return crazed; const m = (crazed = new THREE.MeshStandardMaterial({ color: 0xdcf0ea, roughness: 0.12, metalness: 0, envMapIntensity: 1.9, transparent: true, opacity: 1 }));
-    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n float net = texture2D( map, vMapUv ).g; diffuseColor.rgb *= mix( 0.8, 1.0, net ); diffuseColor.a *= mix( 0.36, 0.96, net );\n#endif'); };
+    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n float net = texture2D( map, vMapUv ).g; diffuseColor.rgb *= mix( 0.8, 1.0, net ); diffuseColor.a *= mix( 0.36, 0.96, net );\n#endif'); light.give(sh as never); };
     tex('dice', 'color', false, (t) => { m.map = t; m.needsUpdate = true; }); tex('dice', 'normal', false, (t) => { m.normalMap = t; m.needsUpdate = true; }); tex('dice', 'orm', false, (t) => { m.roughnessMap = t; m.roughness = 1; m.needsUpdate = true; }); return m;
   };
   const pools = new Map<THREE.Material, Pool>();
@@ -552,7 +555,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   interface PartView {
-    o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
     geo?: THREE.BufferGeometry; vk?: Uint8Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
   }
 
@@ -685,8 +688,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   const views = new Map<number, PartView>();
   // The shadow of a detailed model is thrown by its light version: the same outline for a tenth of the work, all in one go.
-  const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-  function casts(v: PartView, geo: THREE.BufferGeometry, own = false) { if (v.caster?.geometry === geo) return; if (!v.caster) { v.caster = new THREE.Mesh(geo, unseen); v.caster.castShadow = true; v.caster.renderOrder = -1; v.mesh.add(v.caster); } v.caster.geometry = geo; v.caster.userData.own = own; v.mesh.castShadow = false; }
+  const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.DoubleSide });
+  // The sun shines through glass: the panes of a model leave no shadow.
+  const noShade = new THREE.MeshBasicMaterial({ visible: false }), pane = (k: string) => /\|glass/.test(k);
+  function sunThrough(m: THREE.Mesh, keys: string[]) {
+    if (!keys.some(pane)) return; const clear = keys.map(pane); m.onBeforeShadow = (_r, _o, _c, _s, _g, d, group) => { d.colorWrite = d.depthWrite = !(group && clear[(group as unknown as { materialIndex: number }).materialIndex]); }; m.onAfterShadow = (_r, _o, _c, _s, _g, d) => { d.colorWrite = d.depthWrite = true; };
+  }
+  function casts(v: PartView, geo: THREE.BufferGeometry, own = false, keys: string[] = []) { if (v.caster?.geometry === geo) return; if (!v.caster) { v.caster = new THREE.Mesh(geo, unseen); v.caster.castShadow = true; v.caster.renderOrder = -1; v.mesh.add(v.caster); } v.caster.geometry = geo; v.caster.material = keys.some(pane) ? keys.map((k) => (pane(k) ? noShade : unseen)) : unseen; v.caster.userData.own = own; v.mesh.castShadow = false; }
   function lose(v: PartView, id: number) {
     if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); if (v.rig) kits.quit(v.rig); views.delete(id);
   }
@@ -701,7 +709,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind).mats) };
       v.mesh.frustumCulled = false;
     } else if (isChunk(o) && o.from.kit) {
-      const g = kits.pieces(o), low = g && kits.quality === 'max' ? kits.pieces(o, 'low') : null; v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(g?.geo ?? new THREE.BoxGeometry(...o.dims).translate(...o.home), g ? (o.car || o.dent ? kits.livery(o.car ?? o.dent!, g.mats) : kits.materials(g.mats)) : [plainKit(false)]), home: o.home, own: g?.own ?? true }; v.mats = v.mesh.material as THREE.Material[]; if (low) casts(v, low.geo, low.own);
+      const g = kits.pieces(o), low = g && kits.quality === 'max' ? kits.pieces(o, 'low') : null; v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(g?.geo ?? new THREE.BoxGeometry(...o.dims).translate(...o.home), g ? (o.car || o.dent ? kits.livery(o.car ?? o.dent!, g.mats) : kits.materials(g.mats)) : [plainKit(false)]), home: o.home, own: g?.own ?? true }; v.mats = v.mesh.material as THREE.Material[]; if (low) casts(v, low.geo, low.own, low.mats); else if (g) sunThrough(v.mesh, g.mats);
     } else if (isChunk(o)) { const v2: PartView = { o, stress: stressMat, mesh: NOTHING, slots: buildChunk(o, false) }; if (!isHollow(o.from)) rough.push(v2); return v2; }
     else { const l = solidLook(o.kind, o.dims, false); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
     v.mesh.castShadow = !v.caster; v.mesh.receiveShadow = true; const rig = isMember(o) ? null : o.car ?? o.dent; if (rig) { kits.hire(rig); v.rig = rig; v.mesh.customDepthMaterial = kits.depth(rig); v.mesh.frustumCulled = false; if (v.caster) { v.caster.customDepthMaterial = kits.depth(rig); v.caster.frustumCulled = false; } }
@@ -719,7 +727,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (isMember(o)) mats = o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats; else if (isChunk(o)) mats = v.mats!;
       else {
         const l = solidLook(o.kind, o.dims, o.ghost, o.broken); mats = l.mats; if (v.mesh.geometry !== l.geo) { v.mesh.geometry = l.geo; v.burnt?.forEach((m) => m.dispose()); v.burnt = undefined; }
-        if (l.kit?.q === 'max') { const low = kits.geometry(o.kind, o.dims, 'low'); if (low) { casts(v, low.geo); if (v.rig && v.caster) { v.caster.customDepthMaterial = kits.depth(v.rig); v.caster.frustumCulled = false; } } }
+        if (l.kit?.q === 'max') { const low = kits.geometry(o.kind, o.dims, 'low'); if (low) { casts(v, low.geo, false, low.mats); if (v.rig && v.caster) { v.caster.customDepthMaterial = kits.depth(v.rig); v.caster.frustumCulled = false; } } }
+        else if (l.kit && !v.lets) { v.lets = true; sunThrough(v.mesh, l.kit.mats); }
         if (v.rig && l.kit) mats = kits.livery(v.rig, l.kit.mats);
       }
       if (v.rig) kits.turnOut(v.rig); v.mesh.material = viewMode !== 'material' && !o.ghost && !v.rig ? v.stress : mats;
@@ -1102,6 +1111,36 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (mid > (sim.hazard ? 55 : 42)) { chosen = true; setDetail('low'); opts.onDetail?.('low'); opts.onToast('Switched to Low detail so that it runs smoothly here. The physics is exactly the same, and Max is one click away.', 'ok'); }
   }
 
+  // ---------- light in rooms ----------
+  // what the light meets: every part as boxes, glass as next to nothing, leaves as half
+  const SEE: Record<string, number> = { glass: 0.12, float: 0.12, acrylic: 0.12, leaf: 0.45, cloth: 0.9 };
+  function shades(): Float32Array {
+    const out: number[] = []; const put = (o: Part, c: ArrayLike<number>, q: Quat | null, h: ArrayLike<number>, op: number) => { PS.set(c[0], c[1], c[2]).applyQuaternion(QT.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w)); out.push(o.wp[0] + PS.x, o.wp[1] + PS.y, o.wp[2] + PS.z); if (q) QT.multiply(qa.set(q.x, q.y, q.z, q.w)); for (let k = 0; k < 3; k++) { va.set(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(QT); out.push(va.x, va.y, va.z); } out.push(h[0], h[1], h[2], op); };
+    const cell = (o: Part, vs: Vec3[], home: Vec3, mat: string) => { const a = [9e9, 9e9, 9e9], b = [-9e9, -9e9, -9e9]; for (const v of vs) for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], v[k]); b[k] = Math.max(b[k], v[k]); } put(o, [(a[0] + b[0]) / 2 - home[0], (a[1] + b[1]) / 2 - home[1], (a[2] + b[2]) / 2 - home[2]], null, [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2], SEE[mat] ?? 1); };
+    for (const o of sim.objects) {
+      if (o.ghost || Math.max(o.half[0], o.half[1], o.half[2]) < 0.12) continue;
+      if (isChunk(o)) for (const c of o.cells) cell(o, c.s.v, o.home, c.mat ?? '');
+      else if (!isMember(o) && o.kit && !o.car) for (const c of o.kit.cells) cell(o, c.s.v, [0, 0, 0], c.mat ?? '');
+      else {
+        const op = isMember(o) && KINDS[o.kind].skin.glass ? 0.12 : 1; for (const f of o.feel) {
+          if (!f.v || f.v.length < 5 || Math.max(f.h[0], f.h[1], f.h[2]) < 0.3) { put(o, f.c, f.q, f.h, op); continue; }
+          // anything that is not a box, such as a gable, goes in as a pile of slices along its middle side
+          const V = f.v, a = [0, 1, 2].map((k) => Math.min(...V.map((v) => v[k]))), b = [0, 1, 2].map((k) => Math.max(...V.map((v) => v[k]))), ax = [0, 1, 2].sort((p, q) => (b[q] - a[q]) - (b[p] - a[p]))[1], n = Math.min(24, Math.ceil((b[ax] - a[ax]) / 0.12));
+          for (let i = 0; i < n; i++) {
+            const y = a[ax] + (b[ax] - a[ax]) * (i + 0.5) / n, lo = [9e9, 9e9, 9e9], hi = [-9e9, -9e9, -9e9]; for (let p = 0; p < V.length; p++) for (let q = p; q < V.length; q++) { const u = V[p][ax] - y, w = V[q][ax] - y; if (u * w > 0 || u === w) continue; const t = u / (u - w); for (let k = 0; k < 3; k++) { const x = V[p][k] + (V[q][k] - V[p][k]) * t; lo[k] = Math.min(lo[k], x); hi[k] = Math.max(hi[k], x); } }
+            if (lo[0] > hi[0]) continue; lo[ax] = y - (b[ax] - a[ax]) / n / 2; hi[ax] = y + (b[ax] - a[ax]) / n / 2; put(o, [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2), null, [0, 1, 2].map((k) => (hi[k] - lo[k]) / 2), op);
+          }
+        }
+      }
+    } return Float32Array.from(out);
+  }
+  function stirred() { let s = sim.objects.length; for (const o of sim.objects) { if (o.ghost || Math.max(o.half[0], o.half[1], o.half[2]) < 0.2) continue; s = (s * 31 + o.id * 7 + Math.round(o.wp[0] * 14) * 3 + Math.round(o.wp[1] * 14) * 5 + Math.round(o.wp[2] * 14) * 11) % 2147483647; } return s; }
+  let used = 1;                                              // how far the eye has opened to the dark of a room
+  function seeRooms(dt: number) {
+    const at = sun.target.position; light.work(stirred(), shades, [sun.position.x - at.x, sun.position.y - at.y, sun.position.z - at.z], performance.now() / 1000, quality === 'max');
+    const e = camera.matrixWorld.elements, [v, here] = light.meter([camera.position.x, camera.position.y, camera.position.z], [-e[8], -e[9], -e[10]], [e[4], e[5], e[6]], 0.72 * Math.tan(camera.fov * Math.PI / 360)); used += (Math.min(quality === 'max' ? 6 : 8, Math.pow(v, -0.3 - (quality === 'max' ? 0.56 : 0.78) * Math.min(1, Math.max(0, (0.95 - here) / 0.3)))) - used) * Math.min(1, dt * 2.6);
+  }
+
   // ---------- frame loop ----------
   function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
   const sizeWatch = new ResizeObserver(resize); sizeWatch.observe(canvas);
@@ -1149,7 +1188,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (const l of s.links) { const k = sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len, l.t, l.wide); k.Tcap = l.T; k.Vcap = l.V; }
   }
   function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
-  function simulate(kind: HazardKind, level: number, heading: number) {
+  function simulate(kind: HazardKind, level: number, heading = 0) {
     if (sim.hazard && hazard) { hazard.stop(); sim.hazard = null; }
     if (sim.frozen) sim.setFrozen(false);
     // it is aimed at the selected part, or else at the biggest thing that has been built
@@ -1213,12 +1252,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       });
     }
     if (post) post();
+    seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     if (effects.plain()) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air());
+    renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1241,7 +1282,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };

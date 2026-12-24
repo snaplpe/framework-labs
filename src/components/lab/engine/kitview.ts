@@ -29,7 +29,7 @@ const CORE: Record<string, Finish> = {
   oak: { t: 'wood_broken', c: 0xd9b88c, r: 1 }, timber: { t: 'wood_broken', c: 0xffffff, r: 1 }, plywood: { t: 'wood_broken', c: 0xe6cfa4, r: 1 }, chipboard: { t: 'wood_broken', c: 0xc7a878, r: 1.1 }, mdf: { c: 0xb08a5e, r: 0.95 }, foam: { t: 'foam_broken', c: 0xefe2b4, r: 1 }, ceramic: { t: 'gypsum_broken', c: 0xfffdf8, r: 0.9 }, brick: { t: 'brick_broken', c: 0xffffff, r: 1 }, clay: { t: 'clay_broken', c: 0xffffff, r: 1 }, precast: { t: 'concrete_broken', c: 0xffffff, r: 1 }, concrete: { t: 'concrete_broken', c: 0xffffff, r: 1 }, granite: { t: 'granite_broken', c: 0xffffff, r: 1 }, gypsum: { t: 'gypsum_broken', c: 0xffffff, r: 1 }, castiron: { t: 'ironcast', c: 0x7b7d80, r: 1, m: 0.7 }, glass: { c: 0x8fc9b8, r: 0.08, m: 0.62, k: 'glass' }, float: { c: 0x7fc0ac, r: 0.06, m: 0.66, k: 'glass' }, acrylic: { c: 0xe8f1f4, r: 0.12, m: 0.5, k: 'glass' }, paper: { t: 'paper', c: 0xffffff, r: 1 }, soil: { t: 'soil', c: 0xffffff, r: 1 }, pvc: { c: 0x3a3c3f, r: 0.6 } };
 const RAGGED: Record<string, [number, number]> = { oak: [0.022, 26], timber: [0.026, 24], plywood: [0.012, 34], chipboard: [0.008, 40], mdf: [0.004, 40], foam: [0.012, 20], paper: [0.008, 30] };        // how far a break wanders, m, and how quickly
 
-export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; ready: (name: string) => void }) {
+export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; ready: (name: string) => void; light: (sh: { uniforms: Record<string, unknown>; fragmentShader: string }) => void }) {
   let quality: Quality = 'max'; const models = new Map<string, Model>(), asked = new Set<string>(), geos = new Map<string, KitGeo>(), mats = new Map<string, THREE_NS.Material>(), clock = { value: 0 };
 
   // ---------- models ----------
@@ -113,11 +113,11 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
         #endif` : ''}`);
       // glass: a little of its own colour, and on top of that, undimmed, whatever it mirrors
       if (k === 'glass') put('opaque_fragment', 'float rim = smoothstep( 0.3, 0.9, vSurf.z ); float own = mix( clamp( vSurf.y, 0.0, 1.0 ), 0.7, rim ); vec3 shine = reflectedLight.directSpecular + reflectedLight.indirectSpecular; outgoingLight = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) * own + shine; gl_FragColor = vec4( outgoingLight, clamp( own + ( 1.0 - own ) * max( shine.r, max( shine.g, shine.b ) ) * 0.6, 0.0, 1.0 ) * opacity );');
-      sh.fragmentShader = f; if (rig) ride(sh, rig, k);
+      sh.fragmentShader = f; env.light(sh as never); if (rig) ride(sh, rig, k);
     }; m.customProgramCacheKey = () => `kit|${k}${rig ? '|car' : ''}`;
   }
   function material(key: string, ghost = false, rig: Rig | null = null): THREE_NS.Material {
-    const store = rig ? rig.mats : mats, id = `${key}|${quality}|${ghost ? 1 : 0}`, had = store.get(id); if (had) return had; const [t, k, name] = key.split('|'), see = { transparent: ghost, opacity: ghost ? 0.5 : 1 };
+    const store = rig ? rig.mats : mats, id = `${key}|${quality}|${ghost ? 1 : 0}`, had = store.get(id); if (had) return had; const [t, k, name] = key.split('|'), see = { transparent: ghost, opacity: ghost ? 0.5 : 1, shadowSide: THREE.DoubleSide };
     if (k === 'flame') { const m = flame(ghost); store.set(id, m); return m; }
     const m = k === 'coat' || k === 'paint' ? new THREE.MeshPhysicalMaterial({ clearcoat: 1, clearcoatRoughness: 0.05, ...see }) : new THREE.MeshStandardMaterial(see); m.metalness = 1; m.roughness = 1; m.envMapIntensity = 1.15;
     if (k === 'leaf') { m.side = THREE.DoubleSide; m.shadowSide = THREE.DoubleSide; }
