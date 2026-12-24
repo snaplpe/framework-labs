@@ -17,11 +17,12 @@ interface Kernel { memory: WebAssembly.Memory; init(nx: number, ny: number, dx: 
 let kernel: WebAssembly.Module | null = null;
 const bytes = (b64: string) => { const s = atob(b64), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
 
-export interface WaterSpec { centre: Vec3; dir: Vec3; floor: number; rho: number; mud?: { turb: number; mu: number; plastic: number }; volume(o: Part): number; up?: number; down?: number; across?: number; cell?: number }
+export interface WaterSpec { centre: Vec3; dir: Vec3; floor: number; rho: number; mud?: { turb: number; mu: number; plastic: number }; volume(o: Part): number; ragged?: number; sea?: boolean; up?: number; down?: number; across?: number; cell?: number }
 // what the page draws: the grid, and its surface, speeds and foam as they are now
 export interface Water {
   nx: number; ny: number; dx: number; s0: number; t0: number; centre: Vec3; dir: Vec3; side: Vec3; floor: number;
   eta: Float32Array; U: Float32Array; V: Float32Array; foam: Float32Array; zb: Float32Array;
+  sea: boolean;                                                 // sea water, not a river's
   hits: { p: Vec3; n: Vec3; v: number; h: number }[];           // where it is breaking against something, for the spray
   frame(dt: number, now: (t: number) => { h: number; u: number; foam: number; far: number; side: number }): void;
   at(x: number, z: number): { eta: number; h: number; u: number; v: number; foam: number };
@@ -32,7 +33,7 @@ interface Bar { o: Part; lo: number; hi: number; open: number }
 export function createWater(sim: Sim, w: WaterSpec): Water {
   if (!kernel) kernel = new WebAssembly.Module(bytes(WATER_WASM)); const K = new WebAssembly.Instance(kernel, {}).exports as unknown as Kernel;
   const dx = w.cell ?? 0.4, up = w.up ?? 30, nx = Math.round((up + (w.down ?? 26)) / dx), ny = Math.round((w.across ?? 44) / dx), N = nx * ny, s0 = -up, t0 = -ny * dx / 2, { dir, centre, floor, rho } = w, side: Vec3 = [-dir[2], 0, dir[0]];
-  K.init(nx, ny, dx); const F = (i: number) => new Float32Array(K.memory.buffer, K.where(i), N), eta = F(0), zb = F(3), bx = F(4), by = F(5), gx = F(6), gy = F(7), svx = F(8), svy = F(9), svk = F(10), foam = F(11), U = F(16), V = F(17);
+  K.init(nx, ny, dx); const F = (i: number) => new Float32Array(K.memory.buffer, K.where(i), N), eta = F(0), zb = F(3), bx = F(4), by = F(5), gx = F(6), gy = F(7), svx = F(8), svy = F(9), svk = F(10), foam = F(11), U = F(16), V = F(17), row = new Float32Array(K.memory.buffer, K.where(18), ny);
   if (w.mud) K.ground(0.0016, w.mud.turb, w.mud.mu, w.mud.plastic); else K.ground(0.0009, 0, 0, 0);
   const was = new Float32Array(N), wet = new Map<Part, number>(), sOf = (x: number, z: number) => (x - centre[0]) * dir[0] + (z - centre[2]) * dir[2] - s0, tOf = (x: number, z: number) => (x - centre[0]) * side[0] + (z - centre[2]) * side[2] - t0;
   const xz = (s: number, t: number): [number, number] => [centre[0] + dir[0] * (s + s0) + side[0] * (t + t0), centre[2] + dir[2] * (s + s0) + side[2] * (t + t0)];
@@ -81,7 +82,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
         if (Math.abs(f) < 1) continue; const y = clamp(my / f, Math.max(lo, 0), Math.max(lo + 0.02, Math.min(hi, Math.max(e1, e2)))); give(b.o, [x, floor + y, z], [d[0] * f, 0, d[2] * f]); out.push += Math.abs(f);
       }
       // where it runs into something and throws spray
-      const un = a ? V[m] : U[m], ub = a ? -V[k] : -U[k], v = Math.max(un, ub), h = un > ub ? e1 - zb[m] : e2 - zb[k], rise = un > ub ? (eta[m] - was[m]) : (eta[k] - was[k]); if (v > 1.2 && h > 0.05 && rise > 0) out.hits.push({ p: [x, floor + (un > ub ? e1 : e2), z], n: un > ub ? [-d[0], 0, -d[2]] : [d[0], 0, d[2]], v, h });
+      const un = a ? V[m] : U[m], ub = a ? -V[k] : -U[k], v = Math.max(un, ub), h = un > ub ? e1 - zb[m] : e2 - zb[k], rise = un > ub ? (eta[m] - was[m]) : (eta[k] - was[k]); let top = -1; for (const b of l) if (alive.has(b.o)) top = Math.max(top, b.hi - floor); if (v > 1.2 && h > 0.05 && rise > 0 && top > (un > ub ? e1 : e2) - 0.25) out.hits.push({ p: [x, floor + (un > ub ? e1 : e2), z], n: un > ub ? [-d[0], 0, -d[2]] : [d[0], 0, d[2]], v, h });
     }); out.high += (high - out.high) * 0.1;
   }
   function carry(dt: number) {
@@ -114,9 +115,10 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
     }
   }
   const out: Water = {
-    nx, ny, dx, s0, t0, centre, dir, side, floor, eta, U, V, foam, zb, hits: [], afloat: 0, push: 0, high: 0, time: 0,
+    nx, ny, dx, s0, t0, centre, dir, side, floor, eta, U, V, foam, zb, sea: !!w.sea, hits: [], afloat: 0, push: 0, high: 0, time: 0,
     frame(dt, now) {
-      out.time += dt; if (count++ % 3 === 0) place(); was.set(eta); const e = now(out.time); K.edges(e.h, e.u, e.foam, e.far, e.side); K.step(dt, 14); press(); carry(dt);
+      out.time += dt; if (count++ % 3 === 0) place(); was.set(eta); const e = now(out.time), a = w.ragged ?? 0, t = out.time; if (a) for (let j = 0; j < ny; j++) { const y = j * dx; row[j] = 1 + a * (0.5 * Math.sin(0.31 * y + 1.1 * t) + 0.35 * Math.sin(0.83 * y - 1.7 * t + 2) + 0.25 * Math.sin(1.9 * y + 2.6 * t + 4)); }      // no wave comes in dead straight
+      K.edges(e.h, e.u, e.foam, e.far, e.side); K.step(dt, 14); press(); carry(dt);
     },
     at(x, z) { const s = sOf(x, z), t = tOf(x, z), k = cell(s, t), e = mix(eta, s, t); return { eta: e, h: Math.max(0, e - zb[k]), u: mix(U, s, t), v: mix(V, s, t), foam: mix(foam, s, t) }; },
   };

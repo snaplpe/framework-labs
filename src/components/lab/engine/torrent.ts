@@ -24,10 +24,13 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U);
       sh.vertexShader = `uniform sampler2D tA, tB; uniform vec4 grid; uniform vec2 mid, along; uniform float floorY, time, mud; varying vec2 vST; varying float vDeep;
-        ${sh.vertexShader}`.replace('#include <begin_vertex>', `vST = position.xz; vec2 q = (position.xz - grid.xy) * grid.zw; vec4 a = texture2D(tA, q), b = texture2D(tB, q); float sp = length(b.xy);
+        ${sh.vertexShader}`.replace('#include <begin_vertex>', `vST = position.xz; vec2 q = (position.xz - grid.xy) * grid.zw; vec4 a = texture2D(tA, q), b = texture2D(tB, q); float sp = length(b.xy); vec2 g = grid.zw * 0.4;
+        a.r = 0.4 * a.r + 0.15 * (texture2D(tA, q + vec2(g.x, 0.0)).r + texture2D(tA, q - vec2(g.x, 0.0)).r + texture2D(tA, q + vec2(0.0, g.y)).r + texture2D(tA, q - vec2(0.0, g.y)).r);
         // short waves ride on it, bigger where it runs faster
         float ph = time * 2.2, w = (0.012 + 0.006 * min(sp, 9.0)) * min(1.0, a.g * 1.6) * (1.0 - 0.8 * mud); vec2 m = position.xz - b.xy * time * 0.0;
         float lift = w * (sin(m.x * 2.1 - ph * 1.7 + m.y * 0.7) + 0.7 * sin(m.x * 1.1 - ph + m.y * 2.3) + 0.5 * sin(m.x * 4.3 - ph * 2.9 - m.y * 1.9));
+        // where it is breaking it heaps up and tumbles
+        vec2 r = position.xz - b.xy * 0.5 * time; float tum = sin(r.x * 3.1 + 1.7 * sin(r.y * 1.3 + time * 2.0)) * sin(r.y * 2.7 + 1.9 * sin(r.x * 0.9 - time * 2.6)) + 0.6 * sin(r.x * 6.3 + r.y * 4.1 + time * 6.0) * sin(r.y * 7.7 - time * 4.3); lift += (1.0 - mud * 0.6) * 0.20 * a.b * a.b * min(a.g, 1.6) * tum;
         vec2 wp = mid + along * position.x + vec2(-along.y, along.x) * position.z; vDeep = a.g; vec3 transformed = vec3(wp.x, floorY + a.r + lift * step(0.02, a.g), wp.y);`);
       sh.fragmentShader = `uniform sampler2D tA, tB, tSkin; uniform vec4 grid; uniform vec2 along; uniform float time, mud, silt; varying vec2 vST; varying float vDeep; float gFoam; vec3 gFlowN;
         ${sh.fragmentShader}`
@@ -39,11 +42,11 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
         vec3 s0 = mix(texture2D(tSkin, (vST - o0) * 0.17).rgb, texture2D(tSkin, (vST - o1) * 0.17 + 0.37).rgb, k), s1 = mix(texture2D(tSkin, (vST - o0 * 0.8) * 0.052 + vec2(0.0, time * 0.006)).rgb, texture2D(tSkin, (vST - o1 * 0.8) * 0.052 + 0.71).rgb, k), s2 = mix(texture2D(tSkin, (vST - o0) * 0.6).rgb, texture2D(tSkin, (vST - o1) * 0.6 + 0.13).rgb, k);
         float rough = (0.35 + 0.10 * min(sp, 8.0)) * smoothstep(0.0, 0.25, a.g); vec2 rip = ((s0.xy - 0.5) * 1.1 + (s1.xy - 0.5) * 1.3 + (s2.xy - 0.5) * 0.5) * rough * (1.0 - 0.55 * mud);
         vec2 lean = clamp(slope, -2.5, 2.5) - rip; vec2 lw = along * lean.x + vec2(-along.y, along.x) * lean.y; gFlowN = normalize(vec3(-lw.x, 1.0, -lw.y));
-        float lace = mix(s0.b, s2.b, 0.35), f = a.b * (1.0 - mud), rim = smoothstep(0.10, 0.0, a.g) * smoothstep(0.4, 2.0, sp) * 0.6; f = max(f, rim); gFoam = smoothstep(lace - 0.10, lace + 0.16, f * 1.15) * smoothstep(0.02, 0.12, f);
+        float lace = mix(s0.b, s2.b, 0.35), f = a.b * (1.0 - mud), rim = smoothstep(0.10, 0.0, a.g) * smoothstep(0.4, 2.0, sp) * 0.6 * (1.0 - mud); f = max(f, rim); gFoam = smoothstep(lace - 0.06, lace + 0.16, f * 0.80) * smoothstep(0.02, 0.12, f) * (0.80 + 0.20 * s1.b);
         // the water itself: thick with silt, paler where it is churned up or shallow; mud: dull, streaked and full of stones
         vec3 river = mix(vec3(0.235, 0.175, 0.095), vec3(0.105, 0.080, 0.045), smoothstep(0.1, 2.0, a.g)), sea = mix(vec3(0.115, 0.118, 0.095), vec3(0.030, 0.038, 0.036), smoothstep(0.1, 3.5, a.g)); vec3 body = mix(river, sea, silt); body *= 0.82 + 0.5 * s1.b; body = mix(body, vec3(0.30, 0.27, 0.21), 0.35 * smoothstep(0.15, 0.9, a.b));
         float grit = smoothstep(0.55, 0.75, s0.b) * 0.35 + smoothstep(0.62, 0.7, s2.b) * 0.3; body = mix(body, vec3(0.150, 0.108, 0.070) * (0.75 + 0.6 * s1.b + 0.5 * grit), mud);
-        diffuseColor.rgb = mix(body, vec3(0.80, 0.79, 0.75) * (0.82 + 0.2 * s2.b), gFoam); float clear = 1.0 - exp(-a.g * mix(9.0, 60.0, mud)); diffuseColor.a = max(clear, gFoam * smoothstep(0.006, 0.03, a.g)) * smoothstep(0.006, 0.018, a.g);`)
+        diffuseColor.rgb = mix(body, vec3(0.72, 0.71, 0.67) * (0.62 + 0.55 * (1.0 - s2.b)), gFoam); float clear = 1.0 - exp(-a.g * mix(9.0, 60.0, mud)); diffuseColor.a = max(clear, gFoam * smoothstep(0.006, 0.03, a.g)) * smoothstep(0.006, 0.018, a.g);`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(0.09, 0.62, mud), 0.85, gFoam);')
         .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gFlowN, 0.0)).xyz) * (gl_FrontFacing ? 1.0 : -1.0);');
     };
@@ -77,12 +80,15 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
   function fly(dt: number) {
     n = 0; for (let i = 0; i < live.length; i++) { const p = live[i]; p.t += dt; if (p.t >= p.life) continue; const drag = Math.exp(-0.9 * dt); p.vx *= drag; p.vz *= drag; p.vy = p.vy * drag - 9.81 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; const k = p.t / p.life, s = p.size * (0.55 + 1.3 * Math.sqrt(k)), j = 4 * n; off[j] = p.x; off[j + 1] = p.y + 0.2 * s; off[j + 2] = p.z; off[j + 3] = s; look[j] = p.spin; look[j + 1] = p.form; look[j + 2] = p.a * Math.min(1, k * 9) * (1 - k) * (1 - 0.4 * k); look[j + 3] = 1 + 0.05 * Math.abs(p.vy); live[n++] = p; } live.length = n; quad.instanceCount = n; iOff.needsUpdate = iLook.needsUpdate = true; spray.visible = n > 0;
   }
+  const early = setTimeout(() => { skin ??= wrap(loader.load(`${o.base}/water_skin.webp`)); drop ??= loader.load(`${o.base}/splash.webp`); }, 1500);        // there before anybody asks for a flood
   return {
     update(flow, dt, mud, ground) {
       if (flow !== now) { clean(); now = flow; if (flow) { build(flow); owed = 0; } } if (!flow) { if (live.length) fly(dt); return; }
-      clock += dt; U.time.value = clock; U.mud.value = mud ? 1 : 0; let top = 0; for (let k = 0; k < flow.eta.length; k += 11) top = Math.max(top, flow.eta[k]); U.silt.value = Math.max(U.silt.value * (flow.time < 0.1 ? 0 : 1), Math.min(1, Math.max(0, (top - 2.6) / 2.4))); U.floorY.value = flow.floor + ground[1]; load(flow);
+      clock += dt; U.time.value = clock; U.mud.value = mud ? 1 : 0; U.silt.value = flow.sea ? 1 : 0; U.floorY.value = flow.floor + ground[1]; load(flow);
+      // the camera under water sees a few metres of murk
+      const c = o.camera.position, w = flow.at(c.x, c.z); if (w.h > 0.05 && c.y < flow.floor + w.eta) { const f = scene.fog as THREE_NS.Fog, k = mud ? 0x2a1f14 : flow.sea ? 0x20261f : 0x3a2f1c; f.color.setHex(k); f.near = 0.05; f.far = mud ? 0.6 : 5; (scene.background as THREE_NS.Color).setHex(k); }
       drop ??= loader.load(`${o.base}/splash.webp`); sprayMat.uniforms.tDrop.value = drop; if (mud) (sprayMat.uniforms.light.value as THREE_NS.Color).setRGB(0.24, 0.18, 0.12); else (sprayMat.uniforms.light.value as THREE_NS.Color).setRGB(0.8, 0.8, 0.79); if (dt > 0) spatter(flow, dt, mud); fly(dt);
     },
-    dispose() { clean(); scene.remove(spray); quad.dispose(); sprayMat.dispose(); skin?.dispose(); drop?.dispose(); },
+    dispose() { clearTimeout(early); clean(); scene.remove(spray); quad.dispose(); sprayMat.dispose(); skin?.dispose(); drop?.dispose(); },
   };
 }

@@ -18,12 +18,12 @@ EXPORT(alloc) void *alloc(u32 bytes) { if (!brk) brk = (u32)&__heap_base; brk = 
 EXPORT(reset) void reset(void) { brk = 0; }
 static inline f32 absf(f32 x) { return __builtin_fabsf(x); } static inline f32 maxf(f32 a, f32 b) { return a > b ? a : b; } static inline f32 minf(f32 a, f32 b) { return a < b ? a : b; } static inline f32 sq(f32 x) { return __builtin_sqrtf(x); }
 static int nx, ny; static f32 dx, *eta, *hu, *hv, *zb, *bx, *by, *gx, *gy, *svx, *svy, *svk, *foam;            // the state and what is in it
-static f32 *e0, *u0, *v0, *f0, *fh, *fu, *fv, *ff, *gh, *gu, *gv, *gf, *pl, *pr, *ql, *qr, *U, *V;             // work: the state before the step, the fluxes, the levels either side of every line, speeds
+static f32 *e0, *u0, *v0, *f0, *fh, *fu, *fv, *ff, *gh, *gu, *gv, *gf, *pl, *pr, *ql, *qr, *U, *V, *band;       // work: the state before the step, the fluxes, the levels either side of every line, speeds; band: how much stronger or weaker the flow comes in, row by row
 static f32 fric = 0.0009f, turb = 0, mu = 0, yield = 0, dry = 1e-3f;                                             // the bed's roughness (Manning's n, squared); for mud: turbulent (Voellmy, 1/xi), sliding and plastic friction
 #define N (nx * ny)
 EXPORT(init) f32 *init(int a, int b, f32 d) {
-  reset(); nx = a; ny = b; dx = d; f32 **all[] = {&eta, &hu, &hv, &zb, &bx, &by, &gx, &gy, &svx, &svy, &svk, &foam, &pl, &pr, &ql, &qr, &U, &V, &e0, &u0, &v0, &f0, &fh, &fu, &fv, &ff, &gh, &gu, &gv, &gf};
-  f32 *first = 0; for (u32 i = 0; i < sizeof all / sizeof *all; i++) { *all[i] = alloc((u32)(N + 16) * 4); if (!i) first = eta; f32 *p = *all[i]; f32 x = all[i] == &bx || all[i] == &by ? -1e3f : 0; for (int k = 0; k < N + 16; k++) p[k] = x; } return first;
+  reset(); nx = a; ny = b; dx = d; f32 **all[] = {&eta, &hu, &hv, &zb, &bx, &by, &gx, &gy, &svx, &svy, &svk, &foam, &pl, &pr, &ql, &qr, &U, &V, &e0, &u0, &v0, &f0, &fh, &fu, &fv, &ff, &gh, &gu, &gv, &gf, &band};
+  f32 *first = 0; for (u32 i = 0; i < sizeof all / sizeof *all; i++) { *all[i] = alloc((u32)(N + 16) * 4); if (!i) first = eta; f32 *p = *all[i]; f32 x = all[i] == &bx || all[i] == &by ? -1e3f : all[i] == &band ? 1 : 0; for (int k = 0; k < N + 16; k++) p[k] = x; } return first;
 }
 EXPORT(ground) void ground(f32 n2g, f32 voellmy, f32 slope, f32 plastic) { fric = n2g; turb = voellmy; mu = slope; yield = plastic; }
 static inline f32 lim(f32 a, f32 b) { if (a * b <= 0) return 0; f32 c = .5f * (a + b), m = 1.3f * minf(absf(a), absf(b)); m = minf(m, absf(c)); return c < 0 ? -m : m; }       // slopes no steeper than either side allows
@@ -64,7 +64,7 @@ static f32 inH = 0, inU = 0, inC = 0, holdL = -1, holdS = -1;
 EXPORT(edges) void edges(f32 h, f32 u, f32 c, f32 far, f32 side) { inH = h; inU = u; inC = c; holdL = far; holdS = side; }
 static void add(f32 r) {
   for (int j = 0; j < ny; j++) {
-    int row = j * nx, k = row, e = row + nx - 1; Flux A = line(zb[k] + inH, inU, 0, inC, zb[k], eta[k], U[k], V[k], foam[k], zb[k], -1e3f, 0), B = line(eta[e], U[e], V[e], foam[e], zb[e], holdL >= 0 ? holdL : eta[e], U[e], V[e], foam[e], zb[e], -1e3f, 0);
+    int row = j * nx, k = row, e = row + nx - 1; Flux A = line(zb[k] + inH * band[j], inU * (.5f + .5f * band[j]), 0, inC, zb[k], eta[k], U[k], V[k], foam[k], zb[k], -1e3f, 0), B = line(eta[e], U[e], V[e], foam[e], zb[e], holdL >= 0 ? holdL : eta[e], U[e], V[e], foam[e], zb[e], -1e3f, 0);
     for (int i = 0; i < nx; i++) {
       k = row + i; f32 hl = i ? fh[k] : A.h, ul = i ? fu[k] : A.u, vl = i ? fv[k] : A.v, cl = i ? ff[k] : A.c, pp = i ? pr[k] : A.pr, hr = i < nx - 1 ? fh[k + 1] : B.h, ur = i < nx - 1 ? fu[k + 1] : B.u, vr = i < nx - 1 ? fv[k + 1] : B.v, cr = i < nx - 1 ? ff[k + 1] : B.c, pq = i < nx - 1 ? pl[k + 1] : B.pl;
       f32 hd, ud, vd, cd, qp, hu_, uu, vu, cu, qq; Flux C;
@@ -85,10 +85,10 @@ static void slow(f32 dt) {
 }
 // White water is made where the surface is steep and rising, where the flow is torn, and at a front running over dry ground; it fades as the bubbles come out
 static void whiten(f32 dt) {
-  f32 fade = 1 - dt / 3.2f; for (int j = 1; j < ny - 1; j++) for (int i = 1; i < nx - 1; i++) {
+  f32 fade = 1 - dt / 2.4f; for (int j = 1; j < ny - 1; j++) for (int i = 1; i < nx - 1; i++) {
     int k = j * nx + i; f32 h = eta[k] - zb[k]; if (h < .01f) { foam[k] = 0; continue; } f32 ex = (eta[k + 1] - zb[k + 1] > dry && eta[k - 1] - zb[k - 1] > dry) ? (eta[k + 1] - eta[k - 1]) / (2 * dx) : 0, ey = (eta[k + nx] - zb[k + nx] > dry && eta[k - nx] - zb[k - nx] > dry) ? (eta[k + nx] - eta[k - nx]) / (2 * dx) : 0;
-    f32 steep = sq(ex * ex + ey * ey), up = (eta[k] - e0[k]) / dt, cv = -(U[k + 1] - U[k - 1] + V[k + nx] - V[k - nx]) / (2 * dx), sh = absf(U[k + nx] - U[k - nx]) / (2 * dx) + absf(V[k + 1] - V[k - 1]) / (2 * dx), sp = sq(U[k] * U[k] + V[k] * V[k]), front = (eta[k + 1] - zb[k + 1] <= dry || eta[k - 1] - zb[k - 1] <= dry || eta[k + nx] - zb[k + nx] <= dry || eta[k - nx] - zb[k - nx] <= dry) ? 1.5f * minf(1, sp / 3) : 0;
-    f32 make = maxf(0, steep - .28f) * 3.f + maxf(0, up - .5f) * .8f + maxf(0, cv - .9f) * .6f + maxf(0, sh - 1.1f) * .28f * minf(1, sp / 2) + front; foam[k] = minf(1, foam[k] * fade + dt * make);
+    f32 steep = sq(ex * ex + ey * ey), up = (eta[k] - e0[k]) / dt, cv = -(U[k + 1] - U[k - 1] + V[k + nx] - V[k - nx]) / (2 * dx), sh = absf(U[k + nx] - U[k - nx]) / (2 * dx) + absf(V[k + 1] - V[k - 1]) / (2 * dx), sp = sq(U[k] * U[k] + V[k] * V[k]), front = (eta[k + 1] - zb[k + 1] <= dry || eta[k - 1] - zb[k - 1] <= dry || eta[k + nx] - zb[k + nx] <= dry || eta[k - nx] - zb[k - nx] <= dry) ? 2.2f * minf(1, sp / 3) : 0;
+    f32 make = minf(2.5f, maxf(0, steep - .32f) * 2.6f + maxf(0, up - 1.2f) * .16f + maxf(0, cv - 1.8f) * .18f + maxf(0, sh - 1.6f) * .14f * minf(1, sp / 2) + front); foam[k] = minf(.92f, foam[k] * fade + dt * make * (1.f - foam[k]) * 1.4f);
   }
 }
 EXPORT(fastest) f32 fastest(void) { f32 m = .1f; for (int k = 0; k < N; k++) { f32 h = eta[k] - zb[k]; if (h > dry) m = maxf(m, maxf(absf(U[k]), absf(V[k])) + sq(G * h)); } return m; }
@@ -100,4 +100,4 @@ EXPORT(step) int step(f32 T, int most) {
     slow(dt); speeds(); whiten(dt); T -= dt; n++;
   } return n;
 }
-EXPORT(where) f32 *where(int i) { f32 *a[] = {eta, hu, hv, zb, bx, by, gx, gy, svx, svy, svk, foam, pl, pr, ql, qr, U, V}; return a[i]; }
+EXPORT(where) f32 *where(int i) { f32 *a[] = {eta, hu, hv, zb, bx, by, gx, gy, svx, svy, svk, foam, pl, pr, ql, qr, U, V, band}; return a[i]; }

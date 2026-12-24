@@ -212,8 +212,7 @@ export function createEffects(THREE: T3, env: Env) {
     for (const ev of sim.events) {                           // the view empties this list every frame, after us
       const e = ev as SimEvent & { point?: Vec3 };
       if (!e.point) continue;
-      if (e.type === 'fracture' || e.type === 'unlink' || e.type === 'crush') dust(e.point, e.type === 'unlink' ? 3 : 9);
-      if (e.type === 'shatter') dust(e.point, 6, 0.5, [0.8, 0.86, 0.9]);
+      if ((e.type === 'smash' || e.type === 'crush') && !run?.flow) dust(e.point, 4);
       if (e.type === 'strike') {                              // lightning: the bolt, the flash, and what it throws up
         flash = 1; boltLife = 0.22;
         const a = boltGeo.attributes.position as THREE_NS.BufferAttribute; let x = e.point[0] + rr(-6, 6), z = e.point[2] + rr(-4, 4);
