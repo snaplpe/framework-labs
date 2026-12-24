@@ -159,7 +159,7 @@ def potted_tree(K):
 
 @kit('hedge', (1.589, 0.995, 0.599), carry=2000, label='Hedge', made='Clipped box, planted')
 def hedge(K):
-    r = np.random.default_rng(9); W, H, D = 1.52, 0.955, 0.53; n = 5; R = K.p('roots', 'soil', 46); R.add(box((W * 0.94, 0.07, D * 0.80), 0.02, 3, div=(16, 1, 6)).bend(lambda p: p + 0.012 * noise(p, 12, 2)[..., None] * (0, 1, 1)).move(0, 0.035, 0), 'soil'); one = leaf(1, 0.55, 0.15, 0.25, 2); prev = None
+    r = np.random.default_rng(9); W, H, D = 1.52, 0.955, 0.53; n = 5; R = K.p('roots', 'soil', 46); R.add(box((W * 0.94, 0.07, D * 0.80), 0.02, 3, div=(16, 1, 6)).bend(lambda p: p + 0.012 * noise(p, 12, 2)[..., None] * (0, 1, 1)).move(0, 0.035, 0), 'soil', box((W * 0.94, 0.07, D * 0.80), 0, 0).move(0, 0.030, 0)); one = leaf(1, 0.55, 0.15, 0.25, 2); prev = None
     for i in range(n):
         b = K.p(f'bush_{i}', 'leaf', 5.5); w = W / n; x0 = -W / 2 + w * (i + 0.5); b.add(box((w + 0.012, H - 0.10, D - 0.05), 0.05, 4, div=(4, 8, 4)).bend(lambda p: p + 0.016 * noise(p + (x0, 0, 0), 8, 3)[..., None] * np.sign(p)).move(x0, 0.045 + (H - 0.06) / 2, 0), 'leaf_core', box((w, H - 0.04, D), 0, 0).move(x0, 0.045 + (H - 0.04) / 2, 0)); m = 1900 if L.Q else 170; big = 1 if L.Q else 2.5; pl = [[], []]
         for _ in range(m):

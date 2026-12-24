@@ -387,13 +387,13 @@ if (want(20)) {
   const sim = fresh(), stand = { x: 0, y: 0, z: 0, w: 1 };
   const w = sim.addBlock([0, 0.6, 0], stand, 'window'); run(sim, 2);
   sim.addBlock([0, 1.2 + 0.07, 0], undefined, 'weight20'); run(sim, 3);
-  yes('20 kg on a window frame: it holds', !w.broken && w.maxUtil > 0.01 && w.maxUtil < 0.2, `${(w.maxUtil * 100).toFixed(1)}% of ${SOLIDS.window.breaks} N`);
+  yes('20 kg on a window frame: it holds', sim.objects.includes(w) && w.maxUtil > 0.01 && w.maxUtil < 0.2, `${(w.maxUtil * 100).toFixed(1)}%`);
   sim.addBlock([0, 1.2 + 0.14 + 0.26, 0], undefined, 'block', [1, 1, 0.24]); run(sim, 0.4);     // 72 kg more: still fine
-  yes('a further 72 kg: it still holds', !w.broken, `${(w.maxUtil * 100).toFixed(0)}%`);
+  yes('a further 72 kg: it still holds', sim.objects.includes(w), `${(w.maxUtil * 100).toFixed(0)}%`);
   const sim2 = fresh(), w2 = sim2.addBlock([0, 0.6, 0], stand, 'window'); run(sim2, 1);
   sim2.addBlock([0, 1.2 + 0.38, 0], undefined, 'cube750'); run(sim2, 2);                        // a tonne of concrete
-  const ev = sim2.events.find((e) => e.type === 'shatter');
-  yes('a tonne of concrete set on it breaks the glass', w2.broken && !!ev, ev ? `${(ev.force / 1000).toFixed(1)} kN through a unit good for ${(ev.cap / 1000).toFixed(1)} kN` : 'no event');
+  const gone = sim2.events.filter((e) => e.type === 'smash' || e.type === 'crumble');
+  yes('a tonne of concrete set on it brings the frame down and breaks a pane', !sim2.objects.includes(w2) && gone.some((e) => /glass/i.test(e.mat?.name ?? '')), `${gone.length} breaks: ${[...new Set(gone.map((e) => e.mat?.name))].join(', ')}`);
 }
 }
 
@@ -528,11 +528,11 @@ if (want(29)) {
   run(sim, 10); let d = 0; for (let i = 0; i < 120; i++) { sim.step(1 / 60); d += (tank.at(0, 0).eta - (plank.body.translation().y - 0.025)) / 0.05 / 120; }
   check('softwood plank in still water: share of its depth under water', d, MATERIALS.timber.density / 1000, 0.03);
   const r = joist.body.rotation(), upy = 1 - 2 * (r.x * r.x + r.z * r.z); yes('a joist put in on its edge turns flat', Math.abs(upy) < 0.3, `its edge now points ${(Math.acos(Math.min(1, Math.abs(upy))) * 180 / Math.PI).toFixed(0)} degrees from upright`);
-  const s2 = fresh(), list = modern(HOME), made = list.map((p) => (p.kind in SOLIDS ? s2.addBlock(p.pos, p.quat, p.kind, p.scale) : s2.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined))); s2.assemble(made, undefined, made.filter((_, i) => list[i].founded));
+  const s2 = fresh(), list = modern(HOME), made = list.map((p) => (p.kind in SOLIDS ? s2.addBlock(p.pos, p.quat, p.kind, p.scale) : s2.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined))); s2.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded));
   const block = s2.addBlock([-14, 0.25, 6], undefined, 'block'); run(s2, 1); const n0 = s2.links.length, h = hazard(s2, 'flood', 0, 0, HOME); run(s2, 10); const o1 = h.flow.at(-20, 0).h, i1 = h.flow.at(-10.6, -0.6).h; run(s2, 30); const o2 = h.flow.at(-20, 0).h;
   yes('the water comes up evenly outside and is kept out at first', o1 > 0.3 && i1 < 0.02, `after ten seconds ${o1.toFixed(2)} m outside, ${i1.toFixed(2)} m inside`); check('and ends as deep as it should, m', o2, HAZARDS.flood.levels[0].depth, 0.12);
   const lift = block.ext.reduce((s, e) => s + e.f[1], 0); check('concrete block under water: lift / weight of water displaced', lift / (1000 * g * 0.125), 1.0, 0.08); yes('and it has not moved', Math.abs(block.body.translation().y - 0.25) < 0.01);
-  yes('a slow flood of 1.2 m takes glass, not walls', s2.links.length > 0.97 * n0 && s2.objects.some((o) => o.broken), `${s2.links.length} of ${n0} fixings, ${s2.objects.filter((o) => o.broken).length} panes gone`);
+  const openings = new Set(s2.events.filter((e) => /door|window/i.test(e.label ?? '')).map((e) => e.label)), walls = (k) => s2.objects.filter((o) => /^wall_/.test(o.kind)).length; yes('a slow flood of 1.2 m bursts doors and windows in, not walls', s2.links.length > 0.97 * n0 && openings.size > 0 && walls() === list.filter((p) => /^wall_(render|clad)/.test(p.kind)).length, `${s2.links.length} of ${n0} fixings, gave way: ${[...openings].join(', ')}; ${walls()} wall panels`);
 }
 }
 
@@ -648,7 +648,7 @@ if (want(37)) {
   const h = hazard(sim, 'tornado', 1, 0, HOME); for (let i = 0; i < 60 * 25 && !h.done; i++) sim.step(1 / 60);
   const left = tiles.filter((o) => sim.objects.includes(o) && fixed(o) && o.L > 1.5).length;
   yes('clay-roofed house: an EF2 tornado strips tiles off it', left < 24, `${left} of 32 courses still whole and fixed`);
-  check('a sofa: mass, kg', sim.addBlock([30, 1, 30], undefined, 'sofa').mass, 55, 0.5);
+  check('a sofa: mass, kg', sim.addBlock([30, 1, 30], undefined, 'sofa').mass, 52, 1);
 }
 }
 

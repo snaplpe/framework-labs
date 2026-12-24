@@ -148,6 +148,13 @@ def physics(K, mid, sc, size, note):
         big += [(np.prod(np.maximum(b.hi() - b.lo(), 0.004)), (b.p - mid) * sc) for b in p.bulk]; big.sort(key=lambda x: -x[0]); big = [(1, q) for q in joined([P for v, P in big if v > 0.03 * big[0][0]][:16])][:8] if big else [(1, W.p)]; hulls = [reduced(P, 24 if len(big) < 3 else 18) for _, P in big]
         vol = sum(ConvexHull(h).volume for h in hulls); mass = p.mass if p.mass is not None else sum(m.vol() for _, m, _ in ms) * float(np.prod(sc)) * RHO.get(p.key, 1000); tot += mass; pcs.append(dict(n=p.name, k=p.key, m=round(float(mass), 3), split=p.split, h=hulls))
     H = [q['h'] for q in pcs]; carve([q['k'] for q in pcs], H, K.name, [q['n'] for q in pcs])
+    # little feet too small to have bodies of their own: what stands on them reaches down to the floor; and what is a hair's breadth off the floor stands on it too, or the whole thing rocks
+    low = min(h[:, 1].min() for hs in H for h in hs); gap = low + size[1] / 2
+    if gap < (0.008 if note.get('floats') else 0.036):
+        for hs in H:
+            for i, h in enumerate(hs):
+                k = (h[:, 1] < low + 0.0025) | ((h[:, 1] < low + 0.004) & (gap > 0.0008))
+                if k.any() and np.abs(h[k, 1] + size[1] / 2).max() > 1e-5: h[k, 1] = -size[1] / 2; hs[i] = reduced(h, 24)
     for q, hs in zip(pcs, H): hs = [np.round(h, 4) for h in hs]; q['h'] = [[[float(x) for x in h.ravel()], faces(h)] for h in hs]
     js = []
     for j in K.joints:
