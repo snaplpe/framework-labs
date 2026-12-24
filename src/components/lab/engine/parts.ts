@@ -626,7 +626,7 @@ export interface Skin {
   glass?: boolean;                        // see-through: `tint` is the colour of the pane
 }
 
-export interface MemberSpec { label: string; size: string; material: MaterialKey; L: number; section: Section; skin: Skin; clips?: number }   // clips: spacing of the brackets a run of it is fixed on, m
+export interface MemberSpec { label: string; size: string; material: MaterialKey; L: number; section: Section; skin: Skin; clips?: number; fix?: FixingKey }   // clips: spacing of the brackets a run of it is fixed on, m; fix: what it is always fixed with, when that is not decided by what it is made of
 
 const BARE_STEEL = 0xb4bac2, BARE_ALU = 0xd4d8dd, CUT_ZINC = 0xc3c8cc;
 const S = SECTIONS;
@@ -730,12 +730,12 @@ export const MEMBERS = {
   roof_tiles:  { label: 'Tiled roof panel',          size: '160 mm', material: 'clt_tiles', L: 3.0, section: S.roof_tiles, skin: { face: 'rooftile', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.3 } },
   gable:       { label: 'Gable-end wall panel',      size: '4.8 m wide, 1.2 m high', material: 'clt_render', L: 0.14, section: S.gable, skin: { face: 'clt_edge', cap: 'render' } },
   partition:   { label: 'Partition wall panel',      size: '100 mm', material: 'gypsum', L: 2.4, section: S.partition, skin: { face: '#f3f2ee', panel: { edge: 'drywall' }, cap: 'drywall_core' } },
-  ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: '#474b53', cap: 0x474b53 } },
+  ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: '#474b53', cap: 0x474b53 }, clips: 0.45, fix: 'tile' },
   pantiles:    { label: 'Clay pantiles',             size: '1.2 m wide, six rolls', material: 'clay', L: 1.02, section: S.pantiles, skin: { face: 'claytile', around: 'true', cap: 0x8f4329, relief: 1.2 } },
-  ridge_clay:  { label: 'Clay ridge tile',           size: '220 across', material: 'clay', L: 0.45, section: S.ridge, skin: { face: '#a9502f', cap: 0x8f4329 } },
-  gutter:      { label: 'Gutter',                    size: '112 half-round', material: 'pvc', L: 3.0, section: S.gutter, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9 },
+  ridge_clay:  { label: 'Clay ridge tile',           size: '220 across', material: 'clay', L: 0.45, section: S.ridge, skin: { face: '#a9502f', cap: 0x8f4329 }, clips: 0.45, fix: 'tile' },
+  gutter:      { label: 'Gutter',                    size: '112 half-round', material: 'pvc', L: 3.0, section: S.gutter, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9, fix: 'bracket' },
   fascia:      { label: 'Roof-edge fascia',          size: '220 deep', material: 'alu6063', L: 3.0, section: S.fascia, skin: { face: '#2c3035', cap: 0x2c3035 } },
-  downpipe:    { label: 'Rainwater downpipe',        size: 'Ø68',    material: 'pvc', L: 2.4, section: S.downpipe, skin: { face: '#26282b', cap: 0x26282b } },
+  downpipe:    { label: 'Rainwater downpipe',        size: 'Ø68',    material: 'pvc', L: 2.4, section: S.downpipe, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9, fix: 'bracket' },
 
   // ---- rail, piling and kerbs
   rail:       { label: 'Railway rail',     size: '54 kg/m',      material: 'railsteel', L: 3.0,   section: S.rail,       skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
@@ -761,6 +761,7 @@ export interface SolidSpec {
   hidden?: boolean;       // not in the parts list: it arrives with a simulation
     // a made-up unit (frame, glass, leaf) drawn in detail; it behaves as one rigid piece
   breaks?: number;                 // the force through such a unit that breaks it, N
+  fix?: FixingKey;                 // what it is always fixed with, when that is not decided by what it is made of
   hit?: number[][];                // what other things bump into, when it is not simply its box: boxes [cx, cy, cz, sx, sy, sz] as fractions of it
   skin: { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
 }
@@ -792,9 +793,9 @@ export const SOLIDS = {
   timber_pack:  { label: 'Pack of timber',         shape: 'box', dims: [2.4, 0.75, 1.2],      density: 450, made: 'Banded pack of softwood', friction: 0.5, round: 0.003, skin: { top: 'clt', side: 'clt', end: 'packend!' } },
   ply_pack:     { label: 'Stack of plywood',       shape: 'box', dims: [2.4, 0.3, 1.2],       density: 680, made: 'Stack of 18 mm birch plywood', friction: 0.5, round: 0.002, skin: { top: 'plywood', side: 'plywood_edge', end: 'plywood_edge' } },
   floor_slab:   { label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
-  window:       { label: 'Window',                 shape: 'box', dims: [1.2, 1.2, 0.12],      density: 260, material: 'alu6063', model: 'window', breaks: 4000, skin: { top: '#2c3035' } },
-  door:         { label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 230, material: 'alu6063', model: 'door', breaks: 10000, skin: { top: '#2c3035' } },
-  slider:       { label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 270, material: 'alu6063', model: 'slider', breaks: 6000, skin: { top: '#2c3035' } },
+  window:       { fix: 'frame', label: 'Window',                 shape: 'box', dims: [1.2, 1.2, 0.12],      density: 260, material: 'alu6063', model: 'window', breaks: 4000, skin: { top: '#2c3035' } },
+  door:         { fix: 'frame', label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 230, material: 'alu6063', model: 'door', breaks: 10000, skin: { top: '#2c3035' } },
+  slider:       { fix: 'frame', label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 270, material: 'alu6063', model: 'slider', breaks: 6000, skin: { top: '#2c3035' } },
   // vehicles: length x height x width, and a density that gives the kerb weight
   car_hatch:    { label: 'Hatchback',  hidden: true, shape: 'box', dims: [3.95, 1.45, 1.72], density: 1150 / (3.95 * 1.45 * 1.72), made: 'Steel body, 1.15 tonnes', friction: 0.6, model: 'car', style: 'hatch', paint: 0xc8102e, skin: { top: '#c8102e' } },
   car_sedan:    { label: 'Saloon car', hidden: true, shape: 'box', dims: [4.75, 1.44, 1.85], density: 1550 / (4.75 * 1.44 * 1.85), made: 'Steel body, 1.55 tonnes', friction: 0.6, model: 'car', style: 'sedan', paint: 0x1f3a5f, skin: { top: '#1f3a5f' } },
@@ -805,7 +806,7 @@ export const SOLIDS = {
   car_bus:      { label: 'Bus',        hidden: true, shape: 'box', dims: [11.9, 3.15, 2.55], density: 13000 / (11.9 * 3.15 * 2.55), made: 'Steel-framed coach, 13 tonnes', friction: 0.6, model: 'car', style: 'bus', paint: 0xd9482b, skin: { top: '#d9482b' } },
   // KITS:BEGIN  (generated by tools/lab/kits_bake.py: sizes are the models' own, collision boxes as fractions of them)
   chimney: { label: 'Chimney stack', shape: 'box', dims: [0.640, 1.505, 0.640], density: 519.1, made: 'Brick, two clay pots', material: 'brick', model: 'kit', style: 'chimney', skin: { top: '#8e4a3a' } },
-  skylight: { label: 'Roof window', shape: 'box', dims: [0.860, 0.114, 1.260], density: 283.3, made: 'Aluminium-clad timber, double glazed', material: 'alu6063', model: 'kit', style: 'skylight', breaks: 3000, skin: { top: '#2c3035' } },
+  skylight: { fix: 'frame', label: 'Roof window', shape: 'box', dims: [0.860, 0.114, 1.260], density: 283.3, made: 'Aluminium-clad timber, double glazed', material: 'alu6063', model: 'kit', style: 'skylight', breaks: 3000, skin: { top: '#2c3035' } },
   roof_vent: { label: 'Roof vent', shape: 'box', dims: [0.300, 0.250, 0.300], density: 177.8, made: 'Steel cowl', material: 'alu6063', model: 'kit', style: 'roof_vent', skin: { top: '#2c3035' } },
   dish: { label: 'Satellite dish', shape: 'box', dims: [0.670, 0.670, 0.551], density: 24.3, made: 'Steel dish on a wall bracket', material: 'alu6063', model: 'kit', style: 'dish', skin: { top: '#f2f1ec' } },
   heat_pump: { label: 'Heat pump', shape: 'box', dims: [1.060, 0.890, 0.440], density: 216.9, made: 'Air-source outdoor unit', material: 'alu6063', model: 'kit', style: 'heat_pump', skin: { top: '#f2f1ec' } },
@@ -854,12 +855,12 @@ export const SOLIDS = {
   basin: { label: 'Basin on a pedestal', shape: 'box', dims: [0.550, 0.961, 0.445], density: 76.5, made: 'Vitreous china', model: 'kit', style: 'basin', breaks: 400000, skin: { top: '#f7f7f5' }, hit: [[0.0,-0.177,-0.129,0.4,0.645,0.494],[0.0,0.27,0.006,1.0,0.25,0.989]] },
   shower: { label: 'Shower enclosure', shape: 'box', dims: [0.947, 2.111, 0.951], density: 31.6, made: 'Toughened glass, stone tray', material: 'alu6063', model: 'kit', style: 'shower', breaks: 2500, skin: { top: '#b7bcc2' }, hit: [[0.022,-0.488,-0.024,0.95,0.024,0.947],[0.022,-0.012,0.439,0.95,0.928,0.032],[0.487,-0.012,-0.024,0.032,0.928,0.947],[-0.379,0.211,-0.466,0.063,0.568,0.063]] },
   stairs: { label: 'Staircase', shape: 'box', dims: [0.918, 3.605, 3.300], density: 16.5, made: 'Thirteen oak treads, straight flight', material: 'timber', model: 'kit', style: 'stairs', skin: { top: '#b08a5a' }, hit: [[-0.012,-0.471,0.445,0.981,0.055,0.075],[-0.012,-0.443,0.37,0.981,0.111,0.075],[-0.012,-0.415,0.295,0.981,0.166,0.075],[-0.012,-0.388,0.221,0.981,0.222,0.075],[-0.012,-0.36,0.146,0.981,0.277,0.075],[-0.012,-0.332,0.072,0.981,0.333,0.075],[-0.012,-0.304,-0.003,0.981,0.388,0.075],[-0.012,-0.277,-0.078,0.981,0.444,0.075],[-0.012,-0.249,-0.152,0.981,0.499,0.075],[-0.012,-0.221,-0.227,0.981,0.555,0.075],[-0.012,-0.193,-0.301,0.981,0.61,0.075],[-0.012,-0.166,-0.376,0.981,0.666,0.075],[-0.012,-0.138,-0.451,0.981,0.721,0.075]] },
-  inner_door: { label: 'Internal door', shape: 'box', dims: [0.840, 2.040, 0.148], density: 110.4, made: 'Birch leaf in a painted frame', material: 'timber', model: 'kit', style: 'inner_door', skin: { top: '#d8b98a' } },
+  inner_door: { fix: 'frame', label: 'Internal door', shape: 'box', dims: [0.840, 2.040, 0.148], density: 110.4, made: 'Birch leaf in a painted frame', material: 'timber', model: 'kit', style: 'inner_door', skin: { top: '#d8b98a' } },
   // KITS:END
   boulder:      { label: 'Boulder', hidden: true, shape: 'box', dims: [1, 1, 1], density: 2700 * 0.5236, made: 'Granite, 2.7 t/m3', friction: 0.7, bounce: 0.15, model: 'boulder', paint: 0x7b756c, skin: { top: 'granite' } },
   duck:         { label: 'Rubber duck', hidden: true, shape: 'box', dims: [0.62, 0.56, 0.5], density: 170, made: 'Rubber. It squeaks.', friction: 0.5, bounce: 0.55, model: 'duck', paint: 0xffd21f, skin: { top: '#ffd21f' } },
-  garage:       { label: 'Garage door',            shape: 'box', dims: [2.4, 2.1, 0.12],      density: 110, material: 'alu6063', model: 'garage', breaks: 8000, skin: { top: '#3a3f45' } },
-  solar:        { label: 'Solar panel',            shape: 'box', dims: [1.7, 0.035, 1.0],     density: 330, material: 'alu6063', model: 'solar', breaks: 2500, skin: { top: '#1b2540' } },
+  garage:       { fix: 'frame', label: 'Garage door',            shape: 'box', dims: [2.4, 2.1, 0.12],      density: 110, material: 'alu6063', model: 'garage', breaks: 8000, skin: { top: '#3a3f45' } },
+  solar:        { fix: 'hook', label: 'Solar panel',            shape: 'box', dims: [1.7, 0.035, 1.0],     density: 330, material: 'alu6063', model: 'solar', breaks: 2500, skin: { top: '#1b2540' } },
   brick_wall:   { label: 'Brick wall section',     shape: 'box', dims: [1.8, 1.2, 0.215],     density: 1900, material: 'brick', round: 0.003, skin: { top: 'brick', side: 'brickwork^', end: 'brickwork^' } },
   block_wall:   { label: 'Blockwork wall section', shape: 'box', dims: [1.8, 0.9, 0.14],      density: 1900, material: 'precast', round: 0.003, skin: { top: 'concrete', side: 'blockwork^', end: 'blockwork^' } },
 } satisfies Record<string, SolidSpec>;
@@ -886,18 +887,26 @@ export function scaleSection(s: Section, sy: number, sz: number): Section {
 
 // Attaching two parts: what a builder would fix them together with, chosen by the weaker of the two materials.
 // Strengths are per fastener (typical working values); how many go in depends on how long the two parts touch.
-export interface Fixing { name: string; one: string; tension: number; shear: number; spacing: number; max: number }
+// Stiffness and how far each can be dragged before it lets go are per fastener too: slip moduli for screws and nails after Eurocode 5
+// (Kser = rho^1.5 d / 23 across, about twice that along), catalogue displacements for anchors and bolts.
+export interface Fixing { name: string; one: string; tension: number; shear: number; spacing: number; max: number; kn: number; ks: number; give: number }
 const FIXINGS = {
-  foam:    { name: 'dabs of foam adhesive', one: 'dab of adhesive', tension: 150, shear: 150, spacing: 0.3, max: 12 },
-  board:   { name: 'drywall screws', one: 'drywall screw', tension: 250, shear: 400, spacing: 0.2, max: 16 },
-  tile:    { name: 'tile nails and clips', one: 'tile nail', tension: 360, shear: 400, spacing: 0.2, max: 16 },
-  gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16 },
-  sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8 },
-  wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.15, max: 20 },
-  mineral: { name: 'resin anchors (M10)', one: 'resin anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10 },
-  metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6 },
-  strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2 },
+  foam:    { name: 'dabs of foam adhesive', one: 'dab of adhesive', tension: 150, shear: 150, spacing: 0.3, max: 12, kn: 1e5, ks: 0.6e5, give: 0.004 },
+  board:   { name: 'drywall screws', one: 'drywall screw', tension: 250, shear: 400, spacing: 0.2, max: 16, kn: 0.6e6, ks: 0.5e6, give: 0.01 },
+  tile:    { name: 'tile nails and clips', one: 'tile nail', tension: 360, shear: 400, spacing: 0.2, max: 16, kn: 0.5e6, ks: 0.4e6, give: 0.01 },
+  gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16, kn: 3e6, ks: 2e6, give: 0.012 },
+  sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8, kn: 6e6, ks: 4e6, give: 0.006 },
+  wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.15, max: 20, kn: 5.7e6, ks: 2.5e6, give: 0.02 },
+  mineral: { name: 'resin anchors (M10)', one: 'resin anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 4e7, ks: 2.5e7, give: 0.007 },
+  metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6, kn: 1.5e8, ks: 0.8e8, give: 0.012 },
+  // Things a building must not lean on. A window sits in its opening on packers and foam, held by thin frame fixings, so that the wall can move
+  // without loading the glass; a gutter or a pipe hangs in clips it can slide in.
+  frame:   { name: 'frame fixings and foam', one: 'frame fixing', tension: 1400, shear: 1100, spacing: 0.45, max: 8, kn: 2.5e5, ks: 1.5e5, give: 0.016 },
+  bracket: { name: 'clip-on brackets', one: 'bracket', tension: 450, shear: 350, spacing: 0.9, max: 6, kn: 1.2e5, ks: 0.8e5, give: 0.012 },
+  hook:    { name: 'roof hooks', one: 'roof hook', tension: 1800, shear: 1800, spacing: 0.6, max: 6, kn: 8e5, ks: 6e5, give: 0.012 },
+  strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;
+export type FixingKey = keyof typeof FIXINGS;
 const RANK = ['foam', 'board', 'tile', 'gauge', 'sheet', 'wood', 'mineral', 'metal'] as const;
 const CLASS: Record<string, (typeof RANK)[number]> = {
   xps: 'foam', gypsum: 'board', galv: 'gauge', glass: 'sheet', acrylic: 'sheet', polycarb: 'sheet', pvc: 'sheet', gfrp: 'sheet', cfrp: 'sheet', wpc: 'sheet',
@@ -906,7 +915,9 @@ const CLASS: Record<string, (typeof RANK)[number]> = {
 };
 const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIALS).map(([k, m]) => [m, CLASS[k] ?? 'metal']));
 // `b` is null for the platform (concrete). A load that is not one solid material (a bag, a drum) can only be strapped down.
-export function fixingFor(a: Material, b: Material | null): Fixing {
+// `ra`, `rb`: what the two parts are always fixed with, if they are such parts; of two, the weaker.
+export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey): Fixing {
+  if (ra || rb) { const x = FIXINGS[(ra ?? rb)!], y = FIXINGS[(rb ?? ra)!]; return x.tension <= y.tension ? x : y; }
   const ca = classOf.get(a), cb = b ? classOf.get(b) : 'mineral';
   if (!ca || !cb) return FIXINGS.strap;
   return FIXINGS[RANK[Math.min(RANK.indexOf(ca), RANK.indexOf(cb))]];
