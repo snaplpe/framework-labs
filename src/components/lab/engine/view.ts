@@ -696,7 +696,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const sel = selected && sim.objects.includes(selected) ? selected : null;
     for (const l of sim.links) {
       if (n >= MAXL) break;
-      if (viewMode === 'material' && l.a !== sel && l.b !== sel && (sim.hazard || l.util < 0.5)) continue;      // with the real surfaces showing, only the selected part's fixings and any that are working hard
+      if (viewMode === 'material' && (sim.hazard || (l.a !== sel && l.b !== sel && l.util < 0.5))) continue;      // with the real surfaces showing, only the selected part's fixings and any that are working hard
       const p = sim.linkPoint(l);
       studs.setMatrixAt(n, m4.makeTranslation(p[0], p[1], p[2]));
       studs.setColorAt(n++, l.util < 0.05 ? IDLE : ramp(l.util));
