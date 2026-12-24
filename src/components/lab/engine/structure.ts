@@ -54,6 +54,7 @@ const GAMMA = 0.6, BETA = 0.3025;
 const VISCOUS = 0.0021;           // stiffness-proportional damping, s: 4% of critical at 6 Hz, as measured in timber houses
 const AIRY = 0.4;                 // mass-proportional damping, 1/s
 const SOFT = 0.02, OPEN = 1e-4;   // the stiffness left in a fixing the way it is giving, and in a foot that has lifted off, as a share of what it had
+export const LEVER = 0.42;           // the lever arm of a yielding fixing, as a share of the size of the patch
 const EASE = 0.4;                 // a pressed joint resists being levered open up to its pressure times this share of its length
 
 export interface Structure {
@@ -125,8 +126,9 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     // turning about n twists it (across the patch, in shear); about t opens it across its width; about s opens it along its length
     const L2 = j.len * j.len / 12, W2 = j.wide * j.wide / 12;
     D.set(j.foot ? [j.kn, j.ks, j.ks, 0, 0, 0] : [j.kn, j.ks, j.ks, j.ks * (L2 + W2), j.kn * W2, j.kn * L2], 6 * e);
-    // levered along its length, across its width, or twisted: the fasteners at the far edge do the work
-    cap.set([j.V * Math.max(Math.hypot(j.len, j.wide) / 3, 0.03), j.T * Math.max(j.wide / 3, 0.015), j.T * Math.max(j.len / 3, 0.03)], 3 * e);
+    // levered along its length, across its width, or twisted. It turns about the edge that is pressed together, and the fasteners yield one
+    // after another until all of them are pulling: a lever arm of nearly half the patch.
+    cap.set([j.V * Math.max(Math.hypot(j.len, j.wide) / 3, 0.03), j.T * Math.max(LEVER * j.wide, 0.02), j.T * Math.max(LEVER * j.len, 0.04)], 3 * e);
     pa[e] = place[j.a]; pb[e] = j.b >= 0 ? place[j.b] : -1;
     off[e] = j.b >= 0 ? (pa[e] > pb[e] ? at.get(pa[e] * n + pb[e])! : at.get(pb[e] * n + pa[e])!) : -1;
   });

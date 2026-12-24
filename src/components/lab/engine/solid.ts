@@ -98,3 +98,39 @@ export function patch(A: OBB, B: OBB, reach: number): Patch | null {
   const wide = span(cross(n, t)), out = (a: Vec3): Vec3 => [0, 1, 2].map((k) => a[0] * A.ax[0][k] + a[1] * A.ax[1][k] + a[2] * A.ax[2][k]) as Vec3, p = out(c);
   void I; return { p: [A.c[0] + p[0], A.c[1] + p[1], A.c[2] + p[2]], n: out(n), t: out(t), len: long, wide };
 }
+
+// ---- the same for shapes that are not boxes: two convex solids given by their corners, facing each other along n (from the first to the second) ----
+type P2 = [number, number];
+const turnOf = (o: P2, a: P2, b: P2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+function hull2(pts: P2[]): P2[] {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = (q: P2[]) => { const h: P2[] = []; for (const x of q) { while (h.length > 1 && turnOf(h[h.length - 2], h[h.length - 1], x) <= 1e-12) h.pop(); h.push(x); } h.pop(); return h; };
+  return p.length < 3 ? p : [...half(p), ...half(p.reverse())];
+}
+// a face seen along n: its outline, or a narrow strip where only an edge or a corner touches
+function face2(v: Vec3[], n: Vec3, t: Vec3, s: Vec3, tol: number, sign: number): { hull: P2[]; at: number } {
+  let top = -Infinity; for (const p of v) top = Math.max(top, sign * (p[0] * n[0] + p[1] * n[1] + p[2] * n[2]));
+  const near = v.filter((p) => sign * (p[0] * n[0] + p[1] * n[1] + p[2] * n[2]) > top - tol).map((p) => [p[0] * t[0] + p[1] * t[1] + p[2] * t[2], p[0] * s[0] + p[1] * s[1] + p[2] * s[2]] as P2), h = hull2(near); let A = 0;
+  for (let i = 0; i < h.length; i++) { const a = h[i], b = h[(i + 1) % h.length]; A += a[0] * b[1] - a[1] * b[0]; }
+  if (h.length > 2 && A / 2 > 1e-5) return { hull: h, at: sign * top };
+  const e = 0.012; return { hull: hull2(near.flatMap(([x, y]) => [[x - e, y - e], [x + e, y - e], [x + e, y + e], [x - e, y + e]] as P2[])), at: sign * top };
+}
+export function facePatch(A: Vec3[], B: Vec3[], n: Vec3, reach: number): Patch | null {
+  const t0: Vec3 = unit(Math.abs(n[0]) < 0.8 ? [0, n[2], -n[1]] : [-n[2], 0, n[0]]), s0 = cross(n, t0), tol = reach / 2 + 0.004, a = face2(A, n, t0, s0, tol, 1), b = face2(B, n, t0, s0, tol, -1); if (b.at - a.at > reach) return null;
+  let poly: P2[] = a.hull;                                    // what the two faces share
+  for (let i = 0; i < b.hull.length && poly.length; i++) {
+    const p = b.hull[i], q = b.hull[(i + 1) % b.hull.length], out: P2[] = [];
+    for (let k = 0; k < poly.length; k++) { const c = poly[k], d = poly[(k + 1) % poly.length], x = turnOf(p, q, c), y = turnOf(p, q, d); if (x >= 0) out.push(c); if ((x >= 0) !== (y >= 0)) { const f = x / (x - y); out.push([c[0] + (d[0] - c[0]) * f, c[1] + (d[1] - c[1]) * f]); } }
+    poly = out;
+  }
+  if (poly.length < 3) return null; let area = 0, cx = 0, cy = 0;
+  for (let i = 0; i < poly.length; i++) { const p = poly[i], q = poly[(i + 1) % poly.length], w = p[0] * q[1] - p[1] * q[0]; area += w; cx += (p[0] + q[0]) * w; cy += (p[1] + q[1]) * w; } if (!(area > 2e-7)) return null; cx /= 3 * area; cy /= 3 * area;
+  // the smallest rectangle round it: how long and how wide, and which way it runs
+  let best = Infinity, len = 0, wide = 0, dir: P2 = [1, 0];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l < 1e-6) continue; const u: P2 = [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const r of poly) { const x = r[0] * u[0] + r[1] * u[1], y = r[1] * u[0] - r[0] * u[1]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const w = x1 - x0, h = y1 - y0; if (w * h < best - 1e-9) { best = w * h; if (w >= h) { len = w; wide = h; dir = u; } else { len = h; wide = w; dir = [-u[1], u[0]]; } }
+  }
+  const out = (x: number, y: number, h: number): Vec3 => [t0[0] * x + s0[0] * y + n[0] * h, t0[1] * x + s0[1] * y + n[1] * h, t0[2] * x + s0[2] * y + n[2] * h];
+  return { p: out(cx, cy, (a.at + b.at) / 2), n, t: out(dir[0], dir[1], 0), len, wide };
+}

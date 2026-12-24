@@ -15,7 +15,7 @@ import { createMeadow } from './meadow';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import RAPIER from '@dimforge/rapier3d-compat';
+import type RAPIER_NS from '@dimforge/rapier3d-compat';
 import { createSim, isMember, NS, PLATFORM, type Member, type Part, type Quat, type Vec3 } from './sim';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
@@ -68,9 +68,16 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const fmt = (v: number, d = 1) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const tone = (u: number): Tone => (u < 0.5 ? 'ok' : u < 0.85 ? 'warn' : 'bad');
 
+// The physics library comes in two builds. The quick one does its sums four at a time, which nearly every browser since 2021 can; the smallest
+// program that uses such a sum says whether this one is among them.
+async function physics(): Promise<typeof RAPIER_NS> {
+  const four = (() => { try { return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])); } catch { return false; } })();
+  const R = ((four ? await import('@dimforge/rapier3d-simd-compat') : await import('@dimforge/rapier3d-compat')) as unknown as { default: typeof RAPIER_NS }).default;
+  await R.init(); return R;
+}
+
 export async function createLab(opts: LabOptions): Promise<Lab> {
-  const { canvas } = opts;
-  await RAPIER.init();
+  const { canvas } = opts, RAPIER = await physics();
   const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor });
 
   // ---------- renderer, camera, light ----------
@@ -448,8 +455,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   interface PartView {
-    o: Part; mesh: THREE.Mesh; stress: THREE.MeshStandardMaterial; broken?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
-    geo?: THREE.BufferGeometry; vk?: Uint8Array; by?: Float32Array; bz?: Float32Array;   // members: station and rest position of every vertex
+    o: Part; mesh: THREE.Mesh; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    geo?: THREE.BufferGeometry; vk?: Uint8Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
   }
 
   // A member is its cross-section swept along its length; each station's ring of vertices is moved every frame to show the bend.
@@ -498,21 +505,28 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.length).fill(1), 3));
     geo.setIndex(idx.flat());
     for (let m = 0, at = 0; m < idx.length; at += idx[m++].length) if (idx[m].length) geo.addGroup(at, idx[m].length, m);
-    return { geo, vk: Uint8Array.from(vk), by: Float32Array.from(by), bz: Float32Array.from(bz) };
+    return { geo, vk: Uint8Array.from(vk), by: Float32Array.from(by), bz: Float32Array.from(bz), n0: Float32Array.from(nor) };
   }
   function updateMember(o: Member, v: PartView) {
     const geo = v.geo!, vk = v.vk!, by = v.by!, bz = v.bz!, pos = geo.attributes.position.array as Float32Array, col = geo.attributes.color.array as Float32Array;
-    const ft = o.mat.strength, fc = o.mat.comp ?? ft;
+    const ft = o.mat.strength, fc = o.mat.comp ?? ft, nor = geo.attributes.normal.array as Float32Array, n0 = v.n0!, turned = o.defl > 0.012 || v.turned; v.turned = o.defl > 0.012;
+    // which way the member runs at each station: the turn that takes its own x axis there, as three columns
+    for (let k = 0; k <= NS; k++) {
+      const a = o.a[k], b = o.b[k], th = Math.hypot(a, b), c = Math.cos(th), s = th > 1e-5 ? Math.sin(th) / th : 1, e = th > 1e-3 ? (1 - c) / (th * th) : 0.5, r = 9 * k;
+      rot[r] = c; rot[r + 1] = s * a; rot[r + 2] = s * b; rot[r + 3] = -s * a; rot[r + 4] = 1 - e * a * a; rot[r + 5] = -e * a * b; rot[r + 6] = -s * b; rot[r + 7] = -e * a * b; rot[r + 8] = 1 - e * b * b;
+    }
     for (let i = 0, n = vk.length; i < n; i++) {
-      const k = vk[i];
-      pos[i * 3 + 1] = by[i] + o.v[k]; pos[i * 3 + 2] = bz[i] + o.w[k];
+      const k = vk[i], r = 9 * k, y = by[i], z = bz[i], j = 3 * i;
+      pos[j] = o.xs[k] + o.u[k] + rot[r + 3] * y + rot[r + 6] * z; pos[j + 1] = o.v[k] + rot[r + 4] * y + rot[r + 7] * z; pos[j + 2] = o.w[k] + rot[r + 5] * y + rot[r + 8] * z;
+      if (turned) { const p = n0[j], q = n0[j + 1], t = n0[j + 2]; nor[j] = rot[r] * p + rot[r + 3] * q + rot[r + 6] * t; nor[j + 1] = rot[r + 1] * p + rot[r + 4] * q + rot[r + 7] * t; nor[j + 2] = rot[r + 2] * p + rot[r + 5] * q + rot[r + 8] * t; }
       if (viewMode === 'material') continue;
       if (viewMode === 'util') ramp(o.util[k]); else { const f = sim.fibreStress(o, k, by[i], bz[i]); diverge(f > 0 ? f / ft : f / fc); }
       col[i * 3] = tmpC.r; col[i * 3 + 1] = tmpC.g; col[i * 3 + 2] = tmpC.b;
     }
-    geo.attributes.position.needsUpdate = true;
+    geo.attributes.position.needsUpdate = true; if (turned) geo.attributes.normal.needsUpdate = true;
     if (viewMode !== 'material') geo.attributes.color.needsUpdate = true;
   }
+  const rot = new Float32Array(9 * (NS + 1));
 
   const views = new Map<number, PartView>();
   let viewMode: ViewMode = 'material', pinsOn = true;
@@ -918,14 +932,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // The scene as it stood when a simulation was started, so that Reset can put it back: every part, where it was and what
   // state it was in, and every fixing.
-  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; broken?: boolean }[]; links: { a: number; b: number; at: Vec3; n: Vec3; len: number }[] }
+  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; broken?: boolean }[]; links: { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number }[] }
   let saved: Saved | null = null;
   function save(): Saved {
     const index = new Map<Part, number>();
     const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k } };
       return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL } : { ...base, scale: [...o.scale], broken: o.broken }; });
-    const links = sim.links.map((l) => { const n = new THREE.Vector3(l.na[0], l.na[1], l.na[2]).applyQuaternion(qa.set(l.a.body.rotation().x, l.a.body.rotation().y, l.a.body.rotation().z, l.a.body.rotation().w));
-      return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: [n.x, n.y, n.z] as Vec3, len: l.len }; });
+    const links = sim.links.map((l) => { const q = l.a.body.rotation(); qa.set(q.x, q.y, q.z, q.w); const n = new THREE.Vector3(...l.na).applyQuaternion(qa), t = new THREE.Vector3(...l.ta).applyQuaternion(qa);
+      return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: [n.x, n.y, n.z] as Vec3, t: [t.x, t.y, t.z] as Vec3, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap }; });
     return { parts, links };
   }
   function restore(s: Saved) {
@@ -935,7 +949,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b as Part; }
       const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; return m as Part;
     });
-    for (const l of s.links) sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len);
+    for (const l of s.links) { const k = sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len, l.t, l.wide); k.Tcap = l.T; k.Vcap = l.V; }
   }
   function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
   function simulate(kind: HazardKind, level: number, heading: number) {

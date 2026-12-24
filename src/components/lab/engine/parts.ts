@@ -896,7 +896,8 @@ const FIXINGS = {
   tile:    { name: 'tile nails and clips', one: 'tile nail', tension: 360, shear: 400, spacing: 0.2, max: 16, kn: 0.5e6, ks: 0.4e6, give: 0.01 },
   gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16, kn: 3e6, ks: 2e6, give: 0.012 },
   sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8, kn: 6e6, ks: 4e6, give: 0.006 },
-  wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.15, max: 20, kn: 5.7e6, ks: 2.5e6, give: 0.02 },
+  wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.3, max: 16, kn: 5.7e6, ks: 2.5e6, give: 0.02 },
+  foot:    { name: 'steel angle brackets, anchored', one: 'angle bracket', tension: 9000, shear: 11000, spacing: 0.6, max: 8, kn: 9e6, ks: 6e6, give: 0.022 },
   mineral: { name: 'resin anchors (M10)', one: 'resin anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 4e7, ks: 2.5e7, give: 0.007 },
   metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6, kn: 1.5e8, ks: 0.8e8, give: 0.012 },
   // Things a building must not lean on. A window sits in its opening on packers and foam, held by thin frame fixings, so that the wall can move
@@ -920,6 +921,7 @@ export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: 
   if (ra || rb) { const x = FIXINGS[(ra ?? rb)!], y = FIXINGS[(rb ?? ra)!]; return x.tension <= y.tension ? x : y; }
   const ca = classOf.get(a), cb = b ? classOf.get(b) : 'mineral';
   if (!ca || !cb) return FIXINGS.strap;
+  if ((ca === 'wood' && cb === 'mineral') || (cb === 'wood' && ca === 'mineral')) return FIXINGS.foot;          // timber on concrete stands on brackets
   return FIXINGS[RANK[Math.min(RANK.indexOf(ca), RANK.indexOf(cb))]];
 }
 

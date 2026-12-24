@@ -30,9 +30,9 @@
 
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Fixing, FixingKey, Material, MemberKind, MemberSpec, Section, SolidKind, SolidSpec } from './parts';
-import { createStructure, joint, node, type Joint, type Node, type Structure } from './structure.ts';
+import { createStructure, joint, LEVER, node, type Joint, type Node, type Structure } from './structure.ts';
 import { add, clamp, cross, dot, inv3, len, mv, principal, QI, qaxis, qinv, qmat, qmul, qnorm, qrot, qturn, sub, turned, unit, xyz, type Quat, type Vec3, type XYZ } from './math.ts';
-import { patch, type OBB, type Patch } from './solid.ts';
+import { facePatch, patch, type OBB, type Patch } from './solid.ts';
 export type { Quat, Vec3 } from './math.ts';
 
 type Rapier = typeof RAPIER;
@@ -45,7 +45,7 @@ export interface Catalogue {
 const G = 9.81;
 export const NS = 24;                 // station intervals along a member
 const DT = 1 / 120;                   // fixed physics step
-const MAX_V = 60, MAX_W = 40;         // the fastest anything may move or spin, m/s and rad/s
+const MAX_V = 90, MAX_W = 40;         // the fastest anything may move or spin, m/s and rad/s
 const MAX_TIP = 45;                   // the fastest the far end of a tumbling part may sweep, m/s: long things turn slowly
 const U_MAX = 5;                      // the highest utilisation reported: past this a part is breaking, not carrying
 const FIX = 0.7;                      // fixings as built on site against the catalogue value of the fasteners
@@ -81,7 +81,7 @@ interface Carried {
 // one convex piece of a part's collision shape, in the part's own frame. A long part that bends is a chain of them, and they follow the bend.
 interface Shape { make(): RAPIER.ColliderDesc; feel: Vec3; p: Vec3; q: Quat; c: RAPIER.Collider | null; seg: { x: number; y0: number; z0: number; q0: Quat; p: Vec3; a: number; b: number; on: [number, number]; look: number } | null }
 // a box round one piece of a part, for finding what it touches (`exact`: the piece is that box)
-interface Feel { c: Vec3; q: Quat; h: Vec3; exact: boolean }
+interface Feel { c: Vec3; q: Quat; h: Vec3; exact: boolean; v?: Vec3[] }
 interface Common extends Carried {
   id: number; label: string; mat: Material; body: Body; mass: number;
   half: Vec3; off: Vec3;  // bounding box: half sizes, and its centre measured from the body's origin (the centroid)
@@ -405,10 +405,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     } else if (rock) { o.J = [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => (i === j ? 0.1 * mass * d[0] * d[0] : 0))); o.shapes.push(shape(() => R.ColliderDesc.ball(d[0] / 2))); }
     else if (round) { const r = d[0] / 2, x = mass * (3 * r * r + d[1] * d[1]) / 12; o.J = [x, 0, 0, 0, mass * r * r / 2, 0, 0, 0, x]; o.shapes.push(shape(() => R.ColliderDesc.cylinder(d[1] / 2, r))); }
     else o.shapes.push(shape(() => R.ColliderDesc.cuboid(d[0] / 2, d[1] / 2, d[2] / 2)));
-    if (!o.feel.length) o.feel.push({ c: [0, 0, 0], q: QI, h: o.half, exact: !round && !rock });
+    if (!o.feel.length) o.feel.push({ c: [0, 0, 0], q: QI, h: o.half, exact: !round && !rock, v: round ? ring(d[0] / 2).flatMap(([a, b]): Vec3[] => [[a, -d[1] / 2, b], [a, d[1] / 2, b]]) : undefined });
     return register(o, pos, quat);
   }
 
+  const ring = (r: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), r * Math.sin(i * Math.PI / 12)]);
   const along = qaxis([0, 0, 1], -Math.PI / 2);             // Rapier's cylinder stands along y; a member runs along x
   // A member's collision shape is its section's own pieces (flanges and web, the legs of an angle, a round bar, a convex outline), or its
   // bounding box. One that will visibly bend is a chain of short links that follow the bent shape; a stiff one is a single length.
@@ -423,9 +424,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         const v = new Float32Array(p[1].length * 6), ys = p[1].map((a) => a[0]), zs = p[1].map((a) => a[1]); p[1].forEach((a, n) => { v.set([-h / 2, a[0], a[1], h / 2, a[0], a[1]], n * 6); });
         const y0 = Math.min(...ys), y1 = Math.max(...ys), z0 = Math.min(...zs), z1 = Math.max(...zs); half = [(y1 - y0) / 2, (z1 - z0) / 2];
         make = () => R.ColliderDesc.convexHull(v) ?? R.ColliderDesc.cuboid(h / 2, half[0], half[1]);
-        o.feel.push({ c: [0, (y0 + y1) / 2, (z0 + z1) / 2], q: QI, h: [L / 2, half[0], half[1]], exact: false });
+        o.feel.push({ c: [0, (y0 + y1) / 2, (z0 + z1) / 2], q: QI, h: [L / 2, half[0], half[1]], exact: false, v: p[1].flatMap(([a, b]): Vec3[] => [[-L / 2, a, b], [L / 2, a, b]]) });
       }
-      if (p[0] !== 'poly') o.feel.push({ c: [0, y, z], q: QI, h: [L / 2, half[0], half[1]], exact: p[0] === 'box' });
+      if (p[0] !== 'poly') o.feel.push({ c: [0, y, z], q: QI, h: [L / 2, half[0], half[1]], exact: p[0] === 'box', v: p[0] === 'round' ? ring(half[0]).flatMap(([a, b]): Vec3[] => [[-L / 2, a, b], [L / 2, a, b]]) : undefined });
       for (let j = 0; j < links; j++) { const x = -L / 2 + h * (j + 0.5), s = shape(make, [x, y, z], q, p[0] === 'round' ? [half[0], h / 2, half[1]] : [h / 2, half[0], half[1]]); s.seg = { x, y0: y, z0: z, q0: q, p: [x, 0, 0], a: 0, b: 0, on: [-9, -9], look: j }; o.shapes.push(s); }
     }
   }
@@ -588,10 +589,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function touching(a: Part, b: Part | null, reach: number): Patch | null {
     const list: Patch[] = [], under: OBB = { c: [a.wp[0], gp[1] - 1, a.wp[2]], ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], h: [20, 1, 20] };
     if (b) { const p = bounds(a), q = bounds(b); for (let i = 0; i < 3; i++) if (Math.abs(p.c[i] - q.c[i]) > p.e[i] + q.e[i] + reach) return null; }
-    let sure = !b; const bs = b ? b.feel.map((f) => [obb(b, f), f.exact] as const) : [[under, true] as const];
-    for (const f of a.feel) for (const [box, exact] of bs) { const p = patch(obb(a, f), box, reach); if (p) { list.push(p); if (f.exact && exact) sure = true; } }
+    const corners = (o: Part, f: Feel): Vec3[] => (f.v ?? [0, 1, 2, 3, 4, 5, 6, 7].map((k) => add(f.c, qrot(f.q, [k & 1 ? f.h[0] : -f.h[0], k & 2 ? f.h[1] : -f.h[1], k & 4 ? f.h[2] : -f.h[2]])))).map((x) => add(o.wp, qrot(o.wr, x)));
+    if (!b) { for (const f of a.feel) { if (f.exact) { const p = patch(obb(a, f), under, reach); if (p) list.push(p); } else { const v = corners(a, f), [x, z] = [a.wp[0], a.wp[2]], p = facePatch(v, [[x - 20, gp[1], z - 20], [x + 20, gp[1], z - 20], [x + 20, gp[1], z + 20], [x - 20, gp[1], z + 20]], [0, -1, 0], reach); if (p) list.push(p); } } }
+    else for (const f of a.feel) for (const g of b.feel) {
+      const p = patch(obb(a, f), obb(b, g), reach); if (!p) continue; if (f.exact && g.exact) { list.push(p); continue; }
+      // where a piece is not a box: which way the two real shapes face each other, and the outline their faces share
+      let near: RAPIER.ShapeContact | null = null; for (const s of a.shapes) for (const t of b.shapes) { const c = s.c && t.c ? s.c.contactCollider(t.c, reach) : null; if (c && (!near || c.distance < near.distance)) near = c; }
+      if (near) { const q = facePatch(corners(a, f), corners(b, g), [near.normal1.x, near.normal1.y, near.normal1.z], reach); if (q) list.push(q); }
+    }
     if (!list.length) return null;
-    if (!sure && b) { outer: for (const s of a.shapes) for (const t of b.shapes) if (s.c && t.c && s.c.contactCollider(t.c, reach)) { sure = true; break outer; } if (!sure) return null; }
     // several pieces touching: the biggest patch says which way it faces, and together they say how far it reaches
     list.sort((x, y) => y.len * y.wide - x.len * x.wide); const n = list[0].n, same = list.filter((p) => dot(p.n, n) > 0.7), pts: Vec3[] = [], c: Vec3 = [0, 0, 0]; let A = 0;
     for (const p of same) { const w = Math.max(p.len * p.wide, 1e-7), s = cross(p.n, p.t); A += w; for (let k = 0; k < 3; k++) c[k] += w * p.p[k]; for (const i of [-0.5, 0.5]) for (const j of [-0.5, 0.5]) pts.push([0, 1, 2].map((k) => p.p[k] + p.t[k] * i * p.len + s[k] * j * p.wide) as Vec3); }
@@ -600,7 +606,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return { p: [c[0] / A, c[1] / A, c[2] / A], n, t, len: Math.max(L - reach, 0.01), wide: Math.max(span(cross(n, t)) - reach, 0.01) };
   }
   function makeLink(a: Part, b: Part | null, P: Vec3, n: Vec3, length: number, t: Vec3 = [1, 0, 0], wide = 0.1): Link {
-    const inv = qinv(a.wr), role = (o: Part | null) => (o ? (isMember(o) ? MEMBERS[o.kind] : SOLIDS[o.kind] as SolidSpec).fix : undefined), fixing = cat.fixingFor(a.mat, b ? b.mat : null, role(a), role(b)), count = clamp(1 + Math.floor(length / fixing.spacing), 2, fixing.max);
+    const inv = qinv(a.wr), role = (o: Part | null) => (o ? (isMember(o) ? MEMBERS[o.kind] : SOLIDS[o.kind] as SolidSpec).fix : undefined), fixing = cat.fixingFor(a.mat, b ? b.mat : null, role(a), role(b)), count = clamp(1 + Math.floor(length / fixing.spacing), length > 0.2 && wide > 0.08 ? Math.min(4, fixing.max) : 2, fixing.max);
     const l: Link = { id: nextId++, a, b, pa: qrot(inv, sub(P, a.wp)), na: qrot(inv, unit(n)), ta: qrot(inv, unit(t)), len: length, wide, fixing, count, Tcap: FIX * count * fixing.tension, Vcap: FIX * count * fixing.shear,
       F: [0, 0, 0], M: [0, 0, 0], Fi: [0, 0, 0], Mi: [0, 0, 0], tension: 0, shear: 0, moment: 0, util: 0, slip: 0, j: null };
     links.push(l); a.links.push(l); b?.links.push(l); touched.add(a.cl); if (b) touched.add(b.cl); wakeMates(a); if (b) wakeMates(b);
@@ -1206,7 +1212,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const cl of Array.from(new Set(work.map((o) => o.cl)))) loose.push(...strain(cl, alpha));
     catchUp();
     for (const l of loose) {
-      const j = l.j!, lever = j.util - Math.hypot(j.pull, j.push), how = lever > j.pull && lever > j.push ? 'levered off' : j.pull >= j.push ? 'pulled out' : 'sheared off', Mcap = l.Tcap * Math.max(l.len / 3, 0.03);
+      const j = l.j!, lever = j.util - Math.hypot(j.pull, j.push), how = lever > j.pull && lever > j.push ? 'levered off' : j.pull >= j.push ? 'pulled out' : 'sheared off', Mcap = l.Tcap * Math.max(LEVER * l.len, 0.04);
       events.push({ type: 'unlink', point: linkPoint(l), a: l.a.label, b: l.b ? l.b.label : 'the platform', fixing: l.fixing, count: l.count, how, force: how === 'sheared off' ? Math.max(j.shear, l.Vcap) : how === 'pulled out' ? Math.max(j.tension, l.Tcap) : Math.max(j.moment, Mcap), cap: how === 'sheared off' ? l.Vcap : how === 'pulled out' ? l.Tcap : Mcap });
       for (const o of [l.a, l.b]) if (o && hitParts.has(o)) resist.set(o, (resist.get(o) ?? 0) + Math.min(l.Tcap, l.Vcap));
       unlink(l);

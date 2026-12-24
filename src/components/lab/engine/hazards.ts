@@ -159,7 +159,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   const ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
   function clear(o: Part, p: Vec3, d: Vec3, reach: number, sign = 1): number {       // distance to the first thing along d from p, or -1
     ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = sign * d[0]; ray.dir.y = sign * d[1]; ray.dir.z = sign * d[2];
-    const hit = world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, o.body);
+    const hit = world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (c) => sim.partOf(c) !== o);
     return hit ? hit.timeOfImpact : -1;
   }
   function push(o: Part, p: Vec3, f: Vec3) {
@@ -233,25 +233,6 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   };
   const begin = () => { frameNo++; for (const o of sim.objects) { o.ext.length = 0; o.body.resetForces(false); o.body.resetTorques(false); } };
   const loose = (o: Part) => !o.held && !o.ghost;
-  // Fasteners worked back and forth come loose: screws and nails in timber lose their grip under reversed loading, and bolts back
-  // off. Each fixing loses capacity at a rate set by the square of how hard the changing part of its load works it.
-  const slow = new WeakMap<object, { f: Vec3; m: Vec3; age: number }>();
-  function fatigue(rate: number, dt: number) {
-    rate *= (globalThis as { __Q?: number }).__Q ?? 1;
-    const k0 = 1 - Math.exp(-dt / 2);
-    for (const l of sim.links) {
-      // the changing part of its load: what it carries now against its average over the last couple of seconds
-      let a = slow.get(l); if (!a) slow.set(l, (a = { f: [l.F[0], l.F[1], l.F[2]], m: [l.M[0], l.M[1], l.M[2]], age: 0 }));
-      a.age += dt; const kk = a.age < 2.5 ? 1 - Math.exp(-dt / 0.25) : k0;            // a fixing just made is still taking up its load: that is not a reversal
-      for (let i = 0; i < 3; i++) { a.f[i] += (l.F[i] - a.f[i]) * kk; a.m[i] += (l.M[i] - a.m[i]) * kk; }
-      if (a.age < 2.5 || l.fixing.one === 'tile nail') continue;        // (a tile hangs on its nibs: sway does not work its nail, only lift pulls it)
-      const u = Math.hypot(l.F[0] - a.f[0], l.F[1] - a.f[1], l.F[2] - a.f[2]) / l.Vcap + Math.hypot(l.M[0] - a.m[0], l.M[1] - a.m[1], l.M[2] - a.m[2]) / l.Mcap;
-      const k = Math.exp(-rate * Math.min(u * u, 0.04) * dt);
-      // worked right out, it holds next to nothing, and whatever load is on it then pulls it out
-      l.Tcap = Math.max(1, l.Tcap * k); l.Vcap = Math.max(1, l.Vcap * k); l.Mcap = Math.max(0.1, l.Mcap * k);
-    }
-  }
-
   // ================= earthquake =================
   if (opts.kind === 'earthquake') {
     const pga = num('pga') * G, fg = num('fg'), dur = num('dur'), N = 28;
@@ -279,27 +260,13 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     let t = 0, acc = 0, peak = 0, slide = 0; const v0: Vec3 = [0, 0, 0];
     run.step = (dt) => {
       t += dt; const g: Vec3 = [dx(t), dy(t), dz(t)], v: Vec3 = [(g[0] - run.ground[0]) / dt, (g[1] - run.ground[1]) / dt, (g[2] - run.ground[2]) / dt];
-      ag[0] += ((v[0] - v0[0]) / dt - ag[0]) * 0.5; ag[2] += ((v[2] - v0[2]) / dt - ag[2]) * 0.5;
       acc = Math.max(Math.abs(v[0] - v0[0]), Math.abs(v[2] - v0[2])) / dt / G; if (t > 2 * dt) peak = Math.max(peak, acc);
       v0[0] = v[0]; v0[1] = v[1]; v0[2] = v[2]; slide = Math.max(slide, Math.hypot(g[0], g[2]));
       run.ground = g; sim.moveGround(g);
       if (t > dur + lag + 0.5) run.done = true;
     };
-    // A building is not rigid: it sways, and the shaking is stronger up it than at its foot. Design codes take the
-    // acceleration at height z in a structure h tall as (1 + 2 z/h) times the ground's (ASCE 7); the extra goes on as a force.
-    const ag: Vec3 = [0, 0, 0];
-    run.frame = (dt) => {
-      run.time += dt; begin(); fatigue(1300, dt);
-      // only what is built into a structure sways with it: something loose, or a piece already falling, just rides the ground
-      const built = new Set<Part>(); let top = floor + 2.4;
-      for (const l of sim.links) { built.add(l.a); if (l.b) built.add(l.b); }
-      built.forEach((o) => { top = Math.max(top, o.body.translation().y); });
-      built.forEach((o) => {
-        if (!loose(o)) return;
-        const t = o.body.translation(), amp = 3.2 * clamp((t.y - floor - 0.3) / (top - floor - 0.3), 0, 1); if (amp < 0.05) return;
-        push(o, [t.x, t.y, t.z], [o.mass * ag[0] * amp, 0, o.mass * ag[2] * amp]);
-      });
-    };
+    // (the assembly standing on the ground is worked out as a structure: it sways at its own frequency, and shakes harder the higher up it is)
+    run.frame = (dt) => { run.time += dt; begin(); };
     run.readout = () => [['Time', `${fmt(Math.min(t, dur))} of ${fmt(dur, 0)} s`], ['Ground acceleration', `${fmt(acc, 2)} g`], ['Peak so far', `${fmt(peak, 2)} g`], ['At roof height', `${fmt(peak * 3, 1)} g`], ['Largest ground movement', `${fmt(slide * 1000, 0)} mm`]];
   }
 
@@ -368,7 +335,6 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         gustNow = 1 + num('gust') * turb * 1.6; speed = V * smooth(t / 4) * gustNow; bearing = th + num('veer') * Math.PI / 180 * Math.sin(0.33 * t + ph[4]);
       }
       peak = Math.max(peak, speed);
-      if (opts.kind === 'tornado' || t > 5.5) fatigue(opts.kind === 'wind' ? 140 : opts.kind === 'storm' ? 40 : 60, dt);      // not while the wind is still getting up: that is not buffeting
       holes = sim.objects.filter((o) => !isMember(o) && (o as Block).broken).map((o) => { const t = o.body.translation(); return [t.x, t.y, t.z] as Vec3; });
       for (const o of sim.objects) if (loose(o)) pressure(o, boxOf(o), air);
     };
@@ -482,7 +448,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         if (sp > 1.5) {
           const tr = c.o.body.translation(), hh = c.o.half[1], ahead = c.o.half[0] + Math.min(1.6, sp * 0.08 + 0.3), ux = c.hit ? v.x / sp : c.d[0], uz = c.hit ? v.z / sp : c.d[2];
           ray.origin.x = tr.x + ux * ahead; ray.origin.y = tr.y - hh + 0.5; ray.origin.z = tr.z + uz * ahead; ray.dir.x = 0; ray.dir.y = -1; ray.dir.z = 0;
-          const under = world.castRay(ray, 3, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, c.o.body);
+          const under = world.castRay(ray, 3, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (k) => sim.partOf(k) !== c.o);
           if (under && under.timeOfImpact > 0.02) { const want = ray.origin.y - under.timeOfImpact + hh + 0.03; if (want > tr.y - 0.02) lift = Math.max(v.y, (want - tr.y) * 14); }
         }
         if (c.hit) { if (lift !== v.y) c.o.body.setLinvel({ x: v.x, y: lift, z: v.z }, true); continue; }
@@ -564,7 +530,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       }
       // whatever the beam has hold of, it works loose: screws back out, nails draw, and one fixing after another lets go
       const ease = Math.exp(-dt * (0.25 + 0.2 * pull));
-      for (const l of sim.links) if (held.has(l.a) || (l.b && held.has(l.b))) { l.Tcap = Math.max(1, l.Tcap * ease); l.Vcap = Math.max(1, l.Vcap * ease); l.Mcap = Math.max(0.1, l.Mcap * ease); }
+      for (const l of sim.links) if (held.has(l.a) || (l.b && held.has(l.b))) { l.Tcap = Math.max(1, l.Tcap * ease); l.Vcap = Math.max(1, l.Vcap * ease); }
       if (t > 4 && !list.length) { let moving = 0; for (const o of sim.objects) { const v = o.body.linvel(); if (Math.hypot(v.x, v.y, v.z) > 0.5) moving++; } if (!moving || t > 80) run.done = true; }
     };
     run.readout = () => [['Visitors', `${run.ufos!.length}`], ['Things taken up for a look', `${taken}`], ['Heaviest', heaviest >= 1000 ? `${fmt(heaviest / 1000, 1)} t` : `${fmt(heaviest, 0)} kg`], ['Pull of the beam', `${fmt(1 + pull, 1)} g, upwards`], ['Intentions', 'unclear']];
