@@ -266,6 +266,9 @@ export interface Sim {
   soft: boolean;                                          // the ground is earth and grass, not concrete
   setFrozen(on: boolean): void;                           // freeze: nothing moves or falls until it is switched off; parts can still be carried and set down
   step(frameDt: number): void;
+  slice(frameDt: number, ms: number): boolean;            // the same, but only for so long: true once it is done (and until then it goes on from where it was)
+  finish(): void;                                         // the rest of a step that is being worked out in slices
+  readonly midway: boolean;                               // is there one?
   free(): void;
 }
 
@@ -934,7 +937,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
   }
   // One step of the structure: the loads on every part of the assembly go in, what passes through its fixings and how it has moved come out.
-  function strain(cl: Cluster, alpha: number): Link[] {
+  function* strain(cl: Cluster, alpha: number): Generator<void, Link[]> {
     const gone: Link[] = []; if (cl.parts.length < 2 && !cl.anchored) return gone;
     if (cl.parts[0].held) { for (const o of cl.parts) for (const l of o.links) if (l.a === o) quiet(l); return gone; }
     if (!cl.st) raise(cl);
@@ -944,7 +947,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (same && (cl.calm || (cl.lazy && beat % 4 !== cl.id % 4))) { leant(cl); return gone; }
     const st = cl.st!;
     for (const o of cl.parts) for (const l of o.links) if (l.a === o && l.j) { l.j.T = Math.max(l.Tcap, 1); l.j.V = Math.max(l.Vcap, 1); l.j.left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1) * charred(l)); }      // a fixing is no better than the weaker of the two parts it is in
-    const first = cl.green; if (first) { st.settle(f); cl.green = false; sink(cl); } else { st.begin(f); const tries = new Map<Meet, Try>(), most = DT > 0.01 ? (n > 220 ? 3 : n > 100 ? 5 : 7) : 7; for (let k = 0; k < most && outran(cl, tries, k === most - 1); k++) { f = loadsOn(cl); st.again(f); } st.finish(); }
+    const first = cl.green; if (first) { st.settle(f); cl.green = false; sink(cl); } else { st.begin(f); if (n > 60) yield; const tries = new Map<Meet, Try>(), most = DT > 0.01 ? (n > 220 ? 3 : n > 100 ? 5 : 7) : 7; for (let k = 0; k < most && outran(cl, tries, k === most - 1); k++) { f = loadsOn(cl); st.again(f); if (n > 60) yield; } st.finish(); }
     cl.f = f;
     // (a fixing can fling a part no faster than this, and nothing else in here can go faster than what pushes it)
     for (const o of cl.parts) {
@@ -1878,8 +1881,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   let glide: { p: Vec3; v: Vec3; t: number } | null = null; const GLIDE = 2.6;
   const settleGround = () => { gnext = null; glide = Math.hypot(...gp) + Math.hypot(...gv) > 1e-4 ? { p: [gp[0], gp[1], gp[2]], v: [gv[0], gv[1], gv[2]], t: 0 } : null; };
   const resetGround = () => { gnext = glide = null; gp = [0, 0, 0]; gv = [0, 0, 0]; ga = [0, 0, 0]; ground.setTranslation({ x: 0, y: 0, z: 0 }, true); ground.setNextKinematicTranslation({ x: 0, y: 0, z: 0 }); };
-  function tick() {
-    if (sim.hazard && !sim.frozen) sim.hazard.step(DT);
+  function* tick(): Generator<void, void> {
+    if (sim.hazard && !sim.frozen) { sim.hazard.step(DT); yield; }
     flush(); holdStep(); rolling(); roll(); if (leaving.size && beat % 4 === 0) free();
     // the ground, and everything fixed down to it
     if (!gnext && glide) { const g = glide, x = Math.min(1, (g.t += DT) / GLIDE), a = 1 - x * x * x * (10 - x * (15 - 6 * x)), b = GLIDE * (x - x * x * x * (6 - x * (8 - 3 * x))); gnext = [g.p[0] * a + g.v[0] * b, g.p[1] * a + g.v[1] * b, g.p[2] * a + g.v[2] * b]; if (x >= 1) { gnext = [0, 0, 0]; glide = null; } }
@@ -1888,7 +1891,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (!sim.frozen) clusters.forEach((cl) => { if (cl.asleep && (!cl.calm || moving || (sim.hazard && cl.parts.some((o) => o.ext.length > 0)))) wake(cl); });
     if (moving) { ground.setNextKinematicTranslation(xyz(to)); clusters.forEach((cl) => { if (cl.anchored) { cl.body.setNextKinematicTranslation(xyz(add(cl.home, to))); cl.calm = false; } }); }
     clusters.forEach((cl) => { cl.pv = cl.v; cl.pw = cl.w; cl.pt = cl.t; cl.pr = cl.r; });
-    world.step(queue); unshove(); sim.time += DT; gp = to; gv = nv; meet();
+    yield; world.step(queue); yield; unshove(); sim.time += DT; gp = to; gv = nv; meet();
     if (sim.frozen) { carried().forEach((cl) => sync(cl)); settleHeld(); return; }
 
     const awake = new Set<Cluster>(), alpha = 1 - Math.exp(-DT / TAU);
@@ -1897,16 +1900,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (cl.asleep) return;
       sync(cl); awake.add(cl);
     });
-    honest(awake); awake.forEach(tether); awake.forEach(afloat);
+    honest(awake); awake.forEach(tether); awake.forEach(afloat); yield;
     // The forces the step resolved. Those between things that are asleep have not changed.
     // (In a crowd the push between two loose pieces that hardly move is looked up every other step.)
     const busy = new Set<Meet>(), many = DT > 0.01 && rubble > 120, dull = (o: Part | null) => !o || (isChunk(o) && !o.links.length && o.cl.parts.length === 1 && Math.abs(o.cl.pv[0]) + Math.abs(o.cl.pv[1]) + Math.abs(o.cl.pv[2]) < 1.5);
-    pairs.forEach((p) => {
-      if (many && (beat & 1) === p.meet.odd && p.fa.length && dull(p.a) && dull(p.b)) return; const live = (p.a && awake.has(p.a.cl)) || (p.b && awake.has(p.b.cl)); if (!live) return;
-      if ((!p.a || slight(p.a)) && (!p.b || slight(p.b))) { p.felt = true; return; }                     // crumbs on crumbs, or on the ground: nobody needs to know how hard
-      read(p); p.felt = p.F > 0; if (p.F > 0 || p.meet.Fw > 0) busy.add(p.meet);
-    });
-    jams(busy); busy.forEach(share); if (garage.size) busy.forEach(crash);
+    let seen = 0; for (const p of Array.from(pairs.values())) {
+      if (many && (beat & 1) === p.meet.odd && p.fa.length && dull(p.a) && dull(p.b)) continue; const live = (p.a && awake.has(p.a.cl)) || (p.b && awake.has(p.b.cl)); if (!live) continue;
+      if ((!p.a || slight(p.a)) && (!p.b || slight(p.b))) { p.felt = true; continue; }                     // crumbs on crumbs, or on the ground: nobody needs to know how hard
+      read(p); p.felt = p.F > 0; if (p.F > 0 || p.meet.Fw > 0) busy.add(p.meet); if (++seen % 200 === 0) yield;
+    }
+    jams(busy); yield; seen = 0; for (const m of Array.from(busy)) { share(m); if (++seen % 80 === 0) yield; } if (garage.size) busy.forEach(crash);
     // Something at rest has been run into. It was fixed while the step was worked out; now it wakes, and gets the push it should have had, unless
     // there is something behind it that takes the push.
     busy.forEach((m) => {
@@ -1925,7 +1928,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const at = push(m); if (!at) return; const v = -dot(sub(before(m.a, at.P), before(m.b, at.P)), at.n); if (v < 0.5) return;
       let r = 0; m.pairs.forEach((p) => { for (const c of p.fa) { const d = sub(c.p, at.P); r += c.F * dot(d, d); } }); knocks.push({ m, P: at.P, n: at.n, r: clamp(1.1 * Math.sqrt(r / m.F), 0.015, 1.5), F: m.F, v });
     });
-    settleHeld();
+    settleHeld(); yield;
     const work: Part[] = [];
     clusters.forEach((cl) => {
       if (cl.anchored && cl.calm && !sim.hazard) { let live = false; for (const o of cl.parts) { if (borne.has(o)) live = true; if (!live) o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (m && awake.has(m.cl)) live = true; }); } if (!live) return; }
@@ -1941,19 +1944,19 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
     // ---- the assemblies: what passes through every fixing, and which have been dragged too far
     const resist = new Map<Part, number>(), loose: Link[] = [];
-    for (const cl of Array.from(new Set(work.map((o) => o.cl)))) loose.push(...strain(cl, alpha));
-    catchUp();
+    let done = 0; for (const cl of Array.from(new Set(work.map((o) => o.cl)))) { loose.push(...(yield* strain(cl, alpha))); if ((done += cl.parts.length) > 40) { done = 0; yield; } }
+    catchUp(); yield;
     for (const l of loose) {
       const j = l.j!, lever = j.util - Math.hypot(j.pull, j.push), how = lever > j.pull && lever > j.push ? 'levered off' : j.pull >= j.push ? 'pulled out' : 'sheared off', Mcap = l.Tcap * Math.max(LEVER * l.len, 0.04);
       events.push({ type: 'unlink', point: linkPoint(l), a: l.a.label, b: l.b ? l.b.label : 'the platform', fixing: l.fixing, count: l.count, how, force: how === 'sheared off' ? Math.max(j.shear, l.Vcap) : how === 'pulled out' ? Math.max(j.tension, l.Tcap) : Math.max(j.moment, Mcap), cap: how === 'sheared off' ? l.Vcap : how === 'pulled out' ? l.Tcap : Mcap });
       for (const o of [l.a, l.b]) if (o && hitParts.has(o)) resist.set(o, (resist.get(o) ?? 0) + Math.min(l.Tcap, l.Vcap));
       lies(l); unlink(l);
     }
-    clusters.forEach((cl) => { if (beat % 3 === cl.id % 3) within(cl); });
+    for (const cl of Array.from(clusters)) if (beat % 3 === cl.id % 3) { within(cl); if (cl.parts.length > 40) yield; }
     // ---- the members and the lumps
     const crowd = DT < 0.01 || work.length > 160, snap: Member[] = [], smashes: { o: Part; P: Vec3; n: Vec3; r: number; x: number; v: number; m: Meet | null }[] = [], crushed: Block[] = [], fallen: Block[] = [], flat: Chunk[] = [], undone: [Block | Chunk, Set<Bond>][] = [], cracked: [Block | Chunk, Cut][] = [];
-    for (const o of work) {
-      const age = sim.time - Math.max(o.released, o.born), settled = !o.held && age > 0.15, hit = hitParts.get(o), x = hit && !o.held && age > (isChunk(o) ? 0.04 : 0.15) ? harm(o, hit) : 0;
+    done = 0; for (const o of work) {
+      if (++done % 24 === 0) yield; const age = sim.time - Math.max(o.released, o.born), settled = !o.held && age > 0.15, hit = hitParts.get(o), x = hit && !o.held && age > (isChunk(o) ? 0.04 : 0.15) ? harm(o, hit) : 0;
       if (isMember(o)) {
         // (while nothing on it changes and it has taken its shape there is nothing new to find: it is looked at again now and then all the same)
         let sum = 0, turn = 0; for (const c of o.cs) { sum += c.F; turn += c.F * (c.p[0] + c.p[1] + c.p[2] - o.wp[0] - o.wp[1] - o.wp[2]); } for (const l of o.links) { sum += Math.abs(l.Fi[0]) + Math.abs(l.Fi[1]) + Math.abs(l.Fi[2]); turn += Math.abs(l.Mi[0]) + Math.abs(l.Mi[1]) + Math.abs(l.Mi[2]); }
@@ -2018,11 +2021,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         else if (o.cuts) { const c = strainLump(o, o.cuts, alpha, !!hit); if (c) cracked.push([o, c]); }
       }
     }
-    for (const o of snap) if (objects.includes(o)) fracture(o);
-    for (const o of flat) if (objects.includes(o)) crumble(o, [0, 1, 0], 0);
-    for (const [o, c] of cracked) if (objects.includes(o)) crackAt(o, c);
-    for (const o of crushed) if (objects.includes(o)) crush(o);
-    for (const o of fallen) if (objects.includes(o)) collapse(o);
+    yield; for (const o of snap) if (objects.includes(o)) { fracture(o); yield; }
+    for (const o of flat) if (objects.includes(o)) { crumble(o, [0, 1, 0], 0); yield; }
+    for (const [o, c] of cracked) if (objects.includes(o)) { crackAt(o, c); yield; }
+    for (const o of crushed) if (objects.includes(o)) { crush(o); yield; }
+    for (const o of fallen) if (objects.includes(o)) { collapse(o); yield; }
     for (const [o, l] of undone) if (hitParts.has(o) && !carOf(o)) { let H = 0; l.forEach((b) => { H += holds(b); }); const h = hitParts.get(o)!, cells = isChunk(o) ? o.cells : o.kit!.cells, z = cells[nearestCell(cells, inKit(o, h.P))].zone; let m = 0; for (const c of cells) if (c.zone === z) m += c.vol * c.rho!; resist.set(o, (resist.get(o) ?? 0) + (H + m * h.v / DT) / 2); }
     // a net of cracks holds a big piece of toughened glass together for a moment, no more
     for (const o of work) if (isChunk(o) && ruleOf.get(o.mat)?.way === 'dice' && sim.time - o.born > 0.12 + 0.5 * ((o.id * 0.618) % 1) && Math.max(o.half[0], o.half[1], o.half[2]) > 0.09 && objects.includes(o)) crumble(o, [0, -1, 0], 0);
@@ -2033,10 +2036,10 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (resist.size) for (const k of knocks) for (const o of [k.m.a, k.m.b]) { const m = k.m; if (!o || !resist.has(o) || met.has(m) || !(m.F > 0)) continue; met.add(m); cutTo(m, clamp(2 * resist.get(o)! / m.F, 0, 1)); const e = hitParts.get(o)?.el; if (e && o.el) { o.el.q.set(e[0]); o.el.v.set(e[1]); } }
     if (met.size) catchUp();
     garage.forEach((o, car) => { if (car.pressed && objects.includes(o)) crease(car, o); });
-    for (const [o, l] of undone) if (objects.includes(o)) undo(o, l);
-    for (const [o, g] of popped.splice(0)) if (objects.includes(o)) pop(o, g.cell);
-    for (const k of smashes) if (objects.includes(k.o)) smash(k.o, k.P, k.n, k.r, k.x, k.v);
-    flush();
+    for (const [o, l] of undone) if (objects.includes(o)) { undo(o, l); yield; }
+    for (const [o, g] of popped.splice(0)) if (objects.includes(o)) { pop(o, g.cell); yield; }
+    for (const k of smashes) if (objects.includes(k.o)) { smash(k.o, k.P, k.n, k.r, k.x, k.v); yield; }
+    flush(); yield;
     // rest: things that touch come to rest together, once none of them has moved for half a second, and are then left alone until something touches them
     // Pieces of a heap that go on trembling between their neighbours without getting anywhere: the solver cannot make up its mind, and real rubble grinds that
     // away at its edges. What is really going somewhere (a wall that starts to lean) covers ground, and is left alone.
@@ -2082,16 +2085,25 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (h.lowering != null && (sim.time - h.lowering > 1.4 || carry.some((c) => { let on = false; c.touch.forEach((p) => { if (p.felt) on = true; }); return on; }))) finishRelease(h);
     else if (h.releasing && h.lowering == null && (h.relT += DT) > 2) solid(h);
   }
-  function step(frameDt: number) {
+  function* stepping(frameDt: number): Generator<void, void> {
     flush(); acc += Math.min(frameDt, 0.05); let steps = 0;
-    if (sim.hazard && !sim.frozen && acc >= DT) sim.hazard.frame(Math.min(frameDt, 0.05));
+    if (sim.hazard && !sim.frozen && acc >= DT) { sim.hazard.frame(Math.min(frameDt, 0.05)); yield; }
     for (const o of objects) o.pv = speedOf(o);
-    while (acc >= DT - 1e-9 && steps < 6) { tick(); acc -= DT; steps++; }
+    while (acc >= DT - 1e-9 && steps < 6) { yield* tick(); acc -= DT; steps++; }
     if (!steps) return;
     contacts.length = 0; for (const o of objects) for (const c of o.cs) if (c.other !== -3) contacts.push(c);
     for (const o of [...objects]) if (o.wp[1] < (landAt ? landAt(o.wp[0], o.wp[2]) : 0) - 8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > (isChunk(o) && rubble > 100 ? 0.16 : 1) * AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); remove(o); }
     flush();
   }
+
+  // When hundreds of pieces are in motion one step can take longer than a picture may. Then it is worked out in slices, a few milliseconds of every picture, and the page draws what
+  // lies between the last two steps meanwhile. Whatever anybody asks of the scene in the middle of a step waits for the rest of it (`own`).
+  let job: Generator<void, void> | null = null, inside = false;
+  const go = () => { inside = true; try { return !!job!.next().done; } catch (e) { job = null; throw e; } finally { inside = false; } };
+  function finish() { if (!job || inside) return; while (job && !go()); job = null; }
+  function step(frameDt: number) { finish(); job = stepping(frameDt); while (!go()); job = null; }
+  function slice(frameDt: number, ms: number): boolean { const t = performance.now(); job ??= stepping(frameDt); do if (go()) { job = null; return true; } while (performance.now() - t < ms); return false; }
+  const own = <A extends unknown[], T>(f: (...a: A) => T) => (...a: A): T => { finish(); return f(...a); };
 
   function setFrozen(on: boolean) {
     flush(); sim.frozen = on; const mine = carried();
@@ -2105,11 +2117,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function shatter(o: Part, why = 'force') {
     const g = glassIn(o); if (g >= 0) { pop(o as Block | Chunk, g); flush(); return; } if (isMember(o) || isChunk(o) || o.broken || !o.breaks) return; o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: why === 'heat' ? 0 : o.load, cap: o.breaks, part: o }); }
   function burn(o: Part) { events.push({ type: 'burnt', point: [...o.wp], label: o.label }); remove(o); }
+  let storm: Hazard | null = null;
   const sim: Sim = {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
-    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn, link, moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
-    addBlock, addMember, addChunk, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
+    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; }, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
+    addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), linkPoint, groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; },
     free() { world.free(); },
   };
   return sim;

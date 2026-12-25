@@ -499,6 +499,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   interface PartView {
     o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    now?: Float64Array; was?: Float64Array; to?: Float64Array | null;      // where it is drawn; and in slow motion, between where and where (place and turn, see `poses`)
     at?: Float64Array; bent?: Float32Array; shown?: ViewMode;        // where it was, how it was bent and in which colours when it was last drawn
     geo?: THREE.BufferGeometry; vk?: Uint8Array; vf?: Float32Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
   }
@@ -706,7 +707,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   const NOTHING = new THREE.Mesh(), MX = new THREE.Matrix4(), PS = new THREE.Vector3(), QT = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), WHITE = new THREE.Color(1, 1, 1);
   function syncChunk(o: Chunk, v: PartView) {
-    if (!v.laid || !o.cl.asleep) { MX.compose(PS.set(o.wp[0], o.wp[1], o.wp[2]), QT.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w), ONE); for (const s of v.slots!) s.pool.mesh.setMatrixAt(s.at, MX); v.laid = o.cl.asleep; }
+    if (!v.laid || !o.cl.asleep || v.to) { lay(o, v); v.laid = o.cl.asleep && !v.to; }
     // its shade: how hard it is working when that is being shown, or how charred it is
     const mode = viewMode === 'util' ? `u${Math.round(o.maxUtil * 40)}` : viewMode === 'tension' ? `t${Math.round(o.maxUtil * 40)}` : o.fire && o.fire.char > 0.0004 ? `c${Math.round(Math.min(1, o.fire.char / 0.004) * 12)}` : '';
     if (mode === (v.shade ?? '')) return; v.shade = mode; const c = mode === '' ? WHITE : viewMode === 'util' ? ramp(o.maxUtil) : viewMode === 'tension' ? diverge(-o.maxUtil) : tmpC.setScalar(1 - 0.93 * Math.min(1, o.fire!.char / 0.004)); for (const s of v.slots!) s.pool.mesh.setColorAt(s.at, c);
@@ -784,15 +785,34 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     scene.add(v.mesh);
     return v;
   }
+  // When a step of the physics takes several pictures (`slow`), every part is drawn on its way from where it was drawn last to where that step has brought it: `blend` says how far along.
+  let slow = false, blend = 1;
+  function poses(o: Part, v: PartView) {
+    const n = v.now, w = o.wp, q = o.wr; if (!slow) { const t = n ?? (v.now = new Float64Array(7)); t[0] = w[0]; t[1] = w[1]; t[2] = w[2]; t[3] = q.x; t[4] = q.y; t[5] = q.z; t[6] = q.w; v.to = null; return; }
+    if (!n) { const u = o.body.linvel(); v.now = new Float64Array([w[0] - u.x / 60, w[1] - u.y / 60, w[2] - u.z / 60, q.x, q.y, q.z, q.w]); }      // (a piece that has just come off began where its whole was)
+    const a = v.was ??= new Float64Array(7), b = v.to ??= new Float64Array(7); a.set(v.now!); const k = a[3] * q.x + a[4] * q.y + a[5] * q.z + a[6] * q.w < 0 ? -1 : 1; b[0] = w[0]; b[1] = w[1]; b[2] = w[2]; b[3] = k * q.x; b[4] = k * q.y; b[5] = k * q.z; b[6] = k * q.w;
+    let far = 0; for (let i = 0; i < 7; i++) far += Math.abs(a[i] - b[i]); if (far < 1e-5) v.to = null;
+  }
+  // puts what is drawn of a part where `now` says
+  function lay(o: Part, v: PartView) {
+    const n = v.now!; if (v.slots && !v.home) { MX.compose(PS.set(n[0], n[1], n[2]), QT.set(n[3], n[4], n[5], n[6]), ONE); for (const s of v.slots) s.pool.mesh.setMatrixAt(s.at, MX); return; }
+    v.mesh.position.set(n[0], n[1], n[2]); v.mesh.quaternion.set(n[3], n[4], n[5], n[6]).normalize(); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
+    const t = rising?.from.get(o.id), k = t === undefined ? 1 : clamp((rising!.t - t) / DOWN, 0, 1); v.mesh.visible = k > 0; if (k < 1) v.mesh.position.y += LIFT * Math.pow(1 - k, 3);
+  }
+  function glideViews(by: number) {
+    blend = Math.min(1, blend + by); views.forEach((v) => {
+      const a = v.was, b = v.to, n = v.now; if (!a || !b || !n) return; let l = 0; for (let i = 0; i < 7; i++) n[i] = a[i] + (b[i] - a[i]) * blend; for (let i = 3; i < 7; i++) l += n[i] * n[i]; l = 1 / Math.sqrt(l || 1); for (let i = 3; i < 7; i++) n[i] *= l; lay(v.o, v);
+    });
+  }
   function syncViews() {
-    const seen = new Set<number>();
+    const seen = new Set<number>(); if (slow) blend = 0;
     for (const o of sim.objects) {
       let v = views.get(o.id);
       if (!v) views.set(o.id, (v = makeView(o)));
+      poses(o, v);
       { const p = v.at ??= new Float64Array(7).fill(9e9), t = o.wp, q = o.wr; if (Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) + Math.abs(t[2] - p[2]) + Math.abs(q.x - p[3]) + Math.abs(q.y - p[4]) + Math.abs(q.z - p[5]) + Math.abs(q.w - p[6]) > 2e-4) { p[0] = t[0]; p[1] = t[1]; p[2] = t[2]; p[3] = q.x; p[4] = q.y; p[5] = q.z; p[6] = q.w; shaken = 2; } }
       seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
-      v.mesh.position.set(o.wp[0], o.wp[1], o.wp[2]); v.mesh.quaternion.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
-      { const t = rising?.from.get(o.id), k = t === undefined ? 1 : clamp((rising!.t - t) / DOWN, 0, 1); v.mesh.visible = k > 0; if (k < 1) v.mesh.position.y += LIFT * Math.pow(1 - k, 3); }
+      lay(o, v);
       let mats: THREE.Material | THREE.Material[];
       if (isMember(o)) mats = lookOf(o.kind, o.coats, o.ck)[o.ghost ? 'ghost' : 'mats']; else if (isChunk(o)) mats = v.mats!;
       else {
@@ -1401,25 +1421,33 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!alive) return; if (paid && owed-- <= 0) { const f = paid; paid = null; f(); }
     const gap = now - last; let dt = Math.max(0, Math.min(gap / 1000, 0.1)); last = now;       // (the first frame may carry a time from before the lab was there)
     // The physics gets 22 ms of a frame. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
-    // catch up: all of it, weather and dust included, goes on smoothly in slightly slower motion.
-    if (!manual) { pace(gap - sums, now); if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); try { advance(dt); } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
-     if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
+    // catch up: all of it, weather and dust included, goes on smoothly in slower motion. And when a single step takes longer than that, it is spread over as many pictures as it needs.
+    if (!manual) {
+      pace(gap - sums, now); if (!sim.midway) { const w = toll / 60, was = slow; slow = slow ? w > 15 : w > 26; if (slow && !was) { spread = clamp(w / 16, 2, 12); taken4 = 0; } }
+      try {
+        if (slow) { advance(1 / 60 / spread, undefined, clamp(34 - (gap - sums), 9, 22)); }
+        else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
+      } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
+    }
     raf = requestAnimationFrame(frame);
   }
-  // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
-  function advance(dt: number, fx = dt) {
-    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place; if (here?.water && dt > 0) { const f = sim.hazard && hazard ? hazard.flow : null; calm(dt, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); } if (dt > 0) sim.step(dt); sums = performance.now() - t0;
-    { const g = sim.groundAt(); debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
-    if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
+  const under: Vec3 = [0, 0, 0]; let spread = 3, taken4 = 0, spent = 0;      // how many pictures one step has been taking, how many this one has taken so far, and how much time
+  // One frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion). ms: the physics may take no longer than that of
+  // this picture, and goes on with the same step of a sixtieth of a second in the next; dt is then how much of it this picture stands for.
+  function advance(dt: number, fx = dt, ms = 0) {
+    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place, whole = ms ? 1 / 60 : dt; let news = true; if (!ms) { sim.finish(); if (slow) { slow = false; } } if (here?.water && dt > 0 && !(ms && sim.midway)) { const f = sim.hazard && hazard ? hazard.flow : null; calm(whole, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); }
+    if (ms) { news = sim.slice(whole, ms); taken4++; spent += performance.now() - t0; if (news) { spread += (taken4 - spread) * 0.3; toll += (spent * 60 - toll) * 0.2; taken4 = spent = 0; } } else if (dt > 0) sim.step(dt); sums = performance.now() - t0;
+    // (the ground glides along with everything else)
+    { const g = sim.groundAt(); if (!slow) { under[0] = g[0]; under[1] = g[1]; under[2] = g[2]; } else for (let k = 0, f = 1 / Math.max(1, (1 - (news ? 0 : blend)) * spread); k < 3; k++) under[k] += (g[k] - under[k]) * f; }
+    { const g = under; debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
+    if (news && hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
     effects.update(sim.hazard ? hazard : null, sim, fx); if (stage!.on) { const a = effects.air(); stage!.rained(a?.wet ?? 0, a?.rain ?? 0); } torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
-    const g = sim.groundAt();
+    const g = under;
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
     platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
-    handleEvents();
+    if (news) handleEvents();
     if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
-    syncViews();
-    updateArrows();
-    updateStuds();
+    if (news) { syncViews(); updateArrows(); updateStuds(); } if (slow) glideViews(1 / spread);
     const h = sim.held && sim.held.ghost ? sim.held : null;
     const f = h || (hovered && sim.objects.includes(hovered) ? hovered : selected && sim.objects.includes(selected) ? selected : null);
     frameBox.visible = !!f && !(h && !landing);
@@ -1433,8 +1461,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
     if (!manual && !steering && !rig.active && !rig.moving) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
     gliding(fx); rig.update(fx);
-    const weak = rising ? [] : weakest(), tens = rising ? [] : tensest();
-    updatePins(weak, tens);
+    const weak = rising ? [] : weakest(), tens = rising ? [] : tensest(); if (news || !slow) updatePins(weak, tens);
     if (tick % 30 === 0) measure(); if (tick++ % 6 === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
@@ -1449,7 +1476,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (stage!.on) { stage!.point(hand.on && !hand.busy() ? hand.at : null, hand.down, fx); stage!.update(fx, shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held); } evening(shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held);
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
-    { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if (shaken > 0 || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
+    { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if ((shaken > 0 && !(slow && tick & 1)) || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
     const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
     renderer.toneMappingExposure = open;
   }
