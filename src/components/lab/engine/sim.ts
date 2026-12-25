@@ -179,7 +179,7 @@ export const isChunk = (o: Part): o is Chunk => 'cells' in o;
 
 // A force on a part at a point (world axes). `other`: the part it comes from, by number (-2 the ground, -3 wind or water).
 export interface Contact { p: Vec3; f: Vec3; F: number; other: number; deep?: number }
-interface Pair { key: string; c1: RAPIER.Collider; c2: RAPIER.Collider; a: Part | null; b: Part | null; fa: Contact[]; fb: Contact[]; F: number; felt: boolean; deep: number; meet: Meet; woke: number }
+interface Pair { key: string; c1: RAPIER.Collider; c2: RAPIER.Collider; a: Part | null; b: Part | null; fa: Contact[]; fb: Contact[]; F: number; felt: boolean; deep: number; meet: Meet; woke: number; odd: number }
 // Everything two parts touch one another at. F: how hard they push in all; Fw: how hard last step; live: counts down from the last blow; met: how
 // fast the two would run into one another this step if they did not push. ca, cb: the first (the second) is a loose part caught between this and something else.
 interface Meet { a: Part | null; b: Part | null; pairs: Set<Pair>; F: number; Fw: number; live: number; met: number; since: number; ca: boolean; cb: boolean; peak?: number }
@@ -286,9 +286,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   let grade = -1;
   function tune() {
     let n = 0, busy = 0; clusters.forEach((cl) => { if (!cl.anchored && !cl.calm) n++; if (!cl.calm) busy += cl.parts.length; });      // (busy: all the parts of what is moving or being shaken, fixed together or not)
-    const g = n <= (grade === 0 ? 50 : 36) ? 0 : n <= (grade === 1 ? 110 : 85) ? 1 : n <= (grade === 2 ? 260 : 210) ? 2 : 3, pace = n > (DT > 0.01 ? 130 : 210) || busy > (DT > 0.01 ? 90 : 110) ? 1 / 60 : 1 / 120; if (g === grade && pace === DT) return; grade = g;
+    const g = n <= (grade === 0 ? 50 : 36) ? 0 : n <= (grade === 1 ? 110 : 85) ? 1 : n <= (grade === 2 ? 260 : 210) ? 2 : n <= (grade === 3 ? 470 : 400) ? 3 : 4, pace = n > (DT > 0.01 ? 130 : 210) || busy > (DT > 0.01 ? 90 : 110) ? 1 / 60 : 1 / 120; if (g === grade && pace === DT) return; grade = g;
     if (pace !== DT) { DT = pace; world.timestep = DT; clusters.forEach((cl) => cl.st?.retime(DT)); }
-    const it = [32, 24, 14, 8][g]; world.numSolverIterations = it; world.integrationParameters.contact_natural_frequency = it * 11 / (120 * DT);
+    const it = [32, 24, 14, 8, 6][g]; world.numSolverIterations = it; world.integrationParameters.contact_natural_frequency = it * 11 / (120 * DT);
   }
 
   const ground = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
@@ -391,7 +391,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // ---------- collision shapes ----------
   const leaving = new Set<Part>();                         // pieces of vehicles that have only just come off
   const owner = new Map<number, Part>(), pairs = new Map<string, Pair>(), meets = new Map<string, Meet>(), queue = new R.EventQueue(true);
-  const pkey = (a: number, b: number) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  let turns = 0; const pkey = (a: number, b: number) => (a < b ? `${a}|${b}` : `${b}|${a}`);
   const at = (o: Part, s: Shape): [Vec3, Quat] => [add(o.dp, qrot(o.dq, s.p)), qmul(o.dq, s.q)];
   function lay(o: Part) {                                  // put a part's shapes on the body it belongs to now
     for (const s of o.shapes) {
@@ -413,7 +413,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (!c1 || !c2 || (!a && !b) || (a && b && a.cl === b.cl)) return;
       if (!a || (b && b.id < a.id)) { [a, b] = [b, a]; [c1, c2] = [c2, c1]; }          // always the older of the two first, and the ground last
       const mk = `${a ? a.id : 0}|${b ? b.id : 0}`; let meet = meets.get(mk); if (!meet) meets.set(mk, meet = { a, b, pairs: new Set(), F: 0, Fw: 0, live: 0, met: 0, since: 0, ca: false, cb: false });
-      const p: Pair = { key, c1, c2, a, b, fa: [], fb: [], F: 0, felt: true, deep: 0, meet, woke: 0 }; meet.pairs.add(p); pairs.set(key, p); a?.touch.add(p); b?.touch.add(p); if (a) stir(a.cl); if (b) stir(b.cl);
+      const p: Pair = { key, c1, c2, a, b, fa: [], fb: [], F: 0, felt: true, deep: 0, meet, woke: 0, odd: turns++ & 1 }; meet.pairs.add(p); pairs.set(key, p); a?.touch.add(p); b?.touch.add(p); if (a) stir(a.cl); if (b) stir(b.cl);
     });
   }
   // Of a patch with more than four points the library solves four, and the others go on showing an old figure: so its choice is made over again here, in the
@@ -1231,7 +1231,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     remove(o);
     for (const g of groups(cells, bonds)) {
       let m = 0; const c: Vec3 = [0, 0, 0]; for (const i of g) { const q = cells[i].vol * (cells[i].rho ?? w.rho); m += q; for (let k = 0; k < 3; k++) c[k] += q * cells[i].c[k]; } for (let k = 0; k < 3; k++) c[k] /= m;
-      if (m < 0.03 || (m < 1.2 && rubble > RUBBLE) || (m < 6 && rubble > 1.4 * RUBBLE)) continue;      // too small to matter: it is dust and grit from here on
+      if (m < (rubble > 1.2 * RUBBLE ? 8 : rubble > 0.85 * RUBBLE ? 3.5 : rubble > 0.5 * RUBBLE ? 1 : 0.03)) continue;      // too small to matter among all that lies about already: it is dust and grit from here on
       const no = new Map(g.map((i, j) => [i, j])), bs = bonds.filter((b) => b.k > 0 && no.has(b.a) && no.has(b.b)).map((b): Bond => ({ ...b, a: no.get(b.a)!, b: no.get(b.b)! })), pos: Vec3 = add(t, qrot(q, sub(c, home))), rest = car && g.some((i) => ofPiece(i) === car.core) ? car : null; if (rest) { const have = new Set(g.map(ofPiece)); for (const x of rest.cells) if (!have.has(x.piece)) x.gone = true; for (const x of rest.wheels) if (!have.has(x.piece)) x.gone = true; }
       const p = addChunk(w, g.map((i) => cells[i]), bs, pos, q, rest, rest ? null : warp, !!dent && !rest); if (dent && !rest) p.dent = dent;
       let v = add(lv, cross(av, sub(pos, mid))), spin = av; if (drift) { const [dv, dw] = drift(g); v = add(v, dv); spin = add(spin, dw); }
@@ -1886,9 +1886,10 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     });
     honest(awake); awake.forEach(tether); awake.forEach(afloat);
     // The forces the step resolved. Those between things that are asleep have not changed.
-    const busy = new Set<Meet>();
+    // (In a crowd the push between two loose pieces that hardly move is looked up every other step.)
+    const busy = new Set<Meet>(), many = DT > 0.01 && rubble > 120, dull = (o: Part | null) => !o || (isChunk(o) && !o.links.length && o.cl.parts.length === 1 && Math.abs(o.cl.pv[0]) + Math.abs(o.cl.pv[1]) + Math.abs(o.cl.pv[2]) < 1.5);
     pairs.forEach((p) => {
-      const live = (p.a && awake.has(p.a.cl)) || (p.b && awake.has(p.b.cl)); if (!live) return;
+      if (many && (beat & 1) === p.odd && p.fa.length && dull(p.a) && dull(p.b)) return; const live = (p.a && awake.has(p.a.cl)) || (p.b && awake.has(p.b.cl)); if (!live) return;
       if ((!p.a || slight(p.a)) && (!p.b || slight(p.b))) { p.felt = true; return; }                     // crumbs on crumbs, or on the ground: nobody needs to know how hard
       read(p); p.felt = p.F > 0; if (p.F > 0 || p.meet.Fw > 0) busy.add(p.meet);
     });
@@ -2075,7 +2076,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     while (acc >= DT - 1e-9 && steps < 6) { tick(); acc -= DT; steps++; }
     if (!steps) return;
     contacts.length = 0; for (const o of objects) for (const c of o.cs) if (c.other !== -3) contacts.push(c);
-    for (const o of [...objects]) if (o.wp[1] < (landAt ? landAt(o.wp[0], o.wp[2]) : 0) - 8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); remove(o); }
+    for (const o of [...objects]) if (o.wp[1] < (landAt ? landAt(o.wp[0], o.wp[2]) : 0) - 8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > (isChunk(o) && rubble > 100 ? 0.45 : 1) * AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); remove(o); }
     flush();
   }
 
