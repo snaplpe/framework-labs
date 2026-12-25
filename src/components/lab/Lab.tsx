@@ -5,10 +5,11 @@ import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
 import { CATALOGUE, KINDS, MATERIALS, SOLIDS, isSolidKind, type Material, type PartKind, type Section, type SolidSpec } from './engine/parts';
 import { TEXTURES } from './engine/textures';
-import type { Aim, Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
+import type { Aim, Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode, Whereabouts } from './engine/view';
 import { PREBUILT, type PrebuiltKind } from './engine/prebuilt';
 import { HAZARDS, type HazardKind } from './engine/hazards';
 import PaintPanel from './PaintPanel';
+import PlacePanel from './PlacePanel';
 import './lab.css';
 
 // The parts list is built from the catalogue in engine/parts.ts: a new part there shows up here with no further work.
@@ -124,7 +125,8 @@ export default function Lab() {
   const [view, setView] = useState<ViewMode>('material');
   const [pins, setPins] = useState(true);
   const [detail, setDetail] = useState<Detail>('max');                   // which models and light: the physics is the same in both
-  const [library, setLibrary] = useState<'Custom' | 'Prebuilt'>('Custom');
+  const [library, setLibrary] = useState<'Custom' | 'Prebuilt' | 'Location'>('Custom');
+  const [where, setWhere] = useState<Whereabouts>({ id: null, busy: null, hour: 12, knobs: [] });      // where the lab stands
   const [group, setGroup] = useState('All');
   const [query, setQuery] = useState('');
   const [dock, setDock] = useState<number | null>(null);                 // width of the parts panel in px; null = a quarter of the window
@@ -145,6 +147,7 @@ export default function Lab() {
         onDetail: (d) => { if (!cancelled) setDetail(d); },
         onState: (s) => { if (!cancelled) setSnap(s); },
         onAim: (a) => { if (!cancelled) setAim(a); },
+        onPlace: (w) => { if (!cancelled) setWhere(w); },
         onToast: (text, tone) => {
           if (cancelled) return;
           const id = ++toastId.current;
@@ -278,11 +281,11 @@ export default function Lab() {
             <p>Live physics · beam-theory stress and buckling</p>
           </div>
         </header>
-        <div className="lab-pal-head"><h2>Parts</h2><span>{library === 'Custom' ? `${COUNT} models` : ''}</span></div>
+        <div className="lab-pal-head"><h2>{library === 'Location' ? 'Location' : 'Parts'}</h2><span>{library === 'Custom' ? `${COUNT} models` : ''}</span></div>
         <div className="lab-tabs lab-tabs-top" role="group" aria-label="Library">
-          {(['Custom', 'Prebuilt'] as const).map((n) => <button key={n} type="button" aria-pressed={library === n} onClick={() => setLibrary(n)}>{n}</button>)}
+          {(['Custom', 'Prebuilt', 'Location'] as const).map((n) => <button key={n} type="button" aria-pressed={library === n} onClick={() => setLibrary(n)}>{n}</button>)}
         </div>
-        {library === 'Custom' ? (
+        {library === 'Location' ? <PlacePanel engine={engine.current} where={where} /> : library === 'Custom' ? (
           <>
             <div className="lab-tabs" role="group" aria-label="Part type">
               {['All', ...CATALOGUE.map((t) => t.tab)].map((n) => <button key={n} type="button" aria-pressed={group === n} onClick={() => setGroup(n)}>{n}</button>)}
@@ -314,6 +317,7 @@ export default function Lab() {
 
       <div className="lab-stage">
         <canvas ref={canvasRef} className="lab-view" aria-label="3D platform. Drag parts onto it; drag empty space to orbit." />
+        <div className="lab-travel" data-on={where.busy ? true : undefined} aria-hidden />
         <div ref={pinsRef} className="lab-pins" aria-hidden />
       <div className="lab-side">
           <div className="lab-top">

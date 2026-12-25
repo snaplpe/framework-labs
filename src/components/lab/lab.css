@@ -279,3 +279,25 @@
 /* on a phone the brush takes the place of the parts list, so that the scene stays free to tap on */
 @media (max-width: 860px) { .lab-paint { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; width: auto; height: 46%; border-radius: 16px 16px 0 0; border-width: 1px 0 0; } }
 .lab-paint > * { flex: none; }
+
+/* the Location tab */
+.lab-places { gap: 8px; }
+.lab-place { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; flex: none; }
+.lab-place[data-on] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.lab-place > button { position: relative; display: block; width: 100%; padding: 0; border: 0; background: var(--fill); text-align: left; cursor: pointer; aspect-ratio: 16 / 7; overflow: hidden; }
+.lab-place > button:disabled { cursor: default; }
+.lab-place img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.lab-place > button:hover:not(:disabled) img { transform: scale(1.035); }
+.lab-place-slab { position: absolute; inset: 0; background: linear-gradient(hsl(var(--secondary)), hsl(var(--secondary))), repeating-linear-gradient(0deg, hsl(var(--primary) / 0.22) 0 1px, transparent 1px 18px), repeating-linear-gradient(90deg, hsl(var(--primary) / 0.22) 0 1px, transparent 1px 18px); background-blend-mode: multiply; }
+.lab-place-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 12px 9px; color: #fff; background: linear-gradient(transparent, rgb(8 12 20 / 0.72)); }
+.lab-place-name b { display: block; font-weight: 650; font-size: 14px; line-height: 1.2; }
+.lab-place-name small { display: block; font-size: 11.5px; opacity: 0.88; }
+.lab-place-set { display: grid; gap: 9px; padding: 11px 12px 12px; }
+.lab-place-set label { display: grid; gap: 3px; }
+.lab-place-set label span { display: flex; justify-content: space-between; font-weight: 600; font-size: 12px; }
+.lab-place-set label em { font-style: normal; font-weight: 400; color: var(--quiet); }
+.lab-place-set input { width: 100%; accent-color: var(--blue); }
+.lab-place-set ul { margin: 2px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--quiet); font-size: 11.5px; line-height: 1.4; }
+.lab-travel { position: absolute; inset: 0; background: var(--stage); opacity: 0; pointer-events: none; transition: opacity 0.7s ease; }
+.lab-travel[data-on] { opacity: 1; transition: opacity 0.25s ease; }
+@media (prefers-reduced-motion: reduce) { .lab-place img, .lab-travel { transition: none; } }

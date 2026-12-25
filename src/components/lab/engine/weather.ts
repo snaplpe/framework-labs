@@ -6,7 +6,7 @@ import type { Air, Twister } from './post';
 
 type Vec3 = [number, number, number];
 export interface WeatherEnv { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; base: string; noise(): THREE_NS.Data3DTexture | null; unprint(c: THREE_NS.Color): number[]; most: number }
-export interface Weather { update(run: HazardRun | null, dt: number, mood: number, sky: THREE_NS.Color, centre: Vec3, flash: number, light: number): Air; strike(p: Vec3): void; skyLight(): THREE_NS.Texture | null; dispose(): void; bright: number }
+export interface Weather { update(run: HazardRun | null, dt: number, mood: number, sky: THREE_NS.Color, centre: Vec3, flash: number, light: number): Air; strike(p: Vec3): void; skyLight(): THREE_NS.Texture | null; dispose(): void; bright: number; dome: THREE_NS.Mesh }
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 // how each disaster's sky looks: [horizon, cloud where it is thin, cloud where it is thick, how much of the sky is cloud], as they should look on the screen
 const SKY: Record<string, [number, number, number, number]> = { storm: [0x707b84, 0x5d6871, 0x20272e, 1], tornado: [0x87917f, 0x67705f, 0x23291f, 1], wind: [0xaab4bd, 0x98a3ae, 0x5d6974, 0.9], flood: [0x9aa3a9, 0x8b959c, 0x4e585f, 0.85], landslide: [0xa39b8c, 0x958e80, 0x5c574c, 0.8] };
@@ -78,7 +78,7 @@ export function createWeather(THREE: typeof THREE_NS, env: WeatherEnv): Weather 
       air.time = clock; air.sun.copy(env.sun.position).normalize(); const k = 0.92 * Math.pow(light, 1.25) + flash * 0.8, f2 = env.unprint(sky), top = Math.max(f2[0], f2[1], f2[2], 1e-3), g = Math.min(1, 0.62 / top), lum = light + flash * 1.2; air.sunCol.setRGB(1.05 * k, 0.98 * k, 0.88 * k); air.far.setRGB(f2[0], f2[1], f2[2]);
       air.sky.setRGB(f2[0] * g * 0.55 + 0.09 * lum, f2[1] * g * 0.55 + 0.09 * lum, f2[2] * g * 0.55 + 0.10 * lum); air.ground.setRGB(f2[0] * g * 0.42, f2[1] * g * 0.41, f2[2] * g * 0.39); air.reach = 240 - 150 * am.value; return air;
     },
-    dispose() { env2?.dispose(); for (const m of [dome, rain, crowns, bolt]) { scene.remove(m); m.geometry.dispose(); } for (const m of [domeMat, rainMat, crownMat, boltMat]) m.dispose(); drops?.dispose(); },
+    dome, dispose() { dome.removeFromParent(); env2?.dispose(); for (const m of [dome, rain, crowns, bolt]) { scene.remove(m); m.geometry.dispose(); } for (const m of [domeMat, rainMat, crownMat, boltMat]) m.dispose(); drops?.dispose(); },
   };
   return self;
 }

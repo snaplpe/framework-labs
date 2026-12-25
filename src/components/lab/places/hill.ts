@@ -19,10 +19,12 @@ const kind: PlaceKind = {
     plants.add(oaks, at.oak); plants.add(oaks, at.wood); plants.add(oaks, at.farwood, { far: true }); near.add(plants.group); g.back.add(plants.back);
     await land.ready; await new Promise((r) => { const f = () => (oaks.every((s) => Object.values(s.tex).every((t) => t.image)) ? r(0) : setTimeout(f, 30)); f(); }); plants.settle();
     (window as unknown as { __plants?: unknown }).__plants = plants;
+    const poke = grass.uniforms.uPoke.value as { set(x: number, y: number, z: number, w: number): void; w: number }, pv = grass.uniforms.uPokeV.value as { set(x: number, y: number): void };
     return {
-      land, casts: true, knobs: [{ id: 'wind', label: 'Wind', min: 0, max: 14, step: 0.5, value: 3.6, show: (v) => `${v} m/s` }],
+      land, casts: true,
+      point(p, v) { if (!p) { poke.w *= 0.8; return; } poke.set(p[0], p[1], p[2], Math.min(1, poke.w + 0.15)); pv.set(Math.max(-1.5, Math.min(1.5, v[0] * 0.12)), Math.max(-1.5, Math.min(1.5, v[1] * 0.12))); }, knobs: [{ id: 'wind', label: 'Wind', min: 0, max: 14, step: 0.5, value: 3.6, show: (v) => `${v} m/s` }],
       turn(id, v) { if (id === 'wind') air.set({ wind: [air.state.wind[0], air.state.wind[1], v] }); },
-      update(_dt, _eye) { const w = air.uniforms.uWind.value as { z: number }; w.z += (air.state.wind[2] - w.z) * 0.02; grass.update(g.camera); plants.update(g.camera); },
+      update(_dt, _eye) { grass.update(g.camera); plants.update(g.camera); },
       detail(m) { max = m; grass.detail(m); }, dispose() { plants.dispose(); nursery.dispose(); grass.dispose(); land.dispose(); map.dispose(); },
     };
   },

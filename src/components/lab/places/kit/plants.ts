@@ -40,7 +40,7 @@ const SWAY = `
   // high: how high up it is (0..1), arm: how far out on its branch, own: the branch's own number
   vec3 swayed(vec3 p, float high, float arm, float own) { vec3 w = windAt(treeA.xz); float s = length(w.xy), t = uTime, k = treeB.w * 6.28; vec2 d = w.xy / max(s, 0.01); float slow = sin(t * 1.1 + k) * 0.5 + sin(t * 1.9 + k * 2.3) * 0.25, big = min(s, 45.0) * 0.011 * uStiff; p.xz += (d * (0.6 + 0.5 * w.z + 0.35 * slow) + vec2(-d.y, d.x) * 0.22 * slow) * big * high * high * 1.4; float b = sin(t * (2.1 + own) + own * 40.0 + k) * 0.6 + sin(t * (3.7 + 1.5 * own) + own * 17.0) * 0.3; p += (vec3(d.x, 0.0, d.y) * 0.5 + vec3(0.0, 1.0, 0.0)) * b * arm * min(s, 20.0) * 0.0065 * uStiff; return p; }
 `;
-const FADE = 'if (vTree.z < 1.0) { float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); if (vTree.z >= 0.0 ? d >= vTree.z : d < 1.0 + vTree.z) discard; }';
+const FADE = 'if (vTree.z < 1.0) { float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); if (vTree.z >= 0.0 ? d >= vTree.z : d < -vTree.z) discard; }';
 
 export interface PlantOptions { far?: boolean; near?: [number, number, number]; stiff?: number; gloss?: number; thru?: number; tint?: [number, number, number]; vary?: number; soft?: number }      // near: how far off the finest, the second and the third kind of tree are used, metres for a tree of size 1; vary: how much one tree's colour differs from the next
 export interface Plants { group: THREE_NS.Group; back: THREE_NS.Group; add(kinds: Species[], where: ArrayLike<number>, o?: PlantOptions): void; settle(): void; update(camera: THREE_NS.Camera, force?: boolean): void; dispose(): void; readonly pictures: (THREE_NS.WebGLRenderTarget | null)[] }

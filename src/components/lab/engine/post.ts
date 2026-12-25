@@ -11,7 +11,7 @@ export interface Mist { tex: THREE_NS.Data3DTexture; min: Vec3; size: Vec3; drif
 export interface Air { twister: Twister | null; mist: Mist | null; time: number; floor: number; sun: THREE_NS.Vector3; sunCol: THREE_NS.Color; sky: THREE_NS.Color; ground: THREE_NS.Color; far: THREE_NS.Color; reach: number; wet: number; rain: number; fall: THREE_NS.Vector3; wash: THREE_NS.Color }
 /** What a place adds (places/stage.ts): a scene far off, drawn first with an eye of its own, and the air in front of what is near. */
 export interface Vista { back: THREE_NS.Scene; eye(camera: THREE_NS.PerspectiveCamera): THREE_NS.PerspectiveCamera; veil: THREE_NS.ShaderMaterial; lens?: { color: THREE_NS.Texture | null; depth: THREE_NS.Texture | null; resolve: (() => void) | null } }
-export interface Post { render(scene: THREE_NS.Scene, camera: THREE_NS.PerspectiveCamera, air: Air | null, murk?: { col: number; thick: number } | null, vista?: Vista | null): void; set(o: { ao?: number; glare?: number; steps?: number; samples?: number }): void; noise(): THREE_NS.Data3DTexture | null; unprint(c: THREE_NS.Color): number[]; shaders: Record<string, THREE_NS.ShaderMaterial>; dispose(): void }
+export interface Post { render(scene: THREE_NS.Scene, camera: THREE_NS.PerspectiveCamera, air: Air | null, murk?: { col: number; thick: number } | null, vista?: Vista | null): void; set(o: { ao?: number; glare?: number; steps?: number; samples?: number }): void; noise(): THREE_NS.Data3DTexture | null; depth(): THREE_NS.Texture | null; unprint(c: THREE_NS.Color): number[]; shaders: Record<string, THREE_NS.ShaderMaterial>; dispose(): void }
 
 // Some things are given in the colours they should have on the screen (the page's background, skies, spray). Drawn into the full-range buffer they still have to go through the print, so
 // they are put in as the colour that comes out of it right: three.js's ACES curve turned round. `hdr` is 0 when a scene is drawn straight to the screen, and then nothing is changed.
@@ -142,7 +142,7 @@ export function createPost(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRende
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const U = (m: THREE_NS.ShaderMaterial) => m.uniforms as Record<string, { value: any }>;
   return {
-    set(o) { if (o.samples !== undefined && o.samples !== opt.samples) now.set(-1, -1); Object.assign(opt, o); }, unprint, shaders: { volumes: volMat, crevices: aoMat, print: printMat }, noise() { fetchNoise(); return noise; },
+    set(o) { if (o.samples !== undefined && o.samples !== opt.samples) now.set(-1, -1); Object.assign(opt, o); }, unprint, shaders: { volumes: volMat, crevices: aoMat, print: printMat }, noise() { fetchNoise(); return noise; }, depth: () => main?.depthTexture ?? null,
     render(scene, camera, air, murk, vista) {
       fit(); const w = size.x, h = size.y, back = scene.background as THREE_NS.Color | null, fog = scene.fog as THREE_NS.Fog | null, auto = renderer.info.autoReset, clear = renderer.getClearAlpha(), page = !!back?.isColor;
       if (page) { bg.copy(back!); scene.background = null; } if (fog) { fg.copy(fog.color); const x = unprint(fog.color); fog.color.setRGB(x[0], x[1], x[2]); } SCREEN.hdr.value = 1; SCREEN.expose.value = renderer.toneMappingExposure;

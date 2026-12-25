@@ -188,7 +188,7 @@ export interface Air {
   update(dt: number, eye: THREE_NS.Vector3): boolean;       // true when the light has changed so much that what mirrors it should be made afresh
   light(cube: THREE_NS.WebGLCubeRenderTarget | null): void; // takes the sky light from a picture of everything round about
   finish(): void;                                           // draws everything that is still being drawn, at once (for pictures)
-  storm(k: number, col: THREE_NS.Color): void;
+  storm(s: { m: number; sun: number; sky: V3; far: number; flash: number; domed: boolean; wind: V3 | null; vortex: { x: number; z: number; rc: number } | null }): void;      // a disaster: how far it has come (0..1), how much sun is left, the colour of its sky, how far one can see
   detail(max: boolean): void; dispose(): void;
 }
 
@@ -258,12 +258,12 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
     pass(lutMat, skyRT); aim(shadeMat, drift); pass(shadeMat, shadeRT); U.uCloud.value = shadeRT.texture; U.uCloudP.value.w = smooth(0.0, 0.06, key.y); shadeAt.copy(drift);
     if (!lit) guess(); see();
   }
-  const shadeAt = v3(); let lit = false;
+  const shadeAt = v3(), clearSh = Array.from({ length: 9 }, () => v3()); let lit = false, dimmed = false, blown1 = false;
   // until there is a picture to take it from: a sky that is bright above and dim below
-  function guess() { const a = v3(0.13, 0.19, 0.30).multiplyScalar(Math.max(0.004, sunV.y + 0.12)), g = v3(...state.ground).multiplyScalar(0.35 * Math.max(0, key.y) * keyCol.g); const s = U.uSh.value; s.forEach((v) => v.set(0, 0, 0)); s[0].copy(a).add(g).multiplyScalar(1); s[1].copy(a).sub(g).multiplyScalar(0.7); }
+  function guess() { const a = v3(0.13, 0.19, 0.30).multiplyScalar(Math.max(0.004, sunV.y + 0.12)), g = v3(...state.ground).multiplyScalar(0.35 * Math.max(0, key.y) * keyCol.g); const s = clearSh; s.forEach((v) => v.set(0, 0, 0)); s[0].copy(a).add(g); s[1].copy(a).sub(g).multiplyScalar(0.7); s.forEach((v, i) => U.uSh.value[i].copy(v)); }
   function see() {                                           // how far the eye opens
-    const e = lum([keyCol.r, keyCol.g, keyCol.b]) * (0.35 + 0.65 * Math.max(0, key.y)) * mixf(1, 0.55, state.cover * state.cover) + lum(U.uSh.value[0].toArray()) + 0.6 * lum(U.uSh.value[1].toArray()), E = Math.max(e, 1e-4), hi = 1.12, lo = 0.10; exposure = 1.0 * (E > lo ? Math.pow(hi / E, 0.80) : Math.pow(hi / lo, 0.80) * Math.pow(lo / E, 0.52)); exposure = Math.min(exposure, 34);
-    const amb = U.uSh.value[0]; U.uMistCol.value.setRGB(amb.x * 0.95, amb.y * 0.95, amb.z * 0.97); U.uMistSun.value.setRGB(keyCol.r * 0.07, keyCol.g * 0.07, keyCol.b * 0.07);
+    const e = lum([keyCol.r, keyCol.g, keyCol.b]) * (0.35 + 0.65 * Math.max(0, key.y)) * mixf(1, 0.55, state.cover * state.cover) + lum(clearSh[0].toArray()) + 0.6 * lum(clearSh[1].toArray()), E = Math.max(e, 1e-4), hi = 1.12, lo = 0.10; exposure = 1.0 * (E > lo ? Math.pow(hi / E, 0.80) : Math.pow(hi / lo, 0.80) * Math.pow(lo / E, 0.52)); exposure = Math.min(exposure, 34);
+    const amb = clearSh[0]; U.uMistCol.value.setRGB(amb.x * 0.95, amb.y * 0.95, amb.z * 0.97); U.uMistSun.value.setRGB(keyCol.r * 0.07, keyCol.g * 0.07, keyCol.b * 0.07);
   }
 
   // the light of everything round about as nine numbers, from a picture of it on a cube
@@ -271,14 +271,14 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
   function harmonics(d: Float32Array) {
     const c = Array.from({ length: 9 }, () => [0, 0, 0]); let all = 0;
     for (let y = 0; y < 8; y++) for (let x = 0; x < 48; x++) { const f = Math.floor(x / 8), a = (x % 8 + 0.5) / 4 - 1, b = (y + 0.5) / 4 - 1, v = [[1, b, -a], [-1, b, a], [a, 1, -b], [a, -1, b], [a, b, 1], [-a, b, -1]][f], r = Math.hypot(...v), w = 1 / (r * r * r), [i, j, k] = v.map((q) => q / r), o = 4 * (y * 48 + x), Y = [0.282095, 0.488603 * j, 0.488603 * k, 0.488603 * i, 1.092548 * i * j, 1.092548 * j * k, 0.315392 * (3 * k * k - 1), 1.092548 * i * k, 0.546274 * (i * i - j * j)]; all += w; for (let m = 0; m < 9; m++) for (let q = 0; q < 3; q++) c[m][q] += d[o + q] * Y[m] * w; }
-    const n = 4 * Math.PI / all, A = [1, 2 / 3, 2 / 3, 2 / 3, 0.25, 0.25, 0.25, 0.25, 0.25], B = [0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 0.315392, 1.092548, 0.546274]; const s = U.uSh.value, k = lit ? 0.5 : 1; for (let m = 0; m < 9; m++) s[m].lerp(v3(c[m][0], c[m][1], c[m][2]).multiplyScalar(n * A[m] * B[m]), k); lit = true; see();
+    const n = 4 * Math.PI / all, A = [1, 2 / 3, 2 / 3, 2 / 3, 0.25, 0.25, 0.25, 0.25, 0.25], B = [0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 0.315392, 1.092548, 0.546274]; const s = clearSh, k = lit ? 0.5 : 1; for (let m = 0; m < 9; m++) s[m].lerp(v3(c[m][0], c[m][1], c[m][2]).multiplyScalar(n * A[m] * B[m]), k); lit = true; if (!dimmed) s.forEach((v, i) => U.uSh.value[i].copy(v)); see();
   }
   settle(); drawQuick();
   return {
     uniforms: U as Uniforms, sky, state, sun: sunV, key, keyCol, get exposure() { return exposure; }, get night() { return night; }, get shaded() { return shaded; },
     set(s) { const k = Object.keys(s) as (keyof AirState)[]; if (!k.some((q) => JSON.stringify(state[q]) !== JSON.stringify(s[q]))) return; Object.assign(state, s); dirty = true; moved = true; },
     update(dt, eye) {
-      U.uTime.value += dt; const w = state.wind, sp = w[2], l = Math.hypot(w[0], w[1]) || 1; (U.uWind.value as THREE_NS.Vector4).x = w[0] / l; (U.uWind.value as THREE_NS.Vector4).y = w[1] / l; drift.x -= w[0] / l * (3 + sp * 1.1) * dt * 1e-3; drift.z -= w[1] / l * (3 + sp * 1.1) * dt * 1e-3; U.uEye.value.copy(eye); W.uDrift.value.copy(drift);
+      U.uTime.value += dt; const w = state.wind, sp = w[2], l = Math.hypot(w[0], w[1]) || 1; if (!blown1) { const q = U.uWind.value as THREE_NS.Vector4; q.x = w[0] / l; q.y = w[1] / l; q.z += (sp - q.z) * Math.min(1, dt * 0.8); } drift.x -= w[0] / l * (3 + sp * 1.1) * dt * 1e-3; drift.z -= w[1] / l * (3 + sp * 1.1) * dt * 1e-3; U.uEye.value.copy(eye); W.uDrift.value.copy(drift);
       U.uCloudP.value.y = 0.5 + (drift.x) / 25.6; U.uCloudP.value.z = 0.5 + (drift.z) / 25.6;
       let changed = false; if (dirty) { dirty = false; settle(); drawQuick(); changed = was.distanceTo(sunV) > 0.004 || moved; if (changed) was.copy(sunV); moved = false; }
       if (fresh > 0) fresh = Math.max(1e-3, fresh - dt); since += dt; if (!job && (fresh > 0 ? fresh <= 0.002 : since > 14 && blend >= 1)) begin(); if (job) piece(max ? 2 : 1);
@@ -288,7 +288,12 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
     },
     light(cube) { if (!cube) return; U.uRound.value = cube.texture; cubeMat.uniforms.tCube.value = cube.texture; pass(cubeMat, small); if (!lit) { renderer.readRenderTargetPixels(small, 0, 0, 48, 8, got); harmonics(got); } else if (!reading) { reading = true; renderer.readRenderTargetPixelsAsync(small, 0, 0, 48, 8, got).then(() => { reading = false; harmonics(got); }, () => { reading = false; }); free2(); } },
     finish() { if (dirty) { dirty = false; settle(); } fresh = 0; begin(); piece(1e6); blend = 1; W.uMix.value = 1; W.tOld.value = W.tNew.value; W.uOldAt.value.copy(W.uNewAt.value); },
-    storm(k, col) { W.uStorm.value = k; W.uStormCol.value.copy(col); },
+    storm(s) {
+      const { m, sky } = s; W.uStorm.value = s.domed ? 0 : m; W.uStormCol.value.setRGB(sky[0], sky[1], sky[2]); if (m <= 0 && !dimmed) return; dimmed = m > 0; const k = s.sun + s.flash * 1.6, q = 1 - 0.72 * m + s.flash * 0.7;
+      U.uSunCol.value.setRGB(keyCol.r * k, keyCol.g * k, keyCol.b * k); const g = [sky[0], sky[1], sky[2]].map((v) => v * 0.55 * m); for (let i = 0; i < 9; i++) { U.uSh.value[i].copy(clearSh[i]).multiplyScalar(q); } U.uSh.value[0].add(v3(g[0], g[1], g[2])); U.uSh.value[1].add(v3(g[0], g[1], g[2]).multiplyScalar(0.35));
+      const fog = m > 0.01 ? 2.2 * m / Math.max(60, s.far) : 0, M = state.mist; if (fog > M[0]) { U.uMist.value.set(M[0] + fog, 0, 260, 0); U.uMistCol.value.setRGB(sky[0], sky[1], sky[2]); U.uMistSun.value.setRGB(0, 0, 0); } else { U.uMist.value.set(M[0], M[1], M[2], 0); see(); }
+      const w = U.uWind.value as THREE_NS.Vector4, tw = U.uTwist.value as THREE_NS.Vector4; if (s.vortex) { tw.set(s.vortex.x, s.vortex.z, s.vortex.rc, 40 * m); } else tw.w = 0; if (s.wind) { const v = Math.hypot(s.wind[0], s.wind[2]); if (v > 1) { w.x = s.wind[0] / v; w.y = s.wind[2] / v; w.z += (Math.max(state.wind[2], v) - w.z) * 0.06; blown1 = true; } } else if (blown1) { blown1 = false; }
+    },
     detail(m) { if (m === max) return; max = m; strips(); drawQuick(); },
     dispose() { [skyRT, gather, shadeRT, quick, small, ...fine].forEach((t) => t.dispose()); block.dispose(); [tT, tM, white, black].forEach((t) => t.dispose()); (W.tNight.value as THREE_NS.Texture).dispose(); (W.tMoon.value as THREE_NS.Texture).dispose(); [lutMat, blockMat, gatherMat, marchMat, shadeMat, skyMat, cubeMat].forEach((m) => m.dispose()); dome.geometry.dispose(); quad.geometry.dispose(); },
   };

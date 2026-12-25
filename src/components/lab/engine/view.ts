@@ -12,7 +12,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createKitView, mapOf, type KitGeo } from './kitview';
 import type { Car, Dent } from './cars';
 import { LOOKS, PIECES } from './pieces';
-import { createMeadow } from './meadow';
+import { createStage, type Knob, type Stage } from '../places/stage';
+import { loadPlace } from '../places/index';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -63,10 +64,13 @@ export interface LabOptions {
   onToast: (text: string, tone: Tone) => void;
   detail?: Detail;                       // what the visitor chose; without it the lab starts with Max, or with Low on a phone or a computer without a graphics card
   onAim?: (a: Aim | null) => void;        // with the brush out: what it is over
+  onPlace?: (p: Whereabouts) => void;     // it has gone somewhere, or something about the place has changed
   onDetail?: (d: Detail) => void;        // it has gone over to the light version by itself
 }
 // Low and Max are the same lab: the same parts, forces and breaks. They differ in the models, the textures, the light and how many crumbs and drops there are.
 export type Detail = 'low' | 'max';
+/** Where the lab stands: null on its slab, else one of the places; the time of day there; and what else can be changed. */
+export interface Whereabouts { id: string | null; busy: string | null; hour: number; knobs: Knob[] }
 // A part resized from its gear button: length in metres, and how much its height and width are stretched (loads: length, height, width).
 export interface Custom { L?: number; scale?: [number, number, number] }
 export interface Lab {
@@ -85,6 +89,8 @@ export interface Lab {
   brush(b: { coats: Partial<Record<Stuff, Coat | null>>; reach: Reach } | null, again?: Stuff): void;      // again: what was painted last, if it is of this stuff, changes along
   unpaint(): boolean;                    // take back the last stroke
   swatch(map: string, stuff: Stuff, coat: Coat | null): Promise<string>;   // a picture of a finish on that surface
+  go(id: string | null): Promise<boolean>;      // to a place, or back to the slab; everything that has been built comes along
+  setHour(h: number): void; turnKnob(id: string, v: number): void;
   detail: Detail;
   setDetail(d: Detail): void;
   reset(): void;                         // back to how the scene stood before the last simulation
@@ -254,9 +260,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     themeBg.copy(bg); (scene.background as THREE.Color).copy(bg);
     const dark = bg.getHSL({ h: 0, s: 0, l: 0 }).l < 0.4;
     floorMat.color.copy(bg).offsetHSL(0, 0, dark ? 0.05 : -0.045);
-    scene.environmentIntensity = dark ? 0.42 : 0.5;
+    labEnv = dark ? 0.42 : 0.5; if (!stage?.on) scene.environmentIntensity = labEnv;
   }
-  applyTheme();
+  let stage: Stage | null = null, labEnv = 0.5; applyTheme();
   const themeWatch = new MutationObserver(applyTheme);
   themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -950,7 +956,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let picked = false;                                // has the user chosen a part themselves since the scene was set up?
   const DUSTY: Record<string, number> = { concrete: 1, brick: 1, clay: 0.85, plaster: 1, sandstone: 1, granite: 0.7, wood: 0.4, board: 0.45, foam: 0.12, glass: 0.08, dice: 0.08, plastic: 0.04, metal: 0.03 };       // how much of a cloud it makes when it breaks
   const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
-  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05 });
+  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05,
+    lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
   function starter() {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
     hazard = null; picked = false;
@@ -1125,7 +1132,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function settle() {                                        // what goes with the level of detail, apart from the models and the maps
     const max = quality === 'max', n = max ? 4096 : 2048; renderer.setPixelRatio(Math.min(window.devicePixelRatio, max ? 2 : 1)); kits.quality = quality;
     if (sun.shadow.mapSize.x !== n) { sun.shadow.mapSize.set(n, n); sun.shadow.map?.dispose(); sun.shadow.map = null; }
-    shaken = 2; picture.set({ ao: max ? 1 : 0, steps: max ? 56 : 28, samples: max ? 4 : 2 }); debris.room = max ? 12000 : 3500; torrent.room = max ? 2600 : 900; meadow.sparse = !max; resize();
+    shaken = 2; picture.set({ ao: max ? 1 : 0, steps: max ? 56 : 28, samples: max ? 4 : 2 }); debris.room = max ? 12000 : 3500; torrent.room = max ? 2600 : 900; stage?.detail(max); resize();
   }
   function setDetail(d: Detail) {
     if (d === quality) return; quality = d; settle();
@@ -1176,30 +1183,30 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const sizeWatch = new ResizeObserver(resize); sizeWatch.observe(canvas);
   // ---------- simulated disasters ----------
   const ZERO3: Vec3 = [0, 0, 0];
-  // ---------- the hidden hill: type "apple" ----------
-  const meadow = createMeadow(THREE, { scene, renderer, sun, hemi, floor, floorY: -PLATFORM.thick, centre: [-5, 0] });
+  // ---------- somewhere else ----------
+  stage = createStage({ THREE, scene, camera, renderer, sun, hemi, hide: [floor], base: '/places', load: loadPlace, max: quality === 'max', dome: effects.dome });
   let alive = true; settle(); overlook();
   // The opening view: the whole house from its porch side, with the loaded plank beyond it, in the part of the window that the panels leave free. In a narrow window
   // the house has it to itself.
-  function overlook() {
+  function overlook(turn = -35, rise = 15, fill = 1) {
     const W = canvas.clientWidth, H = canvas.clientHeight; if (W < 50 || H < 50) return; const side = W > 600 ? 316 : 0, foot = W > 600 ? 104 : 0, near = sim.objects.filter((o) => o.lot !== undefined || (W - side > 700 && Math.hypot(o.wp[0], o.wp[2]) < 1.6)); if (!near.length) return;
     const pts: THREE.Vector3[] = []; for (const o of near) for (let c = 0; c < 8; c++) pts.push(new THREE.Vector3((c & 1 ? 1 : -1) * o.half[0] + o.off[0], (c & 2 ? 1 : -1) * o.half[1] + o.off[1], (c & 4 ? 1 : -1) * o.half[2] + o.off[2]).applyQuaternion(qa.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w)).add(vb.set(o.wp[0], o.wp[1], o.wp[2])));
-    const a = -35 * Math.PI / 180, e = 15 * Math.PI / 180, from = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), right = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), up = new THREE.Vector3().crossVectors(from, right), at = new THREE.Vector3(-7, 1, 0), k = Math.tan(camera.fov * Math.PI / 360); let d = 24;
-    const x0 = -0.95, x1 = 0.97 - 2 * side / W, y0 = -0.97 + 2 * foot / H, y1 = 0.9; for (let i = 0; i < 24; i++) {
+    const a = turn * Math.PI / 180, e = rise * Math.PI / 180, from = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), right = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), up = new THREE.Vector3().crossVectors(from, right), at = new THREE.Vector3(-7, 1, 0), k = Math.tan(camera.fov * Math.PI / 360); let d = 24;
+    let x0 = -0.95, x1 = 0.97 - 2 * side / W, y0 = -0.97 + 2 * foot / H, y1 = 0.9; if (fill < 1) { const m = (x0 + x1) / 2, w = (x1 - x0) / 2 * fill; x0 = m - w; x1 = m + w; y0 += 0.14; y1 = 0.16; } for (let i = 0; i < 24; i++) {
       let l = 9, r = -9, b = 9, t = -9; for (const p of pts) { va.copy(p).sub(at); const z = d - va.dot(from), x = va.dot(right) / (z * k * camera.aspect), y = va.dot(up) / (z * k); l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y); }
       d = Math.min(controls.maxDistance - 1, d * Math.pow(Math.max((r - l) / (x1 - x0), (t - b) / (y1 - y0)), 0.7)); at.addScaledVector(right, 0.7 * ((l + r) / 2 - (x0 + x1) / 2) * k * camera.aspect * d).addScaledVector(up, 0.7 * ((b + t) / 2 - (y0 + y1) / 2) * k * d);
     }
     controls.target.copy(at); camera.position.copy(at).addScaledVector(from, d); controls.update();
   }
   let typed = '';
-  const toMeadow = () => {
-    // grass grows everywhere except under what stands on the ground
-    const off: [number, number, number, number][] = [];   // the slab is hidden on the hill, so grass grows there too
-    for (const p of sim.objects) { const t = p.body.translation(), q = p.body.rotation(), Q = new THREE.Quaternion(q.x, q.y, q.z, q.w), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-      for (let c = 0; c < 8; c++) { const v = new THREE.Vector3((c & 1 ? 1 : -1) * p.half[0], (c & 2 ? 1 : -1) * p.half[1], (c & 4 ? 1 : -1) * p.half[2]).applyQuaternion(Q); [v.x + t.x, v.y + t.y, v.z + t.z].forEach((w, a) => { lo[a] = Math.min(lo[a], w); hi[a] = Math.max(hi[a], w); }); }
-      if (lo[1] < -PLATFORM.thick + 0.3 && hi[0] - lo[0] > 0.15 && hi[2] - lo[2] > 0.15) off.push([lo[0] - 0.04, hi[0] + 0.04, lo[2] - 0.04, hi[2] + 0.04]); }
-    const on = meadow.toggle(off); opts.onToast(on ? 'You found the hill.' : 'Back in the lab.', 'ok');
-  };
+  const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [] });
+  async function go(id: string | null): Promise<boolean> {
+    if (id === stage!.id && !stage!.busy) return true; tell(id ?? 'lab');
+    try {
+      if (!await stage!.go(id)) return false; const v = stage!.kind?.view; controls.maxDistance = v ? 110 : 40; controls.maxPolarAngle = Math.PI * (v ? 0.53 : 0.495); if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3; tell(); return true;
+    } catch (e) { console.error('3D Lab: that place did not open.', e); opts.onToast('That place could not be loaded. Check the connection and try again.', 'bad'); tell(); return false; }
+  }
+  const toMeadow = () => { const back = stage!.id === 'hill'; void go(back ? null : 'hill').then((ok) => { if (ok) opts.onToast(back ? 'Back in the lab.' : 'You found the hill.', 'ok'); }); };
   let damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   function summary() {
@@ -1248,12 +1255,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9) });
     sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
   }
+  // where the pointer is, for grass that parts and sand that takes a line
+  const hand = { at: new THREE.Vector2(), on: false, down: false, busy: () => dragging || !controls.enabled };
+  const onHand = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); hand.on = e.type !== 'pointerleave' && e.pointerType !== 'touch'; hand.down = (e.buttons & 1) > 0; hand.at.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
+  canvas.addEventListener('pointermove', onHand); canvas.addEventListener('pointerleave', onHand); canvas.addEventListener('pointerdown', onHand); canvas.addEventListener('pointerup', onHand);
   let last = performance.now(), toll = 0, tick = 0,                       // (toll: what a second of physics has been costing, in ms)
     raf = 0, sunWas = NaN, bitsWere = 0;
   let manual = false, post: (() => void) | null = null;
   function frame(now: number) {
     if (!alive) return;
-    const gap = now - last; let dt = Math.min(gap / 1000, 0.1); last = now;
+    const gap = now - last; let dt = Math.max(0, Math.min(gap / 1000, 0.1)); last = now;       // (the first frame may carry a time from before the lab was there)
     // The physics gets 22 ms of a frame. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
     // catch up: all of it, weather and dust included, goes on smoothly in slightly slower motion.
     if (!manual) { pace(gap - sums, now); if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
@@ -1261,14 +1272,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
   function advance(dt: number, fx = dt) {
-    const t0 = performance.now(); if (dt > 0) sim.step(dt); sums = performance.now() - t0;
+    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(); if (dt > 0) sim.step(dt); sums = performance.now() - t0;
     { const g = sim.groundAt(); debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
     effects.update(sim.hazard ? hazard : null, sim, fx); torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
-    meadow.update(fx, sim.groundAt(), camera);
     const g = sim.groundAt();
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
-    platform.visible = !sim.hazard && !meadow.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
+    platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
     handleEvents();
     syncViews();
     updateArrows();
@@ -1285,7 +1295,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
     if (!manual && !steering) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
-    controls.update();
+    controls.update(); if (stage!.place) { const y = stage!.place.land.height(camera.position.x, camera.position.z) + 0.35; if (camera.position.y < y) { camera.position.y = y; camera.lookAt(controls.target); } }
     const weak = weakest(), tens = tensest();
     updatePins(weak, tens);
     if (tick++ % 6 === 0) {
@@ -1299,16 +1309,17 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       });
     }
     if (post) post();
+    if (stage!.on) { stage!.point(hand.on && !hand.busy() ? hand.at : null, hand.down, fx); stage!.update(fx, shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held); }
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
     { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if (shaken > 0 || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
-    if (effects.plain() && !torrent.murk) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air(), torrent.murk); swatches.work();
+    const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
     renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { stage, go, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1321,6 +1332,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     brush: (b, again) => { const was = !!brush; brush = b; if (b && again && coated?.stuff === again) for (const [o, id] of coated.list) if (sim.objects.includes(o)) paintPart(o, id, b.coats[again] ?? null); if (!b) { coated = null; over = null; press = null; canvas.style.cursor = ''; if (was) opts.onAim?.(null); } },
     unpaint: () => { coated = null; const s = strokes.pop(); if (!s) return false; for (const { o, coats } of s) if (sim.objects.includes(o)) repaint(o, coats); return true; },
     swatch: (map, stuff, coat) => swatches.ask(map, stuff, coat),
+    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); },
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
@@ -1330,11 +1342,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       alive = false; cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel); window.removeEventListener('keydown', onKey);
+      canvas.removeEventListener('pointermove', onHand); canvas.removeEventListener('pointerleave', onHand); canvas.removeEventListener('pointerdown', onHand); canvas.removeEventListener('pointerup', onHand);
       canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('pointerdown', onDown);
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
