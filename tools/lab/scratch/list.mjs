@@ -1,3 +1,0 @@
-import { MEMBERS, SOLIDS } from '../../../src/components/lab/engine/parts.ts';
-for (const [k, m] of Object.entries(MEMBERS)) console.log('M', k, '|', m.label, '| L', m.L, '| box', (m.section?.box || []).map((x) => +x.toFixed(3)).join(','), '|', m.material, '|', m.sheet ? 'sheet' : '', Object.keys(m).filter((q) => !['label', 'L', 'section', 'material', 'skin', 'made', 'note', 'sheet'].includes(q)).join(' '));
-for (const [k, m] of Object.entries(SOLIDS)) console.log('S', k, '|', m.label, '|', m.dims.map((v) => +v.toFixed(2)).join('x'), '| kg', Math.round(m.density * m.dims[0] * m.dims[1] * m.dims[2]), '|', m.material, m.fix ? '| fix ' + JSON.stringify(m.fix).slice(0, 40) : '', m.cast ? 'cast' : '', m.model ?? '');

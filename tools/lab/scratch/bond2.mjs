@@ -1,4 +1,0 @@
-import { PIECES } from '../../../src/components/lab/engine/pieces.ts'; import { SOLIDS, MATERIALS } from '../../../src/components/lab/engine/parts.ts'; import { kitBody } from '../../../src/components/lab/engine/kitbody.ts';
-const k = process.argv[2] ?? 'steps', S = PIECES[k], b = kitBody(S, (process.argv[3] ?? '').split(',').length === 3 ? process.argv[3].split(',').map(Number) : SOLIDS[k].dims, (m) => MATERIALS[m]?.strength ?? 1e7);
-for (const q of b.bonds) console.log(S.pieces[b.zones[b.cells[q.a].piece].piece].n, q.joint ? 'joint' : 'split', 'A', q.A.toExponential(3), 'k', q.k?.toFixed(3), 'S', q.S.map((x) => x.toExponential(2)).join(' '), 'n', q.n.map((x) => x.toFixed(3)).join(','), 'pts', q.pts.map((p) => p.map((x) => x.toFixed(4)).join(',')).join(' | '));
-S.pieces.forEach((p, i) => { const [v, f] = p.h[0]; console.log(p.n, 'verts', v.length / 3, 'faces', f.map((q) => q.length).join(' ')); });
