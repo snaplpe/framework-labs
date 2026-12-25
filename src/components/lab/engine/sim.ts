@@ -87,7 +87,7 @@ interface Carried {
   target: Vec3; restY: number; grabX: number; released: number; born: number;
 }
 // one convex piece of a part's collision shape, in the part's own frame. A long part that bends is a chain of them, and they follow the bend.
-interface Shape { cell?: number; make(): RAPIER.ColliderDesc; feel: Vec3; p: Vec3; q: Quat; c: RAPIER.Collider | null; seg: { x: number; y0: number; z0: number; q0: Quat; p: Vec3; a: number; b: number; on: [number, number]; look: number } | null }
+interface Shape { cell?: number; make(): RAPIER.ColliderDesc; feel: Vec3; p: Vec3; q: Quat; c: RAPIER.Collider | null; seg: { x: number; y0: number; z0: number; q0: Quat; p: Vec3; a: number; b: number; on: [number, number]; look: number; fall: number } | null }
 // a box round one piece of a part, for finding what it touches (`exact`: the piece is that box)
 interface Feel { c: Vec3; q: Quat; h: Vec3; exact: boolean; v?: Vec3[] }
 interface Common extends Carried {
@@ -506,21 +506,28 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const along = qaxis([0, 0, 1], -Math.PI / 2);             // Rapier's cylinder stands along y; a member runs along x
   // A member's collision shape is its section's own pieces (flanges and web, the legs of an angle, a round bar, a convex outline), or its
   // bounding box. One that will visibly bend is a chain of short links that follow the bent shape; a stiff one is a single length.
+  // One link of a member that bends: the ends inside it run on into the next link as a blunt point. Cut off square they would be faces of their own, and a load whose
+  // edge happens to stand over such a joint would be squeezed sideways by the pair of them with ten times its weight.
+  function linkOf(h: number, ring: number[][], first: boolean, last: boolean) {
+    let y = 0, z = 0; for (const [a, b] of ring) { y += a / ring.length; z += b / ring.length; }
+    const v: number[] = [], tip = 0.45 * h, at = (x: number, s: number) => { for (const [a, b] of ring) v.push(x, y + (a - y) * s, z + (b - z) * s); };
+    at(-h / 2, 1); at(h / 2, 1); if (!first) at(-h / 2 - tip, 0.25); if (!last) at(h / 2 + tip, 0.25); return new Float32Array(v);
+  }
   function chain(o: Member, links: number) {
     const { sec, L } = o, h = L / links, pieces = sec.pieces.length ? sec.pieces : [['box', ...sec.box] as ['box', number, number, number, number]];
     o.shapes = []; o.feel = [];
     for (const p of pieces) {
-      let y = 0, z = 0, q = QI, make: () => RAPIER.ColliderDesc, half: [number, number];
-      if (p[0] === 'box') { const [, cy, cz, hy, hz] = p; y = cy; z = cz; half = [hy, hz]; make = () => R.ColliderDesc.cuboid(h / 2, hy, hz); }
+      let y = 0, z = 0, q = QI, make: (j: number) => RAPIER.ColliderDesc, half: [number, number]; const cut = (ring: number[][]) => [0, 1, 2].map((k) => linkOf(h, ring, k === 0, k === 2)), which = (j: number) => (j === 0 ? 0 : j === links - 1 ? 2 : 1);
+      if (p[0] === 'box') { const [, cy, cz, hy, hz] = p; y = cy; z = cz; half = [hy, hz]; const v = links > 1 ? cut([[-hy, -hz], [hy, -hz], [hy, hz], [-hy, hz]]) : null; make = (j) => (v && R.ColliderDesc.convexHull(v[which(j)])) || R.ColliderDesc.cuboid(h / 2, hy, hz); }
       else if (p[0] === 'round') { const r = p[1]; half = [r, r]; q = along; make = () => R.ColliderDesc.cylinder(h / 2, r); }
       else {
-        const v = new Float32Array(p[1].length * 6), ys = p[1].map((a) => a[0]), zs = p[1].map((a) => a[1]); p[1].forEach((a, n) => { v.set([-h / 2, a[0], a[1], h / 2, a[0], a[1]], n * 6); });
+        const v = links > 1 ? cut(p[1]) : [linkOf(h, p[1], true, true)], ys = p[1].map((a) => a[0]), zs = p[1].map((a) => a[1]);
         const y0 = Math.min(...ys), y1 = Math.max(...ys), z0 = Math.min(...zs), z1 = Math.max(...zs); half = [(y1 - y0) / 2, (z1 - z0) / 2];
-        make = () => R.ColliderDesc.convexHull(v) ?? R.ColliderDesc.cuboid(h / 2, half[0], half[1]);
+        make = (j) => R.ColliderDesc.convexHull(v[links > 1 ? which(j) : 0]) ?? R.ColliderDesc.cuboid(h / 2, half[0], half[1]);
         o.feel.push({ c: [0, (y0 + y1) / 2, (z0 + z1) / 2], q: QI, h: [L / 2, half[0], half[1]], exact: false, v: p[1].flatMap(([a, b]): Vec3[] => [[-L / 2, a, b], [L / 2, a, b]]) });
       }
       if (p[0] !== 'poly') o.feel.push({ c: [0, y, z], q: QI, h: [L / 2, half[0], half[1]], exact: p[0] === 'box', v: p[0] === 'round' ? ring(half[0]).flatMap(([a, b]): Vec3[] => [[-L / 2, a, b], [L / 2, a, b]]) : undefined });
-      for (let j = 0; j < links; j++) { const x = -L / 2 + h * (j + 0.5), s = shape(make, [x, y, z], q, p[0] === 'round' ? [half[0], h / 2, half[1]] : [h / 2, half[0], half[1]]); s.seg = { x, y0: y, z0: z, q0: q, p: [x, 0, 0], a: 0, b: 0, on: [-9, -9], look: j }; o.shapes.push(s); }
+      for (let j = 0; j < links; j++) { const x = -L / 2 + h * (j + 0.5), s = shape(() => make(j), [x, y, z], q, p[0] === 'round' ? [half[0], h / 2, half[1]] : [h / 2, half[0], half[1]]); s.seg = { x, y0: y, z0: z, q0: q, p: [x, 0, 0], a: 0, b: 0, on: [-9, -9], look: j, fall: 0 }; o.shapes.push(s); }
     }
   }
   function addMember(kind: MemberKind, pos: Vec3, quat: Quat = QI, L: number = MEMBERS[kind].L, vel: { lin: Vec3; ang: Vec3 } | null = null, uo = 0,
@@ -1124,6 +1131,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         continue;
       }
       let f = Math.min(1, FOLLOW * dt / Math.max(far, 1e-9));
+      // It does not drop away from under its load: the two go down together, slower than free fall.
+      const sinks = -(qrot(obj.wr, d)[1]) / (far || 1); if (sinks > 0.3) { f = Math.min(f, (s.fall + 0.5 * G * dt) * dt / Math.max(far * sinks, 1e-9)); s.fall = f * far * sinks / dt; } else s.fall = 0;
       // and never down into what the member is lying on: a sheet flat on the floor is held all along its length, whatever
       // the handful of contact points says, so it cannot sag
       const dir = qrot(obj.wr, [d[0] / (far || 1), d[1] / (far || 1), d[2] / (far || 1)]), go = far * f;
