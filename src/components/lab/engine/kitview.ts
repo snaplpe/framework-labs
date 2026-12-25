@@ -107,14 +107,14 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
   // (until a map has come in there is a dab of its average colour in its place)
   const dab = (c: number) => { const e = document.createElement('canvas'); e.width = e.height = 1; const g = e.getContext('2d')!; g.fillStyle = `#${c.toString(16).padStart(6, '0')}`; g.fillRect(0, 0, 1, 1); return e; };
   const map = (name: string, kind: 'color' | 'normal' | 'orm', use: (t: THREE_NS.Texture) => void) => { const url = `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${kind}.webp`; let t = maps.get(url); if (!t) { const made = (t = new THREE.Texture(dab(kind === 'color' ? TEXTURES[name]?.tint ?? 0xcccccc : kind === 'normal' ? 0x8080ff : 0xffd000))); made.needsUpdate = true; loader.load(url, (n) => { made.dispose(); made.image = n.image; made.needsUpdate = true; }); t.wrapS = t.wrapT = TEXTURES[name]?.once ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.anisotropy = env.aniso; if (kind === 'color') t.colorSpace = THREE.SRGBColorSpace; maps.set(url, t); } use(t); };
-  const HEAD = 'varying vec4 vTint; varying vec4 vSurf; uniform float uClock;\n';
+  const HEAD = 'varying vec4 vTint; varying vec4 vSurf; uniform float uClock, uShine, uGlare;\n', shine = { value: 3.2 }, glare = { value: 1 };       // how brightly lamps shine, and screens: less when the eye has opened to the dark
   const SEEN = `float seen = mix( 0.42, 1.0, pow( clamp( vTint.a, 0.0, 1.0 ), 0.85 ) ); reflectedLight.indirectDiffuse *= seen;
         #if defined( USE_ENVMAP ) && defined( STANDARD )
           float facing = saturate( dot( geometryNormal, geometryViewDir ) ); reflectedLight.indirectSpecular *= computeSpecularOcclusion( facing, seen, material.roughness );
         #endif`;
   function treat(m: THREE_NS.MeshStandardMaterial, k: string, rig: Rig | null = null) {
     m.onBeforeCompile = (sh) => {
-      sh.uniforms.uClock = clock; sh.vertexShader = 'attribute vec4 aTint; attribute vec4 aSurf; varying vec4 vTint; varying vec4 vSurf;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vTint = vec4( aTint.rgb * aTint.rgb, aTint.a ); vSurf = aSurf;');
+      sh.uniforms.uClock = clock; sh.uniforms.uShine = shine; sh.uniforms.uGlare = glare; sh.vertexShader = 'attribute vec4 aTint; attribute vec4 aSurf; varying vec4 vTint; varying vec4 vSurf;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vTint = vec4( aTint.rgb * aTint.rgb, aTint.a ); vSurf = aSurf;');
       let f = HEAD + sh.fragmentShader; const put = (at: string, code: string) => { f = f.replace(`#include <${at}>`, code.replace('@', `#include <${at}>`)); };
       put('map_fragment', `@\n diffuseColor.rgb *= max( vTint.rgb, vec3( 0.0 ) );${k === 'glass' ? ' diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.13, 0.42, 0.34 ), smoothstep( 0.3, 0.9, vSurf.z ) );' : ''}${k === '' ? `
         float grit = 0.5;
@@ -129,7 +129,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
         roughnessFactor = clamp( roughnessFactor, 0.03, 1.0 );`);
       put('metalnessmap_fragment', `float metalnessFactor = ${k === 'glass' || k === 'lit' ? '0.0' : 'vSurf.y'};`);
       if (k === 'coat' || k === 'paint') put('lights_physical_fragment', '@\n material.clearcoat *= vSurf.w;');
-      if (k === 'lit') put('emissivemap_fragment', '@\n totalEmissiveRadiance += diffuseColor.rgb * vSurf.y * 3.2;');
+      if (k === 'lit') put('emissivemap_fragment', '@\n totalEmissiveRadiance += diffuseColor.rgb * vSurf.y * uShine;'); else if (k === 'picture') put('emissivemap_fragment', '@\n totalEmissiveRadiance *= uGlare;');
       // how much of the sky a place sees: hollows and undersides get less light from all round, and mirror less of it
       put('aomap_fragment', `@\n ${SEEN}
         ${k === 'cloth' ? 'float fuzz = pow( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ), 2.6 ); reflectedLight.indirectDiffuse *= 1.0 + 1.1 * fuzz; reflectedLight.directDiffuse *= 1.0 + 0.35 * fuzz;' : ''}
@@ -275,12 +275,19 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
     const g = new THREE.BufferGeometry(), all: number[] = []; g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aTint', new THREE.BufferAttribute(Uint8Array.from(tint), 4, true)); g.setAttribute('aSurf', new THREE.BufferAttribute(Uint8Array.from(surf), 4, true)); if (A.aWheel) g.setAttribute('aWheel', new THREE.BufferAttribute(Uint8Array.from(on), 1));
     idx.forEach((l, m) => { if (l.length) { g.addGroup(all.length, l.length, m); for (const x of l) all.push(x); } }); g.setIndex(all); g.computeBoundingSphere(); g.computeBoundingBox(); return { geo: g, mats: names };
   }
+  // Where a thing shines, and how strongly: its glowing surfaces, those that are close together taken as one lamp.
+  const LIT: Record<string, number> = { panel_light: 1, glow: 1, lamp: 1, shade_in: 0.45, shade: 0.1 }, glows = new Map<string, { p: Vec3; w: number }[]>();
+  function lamps(name: string, dims: Vec3, coats?: Coats, ck = ''): { p: Vec3; w: number }[] {
+    if (!PIECES[name]) return []; const g = geometry(name, dims, undefined, coats, ck); if (!g) return []; const had = glows.get(g.key); if (had) return had; const out: { p: Vec3; w: number }[] = [], pos = g.geo.getAttribute('position'), idx = g.geo.getIndex()!, a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+    for (const r of g.runs) { const f = LIT[r.fin]; if (!f) continue; let A = 0; const m = [0, 0, 0]; for (let i = r.start; i < r.start + r.count; i += 3) { a.fromBufferAttribute(pos as never, idx.getX(i)); b.fromBufferAttribute(pos as never, idx.getX(i + 1)); c.fromBufferAttribute(pos as never, idx.getX(i + 2)); const s = n.copy(b).sub(a).cross(c.clone().sub(a)).length() / 2; A += s; m[0] += s * (a.x + b.x + c.x) / 3; m[1] += s * (a.y + b.y + c.y) / 3; m[2] += s * (a.z + b.z + c.z) / 3; } if (A < 1e-5) continue; const p = [m[0] / A, m[1] / A, m[2] / A] as Vec3, w = A * f, near = out.find((q) => Math.hypot(q.p[0] - p[0], q.p[1] - p[1], q.p[2] - p[2]) < 0.45); if (near) { const t = w / (near.w + w); for (let k = 0; k < 3; k++) near.p[k] += (p[k] - near.p[k]) * t; near.w += w; } else out.push({ p, w }); }
+    for (const l of out) l.w = Math.min(2.6, 0.12 + 14 * l.w); const kept = out.filter((l) => l.w > 0.13); glows.set(g.key, kept); return kept;
+  }
   // a mesh that shared the model's buffers lets go of them before it is thrown away
   const drop = (g: THREE_NS.BufferGeometry, own: boolean) => { if (!own) { g.setIndex(null); for (const n of Object.keys(g.attributes)) g.deleteAttribute(n); } g.dispose(); };
 
   return {
     hire, quit, turnOut: (key: Car | Dent) => { const r = rigs.get(key); if (r) turnOut(key, r); }, livery: (key: Car | Dent, keys: string[]) => { const r = rigOf(key); return keys.map((k) => material(k, false, r)); }, depth: (key: Car | Dent) => rigOf(key).depth,
-    geometry, pieces, drop, skins, has: (name: string) => !!PIECES[name], material, materials, tick: (t: number) => { clock.value = t; },
+    lamps, dim(lamp: number, screen: number) { shine.value = lamp; glare.value = screen; }, geometry, pieces, drop, skins, has: (name: string) => !!PIECES[name], material, materials, tick: (t: number) => { clock.value = t; },
     get quality() { return quality; }, set quality(q: Quality) { quality = q; },
     // what only the other level of detail needs, once nothing on the page uses it any more
     shed() {

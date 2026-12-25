@@ -1,6 +1,0 @@
-import SIMD from '@dimforge/rapier3d-simd-compat'; import { createSim } from '../../../src/components/lab/engine/sim.ts';
-import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '../../../src/components/lab/engine/parts.ts'; import { PIECES } from '../../../src/components/lab/engine/pieces.ts';
-await SIMD.init(); const n = process.argv[2] ?? 'bookshelf', H = +(process.argv[3] ?? 0.05), s = createSim(SIMD, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), h = SOLIDS[n].dims[1] / 2; s.addBlock([0, h + H, 0], undefined, n);
-const P = PIECES[n].pieces, name = (o) => { if (!o.cells) return '(whole)'; const K = o.from.kit; return [...new Set(o.cells.map((c) => P[K.zones[c.piece].piece].n))].join('+'); }; let was = 1;
-for (let i = 0; i < 180; i++) { s.step(1 / 60); if (s.objects.length !== was || i % 30 === 29) { was = s.objects.length; const big = s.objects.reduce((a, b) => (b.mass > a.mass ? b : a)); console.log((i / 60).toFixed(2), s.objects.length, 'parts; biggest', big.mass.toFixed(1), 'kg', name(big).slice(0, 110), '| tilt', (2 * Math.hypot(big.wr.x, big.wr.z)).toFixed(3), 'at', big.wp.map((x) => x.toFixed(2)).join(',')); } }
-console.log(s.objects.map((o) => `${name(o)} @${o.wp.map((x) => x.toFixed(2))}`).join('\n').slice(0, 2600));

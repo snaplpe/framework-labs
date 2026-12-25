@@ -12,7 +12,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createKitView, mapOf, type KitGeo } from './kitview';
 import type { Car, Dent } from './cars';
 import { LOOKS, PIECES } from './pieces';
-import { createMeadow } from './meadow';
+import { createStage, type Knob, type Stage } from '../places/stage';
+import { loadPlace } from '../places/index';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -23,8 +24,10 @@ import { cutMesh, isHollow, noise, rod, roughMesh, stub, zonesOf, type Bar, type
 import { bitOf, BITS, createDebris } from './debris';
 import { createTorrent } from './torrent';
 import { createSkyLight } from './sky';
-import { FORMS } from './forms';
+import { BOARDS, FORMS } from './forms';
 import { BONDS, laid } from './laid';
+import { createPacker, packed } from './pack';
+import { design } from './architect';
 import { qrot } from './math';
 import { createSwatches } from './swatch';
 import { coatKey, coatsKey, coatShader, createCoats, grainOf, stuffOf, type Coat, type Coats, type Stuff, type Treat } from './coat';
@@ -33,6 +36,9 @@ import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
+import { createCalm, createDisplacer } from './calm';
+import { createLamps } from './lamps';
+import { createRig } from './rig';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
 
@@ -46,6 +52,7 @@ export type ViewMode = 'material' | 'util' | 'tension';
 export type Tone = 'ok' | 'warn' | 'bad';
 export interface Row { label: string; value: string }
 export interface Snapshot {
+  walking: boolean;                      // on foot
   count: number;
   selected: string | null;               // label of the selected part (the rotate bar acts on it)
   fixed: number;                         // how many fixings the selected part has
@@ -63,10 +70,13 @@ export interface LabOptions {
   onToast: (text: string, tone: Tone) => void;
   detail?: Detail;                       // what the visitor chose; without it the lab starts with Max, or with Low on a phone or a computer without a graphics card
   onAim?: (a: Aim | null) => void;        // with the brush out: what it is over
+  onPlace?: (p: Whereabouts) => void;     // it has gone somewhere, or something about the place has changed
   onDetail?: (d: Detail) => void;        // it has gone over to the light version by itself
 }
 // Low and Max are the same lab: the same parts, forces and breaks. They differ in the models, the textures, the light and how many crumbs and drops there are.
 export type Detail = 'low' | 'max';
+/** Where the lab stands: null on its slab, else one of the places; the time of day there; and what else can be changed. */
+export interface Whereabouts { touch?: boolean; sea?: number; id: string | null; busy: string | null; hour: number; knobs: Knob[]; acts: { id: string; label: string }[] }
 // A part resized from its gear button: length in metres, and how much its height and width are stretched (loads: length, height, width).
 export interface Custom { L?: number; scale?: [number, number, number] }
 export interface Lab {
@@ -85,6 +95,9 @@ export interface Lab {
   brush(b: { coats: Partial<Record<Stuff, Coat | null>>; reach: Reach } | null, again?: Stuff): void;      // again: what was painted last, if it is of this stuff, changes along
   unpaint(): boolean;                    // take back the last stroke
   swatch(map: string, stuff: Stuff, coat: Coat | null): Promise<string>;   // a picture of a finish on that surface
+  go(id: string | null): Promise<boolean>;      // to a place, or back to the slab; everything that has been built comes along
+  walk(on: boolean): void; stick(x: number, y: number): void;      // go about on foot; and the on-screen stick for that
+  setHour(h: number): void; turnKnob(id: string, v: number): void; actHere(id: string): void; touchGround(on: boolean): void;      // the hour, what can be changed, and what can be set going
   detail: Detail;
   setDetail(d: Detail): void;
   reset(): void;                         // back to how the scene stood before the last simulation
@@ -140,6 +153,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     try { const gl = renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'), name = x ? String(gl.getParameter(x.UNMASKED_RENDERER_WEBGL)) : ''; if (/swiftshader|llvmpipe|software|basic render/i.test(name)) return true; } catch { /* it will not say */ }
     return window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 820;
   })();
+  if (!weak || /[?&]pack=1/.test(window.location.search)) createPacker(renderer);      // (a processor drawing by itself would be longer about the packing than it is worth)
+  // (what a card can read in one go: three.js warns past sixteen, the least any of them does for the pixels alone; the shape of the land is read as well, which counts by itself)
+  { const gl = renderer.getContext() as WebGL2RenderingContext; (renderer.capabilities as { maxTextures: number }).maxTextures = Math.max(renderer.capabilities.maxTextures, gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) as number); }
   let quality: Detail = opts.detail ?? (weak ? 'low' : 'max');
   const loader = new THREE.TextureLoader();
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -254,9 +270,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     themeBg.copy(bg); (scene.background as THREE.Color).copy(bg);
     const dark = bg.getHSL({ h: 0, s: 0, l: 0 }).l < 0.4;
     floorMat.color.copy(bg).offsetHSL(0, 0, dark ? 0.05 : -0.045);
-    scene.environmentIntensity = dark ? 0.42 : 0.5;
+    labEnv = dark ? 0.42 : 0.5; if (!stage?.on) scene.environmentIntensity = labEnv;
   }
-  applyTheme();
+  let stage: Stage | null = null, labEnv = 0.5; applyTheme();
   const themeWatch = new MutationObserver(applyTheme);
   themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -341,6 +357,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   type UV = [number, number];
   type Edge = { m: number; uv(p: number[], run: number, x: number): UV };
   interface Look { name: string; mats: THREE.Material[]; ghost: THREE.Material[]; shards: THREE.Material[]; edge(a: number[], b: number[], perimeter: number): Edge; cap: { m: number; uv(p: number[]): UV } }
+  // Gables: a triangle of wall, its outside the +x end of the member, its inside the other. The plain one is rendered on both.
+  const GABLE = /^gable(_|$)/, faced = (kind: string) => kind === 'gable_clad' || kind === 'gable_brick';
   const looks = new Map<string, Look>();
   const railhead = (ghost: boolean, own: string) => { const key = `railhead|${ghost ? 1 : 0}|${own}`; let m = matCache.get(key); if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color: 0xc3c7cc, metalness: 1, roughness: 0.2, envMapIntensity: 1.25, transparent: ghost, opacity: ghost ? 0.5 : 1, shadowSide: THREE.DoubleSide }))); return m; };
   function lookOf(kind: MemberKind, worn?: Coats, ck = ''): Look {
@@ -349,12 +367,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const sk = KINDS[kind].skin, around = sk.panel || sk.paper ? 'true' : sk.around ?? 'mirror', mirror = around === 'mirror';
     const size = (n: string) => TEXTURES[n] ?? { w: 1, h: 1 };
     const make = (ghost: boolean, own = ''): THREE.Material[] => {
-      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3, own, worn?.glass), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86, own); return [pane, rim, rim, pane, rim]; }
+      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3, own, worn?.glass), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86, own); return kind === 'gable_glass' ? [rim, pane, rim, pane, rim] : [pane, rim, rim, pane, rim]; }
       const on = worn?.face, whole = !sk.panel?.back, end = on && (on.k === 'stain' || on.k === 'oil') ? { ...on, c: new THREE.Color(on.c).multiplyScalar(0.55).getHex() } : on;        // (end grain drinks more)
-      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint, own, coat: on });
-      const cap = typeof sk.cap === 'number' ? (on && whole ? pbr(`#${sk.cap.toString(16).padStart(6, '0')}`, { ghost, own, coat: on }) : plain(sk.cap, ghost, true, own)) : pbr(sk.cap, { relief: sk.relief, ghost, own, coat: whole ? end : undefined });
+      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint, own, coat: GABLE.test(kind) ? undefined : on });
+      const roof = GABLE.test(kind), cap = typeof sk.cap === 'number' ? (on && whole ? pbr(`#${sk.cap.toString(16).padStart(6, '0')}`, { ghost, own, coat: on }) : plain(sk.cap, ghost, true, own)) : pbr(sk.cap, { relief: sk.relief, ghost, own, coat: roof ? on : whole ? end : undefined });
       const edge = kind === 'plinth' ? pbr('mortar', { ghost, own }) : sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint, own, coat: whole || sk.panel.edge === sk.face ? on : undefined }) : face;
-      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost, own, coat: worn?.back }) : face, kind === 'rail' ? railhead(ghost, own) : kind === 'scaffold_board' ? pbr('galv', { ghost, own, shine: 1.2 }) : kind === 'plinth' ? pbr('precast', { ghost, own, relief: 1.2, coat: worn?.trim }) : kind === 'ridge_clay' ? pbr('mortar', { ghost, own }) : face];
+      return [face, cap, edge, sk.panel?.back || faced(kind) ? pbr(sk.panel?.back ?? 'clt', { relief: sk.relief, shine: sk.shine, ghost, own, coat: worn?.back }) : face, kind === 'rail' ? railhead(ghost, own) : kind === 'scaffold_board' ? pbr('galv', { ghost, own, shine: 1.2 }) : kind === 'plinth' ? pbr('precast', { ghost, own, relief: 1.2, coat: worn?.trim }) : kind === 'ridge_clay' ? pbr('mortar', { ghost, own }) : face];
     };
     const f = size(sk.face), c = typeof sk.cap === 'string' ? size(sk.cap) : { w: 1, h: 1 }, at = sk.capAt ?? [0, 0], v0 = sk.v0 ?? 0;
     let edge: Look['edge'];
@@ -372,7 +390,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     else if (around === 'fit') edge = (_a, _b, P) => ({ m: 0, uv: (_p, run, x) => [x / f.w, run / P] });
     else if (kind === 'rail') { const top = Math.max(...KINDS.rail.section.outer.map((p) => p[0])); edge = (a, b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: a[0] > top - 0.0042 && b[0] > top - 0.0042 ? 4 : 0, uv: (_p, run, x) => [x / f.w, run * k] }; }; }     // where the wheels run it is worn bright
     else edge = (_a, _b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: 0, uv: (_p, run, x) => [x / f.w, run * k] }; };   // whole mirror periods round the profile: no seam anywhere
-    look = { name: sk.face, mats: make(false), ghost: make(true), shards: make(false, 'shard'), edge, cap: { m: 1, uv: kind === 'plinth' ? (p) => [(p[0] + 0.1414) / f.w, (p[1] + 0.03) / f.h] : (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
+    look = { name: sk.face, mats: make(false), ghost: make(true), shards: make(false, 'shard'), edge, cap: { m: 1, uv: kind === 'plinth' ? (p) => [(p[0] + 0.1414) / f.w, (p[1] + 0.03) / f.h] : faced(kind) ? (p) => [p[0] / c.w, p[1] / c.h + 0.5] : (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
     looks.set(`${kind}|${ck}`, look);
     return look;
   }
@@ -410,9 +428,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         : (face, p) => { const a = face < 2 ? p[2] : p[0], b = face === 2 || face === 3 ? p[2] : p[1], da = face < 2 ? dims[2] : dims[0], db = face === 2 || face === 3 ? dims[2] : dims[1], n = names[face], t = size(n); return { m: face, uv: n.endsWith('!') ? [a / da + 0.5, b / db + 0.5] : n.endsWith('^') ? [(b + db / 2) / t.w, (a + da / 2) / t.h] : [(a + da / 2) / t.w + face * 0.37, (b + db / 2) / t.h + face * 0.23] }; };
     } else {
       const kind = w.kind as MemberKind, style = lookOf(kind, w.coats, w.ck), sec = scaleSection(MEMBERS[kind].section, w.scale[0], w.scale[1]), [sy, sz] = w.scale, hull = sec.hull, outer = sec.outer; mats = style.shards;
-      const runs = [0]; for (let j = 0; j < outer.length; j++) { const a = outer[j], b = outer[(j + 1) % outer.length]; runs.push(runs[j] + Math.hypot((b[0] - a[0]) / sy, (b[1] - a[1]) / sz)); } const P = runs[outer.length], lay = trueLay(kind, sz);
+      const runs = [0]; for (let j = 0; j < outer.length; j++) { const a = outer[j], b = outer[(j + 1) % outer.length]; runs.push(runs[j] + Math.hypot((b[0] - a[0]) / sy, (b[1] - a[1]) / sz)); } const P = runs[outer.length], rawAt = rawOf(kind, sy, sz), clt = size2('clt');
       skin = (tag, p) => {
-        const x = w.uo + p[0] + w.L / 2, raw = [p[1] / sy, lay(p[2])]; if (tag < 2) return { m: style.cap.m, uv: style.cap.uv(raw) };
+        const x = w.uo + p[0] + w.L / 2, raw = rawAt([p[1], p[2]]); if (tag < 2) return tag === INNER && faced(kind) ? { m: 3, uv: [raw[0] / clt.w, raw[1] / clt.h + 0.5] } : { m: style.cap.m, uv: style.cap.uv(raw) };
         const i = Math.min(hull.length - 1, tag - 2), a = hull[i], b = hull[(i + 1) % hull.length], ua = [a[0] / sy, a[1] / sz], ub = [b[0] / sy, b[1] / sz], e = style.edge(ua, ub, P); let run = 0, best = Infinity;
         for (let j = 0; j < outer.length; j++) { const c = outer[j], d = outer[(j + 1) % outer.length], ex = d[0] - c[0], ey = d[1] - c[1], l2 = ex * ex + ey * ey || 1, t = Math.max(0, Math.min(1, ((p[1] - c[0]) * ex + (p[2] - c[1]) * ey) / l2)), q = Math.hypot(p[1] - c[0] - t * ex, p[2] - c[1] - t * ey); if (q < best - 1e-7) { best = q; run = runs[j] + t * (runs[j + 1] - runs[j]); } }
         return { m: e.m, uv: e.uv(raw, run, x) };
@@ -492,12 +510,29 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const A = Math.min(0.05, 0.45 * Math.max(hy, 0.3 * hz)); return { at: (y, z) => A * (0.8 * noise(y * 9 + s, z * 9, 0) + 0.4 * noise(y * 30, z * 30 + s, 2) + 0.16 * noise(y * 95 + s, z * 95, 5)), most: 1.4 * A, step: Math.max(0.005, Math.min(0.02, thin / 4)), wood: false, map };
   }
 
+  const size2 = (n: string) => TEXTURES[n] ?? { w: 1, h: 1 }, INNER = 1;
+  // The outside of a gable in Max: bricks in their bond, or boards with a gap between them, each cut off along the slope of the roof.
+  function gableFace(o: Member, tri: number[][], deep: number, put: (p: number[], n: number[], h: number) => number, fan: (i0: number, n: number) => void) {
+    const y0 = Math.min(...tri.map((p) => p[0])), y1 = Math.max(...tri.map((p) => p[0])), z1 = Math.max(...tri.map((p) => p[1])), turn = tri.reduce((s, a, i) => { const b = tri[(i + 1) % 3]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) > 0 ? 1 : -1, sides = tri.map((a, i) => { const b = tri[(i + 1) % 3], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [turn * (b[1] - a[1]) / l, -turn * (b[0] - a[0]) / l]; return { n, d: n[0] * a[0] + n[1] * a[1] }; });
+    // a convex outline cut down to what lies inside a line
+    const clip = (P: number[][], n: number[], d: number) => { const out: number[][] = []; P.forEach((a, i) => { const b = P[(i + 1) % P.length], da = n[0] * a[0] + n[1] * a[1] - d, db = n[0] * b[0] + n[1] * b[1] - d; if (da <= 0) out.push(a); if ((da < 0 && db > 0) || (da > 0 && db < 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } }); return out; };
+    const block = (a: number, b: number, c: number, d: number, h: number) => {                 // from a to b across, c to d up, standing h out
+      let P: number[][] = [[c, a], [d, a], [d, b], [c, b]]; for (const s of sides) P = clip(P, s.n, s.d); if (P.length < 3) return; let A = 0; P.forEach((p, i) => { const q = P[(i + 1) % P.length]; A += p[0] * q[1] - q[0] * p[1]; }); if (Math.abs(A) < 8e-5) return; if (A < 0) P.reverse();
+      const e = 0.0013, E = P.map((p, i) => { const q = P[(i + 1) % P.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [(q[1] - p[1]) / l, -(q[0] - p[0]) / l]; }), top = P.map((p, i) => { const m = E[(i + P.length - 1) % P.length], n = E[i], k = Math.max(0.35, 1 + m[0] * n[0] + m[1] * n[1]); return [p[0] - (m[0] + n[0]) / k * e, p[1] - (m[1] + n[1]) / k * e]; });
+      let i0 = -1; top.forEach((p, i) => { const v = put(p, [1, 0, 0], h); if (!i) i0 = v; }); fan(i0, P.length);
+      P.forEach((p, i) => { const j = (i + 1) % P.length, q = P[j], n = [0.626, E[i][0] * 0.78, E[i][1] * 0.78], a0 = put(p, n, -deep); put(q, n, -deep); put(top[j], n, h); put(top[i], n, h); fan(a0, 4); });
+    };
+    const some = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+    if (o.kind === 'gable_brick') { const b = BONDS.brickwork; for (let j = 0; y0 + j * b.c < y1; j++) for (let i = -Math.ceil(z1 / b.l) - 1, off = j % 2 ? b.l / 2 : 0; i * b.l + off < z1; i++) block(i * b.l + off + b.j / 2, (i + 1) * b.l + off - b.j / 2, y0 + j * b.c + b.j / 2, y0 + (j + 1) * b.c - b.j / 2, 0.0011 * (some(i, j) - 0.5)); }
+    else { const n = Math.round(z1 / 0.06), w = 2 * z1 / n; for (let i = 0; i < n; i++) block(-z1 + i * w + 0.0035, -z1 + (i + 1) * w, y0, y1, 0); }
+  }
   // A member is its cross-section swept along its length; each station's ring of vertices is moved every frame to show the bend.
   // Sheets and panels are cut to width: whatever is drawn on them keeps its size, starting from one edge. (A profile is drawn out: its map goes with it.)
-  const trueLay = (kind: MemberKind, sz: number) => { const sk = KINDS[kind].skin, hz = MEMBERS[kind].section.box[3]; return sk.panel && kind !== 'wall_clad' ? (z: number) => z + hz * sz - hz : (z: number) => z / sz; };
+  const trueLay = (kind: MemberKind, sz: number) => { const sk = KINDS[kind].skin, hz = MEMBERS[kind].section.box[3]; if (kind === 'wall_clad') { const n = BOARDS(sz) * 0.12; return (z: number) => (z / (hz * sz) + 1) / 2 * n - hz; } return sk.panel ? (z: number) => z + hz * sz - hz : (z: number) => z / sz; };
+  const rawOf = (kind: MemberKind, sy: number, sz: number) => { if (GABLE.test(kind)) return (p: number[]) => p; const lay = trueLay(kind, sz); return (p: number[]) => [p[0] / sy, lay(p[1])]; };
   function buildMember(o: Member, every = quality === 'max' ? 1 : 2) {
     const style = lookOf(o.kind), form = every === 1 && !(o.kind === 'rebar' && sim.objects.filter((q) => q.kind === 'rebar').length > 12) ? FORMS[o.kind] : undefined, loops = [form?.outline ? form.outline(o.sec.outer as [number, number][], o.scale) : o.sec.outer, ...o.sec.holes], vf: number[] = [];
-    const [sy, sz] = o.scale, lay = trueLay(o.kind, sz), raw = (p: number[]) => [p[0] / sy, lay(p[1])];        // maps are laid on the profile as designed, then stretch with it; sheets carry theirs at its own scale
+    const [sy, sz] = o.scale, raw = rawOf(o.kind, sy, sz);        // maps are laid on the profile as designed, then stretch with it; sheets carry theirs at its own scale
     const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], bx: number[] = [], by: number[] = [], bz: number[] = [];
     const idx: number[][] = [[], [], [], [], []];
     const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV, x = 0, f = 0) => { vf.push(f); pos.push(o.xs[k] + x, y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); bx.push(x); by.push(y); bz.push(z); return pos.length / 3 - 1; };
@@ -608,11 +643,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const tris = THREE.ShapeUtils.triangulateShape(loops[0].map((p) => new THREE.Vector2(p[0], p[1])), loops.slice(1).map((h) => h.map((p) => new THREE.Vector2(p[0], p[1]))));
     for (const [k, nx] of [[0, -1], [NS, 1]]) {
       const h = torn[k ? 1 : 0]; if (h) { brokenEnd(h, k, nx); continue; }
-      const base = pos.length / 3;
-      flat.forEach((p, i) => { const q = form && i < loops[0].length ? stand(X0 + o.xs[k], p[0], p[1], k ? -1 : 1) : p; push(k, q[0], q[1], nx, 0, 0, style.cap.uv(raw(p))); });
+      const base = pos.length / 3, inner = nx < 0 && faced(o.kind), deep = nx > 0 && every === 1 && faced(o.kind) ? (o.kind === 'gable_brick' ? BONDS.brickwork.d : 0.011) : 0, clt = size2('clt'), slot = inner ? 3 : style.cap.m;
+      if (deep) gableFace(o, loops[0], deep, (p, n, h) => push(k, p[0], p[1], n[0], n[1], n[2], style.cap.uv(p), h), (i0, n) => { for (let i = 1; i + 1 < n; i++) idx[style.cap.m].push(i0, i0 + i, i0 + i + 1); });
+      flat.forEach((p, i) => { const q = form && i < loops[0].length ? stand(X0 + o.xs[k], p[0], p[1], k ? -1 : 1) : p, r = raw(p); push(k, q[0], q[1], nx, 0, 0, inner ? [r[0] / clt.w, r[1] / clt.h + 0.5] : style.cap.uv(r), -deep); });
       for (const [a, b, c] of tris) {
         const s = (flat[b][0] - flat[a][0]) * (flat[c][1] - flat[a][1]) - (flat[b][1] - flat[a][1]) * (flat[c][0] - flat[a][0]);
-        if ((s > 0) === (nx > 0)) idx[style.cap.m].push(base + a, base + b, base + c); else idx[style.cap.m].push(base + a, base + c, base + b);
+        if ((s > 0) === (nx > 0)) idx[slot].push(base + a, base + b, base + c); else idx[slot].push(base + a, base + c, base + b);
       }
     }
     const geo = new THREE.BufferGeometry();
@@ -675,7 +711,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (PIECES[kind] || LOOKS[kind]) { const l = kits.skins(kind).filter((s) => s.share > 0.004), many = new Map<Stuff, number>(); return l.map(({ id, stuff, share }) => { const n = (many.get(stuff) ?? 0) + 1; many.set(stuff, n); const one = l.filter((q) => q.stuff === stuff).length === 1; return { id, stuff, share, label: one ? NAMES[stuff] : called(id) }; }); }
     if (isSolidKind(kind)) { const sk = SOLIDS[kind].skin as { top: string; side?: string }; return [{ id: 'face', label: 'Surface', stuff: stuffOf((sk.side ?? sk.top).replace(/[!^]/g, '')), share: 1 }]; }
     const sk = KINDS[kind].skin; if (sk.glass) return [{ id: 'glass', label: 'Glass', stuff: 'glass', share: 1 }]; if (kind === 'plinth') return [{ id: 'face', label: 'Bricks', stuff: 'masonry', share: 0.8 }, { id: 'trim', label: 'Stone cap', stuff: 'masonry', share: 0.2 }];
-    if (kind === 'gable') return [{ id: 'face', label: 'Render', stuff: 'masonry', share: 1 }];
+    if (kind === 'gable') return [{ id: 'face', label: 'Render', stuff: 'masonry', share: 1 }]; if (faced(kind)) return [{ id: 'face', label: 'Outside', stuff: stuffOf(String(sk.cap)), share: 0.5 }, { id: 'back', label: 'Inside', stuff: 'wood', share: 0.5 }];
     return sk.panel?.back && sk.panel.back !== sk.face ? [{ id: 'face', label: kind === 'roof_panel' ? 'Top' : 'Outside', stuff: stuffOf(sk.face), share: 0.5 }, { id: 'back', label: kind === 'roof_panel' ? 'Underside' : 'Inside', stuff: stuffOf(sk.panel.back), share: 0.5 }] : [{ id: 'face', label: 'Surface', stuff: stuffOf(sk.face), share: 1 }];
   }
   function paintPart(o: Part, id: string, c: Coat | null) {
@@ -702,7 +738,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // The brush. What it is over is found on the picture itself, not on the simpler bodies of the physics: between two slats of a bench it is over whatever shows there.
   let brush: { coats: Partial<Record<Stuff, Coat | null>>; reach: Reach } | null = null, over: { o: Part; s: Surface } | null = null, press: { x: number; y: number } | null = null, looked = 0;
   let coated: { list: [Part, string][]; stuff: Stuff } | null = null, clicks = 0; const strokes: { o: Part; coats?: Coats }[][] = [], swatches = createSwatches(THREE, renderer, { scene, exposure: () => renderer.toneMappingExposure, material: (map, coat) => pbr(map, { coat: coat ?? undefined }), loading: () => Array.from(texCache.values()).some((e) => !e.ready) });
-  const wearsNow = (o: Part) => (isChunk(o) ? o.from.coats : o.coats), mapFor = (kind: PartKind, id: string) => { if (PIECES[kind] || LOOKS[kind]) return mapOf(id); if (isSolidKind(kind)) { const sk = SOLIDS[kind].skin as { top: string; side?: string }, n = (sk.side ?? sk.top).replace(/[!^]/g, ''); return n[0] === '#' ? 'satin' : n; } if (kind === 'gable') return 'render'; const sk = KINDS[kind].skin, n = id === 'back' ? sk.panel?.back ?? sk.face : id === 'trim' ? 'precast' : sk.face; return n[0] === '#' ? 'satin' : n; };
+  const wearsNow = (o: Part) => (isChunk(o) ? o.from.coats : o.coats), mapFor = (kind: PartKind, id: string) => { if (PIECES[kind] || LOOKS[kind]) return mapOf(id); if (isSolidKind(kind)) { const sk = SOLIDS[kind].skin as { top: string; side?: string }, n = (sk.side ?? sk.top).replace(/[!^]/g, ''); return n[0] === '#' ? 'satin' : n; } if (GABLE.test(kind)) return id === 'back' ? 'clt' : String(KINDS[kind].skin.cap); const sk = KINDS[kind].skin, n = id === 'back' ? sk.panel?.back ?? sk.face : id === 'trim' ? 'precast' : sk.face; return n[0] === '#' ? 'satin' : n; };
   function surfaceAt(e: { clientX: number; clientY: number }): { o: Part; s: Surface } | null {
     const [from, dir] = screenRay(e), hit = sim.raycast(from, dir), all: THREE.Object3D[] = [], of = new Map<THREE.Object3D, Part>(); views.forEach((v) => { if (!v.slots && !v.o.car) { all.push(v.mesh); of.set(v.mesh, v.o); } });
     const q = rc.intersectObjects(all, false)[0], near = hit?.obj ? Math.hypot(hit.point[0] - from[0], hit.point[1] - from[1], hit.point[2] - from[2]) : Infinity;
@@ -762,7 +798,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         if (!v.burnt) { const base = v.mesh.material as THREE.Material | THREE.Material[]; v.burnt = (Array.isArray(base) ? base : [base]).map((m) => { const c = m.clone() as THREE.MeshStandardMaterial; c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; c.userData.base = c.color ? c.color.clone() : null; return c; }); v.burntOne = !Array.isArray(base); }
         // timber goes black as it chars, with a dull ember glow while it burns; bare metal glows from dull red (550 C) to orange (950 C)
         const black = Math.min(1, fs.char / 0.004), heat = Math.min(1, Math.max(0, (fs.T - 520) / 430)), glowing = fs.burning ? 0.1 + 0.14 * heat : fs.char > 0 ? 0.04 * heat : 0.9 * heat * heat;
-        for (const m of v.burnt) { const b = m.userData.base as THREE.Color | null; if (b) m.color.copy(b).multiplyScalar(1 - 0.93 * black); if (m.emissive) { m.emissive.setRGB(1, 0.16 + 0.3 * heat, 0.02); m.emissiveIntensity = glowing; } }
+        for (const m of v.burnt) { const b = m.userData.base as THREE.Color | null; if (b) m.color.copy(b).multiplyScalar(1 - 0.93 * black); if (m.emissive) { m.emissive.setRGB(1, 0.16 + 0.3 * heat, 0.02); m.emissiveIntensity = glowing * (stage!.on ? 0.8 / stage!.exposure : 1); } }
         v.mesh.material = v.burntOne ? v.burnt[0] : v.burnt;
       }
       const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if ((v.caster ?? v.mesh).castShadow !== cast) shaken = 2; if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
@@ -885,8 +921,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   const onWheel = (e: WheelEvent) => { if (!dragging) return; e.preventDefault(); e.stopImmediatePropagation(); turn('yaw', e.deltaY > 0 ? -15 : 15); };
+  // Out in the open a drag can draw in the ground (sand, snow, gravel, grass, water) instead of turning the view: with the hand switched on, or with Shift held down.
+  let touching = false, onGround = false;
   const onDown = (e: PointerEvent) => {
-    if (e.button !== 0) return; if (brush) { press = { x: e.clientX, y: e.clientY }; return; }      // (with the brush out a drag still turns the view: only a click paints)
+    if (onGround) { onGround = false; controls.enabled = true; return; }      // (a second finger: back to looking round)
+    if (e.button !== 0) return; if (stage?.on && (touching || e.shiftKey) && !brush) { onGround = true; controls.enabled = false; try { canvas.setPointerCapture(e.pointerId); } catch { /* it has gone again */ } return; } if (brush) { press = { x: e.clientX, y: e.clientY }; return; } if (rig.walking) return;      // (on foot a drag looks round, whatever is in the way; with the brush out a drag still turns the view: only a click paints)
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
     e.stopImmediatePropagation();
@@ -902,10 +941,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   canvas.addEventListener('pointerdown', onDown);
   const controls = new OrbitControls(camera, canvas);
   controls.target.set(-4.8, 0.4, -0.4); controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches; controls.dampingFactor = 0.08;
-  controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1.2; controls.maxDistance = 40; controls.update();
+  controls.minDistance = 1.2; controls.maxDistance = 40;
+  // on foot, doors open by themselves
+  const DOORS = /^(door|slider|inner_door|gate|garage)$/, ajar = () => new Set(sim.objects.filter((o) => DOORS.test(o.kind)));
+  const rig = createRig(THREE, camera, controls, canvas, { floor: (x, z) => (stage?.place ? stage.place.land.height(x, z) : 0) + sim.groundAt()[1], near: () => (stage?.place ? 0.35 : 0.12), bound: () => (stage?.on ? 200 : 60), button: () => (touching && stage?.on ? 2 : 0), calm: !controls.enableDamping,
+    under: (x, y, z) => { const h = sim.raycast([x, y, z], [0, -1, 0], ajar()); return h && h.normal.y > 0.3 ? h.point[1] : null; }, wall: (x, y, z, dx, dz, far) => { const h = sim.raycast([x, y, z], [dx, 0, dz], ajar()); return h && h.obj ? Math.hypot(h.point[0] - x, h.point[2] - z) : far + 9; } }); rig.update(0);
   let steering = false; controls.addEventListener('start', () => { steering = true; }); controls.addEventListener('end', () => { steering = false; });
 
   const onMove = (e: PointerEvent) => {
+    if (onGround) return;
     if (pending && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 5) {
       const p = pending; pending = null;
       if (sim.objects.includes(p.obj) && !p.obj.held) { sim.grab(p.obj, p.point); dragging = true; leftPanel = true; off = p.off; canvas.style.cursor = 'grabbing'; }
@@ -918,9 +962,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       canvas.style.cursor = BRUSH; if (e.buttons || performance.now() - looked < 60) return; looked = performance.now(); const a = surfaceAt(e); hovered = a?.o ?? null; if (a?.o !== over?.o || a?.s.id !== over?.s.id) { over = a; opts.onAim?.(aimOf(a)); } return;
     }
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
-    hovered = hit ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : '';
+    hovered = hit && !(touching && stage?.on) && !rig.walking ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : touching && stage?.on ? 'crosshair' : '';
   };
   const endDrag = (e: PointerEvent | null) => {
+    if (onGround) { onGround = false; controls.enabled = true; hand.down = false; if (!e || e.pointerType === 'touch') hand.on = false; return; }
     if (pending) { pending = null; controls.enabled = true; }
     if (!dragging) return;
     dragging = false; controls.enabled = true; canvas.style.cursor = ''; paletteState(false);
@@ -950,7 +995,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let picked = false;                                // has the user chosen a part themselves since the scene was set up?
   const DUSTY: Record<string, number> = { concrete: 1, brick: 1, clay: 0.85, plaster: 1, sandstone: 1, granite: 0.7, wood: 0.4, board: 0.45, foam: 0.12, glass: 0.08, dice: 0.08, plastic: 0.04, metal: 0.03 };       // how much of a cloud it makes when it breaks
   const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
-  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05 });
+  const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05,
+    open: () => !!stage?.on, eye: () => { if (!stage?.on) return { scale: 1, lab: 1, dark: 0 }; const e = stage.exposure; return { scale: Math.min(1, 1.6 / e), lab: 0.8 / e, dark: Math.min(1, Math.max(0, Math.log2(e / 2.6) / 3.2)) }; }, lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
   function starter() {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
     hazard = null; picked = false;
@@ -1125,7 +1171,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function settle() {                                        // what goes with the level of detail, apart from the models and the maps
     const max = quality === 'max', n = max ? 4096 : 2048; renderer.setPixelRatio(Math.min(window.devicePixelRatio, max ? 2 : 1)); kits.quality = quality;
     if (sun.shadow.mapSize.x !== n) { sun.shadow.mapSize.set(n, n); sun.shadow.map?.dispose(); sun.shadow.map = null; }
-    shaken = 2; picture.set({ ao: max ? 1 : 0, steps: max ? 56 : 28, samples: max ? 4 : 2 }); debris.room = max ? 12000 : 3500; torrent.room = max ? 2600 : 900; meadow.sparse = !max; resize();
+    shaken = 2; picture.set({ ao: max ? 1 : 0, steps: max ? 56 : 28, samples: max ? 4 : 2 }); debris.room = max ? 12000 : 3500; torrent.room = max ? 2600 : 900; stage?.detail(max); resize();
   }
   function setDetail(d: Detail) {
     if (d === quality) return; quality = d; settle();
@@ -1176,30 +1222,37 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const sizeWatch = new ResizeObserver(resize); sizeWatch.observe(canvas);
   // ---------- simulated disasters ----------
   const ZERO3: Vec3 = [0, 0, 0];
-  // ---------- the hidden hill: type "apple" ----------
-  const meadow = createMeadow(THREE, { scene, renderer, sun, hemi, floor, floorY: -PLATFORM.thick, centre: [-5, 0] });
+  // ---------- somewhere else ----------
+  stage = createStage({ THREE, scene, camera, renderer, sun, hemi, hide: [floor], base: '/places', load: loadPlace, max: quality === 'max', dome: effects.dome, blocked: (x, z) => sim.stands(x, z) });
   let alive = true; settle(); overlook();
   // The opening view: the whole house from its porch side, with the loaded plank beyond it, in the part of the window that the panels leave free. In a narrow window
   // the house has it to itself.
-  function overlook() {
+  function overlook(turn = -35, rise = 15, fill = 1) {
     const W = canvas.clientWidth, H = canvas.clientHeight; if (W < 50 || H < 50) return; const side = W > 600 ? 316 : 0, foot = W > 600 ? 104 : 0, near = sim.objects.filter((o) => o.lot !== undefined || (W - side > 700 && Math.hypot(o.wp[0], o.wp[2]) < 1.6)); if (!near.length) return;
     const pts: THREE.Vector3[] = []; for (const o of near) for (let c = 0; c < 8; c++) pts.push(new THREE.Vector3((c & 1 ? 1 : -1) * o.half[0] + o.off[0], (c & 2 ? 1 : -1) * o.half[1] + o.off[1], (c & 4 ? 1 : -1) * o.half[2] + o.off[2]).applyQuaternion(qa.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w)).add(vb.set(o.wp[0], o.wp[1], o.wp[2])));
-    const a = -35 * Math.PI / 180, e = 15 * Math.PI / 180, from = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), right = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), up = new THREE.Vector3().crossVectors(from, right), at = new THREE.Vector3(-7, 1, 0), k = Math.tan(camera.fov * Math.PI / 360); let d = 24;
-    const x0 = -0.95, x1 = 0.97 - 2 * side / W, y0 = -0.97 + 2 * foot / H, y1 = 0.9; for (let i = 0; i < 24; i++) {
+    const a = turn * Math.PI / 180, e = rise * Math.PI / 180, from = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), right = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), up = new THREE.Vector3().crossVectors(from, right), at = new THREE.Vector3(-7, 1, 0), k = Math.tan(camera.fov * Math.PI / 360); let d = 24;
+    let x0 = -0.95, x1 = 0.97 - 2 * side / W, y0 = -0.97 + 2 * foot / H, y1 = 0.9; if (fill < 1) { const m = (x0 + x1) / 2, w = (x1 - x0) / 2 * fill; x0 = m - w; x1 = m + w; y0 += 0.14; y1 = 0.16; } for (let i = 0; i < 24; i++) {
       let l = 9, r = -9, b = 9, t = -9; for (const p of pts) { va.copy(p).sub(at); const z = d - va.dot(from), x = va.dot(right) / (z * k * camera.aspect), y = va.dot(up) / (z * k); l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y); }
       d = Math.min(controls.maxDistance - 1, d * Math.pow(Math.max((r - l) / (x1 - x0), (t - b) / (y1 - y0)), 0.7)); at.addScaledVector(right, 0.7 * ((l + r) / 2 - (x0 + x1) / 2) * k * camera.aspect * d).addScaledVector(up, 0.7 * ((b + t) / 2 - (y0 + y1) / 2) * k * d);
     }
-    controls.target.copy(at); camera.position.copy(at).addScaledVector(from, d); controls.update();
+    rig.walk(false); rig.reset(); controls.target.copy(at); camera.position.copy(at).addScaledVector(from, d); rig.update(0);
   }
   let typed = '';
-  const toMeadow = () => {
-    // grass grows everywhere except under what stands on the ground
-    const off: [number, number, number, number][] = [];   // the slab is hidden on the hill, so grass grows there too
-    for (const p of sim.objects) { const t = p.body.translation(), q = p.body.rotation(), Q = new THREE.Quaternion(q.x, q.y, q.z, q.w), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-      for (let c = 0; c < 8; c++) { const v = new THREE.Vector3((c & 1 ? 1 : -1) * p.half[0], (c & 2 ? 1 : -1) * p.half[1], (c & 4 ? 1 : -1) * p.half[2]).applyQuaternion(Q); [v.x + t.x, v.y + t.y, v.z + t.z].forEach((w, a) => { lo[a] = Math.min(lo[a], w); hi[a] = Math.max(hi[a], w); }); }
-      if (lo[1] < -PLATFORM.thick + 0.3 && hi[0] - lo[0] > 0.15 && hi[2] - lo[2] > 0.15) off.push([lo[0] - 0.04, hi[0] + 0.04, lo[2] - 0.04, hi[2] + 0.04]); }
-    const on = meadow.toggle(off); opts.onToast(on ? 'You found the hill.' : 'Back in the lab.', 'ok');
-  };
+  const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [], acts: stage!.place?.acts ?? [], sea: stage!.kind?.sea, touch: touching });
+  // Out in the open the physics gets the lie of the land, and water finds its level by it: where the land falls away a flood lies lower, and over the sea it comes in on top of the sea.
+  const dry = -1e6, lieOf = (x: number, z: number) => stage!.place?.land.height(x, z) ?? 0, rest = (x: number, z: number) => { const h = (lieOf(x, z) * 2 + lieOf(x + 5, z) + lieOf(x - 5, z) + lieOf(x, z + 5) + lieOf(x, z - 5)) / 6; return Math.max(Math.min(h, 0), stage!.place!.water?.(x, z, true) ?? dry); }, calm = createCalm(sim, createDisplacer({ MATERIALS, SOLIDS } as never));
+  let marked = 1; const lamps = createLamps(THREE, scene, kits, () => quality === 'max');
+  // the lamps of what has been built come on as it gets dark; in the lab they always glow
+  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred); if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
+    const k = a ? 0.8 / stage!.exposure : 1; if (k !== marked) { marked = k; (frameBox.material as THREE.LineBasicMaterial).color.set(0x2563eb).multiplyScalar(k); (arrows.material as THREE.MeshBasicMaterial).color.set(0xb5179e).multiplyScalar(k); } }
+  function settleIn() { const h = stage!.place ? lieOf : null; sim.setLand(h); debris.setLand(h); }
+  async function go(id: string | null): Promise<boolean> {
+    if (id === stage!.id && !stage!.busy) return true; tell(id ?? 'lab');
+    try {
+      if (!await stage!.go(id)) return false; touching = false; controls.mouseButtons.RIGHT = THREE.MOUSE.PAN; settleIn(); const v = stage!.kind?.view; controls.maxDistance = v ? 110 : 40; if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3; tell(); return true;
+    } catch (e) { console.error('3D Lab: that place did not open.', e); opts.onToast('That place could not be loaded. Check the connection and try again.', 'bad'); tell(); return false; }
+  }
+  const toMeadow = () => { const back = stage!.id === 'hill'; void go(back ? null : 'hill').then((ok) => { if (ok) opts.onToast(back ? 'Back in the lab.' : 'You found the hill.', 'ok'); }); };
   let damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   function summary() {
@@ -1245,30 +1298,34 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
     saved = save();
-    hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9) });
+    hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9), still: stage!.place ? rest : undefined });
     sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
   }
+  // where the pointer is, for grass that parts and sand that takes a line
+  const hand = { at: new THREE.Vector2(), on: false, down: false, busy: () => dragging || (!controls.enabled && !onGround) };
+  const onHand = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); hand.on = e.type !== 'pointerleave' && (e.pointerType !== 'touch' || onGround); hand.down = (e.buttons & 1) > 0 && (onGround || e.type !== 'pointerup'); hand.at.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
+  canvas.addEventListener('pointermove', onHand); canvas.addEventListener('pointerleave', onHand); canvas.addEventListener('pointerdown', onHand); canvas.addEventListener('pointerup', onHand);
   let last = performance.now(), toll = 0, tick = 0,                       // (toll: what a second of physics has been costing, in ms)
-    raf = 0, sunWas = NaN, bitsWere = 0;
+    raf = 0, sunWas = NaN, bitsWere = 0, slips = 0;
   let manual = false, post: (() => void) | null = null;
   function frame(now: number) {
     if (!alive) return;
-    const gap = now - last; let dt = Math.min(gap / 1000, 0.1); last = now;
+    const gap = now - last; let dt = Math.max(0, Math.min(gap / 1000, 0.1)); last = now;       // (the first frame may carry a time from before the lab was there)
     // The physics gets 22 ms of a frame. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
     // catch up: all of it, weather and dust included, goes on smoothly in slightly slower motion.
-    if (!manual) { pace(gap - sums, now); if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
+    if (!manual) { pace(gap - sums, now); if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); try { advance(dt); } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
+     if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
     raf = requestAnimationFrame(frame);
   }
   // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
   function advance(dt: number, fx = dt) {
-    const t0 = performance.now(); if (dt > 0) sim.step(dt); sums = performance.now() - t0;
+    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place; if (here?.water && dt > 0) { const f = sim.hazard && hazard ? hazard.flow : null; calm(dt, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); } if (dt > 0) sim.step(dt); sums = performance.now() - t0;
     { const g = sim.groundAt(); debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
-    effects.update(sim.hazard ? hazard : null, sim, fx); torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
-    meadow.update(fx, sim.groundAt(), camera);
+    effects.update(sim.hazard ? hazard : null, sim, fx); if (stage!.on) { const a = effects.air(); stage!.rained(a?.wet ?? 0, a?.rain ?? 0); } torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
     const g = sim.groundAt();
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
-    platform.visible = !sim.hazard && !meadow.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
+    platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
     handleEvents();
     syncViews();
     updateArrows();
@@ -1284,14 +1341,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       (frameBox.material as THREE.LineBasicMaterial).opacity = f === h || f === hovered ? 0.95 : 0.45;
     }
     // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
-    if (!manual && !steering) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
-    controls.update();
+    if (!manual && !steering && !rig.active && !rig.moving) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
+    rig.update(fx);
     const weak = weakest(), tens = tensest();
     updatePins(weak, tens);
     if (tick++ % 6 === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
-        count: sim.objects.length, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
+        walking: rig.walking, count: sim.objects.length, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
         weak: [...weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
           ...sim.links.filter((l) => l.util > 0.03).map((l) => ({ label: `${l.count} ${l.fixing.name}`, where: `${l.a.label} to ${l.b ? l.b.label.toLowerCase() : 'the platform'} · ${fmt(Math.max(l.tension, l.shear) / 1000, 2)} kN`, pct: Math.round(l.util * 100), tone: tone(l.util) }))].sort((a, b) => b.pct - a.pct).slice(0, 3),
         hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} · ${hazard.level.name}`, canReset: !!saved, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
@@ -1299,16 +1356,17 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       });
     }
     if (post) post();
+    if (stage!.on) { stage!.point(hand.on && !hand.busy() ? hand.at : null, hand.down, fx); stage!.update(fx, shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held); } evening(shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held);
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
     { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if (shaken > 0 || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
-    if (effects.plain() && !torrent.murk) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air(), torrent.murk); swatches.work();
+    const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
     renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { packed, design, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1321,6 +1379,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     brush: (b, again) => { const was = !!brush; brush = b; if (b && again && coated?.stuff === again) for (const [o, id] of coated.list) if (sim.objects.includes(o)) paintPart(o, id, b.coats[again] ?? null); if (!b) { coated = null; over = null; press = null; canvas.style.cursor = ''; if (was) opts.onAim?.(null); } },
     unpaint: () => { coated = null; const s = strokes.pop(); if (!s) return false; for (const { o, coats } of s) if (sim.objects.includes(o)) repaint(o, coats); return true; },
     swatch: (map, stuff, coat) => swatches.ask(map, stuff, coat),
+    walk: (on) => { if (on && !rig.walking) { const c = camera.position, t = controls.target; const d = va.copy(c).sub(t).setY(0); if (d.length() > 14) { d.setLength(14); rig.walk(true, [t.x + d.x, 3, t.z + d.z]); } else rig.walk(true); } else rig.walk(on); }, stick: (x, y) => rig.stick(x, y),
+    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); }, actHere: (id) => { stage!.act(id); tell(); }, touchGround: (on) => { touching = on; controls.mouseButtons.RIGHT = on ? null as never : THREE.MOUSE.PAN; canvas.style.cursor = ''; tell(); },
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
@@ -1330,11 +1390,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       alive = false; cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel); window.removeEventListener('keydown', onKey);
+      canvas.removeEventListener('pointermove', onHand); canvas.removeEventListener('pointerleave', onHand); canvas.removeEventListener('pointerdown', onHand); canvas.removeEventListener('pointerup', onHand);
       canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('pointerdown', onDown);
-      media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
+      media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); rig.dispose(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };

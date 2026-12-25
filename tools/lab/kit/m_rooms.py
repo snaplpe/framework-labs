@@ -18,10 +18,10 @@ def bed(K):
     for i in range(12): z = -D / 2 + 0.12 + i * 0.165; q = K.p(f'slat_{i}', 'plywood', 0.75); xs = np.linspace(-0.76, 0.76, seg(10, 3)); q.add(sweep([(-.004, -.034), (.004, -.034), (.004, .034), (-.004, .034)], [(x, 0.302 + 0.012 * (1 - (x / 0.76) ** 2), z) for x in xs], up=(0, 0, 1)), 'birch'); [K.join(side[s], q, 260, 420, reach=0.03) for s in side]
     m = K.p('mattress', 'foam', 24); m.add(pad((1.39, 0.21, 1.93), 0.045, 0.006, 0.003, 4, 0.006).move(0, 0.42, 0.03), 'cotton_white')
     if L.Q: m.add(L.scatter(merge(cyl(0.008, 0.004, n=10, bevel=0.001)), [((x, 0.529 + 0.002, z), np.eye(3)) for x in np.linspace(-.6, .6, 7) for z in np.linspace(-.8, .9, 9)]), 'cotton_grey', False)
-    for s in side: K.join(side[s], m, 60, 260, at=(s * 0.72, 0.33, 0), n=(0, 1, 0), size=(1.8, 0.05))
+    for s in side: K.join(side[s], m, 420, 800, at=(s * 0.72, 0.33, 0), n=(0, 1, 0), size=(1.8, 0.05))
     d = K.p('duvet', 'cloth', 2.2); y = 0.53 - 0.246; q = fabric('duvet'); q.p[:, 0] *= 0.872; d.add(q.move(-0.018, y + 0.006, 0.02), 'cotton_blue'); K.rest(m, d, 10, 14)
     t = K.p('throw', 'cloth', 1.4); q = fabric('throw'); q.p[:, 0] *= 0.915; t.add(q.move(-0.034, 0.632 - 0.302, 0.02), 'linen_mustard'); K.rest(d, t, 6, 9, reach=0.03)
-    for i, (x, z, ry, rx, sc, fin) in enumerate(((-0.36, -0.70, 3, -24, 1.0, 'cotton_white'), (0.36, -0.70, -4, -25, 1.0, 'cotton_white'), (-0.33, -0.555, -5, -40, 0.86, 'cotton_blue'), (0.35, -0.55, 6, -38, 0.86, 'cotton_blue'))): p = K.p(f'pillow_{i}', 'foam', 0.8); p.add(fabric('pillow').scale(sc, sc, sc).rot('x', -rx).rot('y', ry).move(x, 0.60 + (0.075 if i > 1 else 0.03), z - 0.02), fin); K.rest(m if i < 2 else f'pillow_{i - 2}', p, 5, 7, reach=0.06)
+    for i, (x, z, ry, rx, sc, fin) in enumerate(((-0.36, -0.70, 3, -24, 1.0, 'cotton_white'), (0.36, -0.70, -4, -25, 1.0, 'cotton_white'), (-0.33, -0.555, -5, -40, 0.86, 'cotton_blue'), (0.35, -0.55, 6, -38, 0.86, 'cotton_blue'))): p = K.p(f'pillow_{i}', 'foam', 0.8); p.add(fabric('pillow').scale(sc, sc, sc).rot('x', -rx).rot('y', ry).move(x, 0.60 + (0.075 if i > 1 else 0.03), z - 0.02), fin); K.rest(m if i < 2 else f'pillow_{i - 2}', p, 45, 45, reach=0.06)
 
 @kit('bedside', (0.47, 0.78, 0.433), carry=5000, label='Bedside table', made='Birch, two drawers, a lamp and a book')
 def bedside(K):
@@ -135,8 +135,8 @@ def stairs(K):
         for s in 'lr': K.join(P['string_' + s], t, 1700, 3200, reach=0.02); K.join(P['string_' + s], r, 500, 900, reach=0.02)
     wall, open_ = -1, 1; x = W / 2 + 0.013
     for nme, z, y0, h in (('low', zf + 0.03 - 0.045, 0.0, 1.17), ('high', zz(12.72), 2.42, 1.15)): m = K.p('newel_' + nme, 'oak', 4.2, 2); m.add(box((0.085, h, 0.085), 0.005, 3, along=1).move(x - 0.022, y0 + h / 2, z), 'oak'); m.add(box((0.104, 0.018, 0.104), 0.006, 3).move(x - 0.022, y0 + h + 0.006, z), 'oak', False); m.add(lathe([(0, 0), (0.034, 0), (0.044, 0.010), (0.030, 0.026), (0, 0.032)], 4 if False else 24).move(x - 0.022, y0 + h + 0.012, z), 'oak', False); K.join(P['string_r'], m, 3600, 3800, reach=0.02); P[nme] = m
-    for q in 'lr': u = K.p('post_' + q, 'timber', 6.5, 2); sx = -1 if q == 'l' else 1; u.add(box((0.070, 2.44, 0.070), 0.003, 2, along=1).move(sx * (W / 2 - 0.052), 1.22, zz(13) + 0.045), 'white'); K.join(P['string_' + q], u, 3200, 3800, reach=0.03)
-    u = K.p('crossbar', 'timber', 2.2); u.add(box((W - 0.17, 0.09, 0.035), 0.002).move(0, 1.9, zz(13) + 0.045), 'white'); [K.join('post_' + q, u, 1500, 2200, reach=0.02) for q in 'lr']
+    for q in 'lr': u = K.p('post_' + q, 'timber', 6.5, 2); sx = -1 if q == 'l' else 1; u.add(box((0.070, 2.44, 0.070), 0.003, 2, along=1).move(sx * (W / 2 - 0.052), 1.22, zz(13) + 0.045), 'white'); K.join(P['string_' + q], u, 18000, 18000, reach=0.03)
+    u = K.p('crossbar', 'timber', 2.2); u.add(box((W - 0.17, 0.09, 0.035), 0.002).move(0, 1.9, zz(13) + 0.045), 'white'); [K.join('post_' + q, u, 7000, 8000, reach=0.02) for q in 'lr']
     a, b = (zf + 0.03 - 0.045 - 0.0425, 1.045), (zz(12.72) + 0.0425, 1.045 + rise / going * (zf + 0.03 - 0.045 - 0.0425 - zz(12.72) - 0.0425)); hr = K.p('handrail', 'oak', 6, 3); prof = [(-.030, -.020), (.030, -.020), (.032, -.004), (.026, .012), (.012, .021), (-.012, .021), (-.026, .012), (-.032, -.004)]; hr.add(sweep(prof, [(x - 0.022, a[1], a[0]), (x - 0.022, b[1], b[0])], up=(0, 1, 0), angle=50), 'oak'); K.join(hr, P['low'], 2600, 2800, reach=0.02); K.join(hr, P['high'], 2600, 2800, reach=0.02)
     for i in range(n * 2 - 1):
         z = zf - 0.115 - i * going / 2; y0 = rise * 0.85 + (zf + 0.02 - z) * (2.70 + 0.03 - rise * 0.85) / (zf + 0.02 - zz(12.7)); y1 = a[1] + (a[0] - z) * (b[1] - a[1]) / (a[0] - b[0]) - 0.016

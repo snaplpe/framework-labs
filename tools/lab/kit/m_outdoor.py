@@ -18,7 +18,7 @@ def brickwork(K, y, courses, under, seed=4, S=0.552):
         e = 0.0055; core = box((w + j - e, c + 0.0004, b - 2 * e), 0, 0); p.add(core.tex(1, 0, (r.random(), r.random())).move(hand * (at + e + (w + j - e) / 2), 0, s / 2 - b / 2).rot('y', turn).move(0, y, 0), 'mortar', False); p.bulk = [box((w, c, b), 0, 0).move(hand * (at + w / 2), 0, s / 2 - b / 2).rot('y', turn).move(0, y, 0)]; return p
     def course(i, s, y, under):
         A = [side(f'c{i}_{k}', s, y, k, i % 2) for k in range(4)]
-        for k in range(4): K.join(A[k], A[(k + 1) % 4], 1500, 2300, reach=0.014)
+        for k in range(4): K.join(A[k], A[(k + 1) % 4], 3000, 4600, reach=0.014)
         for a in A:
             for u in under: K.join(u, a, 3400, 6500, n=(0, 1, 0), reach=0.012) if touches(u, a) else None
         return A

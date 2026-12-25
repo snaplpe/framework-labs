@@ -9,7 +9,13 @@ import { SCREEN, UNPRINT, type Air, type Post } from './post';
 
 type T3 = typeof THREE_NS;
 type Vec3 = [number, number, number];
-interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; base(): THREE_NS.Color; target(): THREE_NS.Vector3; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; post: Post; maps: string; drops: number; hueOf(mat: unknown): Hue; dusty(mat: unknown): number }
+/** How wide the eye is open. In the lab it always is as wide; at night in one of the places thirty times wider, and what is given in the lab's own light would blind. `scale` keeps weather from doing so, `lab` makes a light look as
+ *  strong as it does in the lab, `dark` is how much of a night it is (0..1). */
+export interface Eye { scale: number; lab: number; dark: number }
+interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; base(): THREE_NS.Color; target(): THREE_NS.Vector3; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; post: Post; maps: string; drops: number; hueOf(mat: unknown): Hue; dusty(mat: unknown): number;
+  open(): boolean;                                           // are we out in the open, under a sky of its own?
+  eye(): Eye;
+  lamps(): { sun: number; hemi: number; env: number }; mood(m: number, sunLeft: number, sky: THREE_NS.Color, far: number, flash: number, air: ((p: Vec3) => Vec3) | null, run: HazardRun | null): boolean }      // how bright the lights are when nothing is the matter; and whoever else has to know how dark it has become (true: it draws the haze itself)
 
 // what the sky and the light do: [sky colour, how far towards it, sunlight left, fog distance]
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -21,22 +27,22 @@ const MOOD: Record<string, [number, number, number, number]> = {
 
 export function createEffects(THREE: T3, env: Env) {
   const { scene, camera, sun, hemi } = env;
-  const sun0 = sun.intensity, hemi0 = hemi.intensity, envI0 = () => scene.environmentIntensity;
-  let envBase = envI0(), mood = 0, moodKey = 'wind', clock = 0;
+  let mood = 0, moodKey = 'wind', clock = 0;
   const fog = new THREE.Fog(0xffffff, 300, 900); scene.fog = fog;
   const sky = new THREE.Color(), tmp = new THREE.Color();
 
   // ---------- soft round particles, simulated here and drawn as points ----------
   const POINT_VS = `attribute float size; attribute vec4 tint; varying vec4 vTint; uniform float scale;
     void main() { vTint = tint; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * scale / max(0.1, -mv.z); gl_Position = projectionMatrix * mv; }`;
-  const POINT_FS = `${UNPRINT} varying vec4 vTint; void main() { float r = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.08, r); gl_FragColor = vec4(unprint(vTint.rgb), vTint.a * a * a); }`;
+  const DEEP = { tDeep: { value: null as THREE_NS.Texture | null }, deep: { value: 0 } };
+  const POINT_FS = `${UNPRINT} uniform highp sampler2D tDeep; uniform float deep, dim; varying vec4 vTint; void main() { if (deep > 0.5 && gl_FragCoord.z > texelFetch(tDeep, ivec2(gl_FragCoord.xy), 0).r) discard; float r = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.08, r); gl_FragColor = vec4(unprint(vTint.rgb * dim), vTint.a * a * a); }`;
   interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; s0: number; s1: number; c0: number[]; c1: number[]; a: number; lift: number; wind: number }
   function cloud(max: number, additive: boolean, order: number) {
     const pos = new Float32Array(max * 3), size = new Float32Array(max), tint = new Float32Array(max * 4), geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('size', new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('tint', new THREE.BufferAttribute(tint, 4).setUsage(THREE.DynamicDrawUsage));
-    const mat = new THREE.ShaderMaterial({ vertexShader: POINT_VS, fragmentShader: POINT_FS, uniforms: { scale: { value: 600 }, ...SCREEN }, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
+    const mat = new THREE.ShaderMaterial({ vertexShader: POINT_VS, fragmentShader: POINT_FS, uniforms: { scale: { value: 600 }, dim: { value: 1 }, ...SCREEN, ...DEEP }, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
     const mesh = new THREE.Points(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = order; scene.add(mesh);
     const live: P[] = [];
     return {
@@ -59,7 +65,7 @@ export function createEffects(THREE: T3, env: Env) {
       },
     };
   }
-  const haze = cloud(7000, false, 5), glow = cloud(7000, true, 6);
+  const haze = cloud(7000, false, 5), glow = cloud(7000, true, 6), only = new THREE.Scene();
   const R = Math.random, rr = (a: number, b: number) => a + (b - a) * R();
   const puff = (x: number, y: number, z: number, o: Partial<P>): P => ({ x, y, z, vx: 0, vy: 0, vz: 0, age: 0, life: 1, s0: 0.3, s1: 1, c0: [0.5, 0.5, 0.5], c1: [0.5, 0.5, 0.5], a: 0.4, lift: 0, wind: 0, ...o });
   const SMOKE = [0.09, 0.085, 0.08], SMOKE2 = [0.3, 0.29, 0.28];
@@ -126,13 +132,15 @@ export function createEffects(THREE: T3, env: Env) {
     clock += dt; step = dt;
     const key = run ? (run.kind === 'fire' && run.flames ? 'wildfire' : run.kind) : moodKey; if (run) moodKey = key;
     mood += ((run && !run.done ? 1 : 0) - mood) * (1 - Math.exp(-dt / 1.6));
-    const [col, amt0, light, far] = MOOD[key], amt = amt0 * (run?.vortex ? 0.55 + 0.45 * Math.min(1, run.vortex.rc / 10) : 1), m = mood * amt;
-    sky.copy(env.base()).lerp(tmp.setHex(col), m); (scene.background as THREE_NS.Color).copy(sky);
+    const see = env.eye(), [col, amt1, light, far] = env.open() && key === 'fire' ? [MOOD.fire[0], 0.3 - 0.15 * see.dark, 0.6 + 0.4 * see.dark, 700] : MOOD[key], amt0 = env.open() && (key === 'cars' || key === 'earthquake' || key === 'mystery') ? 0 : amt1,      // (one house on fire does not take the sky away; the smoke does what it does by itself)
+      amt = amt0 * (run?.vortex ? 0.55 + 0.45 * Math.min(1, run.vortex.rc / 10) : 1), m = mood * amt;
+    const night = 1 - 0.80 * see.dark; haze.mat.uniforms.dim.value = 1 - 0.45 * see.dark;
+    sky.copy(env.base()).lerp(tmp.setHex(col), m).multiplyScalar(night); (scene.background as THREE_NS.Color).copy(sky);
     fog.color.copy(sky); fog.near = 300 + (far * 0.25 - 300) * m; fog.far = 900 + (far - 900) * m;
-    if (mood < 0.005) envBase = scene.environmentIntensity; else scene.environmentIntensity = envBase * (1 - 0.6 * m);
+    const lamp0 = env.lamps(), sun0 = lamp0.sun, hemi0 = lamp0.hemi; scene.environmentIntensity = lamp0.env * (1 - 0.6 * m);
     const shut = moodKey === 'storm' || moodKey === 'tornado' ? mood : 0;      // (under a closed sky there is hardly a sun to cast shadows)
-    sun.intensity = sun0 * (1 - (1 - light) * mood) * (1 - 0.55 * shut) + flash * 5; hemi.intensity = hemi0 * (1 - 0.4 * m) * (1 - 0.2 * shut) + flash * 1.1;
-    const air = run?.air ?? null, c = env.target();
+    sun.intensity = sun0 * (1 - (1 - light) * mood) * (1 - 0.55 * shut) + flash * 5 * see.lab; hemi.intensity = hemi0 * (1 - 0.4 * m) * (1 - 0.2 * shut) + flash * 1.1 * see.lab;
+    const air = run?.air ?? null, c = env.target(); if (env.mood(m, (1 - (1 - light) * mood) * (1 - 0.55 * shut), sky, far, flash, run && !run.done ? air : null, run)) { fog.near = 1e5; fog.far = 2e5; }
 
     // events anywhere: something broke, so there is dust
     for (const ev of sim.events) {                           // the view empties this list every frame, after us
@@ -176,19 +184,21 @@ export function createEffects(THREE: T3, env: Env) {
         hot++; fx += x; fy += env.floorY + 1; fz += z;
       }
     }
-    lamp.intensity += ((hot ? Math.min(46, 10 + Math.sqrt(hot) * 5) * (0.85 + 0.3 * R()) : 0) - lamp.intensity) * 0.25;
+    lamp.intensity += ((hot ? Math.min(46, 10 + Math.sqrt(hot) * 5) * (0.85 + 0.3 * R()) * see.lab : 0) - lamp.intensity) * 0.25;
     if (hot) lamp.position.set(fx / hot, fy / hot + 1.2, fz / hot);
 
     haze.mat.uniforms.scale.value = glow.mat.uniforms.scale.value = 0.5 * window.innerHeight / Math.tan(camera.fov * Math.PI / 360);
     haze.step(dt, air); glow.step(dt, air);
     const mid: Vec3 = run ? hzMid : [c.x, env.floorY, c.z], burning = moodKey === 'fire' || moodKey === 'wildfire'; if (!burning || mood < 0.02) kickUp(run, sim, dt, mid); dust.update(dt, sim, air, mid, env.floorY, run && !run.done ? run.rain : 0);
-    air0 = weather.update(run, dt, m, sky, mid, flash, 1 - (1 - light) * mood); air0.mist = dust.mist;
+    weather.open = env.open(); air0 = weather.update(run, dt, m, sky, mid, flash, 1 - (1 - light) * mood, see); air0.mist = dust.mist;
   }
   let hzMid: Vec3 = [0, 0, 0];
   return {
     update,
     begin(mid: Vec3) { hzMid = mid; nextFlash = 2.5; },
-    air: () => air0, skyLight: () => weather.skyLight(), bright: () => weather.bright, clear() { dust.clear(); haze.live.length = glow.live.length = 0; },
+    blaze: lamp, air: () => air0, skyLight: () => weather.skyLight(), dome: weather.dome, bright: () => weather.bright, clear() { dust.clear(); haze.live.length = glow.live.length = 0; },
+    // the fire by itself, laid over a picture that is on the screen already
+    over(depth: THREE_NS.Texture) { DEEP.tDeep.value = depth; DEEP.deep.value = 1; const auto = env.renderer.autoClear; env.renderer.autoClear = false; env.renderer.setRenderTarget(null); for (const p of [haze, glow]) { const at = p.mesh.parent; only.add(p.mesh); p.mesh.visible = true; env.renderer.render(only, camera); at?.add(p.mesh); } env.renderer.autoClear = auto; DEEP.deep.value = 0; DEEP.tDeep.value = null; }, hide(on: boolean) { haze.mesh.visible = glow.mesh.visible = !on; },
     plain: () => (moodKey === 'fire' || moodKey === 'wildfire') && mood > 0.02,       // the fire is drawn the way it always was
     dispose() { for (const g of saucers) scene.remove(g); weather.dispose(); dust.dispose(); for (const o of [haze.mesh, glow.mesh]) { scene.remove(o); o.geometry.dispose(); (o.material as THREE_NS.Material).dispose(); } scene.remove(lamp); scene.fog = null; },
   };

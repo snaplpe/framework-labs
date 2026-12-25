@@ -103,7 +103,7 @@ export function modern(at: [number, number, number]): Placed[] {
   const windowBay = (w: Wall, kind: string, s0: number) => { across(w, kind, s0, s0 + 1.2, 0, 0.9); unit(w, 'window', s0, s0 + 1.2, 0.9, [1.2, 1.2, 0.12]); across(w, kind, s0, s0 + 1.2, 2.1, H); };
   // a fitting or a piece of furniture standing at (x, z) with its foot at height y, facing the way `face` points
   const thing = (kind: string, size: [number, number, number], x: number, y: number, z: number, face = [0, 0, 1], scale?: [number, number, number], founded = false) =>
-    parts.push({ kind, scale, founded, pos: p(x, y + size[1] * (scale ? scale[1] : 1) / 2, z), quat: basis(cross(up, face), up), loose: /sofa|table|chair|bench|planter|potted|doormat/.test(kind) });
+    parts.push({ kind, scale, founded, pos: p(x, y + size[1] * (scale ? scale[1] : 1) / 2, z), quat: basis(cross(up, face), up), loose: /sofa|table|chair|bench|planter|potted|doormat|floor_lamp/.test(kind) });
 
   for (const x of [-W / 4, W / 4]) parts.push({ founded: true, kind: 'floor_slab', scale: [W / 2 / 4.0, 1, D / 2.7], pos: p(x, S / 2, 0), quat: basis(X, up) });
   // front: render, a window, the clad entrance bay with the door in it, the glass doors
@@ -158,6 +158,7 @@ export function modern(at: [number, number, number]): Placed[] {
   // inside
   thing('sofa', [2.1, 0.78, 0.9], 2.4, S, -0.6);
   thing('coffee_table', [1.1, 0.468, 0.6], 2.4, S, 0.8);
+  thing('floor_lamp', [0.4, 1.57, 0.4], 3.95, S, -0.95); thing('floor_lamp', [0.4, 1.57, 0.4], -3.95, S, -1.5);
   thing('dining_table', [1.8, 0.832, 0.9], -2.4, S, 0.3);
   for (const z of [-0.55, 1.15]) thing('dining_chair', [0.43, 0.903, 0.475], -2.4, S, z, [0, 0, z < 0 ? 1 : -1]);
   return parts;

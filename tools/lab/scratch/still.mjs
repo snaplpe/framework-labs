@@ -1,7 +1,0 @@
-import SIMD from '@dimforge/rapier3d-simd-compat';
-import { createSim } from '../../../src/components/lab/engine/sim.ts';
-import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '../../../src/components/lab/engine/parts.ts'; import * as P from '../../../src/components/lab/engine/prebuilt.ts';
-await SIMD.init(); const f = (x, n = 2) => x.toFixed(n), sim = createSim(SIMD, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), list = P.modern([-10.6, 0, -0.6]), made = list.map((p) => (p.kind in SOLIDS ? sim.addBlock(p.pos, p.quat, p.kind, p.scale) : sim.addMember(p.kind, p.pos, p.quat, p.L ?? MEMBERS[p.kind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined)));
-sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); for (let i = 0; i < 600; i++) { sim.step(1 / 60); for (const e of sim.events.splice(0)) console.log(f(i / 60), e.type, e.label, e.mat?.name, e.first, e.area, (e.parts ?? []).map((p) => p.label + ' ' + p.mass.toFixed(2)).join('; '), e.a, 'from', e.b, e.fixing?.name, e.how, f(e.force ?? 0, 0), 'of', f(e.cap ?? 0, 0)); }
-const top = [...sim.links].sort((a, b) => b.util - a.util).slice(0, 14); for (const l of top) console.log(f(l.util * 100, 0) + '%', l.a.label, 'to', l.b?.label ?? 'ground', l.count, l.fixing.name, 'T', f(l.tension, 0), '/', f(l.Tcap, 0), 'V', f(l.shear, 0), '/', f(l.Vcap, 0), 'M', f(l.moment, 0), 'slip', f(l.slip));
-process.exit(0);

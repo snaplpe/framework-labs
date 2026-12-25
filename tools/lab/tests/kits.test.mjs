@@ -3,8 +3,8 @@ import SIMD from '@dimforge/rapier3d-simd-compat';
 import { createSim } from '../../../src/components/lab/engine/sim.ts';
 import { MATERIALS, MEMBERS, SOLIDS, scaleSection, fixingFor } from '../../../src/components/lab/engine/parts.ts'; import { PIECES } from '../../../src/components/lab/engine/pieces.ts';
 await SIMD.init(); const fresh = () => createSim(SIMD, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }), run = (s, t) => { for (let i = 0; i < t * 60; i++) s.step(1 / 60); }, want = process.argv.slice(2); let bad = 0;
-const LOOSE = { basin: 2, floor_lamp: 2, potted_tree: 2, timber_pack: 6 };          // what may come off in a drop of 5 cm: a bowl from its pedestal, a shade, a root ball, a board or two
-const HUNG = new Set(['canopy', 'dish', 'wall_light', 'swan_neck']);                          // (made to hang on a wall: nothing to stand on)
+const LOOSE = { dormer: 3, basin: 2, floor_lamp: 2, potted_tree: 2, timber_pack: 6 };          // what may come off in a drop of 5 cm: a bowl from its pedestal, a shade, a root ball, a board or two
+const HUNG = new Set(['canopy', 'dish', 'wall_light', 'swan_neck', 'door_hood', 'dormer']);                          // (made to hang on a wall or to sit on a roof: nothing to stand on)
 for (const n of Object.keys(PIECES)) {
   if (!SOLIDS[n] || (want.length && !want.includes(n))) continue; const h = SOLIDS[n].dims[1] / 2, out = []; let ok = true;
   if (!HUNG.has(n)) { const s = fresh(), o = s.addBlock([0, h + 0.002, 0], undefined, n); run(s, 3); const still = s.objects.includes(o) && !s.events.length, t = still ? o.body.translation() : { x: 9, y: 0, z: 0 }, tilt = still ? 2 * Math.hypot(o.body.rotation().x, o.body.rotation().z) : 9; out.push(still && Math.hypot(t.x, t.z) < 0.01 && tilt < 0.02 ? 'stands' : (ok = false, `DOES NOT STAND (${s.events.map((e) => e.type)} moved ${Math.hypot(t.x, t.z).toFixed(3)} tilt ${tilt.toFixed(2)})`)); }

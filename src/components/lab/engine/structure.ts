@@ -387,6 +387,14 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     for (let c = 0; c < 6; c++) { unit.fill(0); unit[6 * i + c] = 1; solve(unit, got); for (let r = 0; r < 6; r++) C[6 * r + c] = got[6 * i + r] * k; }
     return C;
   }
+  // Finding at one go how a thing comes to rest can fail where a fixing or two are asked for more than they hold: the answer runs away. It is then let down slowly instead, the loads
+  // coming on bit by bit and what has started to move being stopped again and again.
+  const sound = () => nodes.every((o) => { for (let r = 0; r < 6; r++) if (!(Math.abs(o.q[r]) < (r < 3 ? 0.5 : 0.7))) return false; return true; });
+  function rest(f: Float64Array, once: (f: Float64Array) => void, by: (f: Float64Array) => boolean) {
+    const q1 = nodes.map((o) => Float64Array.from(o.q)), p1 = joints.map((j) => Float64Array.from(j.p)), s1 = joints.map((j) => j.slip), still = () => { for (const o of nodes) { o.v.fill(0); o.a.fill(0); } joints.forEach((j, e) => { j.slip = s1[e]; j.gone = false; }); }; once(f); if (sound()) return;
+    nodes.forEach((o, i) => o.q.set(q1[i])); joints.forEach((j, e) => { j.p.set(p1[e]); j.press = 0; }); still(); const g = new Float64Array(f.length), N = 120; for (let k = 1; k <= N; k++) { const w = Math.min(1, k / (0.6 * N)); for (let i = 0; i < f.length; i++) g[i] = f[i] * w; by(g); still(); }
+    if (!sound()) { nodes.forEach((o, i) => o.q.set(q1[i])); joints.forEach((j, e) => { j.p.set(p1[e]); j.press = 0; j.util = 0; j.F = [0, 0, 0]; j.Mo = [0, 0, 0]; }); still(); }      // (then it simply starts from where it was built)
+  }
   // ---------- the same in C: everything it needs in one block of its memory ----------
   const k = FAST.on ? kernel() : null; if (k) {
     const I32 = ['order', 'colPtr', 'rows', 'updPtr', 'up', 'ia', 'ib', 'pa', 'pb', 'off'], U8 = ['soft', 'inK', 'foot'], F64 = ['Ga', 'Gb', 'D', 'Dt', 'cap', 'Lo', 'Dg', 'Lt', 'mass', 'I', 'q', 'v', 'acc', 'res', 'dq', 'q0', 'v0', 'f', 'y', 'loc', 'set', 'drag', 'p', 'slip', 'press', 'T', 'V', 'grip', 'give', 'left', 'len', 'wide', 'util', 'tension', 'shear', 'moment', 'pull', 'push'];
@@ -409,14 +417,14 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
         for (let x = 0; x < 3; x++) { j.F[x] = R[r + x] * l[o] + R[r + 3 + x] * l[o + 1] + R[r + 6 + x] * l[o + 2]; j.Mo[x] = R[r + x] * l[o + 3] + R[r + 3 + x] * l[o + 4] + R[r + 6 + x] * l[o + 5]; }
       } stats.factors = H[4]; stats.its = H[5];
     };
-    let live = true; const drop = () => { if (live) { live = false; back(P, room); } };
+    const stepC = (f: Float64Array) => { keep(); enter(f); const gone = k.step(P); see(); leave(); return !!gone; }; let live = true; const drop = () => { if (live) { live = false; back(P, room); } };
     return {
       nodes, joints, get dt() { return dt; }, ease, undo, stats, drop,
-      settle(f) { enter(f); k.settle(P); see(); leave(); for (const o of nodes) { o.v.fill(0); o.a.fill(0); } },
-      step(f) { keep(); enter(f); const gone = k.step(P); see(); leave(); return !!gone; },
+      settle(f) { rest(f, (g) => { enter(g); k.settle(P); see(); leave(); for (const o of nodes) { o.v.fill(0); o.a.fill(0); } }, stepC); },
+      step: stepC,
       retime(d) { if (d === dt) return; dt = d; pace(); see(); timing(); H[3] = 0; B.fill(255); },
       gives(i) { see(); k.gives(P, i, P + got36); see(); return new Float64Array(k.memory.buffer, P + got36, 36).slice(); },
     };
   }
-  return { nodes, joints, get dt() { return dt; }, settle, ease, step, undo, drop() { /* nothing to give back */ }, retime(d) { if (d === dt) return; dt = d; pace(); inK.fill(255); moving = false; }, gives, stats };
+  return { nodes, joints, get dt() { return dt; }, settle: (f: Float64Array) => rest(f, settle, step), ease, step, undo, drop() { /* nothing to give back */ }, retime(d) { if (d === dt) return; dt = d; pace(); inK.fill(255); moving = false; }, gives, stats };
 }

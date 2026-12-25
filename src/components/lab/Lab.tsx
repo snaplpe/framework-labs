@@ -5,10 +5,11 @@ import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
 import { CATALOGUE, KINDS, MATERIALS, SOLIDS, isSolidKind, type Material, type PartKind, type Section, type SolidSpec } from './engine/parts';
 import { TEXTURES } from './engine/textures';
-import type { Aim, Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
+import type { Aim, Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode, Whereabouts } from './engine/view';
 import { PREBUILT, type PrebuiltKind } from './engine/prebuilt';
 import { HAZARDS, type HazardKind } from './engine/hazards';
 import PaintPanel from './PaintPanel';
+import PlacePanel from './PlacePanel';
 import './lab.css';
 
 // The parts list is built from the catalogue in engine/parts.ts: a new part there shows up here with no further work.
@@ -79,6 +80,20 @@ const GEAR = 'M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L1
 const load = <T,>(key: string, fallback: T): T => { try { const v = window.localStorage.getItem(key); return v ? JSON.parse(v) as T : fallback; } catch { return fallback; } };
 const save = (key: string, v: unknown) => { try { window.localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode: the choice just lasts for this visit */ } };
 
+// On foot: what to press, a stick for thumbs on a touch screen, and the way back.
+function WalkBar({ engine, stop }: { engine: Engine | null; stop(): void }) {
+  const [at, setAt] = useState<[number, number]>([0, 0]), touch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  const move = (e: React.PointerEvent<HTMLDivElement>) => { const r = e.currentTarget.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 - 1, y = 1 - (e.clientY - r.top) / r.height * 2, l = Math.max(1, Math.hypot(x, y)); setAt([x / l, y / l]); engine?.stick(x / l, y / l); }, rest = () => { setAt([0, 0]); engine?.stick(0, 0); };
+  return (
+    <>
+      <div className="lab-walk lab-panel" role="status">
+        <span>{touch ? 'Drag to look round. The stick walks.' : <>Drag to look round. <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk, <kbd>Shift</kbd> to run.</>}</span>
+        <button type="button" onClick={stop}>Stop walking{touch ? '' : <> <kbd>V</kbd></>}</button>
+      </div>
+      {touch && <div className="lab-stick" aria-label="Walk" onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); move(e); }} onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) move(e); }} onPointerUp={rest} onPointerCancel={rest}><i style={{ transform: `translate(${at[0] * 34}px, ${-at[1] * 34}px)` }} /></div>}
+    </>
+  );
+}
 const VIEWS: { id: ViewMode; label: string; hint: string }[] = [
   { id: 'material', label: 'Materials', hint: 'Show the real surfaces' },
   { id: 'util', label: 'Stress', hint: 'Colour every part by how much of its strength is in use' },
@@ -96,7 +111,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], hazard: null };
+const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], hazard: null };
 
 const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
@@ -124,7 +139,8 @@ export default function Lab() {
   const [view, setView] = useState<ViewMode>('material');
   const [pins, setPins] = useState(true);
   const [detail, setDetail] = useState<Detail>('max');                   // which models and light: the physics is the same in both
-  const [library, setLibrary] = useState<'Custom' | 'Prebuilt'>('Custom');
+  const [library, setLibrary] = useState<'Custom' | 'Prebuilt' | 'Location'>('Custom');
+  const [where, setWhere] = useState<Whereabouts>({ id: null, busy: null, hour: 12, knobs: [], acts: [] });      // where the lab stands
   const [group, setGroup] = useState('All');
   const [query, setQuery] = useState('');
   const [dock, setDock] = useState<number | null>(null);                 // width of the parts panel in px; null = a quarter of the window
@@ -145,6 +161,7 @@ export default function Lab() {
         onDetail: (d) => { if (!cancelled) setDetail(d); },
         onState: (s) => { if (!cancelled) setSnap(s); },
         onAim: (a) => { if (!cancelled) setAim(a); },
+        onPlace: (w) => { if (!cancelled) setWhere(w); },
         onToast: (text, tone) => {
           if (cancelled) return;
           const id = ++toastId.current;
@@ -170,6 +187,7 @@ export default function Lab() {
   const [simOpen, setSimOpen] = useState(false);
   const [painting, setPainting] = useState(false);                       // the brush is out
   const [aim, setAim] = useState<Aim | null>(null);
+  useEffect(() => { if (where.sea !== undefined) setHzDir(where.sea); }, [where.id, where.sea]);      // by the sea, waves come from the sea
   const togglePaint = useCallback(() => setPainting((on) => { if (!on) { setSimOpen(false); setView('material'); engine.current?.setView('material'); } return !on; }), []);
   const [hzKind, setHzKind] = useState<HazardKind>('earthquake');
   const [hzLevel, setHzLevel] = useState<Record<string, number>>({});
@@ -177,17 +195,18 @@ export default function Lab() {
   useEffect(() => { engine.current?.setPins(pins && !painting); }, [pins, painting, phase]);       // (the weak points would only be in the way of the brush)
   const hz = HAZARDS[hzKind], level = Math.min(hzLevel[hzKind] ?? 1, hz.levels.length - 1);
   const [frozen, setFrozen] = useState(false);
+  const walking = useRef(false); walking.current = snap.walking; const toggleWalk = useCallback(() => engine.current?.walk(!walking.current), []);
   const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && painting) { e.preventDefault(); engine.current?.unpaint(); return; }
       if ((t instanceof HTMLInputElement && t.type !== 'range') || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key.toLowerCase() === 'z') toggleFreeze(); else if (e.key.toLowerCase() === 'p') togglePaint(); else if (e.key === 'Escape') setPainting(false);
+      if (e.key.toLowerCase() === 'z') toggleFreeze(); else if (e.key.toLowerCase() === 'v') toggleWalk(); else if (e.key.toLowerCase() === 'p') togglePaint(); else if (e.key === 'Escape') { setPainting(false); if (walking.current) engine.current?.walk(false); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleFreeze, togglePaint, painting]);
+  }, [toggleFreeze, togglePaint, toggleWalk, painting]);
   const grab = useCallback((kind: PartKind, e: ReactPointerEvent<HTMLElement>, size: Custom | undefined) => {
     if (e.button !== 0 || !engine.current) return;
     e.preventDefault();
@@ -278,11 +297,11 @@ export default function Lab() {
             <p>Live physics · beam-theory stress and buckling</p>
           </div>
         </header>
-        <div className="lab-pal-head"><h2>Parts</h2><span>{library === 'Custom' ? `${COUNT} models` : ''}</span></div>
+        <div className="lab-pal-head"><h2>{library === 'Location' ? 'Location' : 'Parts'}</h2><span>{library === 'Custom' ? `${COUNT} models` : ''}</span></div>
         <div className="lab-tabs lab-tabs-top" role="group" aria-label="Library">
-          {(['Custom', 'Prebuilt'] as const).map((n) => <button key={n} type="button" aria-pressed={library === n} onClick={() => setLibrary(n)}>{n}</button>)}
+          {(['Custom', 'Prebuilt', 'Location'] as const).map((n) => <button key={n} type="button" aria-pressed={library === n} onClick={() => setLibrary(n)}>{n}</button>)}
         </div>
-        {library === 'Custom' ? (
+        {library === 'Location' ? <PlacePanel engine={engine.current} where={where} /> : library === 'Custom' ? (
           <>
             <div className="lab-tabs" role="group" aria-label="Part type">
               {['All', ...CATALOGUE.map((t) => t.tab)].map((n) => <button key={n} type="button" aria-pressed={group === n} onClick={() => setGroup(n)}>{n}</button>)}
@@ -314,6 +333,7 @@ export default function Lab() {
 
       <div className="lab-stage">
         <canvas ref={canvasRef} className="lab-view" aria-label="3D platform. Drag parts onto it; drag empty space to orbit." />
+        <div className="lab-travel" data-on={where.busy ? true : undefined} aria-hidden />
         <div ref={pinsRef} className="lab-pins" aria-hidden />
       <div className="lab-side">
           <div className="lab-top">
@@ -348,7 +368,8 @@ export default function Lab() {
                   <button type="button" className="lab-tool" onClick={() => setConfirmRestart(false)}>Cancel</button>
                 </span>
               ) : <button type="button" className="lab-tool" onClick={() => setConfirmRestart(true)} title="Throw everything away and start again with the scene the lab opens with">Restart project</button>}
-              <button type="button" className="lab-tool lab-tool-wide" onClick={() => engine.current?.clear()}>Clear all</button>
+              <button type="button" className="lab-tool" aria-pressed={snap.walking} onClick={toggleWalk} title="Go about on foot, at eye height, up the steps and through the doors. Drag to look round, W A S D to walk, Shift to run. (V)"><i />Walk around</button>
+              <button type="button" className="lab-tool" onClick={() => engine.current?.clear()}>Clear all</button>
             </div>
           </div>}
 
@@ -444,7 +465,9 @@ export default function Lab() {
           {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
         </div>
 
-        {!painting && <div className="lab-partbar lab-panel" role="group" aria-label="Rotate the selected part">
+        {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
+
+        {!painting && !snap.walking && <div className="lab-partbar lab-panel" role="group" aria-label="Rotate the selected part">
           <span>{snap.selected ?? 'Click a part to select it'}</span>
           {TURNS.map((t) => (
             <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
