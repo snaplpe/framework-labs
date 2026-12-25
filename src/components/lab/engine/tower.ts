@@ -18,11 +18,11 @@ export function tower(at: [number, number, number]): Placed[] {
   for (let i = 0; i < N; i++) {
     const p = plan(i), y = Y(i), h = H(i), roof = i === N - 1, step = i === LOW - 1, o = roof || step ? B : 0, xs = i < LOW ? [-5.84, -1.5, 2.84, 5.84] : [-5.84, -1.5, 2.84], zs = i < LOW ? [-4.34, 1.34, 4.34] : [-4.34, 1.34], col = i < 3 ? 1.35 : i < 6 ? 1.2 : 1;
     w.storey(xs, zs, p.x0 - (roof ? B : 0), p.x1 + o, p.z0 - (roof ? B : 0), p.z1 + o, y, h, { steel, col, plank: 2.4, deep: 0.3, span: [p.x0, p.x1] });
-    // the skin: every unit hangs on the edge of its own floor and is held at its head by a channel under the next, which may move up and down; it stands where the floor goes on outside (the street, the terrace)
+    // the skin: every unit hangs on the edge of its own floor and is held at its head by the edge of the next, which may move up and down past it; it stands where the floor goes on outside (the street, the terrace)
     for (const f of ['front', 'back', 'left', 'right'] as Side[]) {
-      const along = f === 'front' || f === 'back', a = along ? p.x0 : p.z0, n = Math.round(((along ? p.x1 : p.z1) - a) / 3), hung = i > 0 && !(i === LOW && (f === 'front' || f === 'right')), foot = hung ? y - 0.196 : y, tall = y + h - 0.2035 - foot, face: V3 = f === 'front' ? Z : f === 'back' ? BACK : f === 'left' ? LEFT : X;
+      const along = f === 'front' || f === 'back', a = along ? p.x0 : p.z0, n = Math.round(((along ? p.x1 : p.z1) - a) / 3), hung = i > 0 && !(i === LOW && (f === 'front' || f === 'right')), under = roof || (step && (f === 'front' || f === 'right')), foot = hung ? y - 0.119 : y, tall = y + h - (under ? 0.2005 : 0.126) - foot, face: V3 = f === 'front' ? Z : f === 'back' ? BACK : f === 'left' ? LEFT : X;
       for (let j = 0; j < n; j++) {
-        const s = a + 3 * (j + 0.5), door = i === 0 && f === 'front' && j === 2, out = door ? 0.142 : OUT, x = f === 'left' ? p.x0 - out : f === 'right' ? p.x1 + out : s, z = f === 'front' ? p.z1 + out : f === 'back' ? p.z0 - out : s;
+        const s = a + 3 * (j + 0.5), door = i === 0 && f === 'front' && j === 2, out = door ? 0.152 : OUT, x = f === 'left' ? p.x0 - out : f === 'right' ? p.x1 + out : s, z = f === 'front' ? p.z1 + out : f === 'back' ? p.z0 - out : s;
         w.stand(door ? 'lobby_doors' : 'curtain_bay', x, foot, z, face, { coats: metal, scale: [0.9973, tall / 3.6, 1] });
       }
     }

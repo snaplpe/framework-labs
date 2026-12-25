@@ -45,9 +45,15 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
     for (const l of shell) { all += l.A; const gone = !alive.has(l.o) || len([l.o.wp[0] - l.home[0], l.o.wp[1] - l.home[1], l.o.wp[2] - l.home[2]]) > 0.35, a = gone ? l.A : (l.o as Block).broken ? 0.7 * l.A : 0; if (!a) continue; const u = w.vel(l.p), s = len(u); if (s < 1) continue; const c = dot(l.n, u) / s; S += a * a * cpe(c, 0.7); W += a * a; A += a; }
     const base = 0.02 * all; S += base * base * -0.15; W += base * base; const want = S / W; cpi += (want - cpi) * (1 - Math.exp(-dt / 0.12)); out.open = A / all; if (out.open > 0.5) cpi *= 0.9;
   }
+  // In a room whose windows are whole the air stands still, however far off the next wall is: something loose with a building over it, upwind of it and on at least one more side.
+  const ofBuilding = (c: RAPIER.Collider) => { const p = sim.partOf(c); return !!p && p.cl.parts.length > 12; };
+  function indoors(c: Vec3, d: Vec3): boolean {
+    const l = Math.hypot(d[0], d[2]); if (l < 1e-3) return false; const x = d[0] / l, z = d[2] / l, hit = (a: number, b: number, e: number, reach: number) => { ray.origin.x = c[0]; ray.origin.y = c[1]; ray.origin.z = c[2]; ray.dir.x = a; ray.dir.y = b; ray.dir.z = e; return !!world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, ofBuilding); };
+    return hit(0, 1, 0, 8) && hit(-x, 0, -z, 18) && (hit(z, 0, -x, 18) ? 1 : 0) + (hit(-z, 0, x, 18) ? 1 : 0) + (hit(x, 0, z, 18) ? 1 : 0) >= 2;
+  }
   // ---- one part
   function look(o: Part, m: Memo, c: Vec3, ax: Vec3[], d: Vec3) {
-    m.at = frameNo; m.epoch = epoch; m.p = [...o.wp]; m.d = d; const h = o.half, built = o.cl.parts.length > 12; const leaf: { n: Vec3; p: Vec3; A: number }[] = [];
+    m.at = frameNo; m.epoch = epoch; m.p = [...o.wp]; m.d = d; const h = o.half, built = o.cl.parts.length > 12; if (!built) { m.lee = indoors(c, d) ? 0 : 1; if (!m.lee) return; } const leaf: { n: Vec3; p: Vec3; A: number }[] = [];
     for (let i = 0; i < 3; i++) {
       const j = (i + 1) % 3, k = (i + 2) % 3, long = h[j] >= h[k] ? j : k, dA = 4 * h[j] * h[k] / 5; if (dA < 2e-4) continue; const see = [0, 0];
       for (const s of [0, 1]) for (let q = 0; q < 5; q++) {
@@ -68,14 +74,14 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
     // ---- rubble, and anything small and loose
     if (single && loose && (isChunk(o) || Math.max(h[0], h[1], h[2]) < 0.4)) {
       const u = w.vel(c), rel: Vec3 = [u[0] - lv.x, u[1] - lv.y, u[2] - lv.z], s = len(rel); if (s < 0.5) return; const d = scaleTo(rel, 1 / s); if (!m) memos.set(o, (m = { at: -99, epoch: 0, p: [0, 0, 0], d, see: new Uint8Array(0), calm: new Float32Array(1).fill(1), edge: new Float32Array(0), over: 0, lee: 1 }));
-      if (frameNo - m.at > 14 + (o.id % 9) || frameNo - m.at < 0) { m.at = frameNo; const g = cast(o, [c[0], c[1] + 0.02, c[2]], [-d[0], Math.max(0, -d[1]), -d[2]], 6); const size = g?.o ? Math.max(0.3, 1.6 * Math.sqrt(g.o.half[0] * g.o.half[1] + g.o.half[1] * g.o.half[2] + g.o.half[0] * g.o.half[2])) : 1; m.calm[0] = g ? clamp((g.t / size - 0.3) / 5, 0.04, 1) : 1; }
-      const A = 4 * (h[1] * h[2] * Math.abs(dot(d, ax[0])) + h[0] * h[2] * Math.abs(dot(d, ax[1])) + h[0] * h[1] * Math.abs(dot(d, ax[2]))), k = 0.5 * RHO * 1.1 * A * s * m.calm[0], most = 0.5 * o.mass / dt, f: Vec3 = [Math.min(k, most) * rel[0], Math.min(k, most) * rel[1], Math.min(k, most) * rel[2]];
+      if (frameNo - m.at > 14 + (o.id % 9) || frameNo - m.at < 0) { m.at = frameNo; m.lee = indoors([c[0], c[1] + 0.02, c[2]], d) ? 0 : 1; const g = !m.lee ? null : cast(o, [c[0], c[1] + 0.02, c[2]], [-d[0], Math.max(0, -d[1]), -d[2]], 6); const size = g?.o ? Math.max(0.3, 1.6 * Math.sqrt(g.o.half[0] * g.o.half[1] + g.o.half[1] * g.o.half[2] + g.o.half[0] * g.o.half[2])) : 1; m.calm[0] = g ? clamp((g.t / size - 0.3) / 5, 0.04, 1) : 1; }
+      if (!m.lee) return; const A = 4 * (h[1] * h[2] * Math.abs(dot(d, ax[0])) + h[0] * h[2] * Math.abs(dot(d, ax[1])) + h[0] * h[1] * Math.abs(dot(d, ax[2]))), k = 0.5 * RHO * 1.1 * A * s * m.calm[0], most = 0.5 * o.mass / dt, f: Vec3 = [Math.min(k, most) * rel[0], Math.min(k, most) * rel[1], Math.min(k, most) * rel[2]];
       // lying flat, the air passing over it lifts it a little (Wills, Lee and Wyatt 2002)
       if (Math.abs(lv.y) < 0.5 && c[1] < w.floor + 0.4) { const thin = h.indexOf(Math.min(...h)) as 0 | 1 | 2, up = Math.abs(ax[thin][1]); if (up > 0.8) f[1] += 0.3 * 0.5 * RHO * s * s * m.calm[0] * 4 * h[(thin + 1) % 3] * h[(thin + 2) % 3]; }
       if (o.cl.asleep && Math.hypot(f[0], f[2]) < 0.4 * (o.mass * G - f[1])) return; give(o, c, f); if (s > 0 && len([lv.x, lv.y, lv.z]) > 6) out.flying++; return;
     }
     const u0 = w.vel(c), s0 = len(u0); if (s0 < 1) return; const d0 = scaleTo(u0, 1 / s0); if (!m) memos.set(o, (m = { at: -99, epoch: -1, p: [1e9, 0, 0], d: d0, see: new Uint8Array(30), calm: new Float32Array(30), edge: new Float32Array(30), over: 0, lee: 1 }));
-    const age = frameNo - m.at, shifted = Math.abs(o.wp[0] - m.p[0]) + Math.abs(o.wp[1] - m.p[1]) + Math.abs(o.wp[2] - m.p[2]) > 0.08; if (m.epoch < 0 || (age > 6 + (o.id % 7) && (shifted || m.epoch !== epoch || dot(m.d, d0) < 0.96)) || age > 150 + (o.id % 40)) look(o, m, c, ax, d0);
+    const age = frameNo - m.at, shifted = Math.abs(o.wp[0] - m.p[0]) + Math.abs(o.wp[1] - m.p[1]) + Math.abs(o.wp[2] - m.p[2]) > 0.08; if (m.epoch < 0 || (age > 6 + (o.id % 7) && (shifted || m.epoch !== epoch || dot(m.d, d0) < 0.96)) || age > 150 + (o.id % 40)) look(o, m, c, ax, d0); if (!m.lee) return;
     const big = Math.max(h[0], h[1], h[2]) > 0.9; let lift = 0;
     for (let i = 0; i < 3; i++) {
       const j = (i + 1) % 3, k = (i + 2) % 3, long = h[j] >= h[k] ? j : k, dA = 4 * h[j] * h[k] / 5; if (dA < 2e-4) continue;

@@ -989,7 +989,9 @@ const FIXINGS = {
   base:    { name: 'holding-down bolts (M20)', one: 'holding-down bolt', tension: 60000, shear: 45000, spacing: 0.15, max: 8, kn: 4e8, ks: 1.5e8, give: 0.012 },      // cast into a floor slab, for a steel column to stand on
   cast:    { name: 'steel bars, cast in', one: 'pair of bars', tension: 90000, shear: 70000, spacing: 0.25, max: 24, kn: 6e8, ks: 4e8, give: 0.02 },
   clamp:   { name: 'anchors in a clamping channel', one: 'channel anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 2e7, ks: 1.2e7, give: 0.012, last: true },      // a glass balustrade
-  stack:   { name: 'sliding head restraints', one: 'head restraint', tension: 500, shear: 6000, spacing: 0.75, max: 8, kn: 1e5, ks: 5e6, give: 0.05, last: true },      // the upper edge of a unit, in a channel under the next floor: the wind cannot push it in or pull it out, but the floor may go up and down
+  // The upper edge of a unit: against the edge of the next floor, or in a channel under it. The wind cannot push it in or pull it out, but the floor may go up and down past it.
+  stack:   { name: 'sliding head restraints', one: 'head restraint', tension: 12000, shear: 1200, spacing: 0.75, max: 8, kn: 2e7, ks: 1e6, give: 0.05, last: true },
+  channel: { name: 'clips in a head channel', one: 'clip', tension: 500, shear: 6000, spacing: 0.75, max: 8, kn: 1e5, ks: 5e6, give: 0.05, last: true },
   mullion: { name: 'interlocking mullions', one: 'length of mullion', tension: 500, shear: 350, spacing: 0.6, max: 8, kn: 4e5, ks: 1.2e5, give: 0.03, last: true },
   strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;
