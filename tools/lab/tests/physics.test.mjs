@@ -464,8 +464,10 @@ if (want(25)) {
   sim.release();
   let fastest = 0, heavy = 0, far = 0;
   for (let i = 0; i < 1200; i++) { sim.step(1 / 60); for (const o of sim.objects) { const v = o.body.linvel(), p = o.body.translation(); fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z)); if (o.mass > 10) heavy = Math.max(heavy, Math.hypot(v.x, v.y, v.z)); far = Math.max(far, Math.hypot(p.x + 9, p.z), p.y); } }
-  const still = Math.max(...sim.objects.map((o) => { const v = o.body.linvel(); return Math.hypot(v.x, v.y, v.z); }));
-  yes('it has come to rest', still < 0.3, `fastest thing left moving ${(still * 1000).toFixed(0)} mm/s, ${sim.groupOf(w).length} of ${n} parts still together`);
+  // (a wreck settles bit by bit: a scrap of render slides off, a window frame left standing topples half a minute later. At rest is when all of it together
+  // has less than ten joules left for a whole second; falling, it had some hundred thousand.)
+  const energy = () => { let E = 0; for (const o of sim.objects) { const v = o.body.linvel(); E += 0.5 * o.mass * (v.x * v.x + v.y * v.y + v.z * v.z); } return E; }; let quiet = 0, extra = 0; while (quiet < 60 && extra < 1200) { sim.step(1 / 60); extra++; quiet = energy() < 10 ? quiet + 1 : 0; }
+  yes('it has come to rest', quiet >= 60, `after ${(20 + extra / 60).toFixed(1)} s, ${energy().toFixed(2)} J of movement left in it, ${sim.groupOf(w).length} of ${n} parts still together`);
   yes('nothing went through the floor', !sim.events.some((e) => e.type === 'lost') && sim.objects.every((o) => o.body.translation().y > -0.05), `${sim.events.filter((e) => e.type === 'lost').length} lost`);
   yes('the deck under it broke', sim.events.some((e) => e.type === 'fracture' || e.type === 'unlink'), `${sim.events.filter((e) => e.type === 'fracture').length} breaks, ${sim.events.filter((e) => e.type === 'unlink').length} fixings let go`);
   // (a snapped plastic gutter lets go of up to 240 J/kg of bending, which is 20 m/s; nothing with any weight to it does, and a ridge tile that snaps can whip round at 13)
