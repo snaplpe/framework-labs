@@ -42,10 +42,10 @@ export function createStage(env: StageEnv): Stage {
   const pm = new THREE.PMREMGenerator(renderer), aCube = () => new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), faces = new THREE.CubeCamera(0.3, 90000, aCube()); let cube = faces.renderTarget, shown = aCube();      // (one is looked at while the other is being drawn)
   faces.children.forEach((c) => c.layers.set(4)); faces.coordinateSystem = renderer.coordinateSystem; faces.updateCoordinateSystem();
   let air: Air | null = null, trace: Trace | null = null, place: Place | null = null, kind: PlaceKind | null = null, id: string | null = null, asked = 0, busy = false, rim: THREE_NS.WebGLRenderTarget | null = null, was: { pos: THREE_NS.Vector3; at: THREE_NS.Vector3; col: THREE_NS.Color; cam: number[]; env: THREE_NS.Texture | null; hide: boolean[]; far: number; near: number; bias: number[] } | null = null;
-  const light = { ...LAB }, key = new THREE.Vector3(0, 1, 0), focus = new THREE.Vector3(-2, 0, 0); let exposure = 0.8, due = 0, faceAt = 0, first = false, midKey = new THREE.Vector3(), midDue = true;
+  const light = { ...LAB }, key = new THREE.Vector3(0, 1, 0), focus = new THREE.Vector3(-2, 0, 0); let exposure = 0.8, due = 0, again = 14, faceAt = 0, first = false, midKey = new THREE.Vector3(), midDue = true;
   // the wide shadow: trees and rocks, in a picture of its own that is taken only when the sun has moved
   // what the lab's things look like from above: where snow lies on them
-  const TOP = 44, topLight = new THREE.DirectionalLight(0xffffff, 0), topEyes = new THREE.Camera(), lain = { on: false, amount: 0, due: 2 }; topLight.castShadow = true; topLight.position.set(0, 31, 0); topLight.target.position.set(0, 0, 0); topLight.up.set(0, 0, 1); Object.assign(topLight.shadow.camera, { left: -TOP / 2, right: TOP / 2, top: TOP / 2, bottom: -TOP / 2, near: 1, far: 33 }); topLight.shadow.camera.updateProjectionMatrix(); topLight.shadow.mapSize.set(2048, 2048); topEyes.layers.set(0);
+  const TOP = 44, topLight = new THREE.DirectionalLight(0xffffff, 0), topEyes = new THREE.Camera(), lain = { on: false, amount: 0, due: 2 }; topLight.castShadow = true; topLight.position.set(0, 31, 0); topLight.target.position.set(0, 0, 0); topLight.up.set(0, 0, 1); Object.assign(topLight.shadow.camera, { left: TOP / 2, right: -TOP / 2, top: TOP / 2, bottom: -TOP / 2, near: 1, far: 33 }); topLight.shadow.camera.updateProjectionMatrix(); topLight.shadow.mapSize.set(2048, 2048); topEyes.layers.set(0);
   const midLight = new THREE.DirectionalLight(); midLight.castShadow = true; const MID = 130, midEyes = new THREE.Camera(); midEyes.layers.set(1);
   function midMap() { const n = max ? 4096 : 2048; midLight.shadow.map?.dispose(); const depth = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); depth.compareFunction = THREE.LessEqualCompare; depth.minFilter = depth.magFilter = THREE.LinearFilter; midLight.shadow.mapSize.set(n, n); midLight.shadow.map = new THREE.WebGLRenderTarget(n, n, { depthTexture: depth, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }) as never; }
   function wide() {
@@ -99,10 +99,10 @@ export function createStage(env: StageEnv): Stage {
     get id() { return id; }, get on() { return !!place; }, get busy() { return busy; }, get vista() { return place ? vista : null; }, get place() { return place; }, get kind() { return kind; }, get air() { return air; }, light, get exposure() { return exposure; }, go,
     update(dt, stirred) {
       if (!place || !air || !trace) return; const moved = air.update(dt, camera.position); if (stirred) trace.stir(); trace.update(dt); show();
-      if (moved || first) { place.land.sunMoved(); due = Math.max(due, 3); if (first || midKey.angleTo(key) > 0.006) midDue = true; }
+      if (moved || first) { place.land.sunMoved(); due = Math.max(due, 2); again = 14; if (first || midKey.angleTo(key) > 0.006) midDue = true; }
       place.update(dt, camera.position); if (midDue && place.casts) wide(); if (kind!.snow !== undefined) settleSnow(dt, stirred);
       if (first) { first = false; for (let k = 0; k < 6; k++) face(k); mirrorAll(); for (let k = 0; k < 6; k++) face(k); mirrorAll(); due = 1; faceAt = 0; }      // (twice: what the ground throws back depends on the sky light that comes out of the first round)
-      else if (due > 0) { face(faceAt++); if (faceAt === 6) { faceAt = 0; mirrorAll(); due--; } }
+      else if (due > 0) { face(faceAt++); if (faceAt === 6) { faceAt = 0; mirrorAll(); due--; } } else if (air.restless && again > 0) { again--; due = 1; }
     },
     hour(h) { air?.set({ hour: h }); }, turn(k, v) { if (!place) return; const q = place.knobs.find((x) => x.id === k); if (q) q.value = v; place.turn(k, v); due = Math.max(due, 2); },
     mood(m, left, sky, far, flash, domed, wind, vortex) { if (air) air.storm({ m, sun: left, sky, far, flash, domed, wind, vortex }); },

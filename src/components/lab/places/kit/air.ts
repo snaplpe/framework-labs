@@ -189,6 +189,7 @@ export interface Air {
   sky: THREE_NS.Object3D;                                   // goes into the backdrop
   state: AirState;
   sun: THREE_NS.Vector3; key: THREE_NS.Vector3; keyCol: THREE_NS.Color;      // where the sun is; where the light that throws shadows comes from (sun or moon), and what it adds to a white surface that faces it
+  restless: boolean;                                        // the light round about has not come to rest yet: look once more
   exposure: number; night: number;                          // how far the eye has opened; 0 by day, 1 at night
   shaded: number;                                           // how much of the sun the clouds leave at the house just now
   set(s: Partial<AirState>): void;
@@ -229,7 +230,7 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
     if (gone) return; const a = new Int16Array(b), n = a.length / 4, P = new Float32Array(n * 3), M = new Float32Array(n * 2); for (let i = 0; i < n; i++) { const ra = a[4 * i] / 32767 * Math.PI, de = a[4 * i + 1] / 32767 * Math.PI / 2; P[3 * i] = Math.cos(de) * Math.cos(ra); P[3 * i + 1] = Math.cos(de) * Math.sin(ra); P[3 * i + 2] = Math.sin(de); M[2 * i] = a[4 * i + 2] / 1000; M[2 * i + 1] = a[4 * i + 3] / 1000; }
     starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(P, 3)); starGeo.setAttribute('kind', new THREE.BufferAttribute(M, 2));
     starMat = new THREE.ShaderMaterial({ uniforms: { ...U, ...W } as never, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, vertexShader: `${NOISE} ${LIT} ${HAZE} ${STRIP} attribute vec2 kind; uniform mat3 uStars; uniform sampler2D tNew; uniform float uNight, uStorm; varying vec3 vC;
-      void main() { vec3 d = transpose(uStars) * position; if (d.y < -0.02 || uNight <= 0.0 || kind.x > 6.4) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); gl_PointSize = 0.0; return; } vec4 q = projectionMatrix * vec4(mat3(viewMatrix) * d, 0.0); gl_Position = vec4(q.xy, q.w * 0.999999, q.w); float m = kind.x, k = 0.115 * pow(10.0, -0.26 * m); gl_PointSize = clamp(3.6 - 0.36 * m, 1.7, 4.2);
+      void main() { vec3 d = transpose(uStars) * position; if (d.y < -0.02 || uNight <= 0.0 || kind.x > 6.4) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); gl_PointSize = 0.0; return; } vec4 q = projectionMatrix * vec4(mat3(viewMatrix) * d, 0.0); gl_Position = vec4(q.xy, q.w * 0.999999, q.w); float m = kind.x, k = 0.26 * pow(10.0, -0.25 * m); gl_PointSize = clamp(4.2 - 0.42 * m, 2.0, 5.0);
         float low = max(d.y, 0.0), tw = 1.0 + (0.10 + 0.40 * exp(-low * 5.0)) * sin(uTime * (7.0 + 6.0 * fract(position.x * 971.0)) + position.y * 5000.0) * sin(uTime * 3.1 + position.z * 3000.0); float bv = clamp(kind.y, -0.3, 1.8); vec3 c = bv < 0.4 ? mix(vec3(0.66, 0.79, 1.0), vec3(1.0, 0.98, 0.94), (bv + 0.3) / 0.7) : mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.66, 0.36), (bv - 0.4) / 1.4); vC = c * k * tw * through(0.0, low) * (uNight / 0.030) * textureLod(tNew, stripUv(d), 0.0).a * (1.0 - uStorm); }`,
       fragmentShader: `varying vec3 vC; void main() { vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard; gl_FragColor = vec4(vC * (1.0 - r) * (1.0 - r) * 1.6, 0.0); ${OUT} }` });
     const p = new THREE.Points(starGeo, starMat); p.frustumCulled = false; p.renderOrder = 51; sky.add(p); }, () => {});
@@ -275,7 +276,7 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
     pass(lutMat, skyRT); aim(shadeMat, drift); pass(shadeMat, shadeRT); U.uCloud.value = shadeRT.texture; U.uCloudP.value.w = smooth(0.0, 0.06, key.y); shadeAt.copy(drift);
     if (!lit) guess(); see();
   }
-  const shadeAt = v3(), clearSh = Array.from({ length: 9 }, () => v3()); let lit = false, leap = false, dimmed = false, blown1 = false;
+  const shadeAt = v3(), clearSh = Array.from({ length: 9 }, () => v3()); let lit = false, leap = false, restless = false, dimmed = false, blown1 = false;
   // until there is a picture to take it from: a sky that is bright above and dim below
   function guess() { const a = v3(0.13, 0.19, 0.30).multiplyScalar(Math.max(0.004, sunV.y + 0.12)), g = v3(...state.ground).multiplyScalar(0.35 * Math.max(0, key.y) * keyCol.g); const s = clearSh; s.forEach((v) => v.set(0, 0, 0)); s[0].copy(a).add(g); s[1].copy(a).sub(g).multiplyScalar(0.7); s.forEach((v, i) => U.uSh.value[i].copy(v)); }
   function see() {                                           // how far the eye opens
@@ -288,11 +289,11 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
   function harmonics(d: Float32Array) {
     const c = Array.from({ length: 9 }, () => [0, 0, 0]); let all = 0; const jump = leap; leap = false;
     for (let y = 0; y < 8; y++) for (let x = 0; x < 48; x++) { const f = Math.floor(x / 8), a = (x % 8 + 0.5) / 4 - 1, b = (y + 0.5) / 4 - 1, v = [[1, b, -a], [-1, b, a], [a, 1, -b], [a, -1, b], [a, b, 1], [-a, b, -1]][f], r = Math.hypot(...v), w = 1 / (r * r * r), [i, j, k] = v.map((q) => q / r), o = 4 * (y * 48 + x), Y = [0.282095, 0.488603 * j, 0.488603 * k, 0.488603 * i, 1.092548 * i * j, 1.092548 * j * k, 0.315392 * (3 * k * k - 1), 1.092548 * i * k, 0.546274 * (i * i - j * j)]; all += w; for (let m = 0; m < 9; m++) for (let q = 0; q < 3; q++) c[m][q] += d[o + q] * Y[m] * w; }
-    const n = 4 * Math.PI / all, A = [1, 2 / 3, 2 / 3, 2 / 3, 0.25, 0.25, 0.25, 0.25, 0.25], B = [0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 0.315392, 1.092548, 0.546274]; const s = clearSh, k = lit && !jump ? 0.5 : 1; for (let m = 0; m < 9; m++) s[m].lerp(v3(c[m][0], c[m][1], c[m][2]).multiplyScalar(n * A[m] * B[m]), k); lit = true; if (!dimmed) s.forEach((v, i) => U.uSh.value[i].copy(v)); see();
+    const n = 4 * Math.PI / all, A = [1, 2 / 3, 2 / 3, 2 / 3, 0.25, 0.25, 0.25, 0.25, 0.25], B = [0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 0.315392, 1.092548, 0.546274]; const s = clearSh, n0 = lum(c.map((q, i) => (i === 0 ? q : [0, 0, 0]))[0]) * n * A[0] * B[0], o0 = lum(s[0].toArray()), off = Math.abs(n0 - o0) / Math.max(n0, o0, 1e-4), k = lit && !jump && off < 0.25 ? 0.5 : 1; restless = off > 0.03; for (let m = 0; m < 9; m++) s[m].lerp(v3(c[m][0], c[m][1], c[m][2]).multiplyScalar(n * A[m] * B[m]), k); lit = true; if (!dimmed) s.forEach((v, i) => U.uSh.value[i].copy(v)); see();
   }
   settle(); drawQuick();
   return {
-    uniforms: U as Uniforms, sky, state, sun: sunV, key, keyCol, get exposure() { return exposure; }, get night() { return night; }, get shaded() { return shaded; },
+    uniforms: U as Uniforms, sky, state, sun: sunV, key, keyCol, get exposure() { return exposure; }, get night() { return night; }, get shaded() { return shaded; }, get restless() { return restless; },
     set(s) { const k = Object.keys(s) as (keyof AirState)[]; if (!k.some((q) => JSON.stringify(state[q]) !== JSON.stringify(s[q]))) return; Object.assign(state, s); dirty = true; moved = true; },
     update(dt, eye) {
       U.uTime.value += dt; const w = state.wind, sp = w[2], l = Math.hypot(w[0], w[1]) || 1; if (!blown1) { const q = U.uWind.value as THREE_NS.Vector4; q.x = w[0] / l; q.y = w[1] / l; q.z += (sp - q.z) * Math.min(1, dt * 0.8); } drift.x -= w[0] / l * (3 + sp * 1.1) * dt * 1e-3; drift.z -= w[1] / l * (3 + sp * 1.1) * dt * 1e-3; U.uEye.value.copy(eye); W.uDrift.value.copy(drift);

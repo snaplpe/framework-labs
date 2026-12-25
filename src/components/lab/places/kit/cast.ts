@@ -1,5 +1,6 @@
 // A picture of a scene as a light sees it, taken when it is asked for and not with every frame: three.js's own shadow pass, borrowed for lights that are not in the scene.
 import type * as THREE_NS from 'three';
+// (three.js draws the far sides of things into its shadow pictures. Where the near side is wanted, what lies highest or reaches lowest, the camera is given its left and right swapped: then all faces turn over.)
 export type Cast = (light: THREE_NS.DirectionalLight, scene: THREE_NS.Object3D, eyes: THREE_NS.Camera) => void;
 export function createCast(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRenderer): { cast: Cast; dispose(): void } {
   // the shadow pass only works while something is being drawn, so something is: nothing much, into a corner of nowhere
