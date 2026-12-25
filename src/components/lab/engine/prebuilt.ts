@@ -118,30 +118,36 @@ export function modern(at: [number, number, number]): Placed[] {
   const pitch = 32 * Math.PI / 180, c = Math.cos(pitch), sn = Math.sin(pitch), rise = D / 2 * Math.tan(pitch), over = 0.45, len = (D / 2 + over) / c, top = S + H;
   for (const x of [-W / 2 + T / 2, W / 2 - T / 2]) parts.push({ kind: 'gable', scale: [1, rise / 1.2, D / 4.8], pos: p(x, top + rise / 3, 0), quat: basis(X, up) });
   const foot = -0.0261, cols = 8;          // (how far the underside of a course of pantiles is below its own middle)
-  const rows = 2, tw = (W + 0.5) / cols, run = len / rows;
+  const rows = 2, fx = W / 2 - 0.003, vx = (W + 0.5) / 2, tw = 2 * fx / cols, run = len / rows, stackX = -W / 2 - 0.288, stackZ = -0.9;
   for (const sg of [1, -1]) {
     const n = [0, c, sg * sn], down = [0, -sn, sg * c], mid = (D / 2 + over) / 2;
     const on = (off: number, along = 0): [number, number, number] => [0, top + rise - mid * Math.tan(pitch) + n[1] * off + down[1] * along, sg * mid + n[2] * off + down[2] * along];
-    for (let i = 0; i < 2; i++) { const q = on(R / 2 + 0.002); parts.push({ kind: 'roof_panel', L: len, scale: [1, 1, (W + 0.5) / 2 / 1.2], pos: p(-(W + 0.5) / 4 + (W + 0.5) / 2 * i, q[1], q[2]), quat: basis(down, n) }); }
-    for (let r = 0; r < rows; r++) for (let i = 0; i < cols; i++) { const q = on(R + 0.005 - foot, (r + 0.5 - rows / 2) * run); parts.push({ kind: 'pantiles', L: run - 0.004, scale: [1, 1, (tw - 0.004) / 1.2], pos: p(-(W + 0.5) / 2 + tw * (i + 0.5), q[1], q[2]), quat: basis(down, n) }); }
-    for (const x of [-1, 1]) parts.push({ kind: 'gutter', L: (W + 0.5) / 2 - 0.004, pos: p(x * (W + 0.5) / 4, top - over * Math.tan(pitch) - 0.032, sg * (D / 2 + over + 0.075)), quat: basis(X, up) });
+    // a length of roof from a to b down the slope: the deck, a patch of tiles, the half-round tiles along a verge
+    const strip = (kind: string, off: number, x: number, a: number, b: number, scale?: [number, number, number]) => { const q = on(off, (a + b - len) / 2); parts.push({ kind, L: b - a, scale, pos: p(x, q[1], q[2]), quat: basis(down, n) }); };
+    const deck = (x0: number, x1: number, a: number, b: number) => strip('roof_panel', R / 2 + 0.002, (x0 + x1) / 2, a, b, [1, 1, (x1 - x0) / 1.2]), verge = (e: number, a: number, b: number) => { const m = Math.max(1, Math.round((b - a) / 1.9)); for (let i = 0; i < m; i++) strip('ridge_clay', R + 0.0555, e * (W / 2 + 0.124), a + (b - a) * i / m + 0.002, a + (b - a) * (i + 1) / m - 0.002); };
+    const above = (-stackZ - 0.281 - 0.14) / c, below = (-stackZ + 0.281) / c;
+    if (sg > 0) { deck(-vx, 0, 0, len); verge(-1, 0, len); }
+    else { deck(-W / 2 + 0.001, 0, 0, len); for (const [a, b] of [[0, above], [below, len]]) { deck(-vx, -W / 2, a, b); verge(-1, a, b); } }      // (the chimney stands in the overhang: the roof is let in round it)
+    deck(0, vx, 0, len); verge(1, 0, len);
+    for (let r = 0; r < rows; r++) for (let i = 0; i < cols; i++) strip('pantiles', R + 0.005 - foot, -fx + tw * (i + 0.5), r * run, (r + 1) * run - 0.004, [1, 1, (tw - 0.004) / 1.2]);
+    for (const x of [-1, 1]) parts.push({ kind: 'gutter', L: (W + 0.5) / 2 - 0.004, pos: p(x * (W + 0.5) / 4, top - over * Math.tan(pitch) - 0.032, sg * (D / 2 + over + 0.0925)), quat: basis(X, up) });
     // the raw edges of the deck are boarded in: a fascia along the eaves for the gutter to hang on, bargeboards up the verges
     for (const x of [-1, 1]) { const q = on(0.050, len / 2 + 0.0152); parts.push({ kind: 'barge', L: (W + 0.5) / 2 - 0.002, pos: p(x * (W + 0.5) / 4, q[1], q[2]), quat: basis(X, n) }); }
-    for (const x of [-1, 1]) { const q = on(0.092, 0.0225); parts.push({ kind: 'barge', L: len + 0.015, pos: p(x * ((W + 0.5) / 2 + 0.0152), q[1], q[2]), quat: basis(down, n) }); }
+    for (const x of [-1, 1]) for (const [a, b] of sg < 0 && x < 0 ? [[0.015, above], [below + 0.006, len + 0.030]] : [[0.015, len + 0.030]]) strip('barge', 0.092, x * (vx + 0.0152), a, b);
     if (sg > 0) for (const x of [-3.3, -1.5]) { const q = on(R + 0.075 + 0.035 / 2, -0.2); parts.push({ kind: 'solar', pos: p(x, q[1], q[2]), quat: basis(X, n) }); }
   }
-  for (let i = 0; i < 4; i++) parts.push({ kind: 'ridge_clay', L: (W + 0.5) / 4 - 0.004, pos: p(-(W + 0.5) / 2 + (W + 0.5) / 4 * (i + 0.5), top + rise + R / c + 0.012, 0), quat: basis(X, up) });
+  for (let i = 0; i < 4; i++) parts.push({ kind: 'ridge_clay', L: (W + 0.5) / 4 - 0.004, pos: p(-(W + 0.5) / 2 + (W + 0.5) / 4 * (i + 0.5), top + rise + R / c + 0.0335, 0), quat: basis(X, up) });
   for (const x of [-1, 1]) thing('gable_apex', [0.62, 0.46, 0.05], x * ((W + 0.5) / 2 + 0.0295 + 0.0255), top + rise + 0.222 - 0.46, 0, [x, 0, 0]);
   // from the gutter behind the house down to the ground
   for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) { thing('swan_neck', [0.082, 0.6, 0.586], x, 1.625, -D / 2 - 0.036 - 0.252, [0, 0, -1]); parts.push({ kind: 'downpipe', L: 1.33, pos: p(x, 0.294 + 0.665, -D / 2 - 0.036), quat: basis(up, [0, 0, -1]) }); }
   // brick from the ground to just over the floor, under a sloping cap, on the three sides without a porch (the chimney stands in one of them)
-  const Z = [0, 0, 1], skirt = (along: number[], L: number, x: number, z: number) => parts.push({ kind: 'plinth', L: L - 0.002, pos: p(x, 0.1424, z), quat: basis(along, up) }), px = W / 2 + 0.0253, pz = D / 2 + 0.0253, chim = [-0.9 - 0.279, -0.9 + 0.279];
+  const Z = [0, 0, 1], skirt = (along: number[], L: number, x: number, z: number) => parts.push({ founded: true, kind: 'plinth', L: L - 0.002, pos: p(x, 0.1424, z), quat: basis(along, up) }), px = W / 2 + 0.0253, pz = D / 2 + 0.0253, chim = [stackZ - 0.279, stackZ + 0.279];
   skirt(Z, chim[0] + D / 2, -px, (chim[0] - D / 2) / 2); skirt(Z, D / 2 - chim[1], -px, (chim[1] + D / 2) / 2); for (const s of [-1, 1]) skirt([0, 0, -1], D / 2, px, s * D / 4);
   for (const i of [-1, 0, 1]) skirt([-1, 0, 0], (W + 0.12) / 3, i * (W + 0.12) / 3, -pz);
   // a brick chimney on the gable
-  for (let i = 0; i < 3; i++) thing('stack', [0.552, 1.2, 0.552], -W / 2 - 0.277, 1.2 * i, -0.9, [-1, 0, 0]); thing('chimney', [0.64, 1.505, 0.64], -W / 2 - 0.32, 3.6, -0.9, [-1, 0, 0]);
+  for (let i = 0; i < 3; i++) thing('stack', [0.552, 1.2, 0.552], stackX, 1.2 * i, stackZ, [-1, 0, 0], undefined, i === 0); thing('chimney', [0.64, 1.505, 0.64], stackX, 3.6, stackZ, [-1, 0, 0]);
   for (const x of [-0.9, 0.9]) thing('wall_light', [0.11, 0.242, 0.143], x, S + 1.65, D / 2 + 0.0715);
-  thing('heat_pump', [1.06, 0.89, 0.44], 3.2, 0, -D / 2 - 0.32, [0, 0, -1]);
+  thing('heat_pump', [1.06, 0.89, 0.44], 3.2, 0, -D / 2 - 0.32, [0, 0, -1], undefined, true);
   // the porch, 9.6 by 1.9 m: four lengths of floor level with the sill, a railing round it that opens in front of the door, one step down
   const dz = D / 2 + 0.003, fz = dz + 1.848, PX = 4.731; for (let i = 0; i < 4; i++) thing('porch_deck', [2.4, 0.2, 1.92], -3.603 + 2.402 * i, 0, dz + 0.96, Z, undefined, true); thing('porch_step', [1.8, 0.1, 0.36], 0, 0, dz + 1.92 + 0.182, Z, undefined, true);
   for (const s of [-1, 1]) {

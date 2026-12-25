@@ -32,11 +32,11 @@ def porch_deck(K):
         for i in k:
             z = -D / 2 + w / 2 + i * (w + g); b.add(board(l - r.uniform(0, 0.002), w, T, r, i).move(r.normal(0, 0.0005), y + r.normal(0, 0.0006), z), DECK[int(r.integers(3))])
             if L.Q: [b.add(dot(x + r.normal(0, 0.0012), 0.2 - 0.0012, z + a * w * 0.30 + r.normal(0, 0.001)), 'galv', False) for x in xs for a in (-1, 1)]
-        K.join(f, b, 9000 * len(k) / 2, 14000 * len(k) / 2, n=(0, 1, 0), reach=0.02)
+        K.join(f, b, 16000 * len(k) / 2, 22000 * len(k) / 2, n=(0, 1, 0), reach=0.02)
     for sg in (-1, 1):
         b = K.p('border_' + 'lr'[sg > 0], 'timber', 3.6, 2); b.add(board(D - 0.001, w, T, r, 40 + sg, 'z').move(sg * (W / 2 - w / 2), y, 0), DECK[1 + (sg > 0)])
         if L.Q: [b.add(dot(sg * (W / 2 - w / 2) + a * w * 0.30, 0.2 - 0.0010, z), 'galv', False) for z in np.linspace(-D / 2 + 0.06, D / 2 - 0.06, 5) for a in (-1, 1)]
-        K.join(f, b, 5000, 8000, n=(0, 1, 0), reach=0.02)
+        K.join(f, b, 12000, 16000, n=(0, 1, 0), reach=0.02)
 
 RL, RH = 1.8, 0.92
 @kit('porch_rail', (RL, RH, 0.092), carry=2600, label='Porch railing', made='Cedar rails, black steel balusters')
@@ -48,7 +48,7 @@ def porch_rail(K):
     n = 17; h = RH - 0.062 - 0.124
     for i in range(n):
         x = (i - (n - 1) / 2) * 0.1035; b = K.p(f'bar_{i}', 'steel', 0.62); b.add(box((0.0165, h, 0.0165), 0.0022, 2).move(x, 0.124 + h / 2, 0), 'black_metal'); [b.add(merge(box((0.030, 0.009, 0.030), 0.002, 2).move(x, 0.1285, 0), box((0.030, 0.009, 0.030), 0.002, 2).move(x, 0.124 + h - 0.0045, 0)), 'black_metal', False)]
-        K.join(bot, b, 700, 1100, reach=0.012); K.join(b, sub, 700, 1100, reach=0.012)
+        K.join(bot, b, 1800, 2600, reach=0.012); K.join(b, sub, 1800, 2600, reach=0.012)
     foot = K.p('foot', 'timber', 0.25); foot.add(box((0.060, 0.085, 0.050), 0.004, 2).move(0, 0.0425, 0), 'deck_a'); K.join(foot, bot, 1500, 2500, n=(0, 1, 0), reach=0.012)
     for sg in (-1, 1):                                                                   # the plates it is screwed to the posts with
         for nm, y0, p in (('t', RH - 0.050, sub), ('b', 0.105, bot)):
