@@ -10,7 +10,7 @@ function build(fast, seed, NX = 5, NY = 3) {                    // a wall of pla
 }
 const run = (fast, seed, push, steps) => {
   const { st, nodes, js } = build(fast, seed), n = nodes.length, f = new Float64Array(6 * n); for (let i = 0; i < n; i++) f[6 * i + 1] = -nodes[i].m * 9.81; st.settle(f); let gone = -1; const t0 = performance.now();
-  for (let k = 0; k < steps; k++) { for (let i = 0; i < n; i++) { f[6 * i + 2] = push * Math.sin(k * 0.11 + i) + push; f[6 * i] = 0.4 * push * Math.cos(k * 0.07 + 2 * i); } if (k === 40) st.retime(1 / 60); if (st.step(f) && gone < 0) { gone = k; break; } if (k % 50 === 7) { st.undo(); st.step(f); } }
+  for (let k = 0; k < steps; k++) { for (let i = 0; i < n; i++) { f[6 * i + 2] = push * Math.sin(k * 0.11 + i) + push; f[6 * i] = 0.4 * push * Math.cos(k * 0.07 + 2 * i); } if (k === 40) st.retime(1 / 60); let let_go; if (k % 5 === 2) { st.begin(f.map((x) => 1.4 * x)); st.again(f.map((x) => 1.1 * x)); st.again(f); let_go = st.finish(); } else let_go = st.step(f); if (let_go && gone < 0) { gone = k; break; } }
   return { gone, q: nodes.flatMap((o) => [...o.q]), F: js.flatMap((j) => [...j.F, ...j.Mo, j.util, j.slip, j.press]), G: [...st.gives(3)], ms: performance.now() - t0 };
 };
 const off = (a, b) => { let d = 0, s = 1e-9; for (let i = 0; i < a.length; i++) { d = Math.max(d, Math.abs(a[i] - b[i])); s = Math.max(s, Math.abs(a[i])); } return d / s; };

@@ -119,6 +119,25 @@ What the house does, as built (160 mm cross-laminated timber, screwed at 150 mm,
 
 Not modelled: crumple zones (a vehicle is rigid, so it stops harder than a real one), real flowing water, flame spread through air (fire spreads part to part), soil failure, torsion, local buckling of thin walls (purlins, decking, tubes), lateral-torsional buckling, creep. Reinforced and prestressed concrete parts are treated as one material with an equivalent bending strength. Strengths are typical published values for the named grade, not design values.
 
+## Generated buildings (`engine/architect.ts`, `engine/works.ts`, `engine/plot.ts`)
+
+`design(style, number)` draws a building and returns nothing but catalogue parts with a place and a coat of paint; the lab fixes them together where they touch, so a generated house
+stands, sways and comes apart like anything put together by hand. The same number always gives the same building.
+
+- **`architect.ts`** holds the rules of each kind: how wide such houses are and in what steps (panels are not cut where a builder would not cut them), roof pitch and overhang, how openings
+  line up from floor to floor, which facings and colours belong together, where the chimney, the porch, the stairs and the furniture go. The number settles whatever the rules leave open.
+- **`works.ts`** is the building trade: walls with openings and what goes round them, gables, roofs in panels, tiles or sheet metal, floors, stairs, chimneys, shutters, porches, gutters,
+  steel frames with planks, shafts and façades. It knows where every part's fixing face is. New kinds of building should need rules, not new trade.
+- **`plot.ts`** finds room: on the slab between what already stands there, or in a place the level spot, turned until it fits. With no room it says so and builds nothing.
+
+Adding a kind: an entry in `STYLES`, its rules in `architect.ts`, then `architect.test.mjs <kind> 1 24` until all of them stand.
+
+| Test | What it holds |
+| --- | --- |
+| `tests/architect.test.mjs [kind\|all] [first] [many]` | Every part is fixed to something, none stands inside another, nothing works near its limit, moves or gives way in three seconds of standing. |
+| `tests/plot.test.mjs` | Buildings are put down only where there is room, and never into one another. |
+| `tests/frame.test.mjs` | The structural solver in WebAssembly (`wasm/frame.c`) and the one written out in `structure.ts` give the same answers. |
+
 ## Cross-check (starter scene: 3.0 m C24 plank, 2.0 m clear span, 300 kg block at mid-span)
 
 | | Bending stress | Sag between supports |
