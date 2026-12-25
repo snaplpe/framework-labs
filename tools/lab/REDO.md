@@ -94,6 +94,15 @@ The render is some six hundred strokes of a float, each flattening what lies und
 A frame at rest costs next to nothing: members are only bent again when they have moved by more than a fiftieth of a millimetre (`bentSince()`), and the shadow map is only drawn again when something has
 moved, come, gone or changed its shape (`shaken`), with a look every 24 frames all the same. `scratch/shade.cjs` compares the picture with one whose shadows are fresh after everything that can change them.
 
+In a disaster the physics is what counts. Models in a standing building are worked out every fourth step while the lab runs at 120 a second (`strainKit`), members far from their strength every other one,
+which pieces of a model hold a fixing is found once (`gripOf`), and the structural solver stops when a hundredth of what was missing is left. What still does not fit into 22 ms of a frame is not caught up with:
+everything then goes on smoothly in slightly slower motion (`toll` in `view.ts`). `scratch/qprof.mjs kind level seconds root from` shows where the time goes, `scratch/panic.mjs` looks for a run that breaks off.
+
+## The camera
+
+It opens on the whole house from its porch side, in the part of the window that the panels leave free (`overlook()`). It floats: rising water lifts it (`torrent.surface`). Steered under water it sees
+a few metres of murk with light falling in from above (the end of `printMat` in `post.ts`).
+
 ## Tests
 
 `node tests/physics.test.mjs [sections]`, `tests/kits.test.mjs`, `tests/structure.test.mjs`, `tests/frame.test.mjs`. In `scratch/`: `fit.mjs` (does anything in the house stand inside anything else, is everything fixed, what works hardest at rest),
