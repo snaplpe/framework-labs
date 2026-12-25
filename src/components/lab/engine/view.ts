@@ -1088,7 +1088,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const coming = () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready); for (let quiet = 0; alive && quiet < 2 && performance.now() - t0 < 8000;) { await new Promise((r) => setTimeout(r, 40)); if (coming()) quiet = 0; else quiet++; }
   }
   const roomFor = (list: Placed[], old: Part[], clear: boolean) => {
-    const gone = new Set(old), plan = planOf(list), t = controls.target; return { plan, spot: findSpot(plan, clear ? [] : sim.objects.filter((o) => !gone.has(o)).map(groundOf), SLAB, [camera.position.x, camera.position.z], old.length ? middle(old) : [clamp(t.x, -SLAB[0], SLAB[0]), clamp(t.z, -SLAB[1], SLAB[1])]) };
+    const gone = new Set(old), plan = planOf(list), t = controls.target; const taken = clear ? [] : sim.objects.filter((o) => !gone.has(o)).map(groundOf), eye: [number, number] = [camera.position.x, camera.position.z], near: [number, number] = old.length ? middle(old) : [clamp(t.x, -SLAB[0], SLAB[0]), clamp(t.z, -SLAB[1], SLAB[1])];
+    return { plan, spot: findSpot(plan, taken, SLAB, eye, near) ?? findSpot(plan, taken, [SLAB[0] + 0.6, SLAB[1] + 0.6], eye, near, 0.25) };      // (at a pinch closer together, and a step over the edge)
   };
   async function putDown(list: Placed[], old: () => Part[], clear: boolean): Promise<'up' | 'full' | 'off'> {
     if (!roomFor(list, old(), clear).spot) return 'full'; await sendFor(list); if (!alive || sim.hazard) return 'off';            // (off: a disaster was started before it was here)
