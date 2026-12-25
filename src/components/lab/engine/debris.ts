@@ -89,6 +89,7 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
     for (let i = 0; i < n; i++) { const l = qrot(r, [rr(-half[0], half[0]), rr(-half[1], half[1]), rr(-half[2], half[2])]), s = pick(BITS[b].size) * scale; add(b, [at[0] + l[0], Math.max(s, at[1] + l[1]), at[2] + l[2]], [v[0] + rr(-1, 1) * out, v[1] + rr(-0.4, 1) * out, v[2] + rr(-1, 1) * out], s); }
   }
   // ---- moving them
+  let land: ((x: number, z: number) => number) | null = null; const slope: Vec3 = [0, 1, 0];        // the lie of the land, where it is not level
   const ray = { origin: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 0 } };
   let busy = 0;                            // in how many of the heaps something has moved
   function step(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, shift: Vec3) {
@@ -111,8 +112,9 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
       const w = air ? air([P[j], P[j + 1], P[j + 2]]) : null, r = 0.62 * S[i];
       for (let s = 0; s < n; s++) {
         const rx = V[j] - (w ? w[0] : 0), ry = V[j + 1] - (w ? w[1] : 0), rz = V[j + 2] - (w ? w[2] : 0), sp = Math.hypot(rx, ry, rz), d = Math.min(0.9, K[i] * sp * h); V[j] -= rx * d; V[j + 1] -= ry * d + G * h; V[j + 2] -= rz * d; P[j] += V[j] * h; P[j + 1] += V[j + 1] * h; P[j + 2] += V[j + 2] * h;
+        const wild = land !== null && (Math.abs(P[j]) > 16 || Math.abs(P[j + 2]) > 10); let low = 0; if (wild) { const x = P[j], z = P[j + 2]; low = land!(x, z); if (P[j + 1] < low + 0.4) { const gx = (land!(x + 0.3, z) - low) / 0.3, gz = (land!(x, z + 0.3) - low) / 0.3, l = 1 / Math.hypot(gx, 1, gz); slope[0] = -gx * l; slope[1] = l; slope[2] = -gz * l; } }
         for (const ground of [false, true]) {
-          const nx = ground ? 0 : N[k], ny = ground ? 1 : N[k + 1], nz = ground ? 0 : N[k + 2], dist = nx * P[j] + ny * P[j + 1] + nz * P[j + 2] - (ground ? 0 : N[k + 3]) - r; if (dist >= 0 || (!ground && dist < -0.05 - r)) continue;
+          const nx = ground ? (wild ? slope[0] : 0) : N[k], ny = ground ? (wild ? slope[1] : 1) : N[k + 1], nz = ground ? (wild ? slope[2] : 0) : N[k + 2], dist = ground ? (P[j + 1] - low) * ny - r : nx * P[j] + ny * P[j + 1] + nz * P[j + 2] - N[k + 3] - r; if (dist >= 0 || (!ground && dist < -0.05 - r)) continue;
           if (ground) on[i] = null; P[j] -= nx * dist; P[j + 1] -= ny * dist; P[j + 2] -= nz * dist; const vn = V[j] * nx + V[j + 1] * ny + V[j + 2] * nz;
           if (vn < 0) {
             const e1 = vn < -0.4 ? spring[i] * rr(0.4, 1.3) : 0, jn = -(1 + e1) * vn, tx = V[j] - vn * nx, ty = V[j + 1] - vn * ny, tz = V[j + 2] - vn * nz, vt = Math.hypot(tx, ty, tz), f = Math.max(0, 1 - (0.55 * jn + 0.02) / (vt + 1e-6)), rough = vn < -0.8 ? 0.18 * jn : 0;
@@ -125,7 +127,7 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
         if (still[i]) break;
       }
       if (!still[i]) { const x = W[j] * dt / 2, y = W[j + 1] * dt / 2, z = W[j + 2] * dt / 2, a0 = Q[k], b0 = Q[k + 1], c0 = Q[k + 2], d0 = Q[k + 3]; let a1 = a0 + x * d0 + y * c0 - z * b0, b1 = b0 + y * d0 + z * a0 - x * c0, c1 = c0 + z * d0 + x * b0 - y * a0, d1 = d0 - x * a0 - y * b0 - z * c0; const l = 1 / Math.hypot(a1, b1, c1, d1); a1 *= l; b1 *= l; c1 *= l; d1 *= l; Q[k] = a1; Q[k + 1] = b1; Q[k + 2] = c1; Q[k + 3] = d1; }
-      put(i); if (P[j + 1] < -4 || Math.abs(P[j]) > 90 || Math.abs(P[j + 2]) > 90) drop(i);
+      put(i); if (P[j + 1] < (land ? land(P[j], P[j + 2]) : 0) - 4 || Math.abs(P[j]) > 90 || Math.abs(P[j + 2]) > 90) drop(i);
     }
     for (const p of piles) if (p.dirty) { busy++; p.dirty = false; p.mesh.instanceMatrix.clearUpdateRanges(); p.mesh.instanceMatrix.addUpdateRange(0, 16 * p.n); p.mesh.instanceMatrix.needsUpdate = true; }
   }
@@ -134,7 +136,7 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
     q.set(Q[4 * i], Q[4 * i + 1], Q[4 * i + 2], Q[4 * i + 3]); up.set(0, 1, 0).applyQuaternion(q); way.set(nx, ny, nz); if (up.dot(way) < 0) way.negate(); tw.setFromUnitVectors(up, way); q.premultiply(tw); Q[4 * i] = q.x; Q[4 * i + 1] = q.y; Q[4 * i + 2] = q.z; Q[4 * i + 3] = q.w;
   }
   return {
-    add, crumbs, crumble, burst, step, get count() { return count; }, get busy() { return busy; }, get room() { return cap; }, set room(n: number) { cap = Math.min(most, n); while (count > cap) drop(0); },
+    add, crumbs, crumble, burst, step, setLand(h: ((x: number, z: number) => number) | null) { land = h; }, get count() { return count; }, get busy() { return busy; }, get room() { return cap; }, set room(n: number) { cap = Math.min(most, n); while (count > cap) drop(0); },
     clear() { while (count) drop(count - 1); }, dispose() { for (const p of piles) { scene.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh.dispose(); } },
   };
 }

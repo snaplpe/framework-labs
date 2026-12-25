@@ -14,12 +14,12 @@ const S = [0.5736, -0.8192], R = 420, FAR = 40, bay: Bay = { cx: S[0] * (FAR + R
 const CLEAR: [number, number, number] = [0.36, 0.062, 0.040], TINT: [number, number, number] = [0.010, 0.105, 0.115];      // how fast the water takes red, green and blue out of the light, per metre; what it gives back
 const kind: PlaceKind = {
   air: { lat: -17, north: 139, tilt: -12, moon: 12.4, haze: 1.0, cover: 0.20, base: 0.70, top: 2.1, lumps: 9, wisps: 0.35, ground: [0.10, 0.12, 0.11], wind: [-0.75, 0.55, 4.6], mist: [0, -50, 30] },
-  hour: 9.4, soft: [0.035, 0.0004, 0.5], marks: [6, -12], view: { turn: -35, up: 7, fill: 0.62 },
+  sea: 120, hour: 9.4, soft: [0.035, 0.0004, 0.5], marks: [6, -12], view: { turn: -35, up: 7, fill: 0.62 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max, rough = 0.95;
     const sea = createSea(THREE, renderer, { bay, air, max, base: g.base, height: rough, lens: g.lens, reach: 1000, clear: CLEAR, tint: TINT });
     const sand = { uClearW: { value: new THREE.Vector3(...CLEAR) } };
-    const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, reach: 1000, uniforms: { ...sea.uniforms, ...trace.uniforms, ...sand },
+    const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, soak: 0.35, reach: 1000, uniforms: { ...sea.uniforms, ...trace.uniforms, ...sand },
       head: `${MARKS} ${SHALLOWS(bay)} uniform vec3 uClearW;`,
       lift: 'if (max(abs(p.x), abs(p.z)) < 60.0) { vec2 q0 = shoreOf(p.xz); p.y += marksAt(p.xz).z * smoothstep(-2.0, -12.0, q0.x); }',
       paint: `{ vec2 sq = shoreOf(p.xz); bool reach1 = sq.x > ${(SHORE.d0 + 0.5).toFixed(1)} && sq.x < ${(SHORE.d1 - 1).toFixed(1)} && abs(sq.y) < 318.0; vec4 ss = reach1 ? texture(tSurf, simUv(sq)) : vec4(0.0), ff = reach1 ? texture(tFoam, simUv(sq)) : vec4(0.0); float up = p.y - SEA, water = reach1 ? ss.y : max(0.0, -up), sandy = max(0.0, 1.0 - w[3] - w[4]);
@@ -53,6 +53,8 @@ const kind: PlaceKind = {
       land, casts: true,
       knobs: [{ id: 'waves', label: 'Waves', min: 0.2, max: 2.2, step: 0.05, value: rough, show: (v) => (v < 0.45 ? 'calm' : v < 0.9 ? 'gentle' : v < 1.4 ? 'lively' : 'heavy') }, { id: 'wind', label: 'Wind', min: 0, max: 14, step: 0.5, value: 4.5, show: (v) => `${v} m/s` }],
       turn(id, v) { if (id === 'waves') { rough = v; sea.waves(v); } if (id === 'wind') air.set({ wind: [air.state.wind[0], air.state.wind[1], v] }); },
+      water: (x, z, still) => { if (still) return land.height(x, z) < bay.level ? bay.level : -1e6; const w = sea.at(x, z); return w.depth > 0.03 ? w.y : -1e6; },
+      splash(p, size, speed) { sea.splash(p[0], p[2], Math.min(1.6, 0.35 + size), -Math.min(0.5, 0.05 * speed * Math.sqrt(size)), 0, 0); spray.burst(p[0], p[1] + 0.05, p[2], Math.min(80, 6 + 10 * size * speed), 0.9 + 0.45 * speed, 0.5 + 0.22 * speed, 0.05 + 0.05 * size); },
       point(p, v, down) {
         scare = p; if (!p) { was = null; return; } const w = sea.at(p[0], p[2]), speed = Math.hypot(v[0], v[1]);
         if (w.depth > 0.03) { if (down || speed > 0.5) sea.splash(p[0], p[2], 0.55, down ? -0.10 : -0.03, v[0] * 0.05, v[1] * 0.05); was = null; return; }

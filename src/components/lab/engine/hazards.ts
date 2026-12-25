@@ -13,6 +13,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Block, Contact, FireState, Hazard, Member, Part, Sim } from './sim';
 import type { Material, SolidSpec } from './parts';
 import { QUAKES } from './quakes.ts';
+import { createDisplacer } from './calm.ts';
 import { createWater, type Water } from './water.ts';
 import { createAir, createGusts } from './wind.ts';
 
@@ -78,7 +79,7 @@ export const HAZARDS: Record<HazardKind, { label: string; reveal?: string; blurb
     { name: 'Wildfire front', note: 'a wall of flame crosses the scene', seeds: 0, front: 1 }] },
 };
 
-export interface HazardOptions { kind: HazardKind; level: number; heading: number; at?: Vec3; floorY: number; seed?: number }
+export interface HazardOptions { kind: HazardKind; level: number; heading: number; at?: Vec3; floorY: number; seed?: number; still?(x: number, z: number): number }      // still: out in the open, how far below the floor water comes to rest there
 export interface HazardRun extends Hazard {
   kind: HazardKind; level: Level; time: number; done: boolean;
   ground: Vec3;                                  // where the ground has moved to
@@ -140,7 +141,7 @@ export const ISO834 = (t: number) => 20 + 345 * Math.log10(8 * Math.max(0, t) + 
 
 export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<string, Material>; SOLIDS: Record<string, SolidSpec> }, opts: HazardOptions): HazardRun {
   const def = HAZARDS[opts.kind], L = def.levels[clamp(opts.level, 0, def.levels.length - 1)], num = (k: string) => L[k] as number;
-  const rand = rng(opts.seed ?? 20260101), th = opts.heading * Math.PI / 180, dir: Vec3 = [Math.cos(th), 0, Math.sin(th)], side: Vec3 = [-dir[2], 0, dir[0]];
+  const rand = rng(opts.seed ?? 20260101), th = opts.heading * Math.PI / 180, dir: Vec3 = [Math.cos(th), 0, Math.sin(th)], side: Vec3 = [-dir[2], 0, dir[0]], lie = (x: number, z: number) => opts.floorY + sim.landAt(x, z);
   const floor = opts.floorY, world = sim.world;
   const matKey = new Map<Material, string>(); for (const k of Object.keys(cat.MATERIALS)) matKey.set(cat.MATERIALS[k], k);
   const centre: Vec3 = opts.at ?? (() => { const c: Vec3 = [0, 0, 0]; for (const o of sim.objects) { const t = o.body.translation(); c[0] += t.x; c[2] += t.z; } const n = sim.objects.length || 1; return [c[0] / n, 0, c[2] / n] as Vec3; })();
@@ -153,7 +154,6 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     const ext = Math.abs(ax[0][1]) * o.half[0] + Math.abs(ax[1][1]) * o.half[1] + Math.abs(ax[2][1]) * o.half[2], lv = o.body.linvel(), av = o.body.angvel();
     return { c: [t.x + off[0], t.y + off[1], t.z + off[2]], ax, h: o.half, lo: t.y + off[1] - ext, hi: t.y + off[1] + ext, v: [lv.x, lv.y, lv.z], w: [av.x, av.y, av.z], t: [t.x, t.y, t.z] };
   }
-  const solidVolume = (o: Part) => (isMember(o) ? o.sec.A * o.L : 'cells' in o ? o.cells.reduce((s, c) => s + c.vol, 0) : (o as Block).kit ? (o as Block).kit!.cells.reduce((s, c) => s + c.vol, 0) : (cat.SOLIDS[o.kind] as SolidSpec).model ? o.mass / 2500 : (o as Block).shape === 'cyl' ? Math.PI * o.half[0] * o.half[0] * 2 * o.half[1] : 8 * o.half[0] * o.half[1] * o.half[2]);
 
   const ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
   function push(o: Part, p: Vec3, f: Vec3) {
@@ -273,12 +273,8 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     // The water, or the mud, is worked out as it flows (water.ts): what is said here is only how it arrives. A debris flow is twice as dense as water, slides
     // on its bed, and stops when it has spread out and drained (Voellmy's law, with the friction values used for debris flows: mu 0.1 to 0.2, xi 200 to 500 m/s2).
     const mud = opts.kind === 'landslide', bore = mud || num('front') > 0, RHO = mud ? 2000 : bore ? 1100 : WATER, D = num('depth'), U = num('u');      // (a surge carries silt: 1100 kg/m3, ASCE 7 chapter 6)
-    // what shuts the water out floats higher than it is heavy: a car or a fridge for a minute or two, until it has filled
-    const sealed: Record<string, number> = { fridge: 0.7, washer: 0.35, cooker: 0.3, drum_empty: 0.97, drum_full: 0.97, water_tank: 0.9, bin: 0.6, water_butt: 0.9, sofa: 0.5, armchair: 0.5, bed: 0.4, gas_cylinder: 0.9 }, soaked = new Map<Part, number>();
-    const volume = (o: Part) => { if (isMember(o) || ('cells' in o && !stuff(o))) return solidVolume(o); if ('cells' in o) return stuff(o); const K = cat.SOLIDS[o.kind] as SolidSpec, box = 8 * o.half[0] * o.half[1] * o.half[2], air = (o as Block).car ? 0.5 : sealed[o.kind] ?? 0; if (!air) return (o as Block).kit ? stuff(o) : K.model ? o.mass / (/timber|wood|ply/i.test(K.made ?? '') || K.material === 'timber' ? 520 : 1500) : solidVolume(o); return Math.max(o.mass / 1600, box * air * Math.exp(-(soaked.get(o) ?? 0) / 100)); };
-    // What fittings push aside is what they are made of, not the space they enclose: water gets into a cupboard or a heat pump as fast as it rises round it
-    const WETS: Record<string, number> = { leaf: 850, cloth: 800, paper: 850, foam: 55 }, stuff = (o: Part) => { const cells = 'cells' in o ? o.cells : (o as Block).kit?.cells; if (!cells || cells[0].rho === undefined) return 0; let V = 0; for (const c of cells) V += c.vol * c.rho! / (WETS[c.mat!] ?? (cat.MATERIALS as Record<string, { density: number }>)[c.mat!]?.density ?? 1500); return V; };
-    const flow = createWater(sim, { centre, dir, floor, rho: RHO, volume, mud: mud ? { turb: 1 / 350, mu: 0.07, plastic: 0.15 } : undefined, up: bore ? 34 : 30, ragged: mud ? 0.3 : bore ? 0.2 : 0.03, rise: !bore, sea: D >= 3.5 && !mud }); run.flow = flow;
+    const wetted = createDisplacer(cat as never);      // (what is shut fills up in a minute or two)
+    const flow = createWater(sim, { centre, dir, floor, rho: RHO, volume: wetted.volume, mud: mud ? { turb: 1 / 350, mu: 0.07, plastic: 0.15 } : undefined, up: bore ? 34 : 30, ragged: mud ? 0.3 : bore ? 0.2 : 0.03, rise: !bore, sea: D >= 3.5 && !mud, still: opts.still }); run.flow = flow;
     const bump = (t: number, at: number, w: number) => Math.exp(-(((t - at) / w) ** 2));
     const now = (t: number) => {
       if (mud) { const r = smooth(t / 0.9), k = r * (0.42 + 0.58 * Math.exp(-t / 2.2)) * (1 - smooth((t - 7) / 6)); return { h: D * k, u: U * r * (0.55 + 0.45 * Math.exp(-t / 3)) * (1 - 0.8 * smooth((t - 7) / 6)), foam: 0, far: -1, side: -1 }; }
@@ -288,14 +284,14 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     const rocks: Block[] = []; let still = 0, biggest = 0;
     run.step = () => undefined;
     run.frame = (dt) => {
-      run.time += dt; begin(); if (rocks.length === 0 && mud) launch(); flow.frame(dt, now); for (const o of sim.objects) if (!isMember(o) && !('cells' in o) && o.ext.length) soaked.set(o, (soaked.get(o) ?? 0) + dt);
+      run.time += dt; begin(); if (rocks.length === 0 && mud) launch(); flow.frame(dt, now); for (const o of sim.objects) if (o.ext.length) wetted.soak(o, dt);
       if (bore && run.time > (mud ? 9 : 40)) { let top = 0; for (let k = 0; k < flow.U.length; k += 7) top = Math.max(top, Math.abs(flow.U[k]) + Math.abs(flow.V[k])); still = top < 0.35 ? still + dt : 0; if (still > 2.5 || run.time > 75) run.done = true; }
     };
     // the boulders ride at the head of the surge, where the flow sorts them to
     const launch = () => {
       const n = num('n'), size = num('size');
       for (let i = 0; i < n; i++) {
-        const d = size * (0.55 + 0.75 * rand()), back = -30 + rand() * 5, across = (i + 0.5 - n / 2) / n * 22 + (rand() - 0.5) * 2, o = sim.addBlock([centre[0] + dir[0] * back + side[0] * across, floor + d / 2 + 0.05 + rand() * 0.5, centre[2] + dir[2] * back + side[2] * across], undefined, 'boulder' as never, [d, d, d]) as Block;
+        const d = size * (0.55 + 0.75 * rand()), back = -30 + rand() * 5, across = (i + 0.5 - n / 2) / n * 22 + (rand() - 0.5) * 2, o = sim.addBlock([centre[0] + dir[0] * back + side[0] * across, lie(centre[0] + dir[0] * back + side[0] * across, centre[2] + dir[2] * back + side[2] * across) + d / 2 + 0.05 + rand() * 0.5, centre[2] + dir[2] * back + side[2] * across], undefined, 'boulder' as never, [d, d, d]) as Block;
         o.body.setLinvel({ x: dir[0] * U, y: 0, z: dir[2] * U }, true); o.body.setAngvel({ x: side[0] * U / d, y: 0, z: side[2] * U / d }, true); rocks.push(o); biggest = Math.max(biggest, o.mass);
       }
     };
@@ -318,7 +314,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       const style = mix[i % mix.length], kind = `car_${style}`, K = cat.SOLIDS[kind] as SolidSpec, a = th + (ring ? (i / N) * 2 * Math.PI + (rand() - 0.5) * 0.3 : (rand() - 0.5) * 0.12);
       const d: Vec3 = [Math.cos(a), 0, Math.sin(a)], sd: Vec3 = [-d[2], 0, d[0]], lane = ring ? (rand() - 0.5) * 3 : ((i % 4) - (Math.min(N, 4) - 1) / 2) * 2.8 + (rand() - 0.5) * 0.6, back = 30 + (ring ? rand() * 14 : Math.floor(i / 4) * 15 + rand() * 4);
       const v = V * (0.82 + 0.3 * rand()) * (style === 'truck' || style === 'bus' ? 0.72 : 1);
-      const pos: Vec3 = [centre[0] - d[0] * back + sd[0] * lane, floor + K.dims[1] / 2 + 0.002, centre[2] - d[2] * back + sd[2] * lane];
+      const px = centre[0] - d[0] * back + sd[0] * lane, pz = centre[2] - d[2] * back + sd[2] * lane, pos: Vec3 = [px, lie(px, pz) + K.dims[1] / 2 + 0.002, pz];
       const o = sim.addBlock(pos, { x: 0, y: Math.sin(-a / 2), z: 0, w: Math.cos(-a / 2) }, kind as never) as Block, car = o.car!, pool = OF[style] ?? COLOURS;
       car.paint = pool[Math.floor(rand() * pool.length)]; car.way = { v, d, from: pos }; car.brake = 0; for (const w of car.wheels) w.rate = v / w.r; o.body.setLinvel({ x: d[0] * v, y: 0, z: d[2] * v }, true);
       cars.push({ car, v, hit: false, vs: [] }); momentum += o.mass * v; energy += 0.5 * o.mass * v * v; tonnes += o.mass / 1000;

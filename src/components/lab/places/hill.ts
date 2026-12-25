@@ -15,7 +15,7 @@ const kind: PlaceKind = {
   hour: 16.6, open: 1.35, soft: [0.03, 0.01, 0.30], view: { turn: -35, up: 7, fill: 0.62 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max;
-    const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, reach: 1000,
+    const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, soak: 0.5, reach: 1000,
       // under the grass it is dim, and there is more earth to be seen than from afar
       paint: `{ float n1 = 1.0 - smoothstep(16.0, 70.0, dist); g.col *= mix(vec3(1.0), vec3(0.62, 0.60, 0.55), n1 * w[0]); open *= 1.0 - 0.35 * n1 * w[0]; }` });
     const map = await chart(THREE, `${dir}/grass.webp`), grass = createGrass(THREE, { air, land, trace, map, size: 256, outside: [0.95, 0.62, 0.3], max, kind: { tall: [0.05, 0.78], wide: 0.0062, lean: 0.62, root: [0.048, 0.068, 0.016], tip: [0.240, 0.300, 0.072], dry: [0.50, 0.41, 0.20], dead: 0.05, thick: 1, tufts: 0.8 } }); near.add(grass.group);

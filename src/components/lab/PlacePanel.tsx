@@ -30,6 +30,10 @@ export default function PlacePanel({ engine, where }: { engine: Engine | null; w
                 <input type="range" min={k.min} max={k.max} step={k.step} value={k.value} onChange={(e) => engine?.turnKnob(k.id, +e.target.value)} />
               </label>
             ))}
+            <button type="button" className="lab-place-hand" aria-pressed={!!where.touch} onClick={() => engine?.touchGround(!where.touch)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M8 12.5V5.6a1.6 1.6 0 0 1 3.2 0V11m0-1.200V4.300a1.600 1.600 0 0 1 3.200 0V11m0-4.700a1.600 1.600 0 0 1 3.200 0v7.200a6.500 6.500 0 0 1-6.500 6.500c-2.700 0-4-1.100-5.300-3.200L3.700 13.600a1.500 1.500 0 0 1 2.500-1.700L8 14" /></svg>
+              <span><b>{where.touch ? 'Your hand is on the ground' : 'Touch the ground'}</b><small>{where.touch ? 'Drag to draw, brush or splash. Right drag looks round.' : 'Or hold Shift and drag'}</small></span>
+            </button>
             {where.acts.length > 0 && <div className="lab-place-acts">{where.acts.map((a) => <button key={a.id} type="button" onClick={() => engine?.actHere(a.id)}>{a.label}</button>)}</div>}
             <ul>{PLACES.find((p) => p.id === id)?.tries.map((t) => <li key={t}>{t}</li>)}</ul>
           </div>

@@ -20,10 +20,12 @@ export interface Place {
   casts: boolean;                                            // it has things further off that throw shadows (trees, rocks)
   update(dt: number, eye: THREE_NS.Vector3): void;
   point?(p: V3 | null, v: [number, number], down: boolean): void;      // where on the ground the pointer is, and how fast it goes
+  water?(x: number, z: number, still?: boolean): number;     // how high the water stands there now, or (still) on the whole; -1e6 where there is none
+  splash?(p: V3, size: number, speed: number): void;         // something has fallen into it
   snow?(): number;                                           // how much snow there is to lie on things now
   detail?(max: boolean): void; dispose(): void;
 }
-export interface PlaceKind { air: AirSpec; hour: number; soft: [number, number, number]; marks?: [number, number]; open?: number; snow?: number; view: { turn: number; up: number; fill: number }; build(g: Ground): Promise<Place> }      // soft: how deep the ground gives, how fast marks fill in again (m/s), how fast grass stands up again; snow: how much of it lies on whatever stands in the open; open: how far the eye opens here against elsewhere (dark ground wants more light than pale sand); marks: the middle of the stretch of ground that keeps marks; view: from where the house is first seen, and how much of the picture it takes
+export interface PlaceKind { sea?: number; air: AirSpec; hour: number; soft: [number, number, number]; marks?: [number, number]; open?: number; snow?: number; view: { turn: number; up: number; fill: number }; build(g: Ground): Promise<Place> }      // soft: how deep the ground gives, how fast marks fill in again (m/s), how fast grass stands up again; snow: how much of it lies on whatever stands in the open; sea: which way a wave from the sea runs, degrees; open: how far the eye opens here against elsewhere (dark ground wants more light than pale sand); marks: the middle of the stretch of ground that keeps marks; view: from where the house is first seen, and how much of the picture it takes
 export interface Vista { back: THREE_NS.Scene; eye(camera: THREE_NS.PerspectiveCamera): THREE_NS.PerspectiveCamera; veil: THREE_NS.ShaderMaterial; lens: { color: THREE_NS.Texture | null; depth: THREE_NS.Texture | null; resolve: (() => void) | null } }      // lens: the picture as far as it has got, for water to look through
 export interface StageEnv { THREE: T3; scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; renderer: THREE_NS.WebGLRenderer; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; hide: THREE_NS.Object3D[]; base: string; load(id: string): Promise<PlaceKind>; max: boolean; blocked?(x: number, z: number): boolean; dome?: THREE_NS.Object3D }      // dome: the sky of a storm, which has to be behind the hills
 export interface Stage {
@@ -34,6 +36,7 @@ export interface Stage {
   update(dt: number, stirred: boolean): void;               // before the picture is drawn
   hour(h: number): void; turn(id: string, v: number): void; act(id: string): void; detail(max: boolean): void;
   mood(m: number, sunLeft: number, sky: V3, far: number, flash: number, domed: boolean, wind: V3 | null, vortex: { x: number; z: number; rc: number } | null): void;      // a disaster takes the light away and brings weather of its own
+  rained(wet: number, rain: number): void;                  // how wet the ground is from it, and how hard it is raining
   point(at: THREE_NS.Vector2 | null, down: boolean, dt: number): void;      // where the pointer is on the picture
   settle(): void; dispose(): void;
 }
@@ -109,6 +112,7 @@ export function createStage(env: StageEnv): Stage {
     hour(h) { air?.set({ hour: h }); }, turn(k, v) { if (!place) return; const q = place.knobs.find((x) => x.id === k); if (q) q.value = v; place.turn(k, v); due = Math.max(due, 2); },
     act(k) { place?.act?.(k); },
     mood(m, left, sky, far, flash, domed, wind, vortex) { if (air) air.storm({ m, sun: left, sky, far, flash, domed, wind, vortex }); },
+    rained(wet, rain) { if (air) (air.uniforms.uRain.value as THREE_NS.Vector2).set(wet, rain); },
     point(at, down, dt) {
       if (!place?.point) return; if (!at) { place.point(null, [0, 0], false); hadHand = false; return; } ray.setFromCamera(at, camera); const o = ray.ray.origin, d = ray.ray.direction; let t = 0.3, hit = false;
       for (let k = 0; k < 90 && t < 160; k++) { const y = o.y + d.y * t - place.land.height(o.x + d.x * t, o.z + d.z * t); if (y < 0.01) { hit = true; break; } t += Math.max(0.02, y / (Math.max(0.12, -d.y) + 0.35)); if (d.y > 0.05 && y > 60) break; }

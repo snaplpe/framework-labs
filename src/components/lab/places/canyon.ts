@@ -19,7 +19,7 @@ const kind: PlaceKind = {
   hour: 17.4, open: 1.15, soft: [0.055, 0.0008, 0.4], view: { turn: -35, up: 6, fill: 0.56 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max;
-    const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, reach: 1000, uniforms: { ...trace.uniforms }, head: `${MARKS} ${STONE}`,
+    const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, soak: 0.7, reach: 1000, uniforms: { ...trace.uniforms }, head: `${MARKS} ${STONE}`,
       lift: 'if (max(abs(p.x), abs(p.z)) < 40.0) p.y += marksAt(p.xz).z;',
       paint: `{ float loose = 1.0 - w[3]; vec4 mk = marksAt(p.xz); vec2 ms = marksSlope(p.xz) * loose; float pit = clamp((uMarks.y - mk.z) / uMarks.y, -0.6, 1.0) * loose; N = normalize(N - vec3(ms.x, 0.0, ms.y)); open *= 1.0 - 0.35 * max(pit, 0.0); g.col *= 1.0 - 0.16 * max(pit, 0.0); { float lu = dot(g.col, vec3(0.3333)); g.col = mix(g.col, vec3(0.50, 0.29, 0.19), smoothstep(0.30, 0.55, lu) * 0.75); }
         if (w[3] > 0.01) { float cl = smoothstep(0.86, 0.55, ln.y); vec3 b = beds(p * vec3(1.0, 2.2, 1.0) + 40.0, 1.0); g.col = mix(g.col, g.col * b * 2.3, w[3] * (0.45 + 0.45 * cl)); open *= 1.0 - 0.45 * w[3] * cl * cracks(p, 0.30); } }`,

@@ -10,6 +10,7 @@ import { SCREEN, UNPRINT, type Air, type Post } from './post';
 type T3 = typeof THREE_NS;
 type Vec3 = [number, number, number];
 interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; base(): THREE_NS.Color; target(): THREE_NS.Vector3; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; post: Post; maps: string; drops: number; hueOf(mat: unknown): Hue; dusty(mat: unknown): number;
+  open(): boolean;                                           // are we out in the open, under a sky of its own?
   lamps(): { sun: number; hemi: number; env: number }; mood(m: number, sunLeft: number, sky: THREE_NS.Color, far: number, flash: number, air: ((p: Vec3) => Vec3) | null, run: HazardRun | null): boolean }      // how bright the lights are when nothing is the matter; and whoever else has to know how dark it has become (true: it draws the haze itself)
 
 // what the sky and the light do: [sky colour, how far towards it, sunlight left, fog distance]
@@ -127,7 +128,7 @@ export function createEffects(THREE: T3, env: Env) {
     clock += dt; step = dt;
     const key = run ? (run.kind === 'fire' && run.flames ? 'wildfire' : run.kind) : moodKey; if (run) moodKey = key;
     mood += ((run && !run.done ? 1 : 0) - mood) * (1 - Math.exp(-dt / 1.6));
-    const [col, amt0, light, far] = MOOD[key], amt = amt0 * (run?.vortex ? 0.55 + 0.45 * Math.min(1, run.vortex.rc / 10) : 1), m = mood * amt;
+    const [col, amt1, light, far] = MOOD[key], amt0 = env.open() && (key === 'cars' || key === 'earthquake' || key === 'mystery') ? 0 : amt1, amt = amt0 * (run?.vortex ? 0.55 + 0.45 * Math.min(1, run.vortex.rc / 10) : 1), m = mood * amt;
     sky.copy(env.base()).lerp(tmp.setHex(col), m); (scene.background as THREE_NS.Color).copy(sky);
     fog.color.copy(sky); fog.near = 300 + (far * 0.25 - 300) * m; fog.far = 900 + (far - 900) * m;
     const lamp0 = env.lamps(), sun0 = lamp0.sun, hemi0 = lamp0.hemi; scene.environmentIntensity = lamp0.env * (1 - 0.6 * m);
@@ -183,7 +184,7 @@ export function createEffects(THREE: T3, env: Env) {
     haze.mat.uniforms.scale.value = glow.mat.uniforms.scale.value = 0.5 * window.innerHeight / Math.tan(camera.fov * Math.PI / 360);
     haze.step(dt, air); glow.step(dt, air);
     const mid: Vec3 = run ? hzMid : [c.x, env.floorY, c.z], burning = moodKey === 'fire' || moodKey === 'wildfire'; if (!burning || mood < 0.02) kickUp(run, sim, dt, mid); dust.update(dt, sim, air, mid, env.floorY, run && !run.done ? run.rain : 0);
-    air0 = weather.update(run, dt, m, sky, mid, flash, 1 - (1 - light) * mood); air0.mist = dust.mist;
+    weather.open = env.open(); air0 = weather.update(run, dt, m, sky, mid, flash, 1 - (1 - light) * mood); air0.mist = dust.mist;
   }
   let hzMid: Vec3 = [0, 0, 0];
   return {

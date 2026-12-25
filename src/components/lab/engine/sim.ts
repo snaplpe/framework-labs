@@ -69,6 +69,7 @@ const CRUMB = 4;                      // a loose broken piece lighter than this 
 export const PLATFORM = { x: 32, z: 20, thick: 0 };   // the work slab is flush with the lab floor: it is a painted surface, not a step,
                                                       // so hiding it during a simulation or a scene change moves nothing and breaks nothing
 export const FLOOR = 160;             // the lab floor around the platform, metres square
+const LEVEL = [16.4, 10.4];             // out in the open the ground is dead level this far from the middle, m
 const AWAY = 170;                     // what has been carried further than this is out of sight and gone, m
 
 // ---- what the rest of the app sees ----
@@ -259,6 +260,8 @@ export interface Sim {
   shatter(obj: Part, why?: string): void;                 // break a window, door or panel's glass
   glazed(obj: Part): boolean;                             // is there glass in it that can still break?
   burn(obj: Part): void;                                  // a part burnt away to nothing
+  setLand(h: ((x: number, z: number) => number) | null): void;      // the lie of the land round about, where the lab stands somewhere on Earth
+  landAt(x: number, z: number): number;                   // how high the ground is there
   soft: boolean;                                          // the ground is earth and grass, not concrete
   setFrozen(on: boolean): void;                           // freeze: nothing moves or falls until it is switched off; parts can still be carried and set down
   step(frameDt: number): void;
@@ -288,8 +291,17 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
 
   const ground = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
-  world.createCollider(R.ColliderDesc.cuboid(FLOOR / 2, 1, FLOOR / 2).setTranslation(0, -1, 0).setFriction(0.75).setRestitution(0.02), ground);     // the slab and the lab floor: one flush surface at y = 0
-  for (const [x, z, a, b] of [[1, 0, 1, 2.5], [-1, 0, 1, 2.5], [0, 1, 0.5, 1], [0, -1, 0.5, 1]]) world.createCollider(R.ColliderDesc.cuboid(a * FLOOR, 1, b * FLOOR).setTranslation(1.5 * FLOOR * x, -1, 1.5 * FLOOR * z).setFriction(0.75).setRestitution(0.02), ground);      // and it goes on, out of sight, for what is thrown or driven that far
+  const flat: RAPIER.Collider[] = [], slab = (x: number, z: number, a: number, b: number) => world.createCollider(R.ColliderDesc.cuboid(a, 1, b).setTranslation(x, -1, z).setFriction(0.75).setRestitution(0.02), ground);
+  function level() {                                       // the slab and the lab floor: one flush surface at y = 0, that goes on, out of sight, for what is thrown or driven that far
+    flat.push(slab(0, 0, FLOOR / 2, FLOOR / 2)); for (const [x, z, a, b] of [[1, 0, 1, 2.5], [-1, 0, 1, 2.5], [0, 1, 0.5, 1], [0, -1, 0.5, 1]]) flat.push(slab(1.5 * FLOOR * x, 1.5 * FLOOR * z, a * FLOOR, b * FLOOR));
+  } level();
+  // Somewhere on Earth: level where things are built, and round about it the lie of the land, for what is thrown or driven that far
+  const hilly: RAPIER.Collider[] = []; let landAt: ((x: number, z: number) => number) | null = null;
+  function setLand(h: ((x: number, z: number) => number) | null) {
+    for (const c of [...hilly.splice(0), ...flat.splice(0)]) world.removeCollider(c, true); landAt = h; if (!h) { level(); return; } const n = 300, size = 2 * AWAY + 10, H = new Float32Array((n + 1) * (n + 1)), at = (i: number) => (i / n - 0.5) * size;
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { const x = at(j), z = at(i); H[j * (n + 1) + i] = Math.abs(x) < LEVEL[0] && Math.abs(z) < LEVEL[1] ? -0.08 : h(x, z); }       // (column by column: a column runs along z)
+    hilly.push(slab(0, 0, LEVEL[0] + 0.4, LEVEL[1] + 0.4), world.createCollider(R.ColliderDesc.heightfield(n, n, H, { x: size, y: 1, z: size }).setFriction(0.8).setRestitution(0.02), ground));
+  }
   let gp: Vec3 = [0, 0, 0], gv: Vec3 = [0, 0, 0], ga: Vec3 = [0, 0, 0], shaking = false;       // where the ground is, how fast it moves, and its acceleration
 
   const objects: Part[] = [], events: SimEvent[] = [], contacts: Contact[] = [], links: Link[] = [], clusters = new Set<Cluster>();
@@ -1540,6 +1552,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   };
   // Pressed hard enough something thin can be pushed so far into the floor that the solver would let it out at the bottom. The floor is solid: it is put back on top.
   function afloat(cl: Cluster) {
+    // (on open land, which slopes, it is enough that its middle does not get under the ground)
+    if (landAt) { let c: Vec3 = [0, 0, 0]; for (const o of cl.parts) c = add(c, add(o.wp, qrot(o.wr, o.feel[0]?.c ?? o.off))); c = scale(c, 1 / cl.parts.length); if (Math.abs(c[0]) > LEVEL[0] || Math.abs(c[2]) > LEVEL[1]) { const up = gp[1] + landAt(c[0], c[2]) - 0.12 - c[1]; if (up <= 0 || cl.parts[0].held) return; cl.t = [cl.t[0], cl.t[1] + up + 0.1, cl.t[2]]; if (cl.v[1] < gv[1]) { cl.v = [cl.v[0], gv[1], cl.v[2]]; cl.body.setLinvel(xyz(cl.v), true); } cl.body.setTranslation(xyz(cl.t), true); place(cl); return; } }
     if (cl.t[1] > gp[1] + 0.6 || cl.parts[0].held) return; let low = Infinity, thin = Infinity; for (const o of cl.parts) { const h = worldHalfHeight(o); low = Math.min(low, o.wp[1] - h); thin = Math.min(thin, o.half[0], o.half[1], o.half[2]); }
     const most = Math.max(0.012, Math.min(0.08, 0.7 * thin)); let under = gp[1] - low; if (under < most) return;
     low = Infinity; for (const o of cl.parts) low = Math.min(low, bottom(o)); under = gp[1] - low; if (under < most) return;      // (that was its box; this is its real shape)
@@ -2021,7 +2035,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     while (acc >= DT - 1e-9 && steps < 6) { tick(); acc -= DT; steps++; }
     if (!steps) return;
     contacts.length = 0; for (const o of objects) for (const c of o.cs) if (c.other !== -3) contacts.push(c);
-    for (const o of [...objects]) if (o.wp[1] < -8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); remove(o); }
+    for (const o of [...objects]) if (o.wp[1] < (landAt ? landAt(o.wp[0], o.wp[2]) : 0) - 8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); remove(o); }
     flush();
   }
 
@@ -2040,7 +2054,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const sim: Sim = {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
-    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn, link, moveGround, settleGround, groundAt: () => gp,
+    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn, link, moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
     addBlock, addMember, addChunk, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };

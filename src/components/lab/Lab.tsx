@@ -173,6 +173,7 @@ export default function Lab() {
   const [simOpen, setSimOpen] = useState(false);
   const [painting, setPainting] = useState(false);                       // the brush is out
   const [aim, setAim] = useState<Aim | null>(null);
+  useEffect(() => { if (where.sea !== undefined) setHzDir(where.sea); }, [where.id, where.sea]);      // by the sea, waves come from the sea
   const togglePaint = useCallback(() => setPainting((on) => { if (!on) { setSimOpen(false); setView('material'); engine.current?.setView('material'); } return !on; }), []);
   const [hzKind, setHzKind] = useState<HazardKind>('earthquake');
   const [hzLevel, setHzLevel] = useState<Record<string, number>>({});

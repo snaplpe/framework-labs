@@ -34,6 +34,8 @@ import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
+import { createCalm, createDisplacer } from './calm';
+import { createLamps } from './lamps';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
 
@@ -70,7 +72,7 @@ export interface LabOptions {
 // Low and Max are the same lab: the same parts, forces and breaks. They differ in the models, the textures, the light and how many crumbs and drops there are.
 export type Detail = 'low' | 'max';
 /** Where the lab stands: null on its slab, else one of the places; the time of day there; and what else can be changed. */
-export interface Whereabouts { id: string | null; busy: string | null; hour: number; knobs: Knob[]; acts: { id: string; label: string }[] }
+export interface Whereabouts { touch?: boolean; sea?: number; id: string | null; busy: string | null; hour: number; knobs: Knob[]; acts: { id: string; label: string }[] }
 // A part resized from its gear button: length in metres, and how much its height and width are stretched (loads: length, height, width).
 export interface Custom { L?: number; scale?: [number, number, number] }
 export interface Lab {
@@ -90,7 +92,7 @@ export interface Lab {
   unpaint(): boolean;                    // take back the last stroke
   swatch(map: string, stuff: Stuff, coat: Coat | null): Promise<string>;   // a picture of a finish on that surface
   go(id: string | null): Promise<boolean>;      // to a place, or back to the slab; everything that has been built comes along
-  setHour(h: number): void; turnKnob(id: string, v: number): void; actHere(id: string): void;      // the hour, what can be changed, and what can be set going
+  setHour(h: number): void; turnKnob(id: string, v: number): void; actHere(id: string): void; touchGround(on: boolean): void;      // the hour, what can be changed, and what can be set going
   detail: Detail;
   setDetail(d: Detail): void;
   reset(): void;                         // back to how the scene stood before the last simulation
@@ -891,8 +893,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   const onWheel = (e: WheelEvent) => { if (!dragging) return; e.preventDefault(); e.stopImmediatePropagation(); turn('yaw', e.deltaY > 0 ? -15 : 15); };
+  // Out in the open a drag can draw in the ground (sand, snow, gravel, grass, water) instead of turning the view: with the hand switched on, or with Shift held down.
+  let touching = false, onGround = false;
   const onDown = (e: PointerEvent) => {
-    if (e.button !== 0) return; if (brush) { press = { x: e.clientX, y: e.clientY }; return; }      // (with the brush out a drag still turns the view: only a click paints)
+    if (onGround) { onGround = false; controls.enabled = true; return; }      // (a second finger: back to looking round)
+    if (e.button !== 0) return; if (stage?.on && (touching || e.shiftKey) && !brush) { onGround = true; controls.enabled = false; try { canvas.setPointerCapture(e.pointerId); } catch { /* it has gone again */ } return; } if (brush) { press = { x: e.clientX, y: e.clientY }; return; }      // (with the brush out a drag still turns the view: only a click paints)
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
     e.stopImmediatePropagation();
@@ -912,6 +917,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let steering = false; controls.addEventListener('start', () => { steering = true; }); controls.addEventListener('end', () => { steering = false; });
 
   const onMove = (e: PointerEvent) => {
+    if (onGround) return;
     if (pending && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 5) {
       const p = pending; pending = null;
       if (sim.objects.includes(p.obj) && !p.obj.held) { sim.grab(p.obj, p.point); dragging = true; leftPanel = true; off = p.off; canvas.style.cursor = 'grabbing'; }
@@ -924,9 +930,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       canvas.style.cursor = BRUSH; if (e.buttons || performance.now() - looked < 60) return; looked = performance.now(); const a = surfaceAt(e); hovered = a?.o ?? null; if (a?.o !== over?.o || a?.s.id !== over?.s.id) { over = a; opts.onAim?.(aimOf(a)); } return;
     }
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
-    hovered = hit ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : '';
+    hovered = hit && !(touching && stage?.on) ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : touching && stage?.on ? 'crosshair' : '';
   };
   const endDrag = (e: PointerEvent | null) => {
+    if (onGround) { onGround = false; controls.enabled = true; hand.down = false; if (!e || e.pointerType === 'touch') hand.on = false; return; }
     if (pending) { pending = null; controls.enabled = true; }
     if (!dragging) return;
     dragging = false; controls.enabled = true; canvas.style.cursor = ''; paletteState(false);
@@ -957,7 +964,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const DUSTY: Record<string, number> = { concrete: 1, brick: 1, clay: 0.85, plaster: 1, sandstone: 1, granite: 0.7, wood: 0.4, board: 0.45, foam: 0.12, glass: 0.08, dice: 0.08, plastic: 0.04, metal: 0.03 };       // how much of a cloud it makes when it breaks
   const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
   const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05,
-    lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
+    open: () => !!stage?.on, lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
   function starter() {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
     hazard = null; picked = false;
@@ -1199,11 +1206,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     controls.target.copy(at); camera.position.copy(at).addScaledVector(from, d); controls.update();
   }
   let typed = '';
-  const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [], acts: stage!.place?.acts ?? [] });
+  const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [], acts: stage!.place?.acts ?? [], sea: stage!.kind?.sea, touch: touching });
+  // Out in the open the physics gets the lie of the land, and water finds its level by it: where the land falls away a flood lies lower, and over the sea it comes in on top of the sea.
+  const dry = -1e6, lieOf = (x: number, z: number) => stage!.place!.land.height(x, z), rest = (x: number, z: number) => { const h = (lieOf(x, z) * 2 + lieOf(x + 5, z) + lieOf(x - 5, z) + lieOf(x, z + 5) + lieOf(x, z - 5)) / 6; return Math.max(Math.min(h, 0), stage!.place!.water?.(x, z, true) ?? dry); }, calm = createCalm(sim, createDisplacer({ MATERIALS, SOLIDS } as never));
+  let marked = 1; const lamps = createLamps(THREE, scene, kits, () => quality === 'max');
+  // the lamps of what has been built come on as it gets dark; in the lab they always glow
+  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred); if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } } else kits.dim(3.2, 1);
+    const k = a ? 0.8 / stage!.exposure : 1; if (k !== marked) { marked = k; (frameBox.material as THREE.LineBasicMaterial).color.set(0x2563eb).multiplyScalar(k); (arrows.material as THREE.MeshBasicMaterial).color.set(0xb5179e).multiplyScalar(k); } }
+  function settleIn() { const h = stage!.place ? lieOf : null; sim.setLand(h); debris.setLand(h); }
   async function go(id: string | null): Promise<boolean> {
     if (id === stage!.id && !stage!.busy) return true; tell(id ?? 'lab');
     try {
-      if (!await stage!.go(id)) return false; const v = stage!.kind?.view; controls.maxDistance = v ? 110 : 40; controls.maxPolarAngle = Math.PI * (v ? 0.53 : 0.495); if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3; tell(); return true;
+      if (!await stage!.go(id)) return false; touching = false; settleIn(); const v = stage!.kind?.view; controls.maxDistance = v ? 110 : 40; controls.maxPolarAngle = Math.PI * (v ? 0.53 : 0.495); if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3; tell(); return true;
     } catch (e) { console.error('3D Lab: that place did not open.', e); opts.onToast('That place could not be loaded. Check the connection and try again.', 'bad'); tell(); return false; }
   }
   const toMeadow = () => { const back = stage!.id === 'hill'; void go(back ? null : 'hill').then((ok) => { if (ok) opts.onToast(back ? 'Back in the lab.' : 'You found the hill.', 'ok'); }); };
@@ -1252,12 +1266,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
     saved = save();
-    hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9) });
+    hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9), still: stage!.place ? rest : undefined });
     sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
   }
   // where the pointer is, for grass that parts and sand that takes a line
-  const hand = { at: new THREE.Vector2(), on: false, down: false, busy: () => dragging || !controls.enabled };
-  const onHand = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); hand.on = e.type !== 'pointerleave' && e.pointerType !== 'touch'; hand.down = (e.buttons & 1) > 0; hand.at.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
+  const hand = { at: new THREE.Vector2(), on: false, down: false, busy: () => dragging || (!controls.enabled && !onGround) };
+  const onHand = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); hand.on = e.type !== 'pointerleave' && (e.pointerType !== 'touch' || onGround); hand.down = (e.buttons & 1) > 0 && (onGround || e.type !== 'pointerup'); hand.at.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
   canvas.addEventListener('pointermove', onHand); canvas.addEventListener('pointerleave', onHand); canvas.addEventListener('pointerdown', onHand); canvas.addEventListener('pointerup', onHand);
   let last = performance.now(), toll = 0, tick = 0,                       // (toll: what a second of physics has been costing, in ms)
     raf = 0, sunWas = NaN, bitsWere = 0;
@@ -1272,10 +1286,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
   function advance(dt: number, fx = dt) {
-    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(); if (dt > 0) sim.step(dt); sums = performance.now() - t0;
+    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place; if (here?.water && dt > 0) { const f = sim.hazard && hazard ? hazard.flow : null; calm(dt, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); } if (dt > 0) sim.step(dt); sums = performance.now() - t0;
     { const g = sim.groundAt(); debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
-    effects.update(sim.hazard ? hazard : null, sim, fx); torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
+    effects.update(sim.hazard ? hazard : null, sim, fx); if (stage!.on) { const a = effects.air(); stage!.rained(a?.wet ?? 0, a?.rain ?? 0); } torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
     const g = sim.groundAt();
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
     platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
@@ -1309,7 +1323,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       });
     }
     if (post) post();
-    if (stage!.on) { stage!.point(hand.on && !hand.busy() ? hand.at : null, hand.down, fx); stage!.update(fx, shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held); }
+    if (stage!.on) { stage!.point(hand.on && !hand.busy() ? hand.at : null, hand.down, fx); stage!.update(fx, shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held); } evening(shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held);
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
     { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if (shaken > 0 || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
@@ -1332,7 +1346,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     brush: (b, again) => { const was = !!brush; brush = b; if (b && again && coated?.stuff === again) for (const [o, id] of coated.list) if (sim.objects.includes(o)) paintPart(o, id, b.coats[again] ?? null); if (!b) { coated = null; over = null; press = null; canvas.style.cursor = ''; if (was) opts.onAim?.(null); } },
     unpaint: () => { coated = null; const s = strokes.pop(); if (!s) return false; for (const { o, coats } of s) if (sim.objects.includes(o)) repaint(o, coats); return true; },
     swatch: (map, stuff, coat) => swatches.ask(map, stuff, coat),
-    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); }, actHere: (id) => { stage!.act(id); tell(); },
+    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); }, actHere: (id) => { stage!.act(id); tell(); }, touchGround: (on) => { touching = on; canvas.style.cursor = ''; tell(); },
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },

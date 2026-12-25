@@ -18,7 +18,7 @@ const kind: PlaceKind = {
   hour: 14.9, open: 1.02, snow: 0.85, soft: [0.16, 0.0006, 0.5], view: { turn: -35, up: 6, fill: 0.56 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max;
-    const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, reach: 1000, uniforms: { ...trace.uniforms }, head: `${MARKS} ${DRIFT}`,
+    const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, soak: 0, reach: 1000, uniforms: { ...trace.uniforms }, head: `${MARKS} ${DRIFT}`,
       lift: 'if (max(abs(p.x), abs(p.z)) < 60.0) p.y += marksAt(p.xz).z * (0.42 + 0.58 * drift(p.xz));',
       paint: `{ float snowy = 1.0 - w[3] - 0.5 * w[4]; vec4 mk = marksAt(p.xz); float d0 = drift(p.xz), e = 0.12; vec2 dg = vec2(drift(p.xz + vec2(e, 0.0)) - drift(p.xz - vec2(e, 0.0)), drift(p.xz + vec2(0.0, e)) - drift(p.xz - vec2(0.0, e))) / (2.0 * e), ms = (marksSlope(p.xz) * (0.42 + 0.58 * d0) + mk.z * 0.58 * dg * smoothstep(60.0, 40.0, max(abs(p.x), abs(p.z)))) * snowy; float pit = clamp((uMarks.y - mk.z) / uMarks.y, -0.5, 1.0) * snowy;
         N = normalize(mix(N, ln.xyz, 0.45 * snowy)); N = normalize(N - vec3(ms.x, 0.0, ms.y)); open = mix(open, ln.w, 0.85 * snowy) * (1.0 - 0.32 * max(pit, 0.0)); g.col *= mix(vec3(1.0), vec3(0.93, 0.965, 1.0), max(pit, 0.0)); gloss = 0.25 * snowy; g.rough = 0.62; }`,

@@ -60,6 +60,9 @@ export const LAYERS = (n: number) => `
     sum = max(sum, 1e-4); g.col /= sum; g.n = normalize(g.n); g.rough /= sum; g.h /= sum; return g;
   }`;
 
+// rings where drops fall into a puddle: one in every cell of a grid, again and again, somewhere else each time
+const RINGS = `uniform vec2 uRain; vec2 rings1(vec2 p) { vec2 s = vec2(0.0); for (int k = 0; k < 2; k++) { vec2 q = p * (k == 0 ? 2.2 : 3.4) + float(k) * 7.3, b = floor(q - 0.5); for (int j = 0; j < 4; j++) { vec2 o = b + vec2(float(j & 1), float(j >> 1)); float h = hash12(o * 1.37 + float(k)), a = uTime * 1.3 + h, t = fract(a), n = floor(a); vec2 at = o + 0.2 + 0.6 * vec2(hash12(o + n * 0.71), hash12(o.yx + n * 1.13 + 3.0)), d = q - at; float r = length(d), w = r - t * 0.9; s += d / max(r, 0.02) * sin(w * 34.0) * exp(-w * w * 70.0) * (1.0 - t) * (1.0 - t); } } return s; }`;
+const num = (x: number) => (Number.isInteger(x) ? `${x}.0` : `${x}`);
 export interface Land {
   height(x: number, z: number): number;                      // the ground, with nothing on it
   uniforms: Uniforms;                                        // for LAND
@@ -74,6 +77,7 @@ export interface LandOptions {
   /** GLSL. `head`: declarations; `lift`: moves the near ground (vec3 p); `paint`: changes the surface once it is mixed (Ground g, vec3 p, vec3 N, float wet, float gloss, float open; sunK, skyK: how much of either light gets there); `finish`: adds to the light that comes off it (vec3 L). */
   head?: string; lift?: string; paint?: string; finish?: string; farHead?: string; farPaint?: string; vary?: string;
   reach: number;                                            // how far the near ground goes; the far one begins there
+  soak?: number;                                            // how rain leaves it: 1 puddles and a shine, 0 nothing (snow)
   tint?: boolean; span?: [number, number][];                // rings of the near mesh: how far out, how far apart
 }
 export async function createLand(THREE: T3, renderer: THREE_NS.WebGLRenderer, o: LandOptions): Promise<Land> {
@@ -107,13 +111,14 @@ export async function createLand(THREE: T3, renderer: THREE_NS.WebGLRenderer, o:
     defines: { ...(o.max ? { SOFT: '' } : {}), ...o.defines }, uniforms: { ...air.uniforms, ...uniforms, ...o.uniforms, tCol: { value: col.texture }, tNrm: { value: nrm.texture }, uLay: { value: lay }, uGain: { value: gain }, tMix0: { value: s0 }, tMix1: { value: s1 }, tTint: { value: tint ?? white } } as never,
     vertexShader: `${NOISE} ${LAND} uniform vec3 uEye; uniform float uTime; centroid varying vec3 vP; ${o.vary ?? ''} ${o.head ?? ''} void main() { vec3 p = vec3(position.x, 0.0, position.z); p.y = groundY(p.xz); ${o.lift ?? ''} vP = p; if (position.y < 0.0) p.y -= 0.02 + 0.02 * max(abs(p.x), abs(p.z)); gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
     fragmentShader: `#include <packing>
-      ${NOISE} ${LIT} ${LAND} ${LAYERS(n)} uniform sampler2D tMix0, tMix1, tTint; centroid varying vec3 vP; ${o.vary ?? ''} ${o.head ?? ''}
+      ${NOISE} ${LIT} ${LAND} ${LAYERS(n)} ${RINGS} uniform sampler2D tMix0, tMix1, tTint; centroid varying vec3 vP; ${o.vary ?? ''} ${o.head ?? ''}
       void main() {
         vec3 p = vP; float dist = distance(p, uEye), k = nearLand(p.xz), wet = 0.0, gloss = 0.0, w[${n}]; vec4 m = mix(texture(tMix1, p.xz * uHigh.y + 0.5), texture(tMix0, p.xz * uHigh.x + 0.5), k), ln = leanAt(p.xz); m.w = 1.0 - m.w; vec3 N = ln.xyz, L = vec3(0.0), sunK = vec3(1.0), skyK = vec3(1.0); float open = ln.w, rest = 1.0;
         ${info.layers.map((_, i) => (i ? `w[${i}] = m.${'xyzw'[i - 1]}; rest -= w[${i}];` : '')).join(' ')} w[0] = max(rest, 0.0);
         Ground g = mixGround(p.xz, w, smoothstep(6.0, 60.0, dist)); vec3 tn = texture(tTint, p.xz * uHigh.y + 0.5).rgb * 2.0; g.col *= mix(vec3(dot(tn, vec3(0.3333))), tn, w[0]); vec3 T = normalize(vec3(N.y, -N.x, 0.0)), B = cross(N, T); vec3 soil = g.col;
         N = normalize(T * g.n.x - B * g.n.y + N * g.n.z); open *= 0.55 + 0.45 * smoothstep(0.0, 0.55, g.h);
         ${o.paint ?? ''}
+        if (uRain.x > 0.0) { float flat1 = smoothstep(0.90, 0.995, ln.y), n0 = vnoise(p.xz * 0.23) * 0.65 + vnoise(p.xz * 0.9) * 0.35, pool = smoothstep(0.52, 0.66, n0 + 0.10 * uRain.x + 0.10 * (0.5 - g.h)) * uRain.x * flat1 * ${num(o.soak ?? 1)}, damp1 = uRain.x * ${num(Math.min(1, 0.2 + (o.soak ?? 1)))}; g.col *= mix(1.0, 0.58, damp1); vec2 rg = pool > 0.01 && dist < 30.0 ? rings1(p.xz) * uRain.y * 0.22 : vec2(0.0); N = normalize(mix(N, normalize(vec3(rg.x, 1.0, rg.y)), pool * 0.96)); wet = max(wet, damp1 * 0.55 + pool); gloss = max(gloss, max(damp1 * 0.22, pool)); }
         float nl = max(dot(N, uSun), 0.0), sh = nl > 0.0 ? sunShade(p, ln.xyz) : 0.0; vec3 V = normalize(uEye - p); L += g.col * (uSunCol * sunK * nl * sh + skyIrr(N) * skyK * open + lampIrr(p, N));
         if (gloss > 0.0) { float r = mix(g.rough, 0.12, wet), a = r * r, F = 0.03 + 0.97 * fres(dot(N, V)); vec3 H = normalize(V + uSun); float nh = max(dot(N, H), 0.0), d = nh * nh * (a * a - 1.0) + 1.0; L = L * (1.0 - F * gloss) + gloss * (F * mirrored(reflect(-V, N), r) * open + uSunCol * nl * sh * min(a * a / (d * d) * 0.08, 30.0)); }
         ${o.finish ?? ''}
