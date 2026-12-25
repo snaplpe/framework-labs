@@ -90,8 +90,9 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
   }
   // ---- moving them
   const ray = { origin: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 0 } };
+  let busy = 0;                            // in how many of the heaps something has moved
   function step(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, shift: Vec3) {
-    if (!count) return; clock += dt; const n = Math.min(4, Math.max(1, Math.ceil(dt / 0.012))), h = dt / n, moved = Math.abs(shift[0]) + Math.abs(shift[1]) + Math.abs(shift[2]) > 1e-6; turn++; let rays = 320;
+    busy = 0; if (!count) return; clock += dt; const n = Math.min(4, Math.max(1, Math.ceil(dt / 0.012))), h = dt / n, moved = Math.abs(shift[0]) + Math.abs(shift[1]) + Math.abs(shift[2]) > 1e-6; turn++; let rays = 320;
     for (let i = count - 1; i >= 0; i--) {
       const j = 3 * i, k = 4 * i;
       if (still[i]) {
@@ -126,14 +127,14 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
       if (!still[i]) { const x = W[j] * dt / 2, y = W[j + 1] * dt / 2, z = W[j + 2] * dt / 2, a0 = Q[k], b0 = Q[k + 1], c0 = Q[k + 2], d0 = Q[k + 3]; let a1 = a0 + x * d0 + y * c0 - z * b0, b1 = b0 + y * d0 + z * a0 - x * c0, c1 = c0 + z * d0 + x * b0 - y * a0, d1 = d0 - x * a0 - y * b0 - z * c0; const l = 1 / Math.hypot(a1, b1, c1, d1); a1 *= l; b1 *= l; c1 *= l; d1 *= l; Q[k] = a1; Q[k + 1] = b1; Q[k + 2] = c1; Q[k + 3] = d1; }
       put(i); if (P[j + 1] < -4 || Math.abs(P[j]) > 90 || Math.abs(P[j + 2]) > 90) drop(i);
     }
-    for (const p of piles) if (p.dirty) { p.dirty = false; p.mesh.instanceMatrix.clearUpdateRanges(); p.mesh.instanceMatrix.addUpdateRange(0, 16 * p.n); p.mesh.instanceMatrix.needsUpdate = true; }
+    for (const p of piles) if (p.dirty) { busy++; p.dirty = false; p.mesh.instanceMatrix.clearUpdateRanges(); p.mesh.instanceMatrix.addUpdateRange(0, 16 * p.n); p.mesh.instanceMatrix.needsUpdate = true; }
   }
   const up = new T.Vector3(), way = new T.Vector3(), tw = new T.Quaternion();
   function lie(i: number, nx: number, ny: number, nz: number) {      // flat things come to lie flat, with the thin way up
     q.set(Q[4 * i], Q[4 * i + 1], Q[4 * i + 2], Q[4 * i + 3]); up.set(0, 1, 0).applyQuaternion(q); way.set(nx, ny, nz); if (up.dot(way) < 0) way.negate(); tw.setFromUnitVectors(up, way); q.premultiply(tw); Q[4 * i] = q.x; Q[4 * i + 1] = q.y; Q[4 * i + 2] = q.z; Q[4 * i + 3] = q.w;
   }
   return {
-    add, crumbs, crumble, burst, step, get count() { return count; }, get room() { return cap; }, set room(n: number) { cap = Math.min(most, n); while (count > cap) drop(0); },
+    add, crumbs, crumble, burst, step, get count() { return count; }, get busy() { return busy; }, get room() { return cap; }, set room(n: number) { cap = Math.min(most, n); while (count > cap) drop(0); },
     clear() { while (count) drop(count - 1); }, dispose() { for (const p of piles) { scene.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh.dispose(); } },
   };
 }

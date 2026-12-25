@@ -94,7 +94,7 @@ export interface Lab {
 }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-const fmt = (v: number, d = 1) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const digits: Intl.NumberFormat[] = [], fmt = (v: number, d = 1) => (digits[d] ??= new Intl.NumberFormat('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })).format(v);
 const tone = (u: number): Tone => (u < 0.5 ? 'ok' : u < 0.85 ? 'warn' : 'bad');
 
 // The physics library comes in two builds. The quick one does its sums four at a time, which nearly every browser since 2021 can; the smallest
@@ -472,6 +472,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   interface PartView {
     o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    at?: Float64Array; bent?: Float32Array; shown?: ViewMode;        // where it was, how it was bent and in which colours when it was last drawn
     geo?: THREE.BufferGeometry; vk?: Uint8Array; vf?: Float32Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
   }
 
@@ -623,7 +624,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (let m = 0, at = 0; m < idx.length; at += idx[m++].length) if (idx[m].length) geo.addGroup(at, idx[m].length, m);
     return { geo, vf: vf.some((f) => f > 0) ? Float32Array.from(vf) : undefined, vk: Uint8Array.from(vk), bx: Float32Array.from(bx), by: Float32Array.from(by), bz: Float32Array.from(bz), n0: Float32Array.from(nor) };
   }
+  // Has a member bent, or has what it carries changed enough to be seen in its colours, since it was last drawn? A fiftieth of a millimetre does not show.
+  function bentSince(o: Member, v: PartView): boolean {
+    const n = NS + 1, f = v.bent ??= new Float32Array(8 * n).fill(9e9), from = viewMode === 'material' ? 5 : 0; let far = v.shown !== viewMode; v.shown = viewMode; const lists = [o.u, o.v, o.w, o.a, o.b];
+    for (let l = 0; l < 5 && !far; l++) { const a = lists[l], tol = l < 3 ? 2e-5 : 1e-4; for (let k = 0; k < n; k++) if (Math.abs(a[k] - f[l * n + k]) > tol) { far = true; break; } }
+    if (!from && !far) { const c = viewMode === 'util' ? [o.util] : [o.N, o.Mz, o.My]; for (let l = 0; l < c.length && !far; l++) { const a = c[l]; let top = 1e-9; for (let k = 0; k < n; k++) top = Math.max(top, Math.abs(a[k])); const tol = viewMode === 'util' ? 0.002 : 0.004 * top; for (let k = 0; k < n; k++) if (Math.abs(a[k] - f[(5 + l) * n + k]) > tol) { far = true; break; } } }
+    if (!far) return false; lists.forEach((a, l) => f.set(a, l * n)); if (viewMode === 'util') f.set(o.util, 5 * n); else if (viewMode === 'tension') { f.set(o.N, 5 * n); f.set(o.Mz, 6 * n); f.set(o.My, 7 * n); } return true;
+  }
   function updateMember(o: Member, v: PartView) {
+    if (!bentSince(o, v)) return; shaken = 2;
     const geo = v.geo!, vk = v.vk!, vf = v.vf, step = o.L / NS, bx = v.bx!, by = v.by!, bz = v.bz!, pos = geo.attributes.position.array as Float32Array, col = geo.attributes.color.array as Float32Array;
     const ft = o.mat.strength, fc = o.mat.comp ?? ft, nor = geo.attributes.normal.array as Float32Array, n0 = v.n0!, turned = o.defl > 0.012 || v.turned; v.turned = o.defl > 0.012;
     // which way the member runs at each station: the turn that takes its own x axis there, as three columns
@@ -681,8 +690,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function sunThrough(m: THREE.Mesh, keys: string[]) {
     if (!keys.some(pane)) return; const clear = keys.map(pane); m.onBeforeShadow = (_r, _o, _c, _s, _g, d, group) => { d.colorWrite = d.depthWrite = !(group && clear[(group as unknown as { materialIndex: number }).materialIndex]); }; m.onAfterShadow = (_r, _o, _c, _s, _g, d) => { d.colorWrite = d.depthWrite = true; };
   }
-  function casts(v: PartView, geo: THREE.BufferGeometry, own = false, keys: string[] = []) { if (v.caster?.geometry === geo) return; if (!v.caster) { v.caster = new THREE.Mesh(geo, unseen); v.caster.castShadow = true; v.caster.renderOrder = -1; v.mesh.add(v.caster); } v.caster.geometry = geo; v.caster.material = keys.some(pane) ? keys.map((k) => (pane(k) ? noShade : unseen)) : unseen; v.caster.userData.own = own; v.mesh.castShadow = false; }
+  function casts(v: PartView, geo: THREE.BufferGeometry, own = false, keys: string[] = []) { if (v.caster?.geometry === geo) return; shaken = 2; if (!v.caster) { v.caster = new THREE.Mesh(geo, unseen); v.caster.castShadow = true; v.caster.renderOrder = -1; v.mesh.add(v.caster); } v.caster.geometry = geo; v.caster.material = keys.some(pane) ? keys.map((k) => (pane(k) ? noShade : unseen)) : unseen; v.caster.userData.own = own; v.mesh.castShadow = false; }
+  let shaken = 2;                                            // for how many more frames the shadows are drawn afresh
   function lose(v: PartView, id: number) {
+    shaken = 2;
     if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); if (v.rig) kits.quit(v.rig); views.delete(id);
   }
   // a model has come in, or a better version of it: what was drawn without it is drawn again
@@ -733,12 +744,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     for (const o of sim.objects) {
       let v = views.get(o.id);
       if (!v) views.set(o.id, (v = makeView(o)));
+      { const p = v.at ??= new Float64Array(7).fill(9e9), t = o.wp, q = o.wr; if (Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) + Math.abs(t[2] - p[2]) + Math.abs(q.x - p[3]) + Math.abs(q.y - p[4]) + Math.abs(q.z - p[5]) + Math.abs(q.w - p[6]) > 2e-4) { p[0] = t[0]; p[1] = t[1]; p[2] = t[2]; p[3] = q.x; p[4] = q.y; p[5] = q.z; p[6] = q.w; shaken = 2; } }
       seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
       v.mesh.position.set(o.wp[0], o.wp[1], o.wp[2]); v.mesh.quaternion.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
       let mats: THREE.Material | THREE.Material[];
       if (isMember(o)) mats = lookOf(o.kind, o.coats, o.ck)[o.ghost ? 'ghost' : 'mats']; else if (isChunk(o)) mats = v.mats!;
       else {
-        const l = solidLook(o.kind, o.dims, o.ghost, o.broken, o.coats, o.ck); mats = l.mats; if (v.mesh.geometry !== l.geo) { v.mesh.geometry = l.geo; v.burnt?.forEach((m) => m.dispose()); v.burnt = undefined; }
+        const l = solidLook(o.kind, o.dims, o.ghost, o.broken, o.coats, o.ck); mats = l.mats; if (v.mesh.geometry !== l.geo) { shaken = 2; v.mesh.geometry = l.geo; v.burnt?.forEach((m) => m.dispose()); v.burnt = undefined; }
         if (l.kit?.q === 'max') { const low = kits.geometry(o.kind, o.dims, 'low'); if (low) { casts(v, low.geo, false, low.mats); if (v.rig && v.caster) { v.caster.customDepthMaterial = kits.depth(v.rig); v.caster.frustumCulled = false; } } }
         else if (l.kit && !v.lets) { v.lets = true; sunThrough(v.mesh, l.kit.mats); }
         if (v.rig && l.kit) mats = kits.livery(v.rig, l.kit.mats);
@@ -753,7 +765,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         for (const m of v.burnt) { const b = m.userData.base as THREE.Color | null; if (b) m.color.copy(b).multiplyScalar(1 - 0.93 * black); if (m.emissive) { m.emissive.setRGB(1, 0.16 + 0.3 * heat, 0.02); m.emissiveIntensity = glowing; } }
         v.mesh.material = v.burntOne ? v.burnt[0] : v.burnt;
       }
-      const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
+      const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if ((v.caster ?? v.mesh).castShadow !== cast) shaken = 2; if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
       if (isMember(o)) updateMember(o, v);
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
       else if (viewMode === 'tension') diverge(-o.maxUtil, v.stress.color);      // a block is only ever squeezed
@@ -1112,7 +1124,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function settle() {                                        // what goes with the level of detail, apart from the models and the maps
     const max = quality === 'max', n = max ? 4096 : 2048; renderer.setPixelRatio(Math.min(window.devicePixelRatio, max ? 2 : 1)); kits.quality = quality;
     if (sun.shadow.mapSize.x !== n) { sun.shadow.mapSize.set(n, n); sun.shadow.map?.dispose(); sun.shadow.map = null; }
-    picture.set({ ao: max ? 1 : 0, steps: max ? 56 : 28, samples: max ? 4 : 2 }); debris.room = max ? 12000 : 3500; torrent.room = max ? 2600 : 900; meadow.sparse = !max; resize();
+    shaken = 2; picture.set({ ao: max ? 1 : 0, steps: max ? 56 : 28, samples: max ? 4 : 2 }); debris.room = max ? 12000 : 3500; torrent.room = max ? 2600 : 900; meadow.sparse = !max; resize();
   }
   function setDetail(d: Detail) {
     if (d === quality) return; quality = d; settle();
@@ -1223,7 +1235,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9) });
     sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
   }
-  let last = performance.now(), tick = 0, raf = 0;
+  let last = performance.now(), tick = 0, raf = 0, sunWas = NaN, bitsWere = 0;
   let manual = false, post: (() => void) | null = null;
   function frame(now: number) {
     if (!alive) return;
@@ -1270,6 +1282,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     if (post) post();
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
+    // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
+    { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if (shaken > 0 || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
     if (effects.plain()) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air()); swatches.work();
     renderer.toneMappingExposure = open;
   }
