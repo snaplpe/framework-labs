@@ -475,7 +475,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       o.cm = [...kit.c]; o.J = [...kit.I]; if (kit.spec.car) { o.car = newCar(kind, kit.spec, o.id, o.cm); if (K.paint !== undefined) o.car.paint = K.paint; o.friction = 0.45; o.maxUtil = 0; carShapes(o, o.car, [0, 0, 0]); garage.set(o.car, o); return register(o, pos, quat); } const every = kit.cells.map((q) => { const e = extent(q.s); return { q, e, l: Math.max(e.hi[0] - e.lo[0], e.hi[1] - e.lo[1], e.hi[2] - e.lo[2]), out: false }; });
       // (all that it stands on or sticks out with, and of what lies between only the bigger pieces)
       for (let k = 0; k < 3; k++) { const lo = Math.min(...every.map((x) => x.e.lo[k])), hi = Math.max(...every.map((x) => x.e.hi[k])); for (const x of every) if (x.l > 0.03 && (x.e.lo[k] < lo + (k === 1 ? 0.012 : 0.004) || x.e.hi[k] > hi - 0.004)) x.out = true; }
-      if (kit.spec.solid) { const f = Array.isArray(kit.spec.solid) ? kit.spec.solid : kit.spec.dims, h = [0, 1, 2].map((k) => d[k] / 2 * f[k] / kit.spec.dims[k]) as Vec3; o.shapes.push(shape(() => R.ColliderDesc.cuboid(h[0], h[1], h[2]))); o.feel.push({ c: [0, 0, 0], q: QI, h, exact: true }); every.length = 0; }
+      if (kit.spec.solid) { const f = Array.isArray(kit.spec.solid) ? kit.spec.solid : kit.spec.dims, h = [0, 1, 2].map((k) => d[k] / 2 * f[k] / kit.spec.dims[k]) as Vec3, c = [0, 1, 2].map((k) => (f[3 + k] ?? 0) * d[k] / kit.spec.dims[k]) as Vec3; o.shapes.push(shape(() => R.ColliderDesc.cuboid(h[0], h[1], h[2]), c)); o.feel.push({ c, q: QI, h, exact: true }); every.length = 0; }
       const rest = every.filter((x) => !x.out && x.l > 0.07).sort((a, b) => b.l - a.l), must = every.filter((x) => x.out), big = [...must, ...rest.slice(0, Math.max(8, 30 - must.length))];
       for (const { q, e } of big.length || kit.spec.solid ? big : kit.cells.slice(0, 1).map((q) => ({ q, e: extent(q.s) }))) {
         const pts = new Float32Array(3 * q.s.v.length), h: Vec3 = [(e.hi[0] - e.lo[0]) / 2, (e.hi[1] - e.lo[1]) / 2, (e.hi[2] - e.lo[2]) / 2], c: Vec3 = [...q.c]; q.s.v.forEach((v, i) => pts.set([v[0] - c[0], v[1] - c[1], v[2] - c[2]], 3 * i));
@@ -557,7 +557,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     o.om = [Math.PI ** 2 * Math.sqrt(mat.E * sec.Izz * L / m) / (L * L), Math.PI ** 2 * Math.sqrt(mat.E * sec.Iyy * L / m) / (L * L)];
     o.J = [rl * (sec.Izz + sec.Iyy), 0, 0, 0, m * L * L / 12 + rl * sec.Iyy, -rl * sec.Iyz, 0, -rl * sec.Iyz, m * L * L / 12 + rl * sec.Izz];
     // would it sag two millimetres under its own weight and a kilonewton a metre?
-    chain(o, 5 * (m * G / L + 1000) * L ** 4 / (384 * mat.E * Math.min(sec.Izz, sec.Iyy)) > 0.002 ? clamp(Math.round(L / 0.25), 2, 12) : 1);
+    chain(o, 5 * (m * G / L + 1000) * L ** 4 / (384 * mat.E * sec.Izz) > 0.002 ? clamp(Math.round(L / 0.25), 2, 12) : 1);      // (the way it is meant to lie; should it bend over its other side after all, see `follow`)
     register(o, pos, quat);
     if (vel) { o.body.setLinvel(xyz(vel.lin), true); o.body.setAngvel(xyz(vel.ang), true); }
     return o;
@@ -1369,7 +1369,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function lonePane(o: Chunk) { let m = plates.get(o); if (!m) plates.set(o, (m = panesOf(o.cells))); if (!m.size) return; const inv = qinv(o.wr), g = Array.from(m.values())[0]; for (const c of o.cs) if (c.F > 1e-3) press(g, qrot(inv, c.f), c.other === -3 ? 1 : 3); glassUnder(o, m, 1); }
   // Where a fixing bears on a model and which of its pieces hold it. It stays the same while the two are fixed together, so it is worked out once.
   function gripOf(o: Block | Chunk, l: Link, cells: Cell[], fr: Frame, inv: Quat): Grip {
-    const p = inKit(o, linkPoint(l)), t = qrot(inv, qrot(l.a.wr, l.ta)), q = cross(qrot(inv, qrot(l.a.wr, l.na)), t), ends = kitOf(o)?.spec.solid ? [-0.44, -0.147, 0.147, 0.44] : [-0.46, 0.46], u = l.len > 0.25 ? ends.map((x) => x * l.len) : [0], v = l.wide > 0.25 ? ends.map((x) => x * l.wide) : [0], i = fr.node[nearestCell(cells, p)], x = sub(p, fr.at[i]);
+    const p = inKit(o, linkPoint(l)), t = qrot(inv, qrot(l.a.wr, l.ta)), q = cross(qrot(inv, qrot(l.a.wr, l.na)), t), ends = kitOf(o)?.spec.solid ? [-0.44, -0.147, 0.147, 0.44] : [-0.46, 0.46], u = l.len > 0.25 ? ends.map((x) => x * l.len) : [0], v = l.wide > 0.25 ? ends.map((x) => x * l.wide) : [0], i = fr.node[nearestCell(cells, p)], x = sub(p, fr.at[i]), own = kitOf(o)?.spec.grips;
+    if (own && u.length > 1 && Math.abs(t[0]) > 0.9) { const k = isChunk(o) ? 1 : o.dims[0] / kitOf(o)!.spec.dims[0], at = own.map((g) => (g * k - p[0]) / t[0]).filter((q) => Math.abs(q) < l.len / 2 + 0.08); if (at.length) u.splice(0, u.length, ...at); }      // (where its own brackets are)
     if (u.length * v.length === 1) return { i, x, Ji: [], at: new Float64Array(0) };
     const rs = u.flatMap((x, i) => v.flatMap((y, j): Vec3[] => (u.length === 4 && v.length === 4 && i % 3 && j % 3 ? [] : [add(scale(t, x), scale(q, y))]))), J = [1e-6, 0, 0, 0, 1e-6, 0, 0, 0, 1e-6]; for (const r of rs) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) J[3 * i + j] += (i === j ? dot(r, r) : 0) - r[i] * r[j];
     return { i, x, Ji: Array.from(inv3(J)), at: new Float64Array(rs.flatMap((r) => { const P = add(p, r), n = fr.node[nearestCell(cells, P)]; return [...r, ...sub(P, fr.at[n]), n]; })) };
