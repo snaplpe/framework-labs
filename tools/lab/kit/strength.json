@@ -135,5 +135,18 @@
   "c15_0|c15_1": 2,
   "c15_2|c15_3": 2,
   "c0_3|c0_0": 2
+ },
+ "curtain_bay": {
+  "mid|foot_0": 2,
+  "mid|foot_1": 2,
+  "foot_0|spandrel_0": 2,
+  "foot_1|spandrel_1": 2,
+  "left|foot_0": 2,
+  "right|foot_1": 2
+ },
+ "steel_rail": {
+  "left|top": 1.6,
+  "right|top": 1.6,
+  "top|bars": 1.6
  }
 }
