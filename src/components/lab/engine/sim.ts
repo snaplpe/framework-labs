@@ -991,15 +991,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   // the turn of the cross-section where the member runs at angles (a, b) to the straight
   const turnAt = (a: number, b: number) => qturn([0, -b, a]);
-  // the stretch of a member's length that another part (or the platform) lies along: [middle, length]
-  function lapAlong(m: Member, l: Link): [number, number] {
+  // the stretch of a member's length that another part (or the platform) lies along: [middle, length], and how far the patch the two share reaches across it, [up, sideways]
+  function lapAlong(m: Member, l: Link): [number, number, number, number] {
     // the patch the two share, seen along the member
     const mine = l.a === m, inv = qinv(m.wr), P = qrot(inv, sub(linkPoint(l), m.wp)), t = mine ? l.ta : qrot(inv, qrot(l.a.wr, l.ta)), n = mine ? l.na : qrot(inv, qrot(l.a.wr, l.na)), s = cross(n, t);
-    return [near(m, P[0], P[1], P[2]), Math.abs(t[0]) * l.len + Math.abs(s[0]) * l.wide];
+    const reach = (k: number) => Math.abs(t[k]) * l.len + Math.abs(s[k]) * l.wide; return [near(m, P[0], P[1], P[2]), reach(0), reach(1), reach(2)];
   }
   // the point forces on the member being worked on: where along it, the force in its own axes, and the body it comes from (-9: none)
   const NP = 768, X = new Float64Array(NP), Px = new Float64Array(NP), Py = new Float64Array(NP), Pz = new Float64Array(NP), Ps = new Int32Array(NP), Wx = new Float64Array(NS + 1), Wy = new Float64Array(NS + 1), Wz = new Float64Array(NS + 1);
-  let np = 0; const pt = (x: number, a: number, b: number, c: number, s: number, sy = 0, sz = 0) => { if (np < NP) { X[np] = x; Px[np] = a; Py[np] = b; Pz[np] = c; SPy[np] = sy; SPz[np] = sz; Ps[np++] = s; } };
+  const Qz = new Float64Array(NP), Qy = new Float64Array(NP);      // (and the moment that goes in there as such)
+  let np = 0; const pt = (x: number, a: number, b: number, c: number, s: number, sy = 0, sz = 0) => { if (np < NP) { X[np] = x; Px[np] = a; Py[np] = b; Pz[np] = c; Qz[np] = Qy[np] = 0; SPy[np] = sy; SPz[np] = sz; Ps[np++] = s; } };
   // What a member rests on and hangs from, when there is more than two of it. The assembly is worked out with every part stiff in itself, which shares a load out over all the fixings of a
   // long rail in a straight line, near or far. A slender one bends between them, and the nearest take the most: a beam on springs, each fixing one, loaded with everything there is.
   // What the fixings carry is set right in place. Two unknowns a station (how far, how steep), a band matrix four wide.
@@ -1032,11 +1033,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const c of obj.cs) { const r = sub(c.p, t); pt(near(obj, dot(r, ex), dot(r, ey), dot(r, ez)), dot(c.f, ex), dot(c.f, ey), dot(c.f, ez), c.other); load += c.F; }
     let side = 0; for (let i = 0; i < np; i++) side += Math.hypot(Py[i], Pz[i]);      // what lies on it and what it lies on, but not what is fixed to it: that is held by the assembly
     if (obj.held) { const w = obj.mass * G; pt(obj.grabX, w * ex[1], w * ey[1], w * ez[1], -9); }   // the hand carrying it
-    // fixings: each passes a force and a moment into the member where it is fixed. The moment goes in as a pair of forces at the two ends
-    // of the length the parts overlap, the way a beam built into a wall levers against the near and far edges of its pocket.
-    let runLo = Infinity, runHi = -Infinity, springs = 0; const thin = obj.half[1] < 0.02; if (thin) { bedded.fill(0); bed.fill(0); }
+    // fixings: each passes a force and a moment into the member where it is fixed. Where the two overlap along the member the moment goes in as a pair of forces
+    // at the two ends of that, the way a beam built into a wall levers against the near and far edges of its pocket. Where they meet end on (a wall panel on its
+    // footing) it goes in as such: one edge of the end presses, the other pulls. A patch with something of both shares it by the squares of the two lengths.
+    let runLo = Infinity, runHi = -Infinity, springs = 0; const thin = obj.half[1] < 0.02, slim = obj.links.length > 2 && L > 12 * Math.max(obj.half[1], obj.half[2] * 0.5); if (thin) { bedded.fill(0); bed.fill(0); }
     for (const l of obj.links) {
-      const sg = l.a === obj ? 1 : -1, P = linkPoint(l), r = sub(P, t), lap = lapAlong(obj, l), d = clamp(lap[1], 0.06, L / 2), x = clamp(lap[0], -L / 2 + d / 2, L / 2 - d / 2), F: Vec3 = [sg * l.Fi[0], sg * l.Fi[1], sg * l.Fi[2]];
+      const sg = l.a === obj ? 1 : -1, P = linkPoint(l), r = sub(P, t), lap = lapAlong(obj, l), d = clamp(lap[1], 0.06, L / 2), pz = slim ? 1 : lap[1] * lap[1] / Math.max(lap[1] * lap[1] + lap[2] * lap[2], 1e-9), py = slim ? 1 : lap[1] * lap[1] / Math.max(lap[1] * lap[1] + lap[3] * lap[3], 1e-9), x = clamp(lap[0], -L / 2 + d / 2, L / 2 - d / 2), F: Vec3 = [sg * l.Fi[0], sg * l.Fi[1], sg * l.Fi[2]];
       runLo = Math.min(runLo, x - d / 2); runHi = Math.max(runHi, x + d / 2);
       if (thin && l.b && lap[1] > 0.3) {
         const m = l.a === obj ? l.b : l.a; if (Math.abs(dot(qrot(l.a.wr, l.na), ey)) > 0.9 && m.half[1] > 1.5 * obj.half[1]) {
@@ -1045,15 +1047,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         }
       }
       const fk = (x + L / 2) / dx, k0 = clamp(Math.floor(fk), 0, NS - 1), fr = fk - k0, cx = x + obj.u[k0] + (obj.u[k0 + 1] - obj.u[k0]) * fr, cy = obj.v[k0] + (obj.v[k0 + 1] - obj.v[k0]) * fr, cz = obj.w[k0] + (obj.w[k0 + 1] - obj.w[k0]) * fr;
-      const m = cross([r[0] - cx * ex[0] - cy * ey[0] - cz * ez[0], r[1] - cx * ex[1] - cy * ey[1] - cz * ez[1], r[2] - cx * ex[2] - cy * ey[2] - cz * ez[2]], F), M: Vec3 = [sg * l.Mi[0] + m[0], sg * l.Mi[1] + m[1], sg * l.Mi[2] + m[2]], mz = dot(M, ez) / d, my = dot(M, ey) / d;
+      const m = cross([r[0] - cx * ex[0] - cy * ey[0] - cz * ez[0], r[1] - cx * ex[1] - cy * ey[1] - cz * ez[1], r[2] - cx * ex[2] - cy * ey[2] - cz * ez[2]], F), M: Vec3 = [sg * l.Mi[0] + m[0], sg * l.Mi[1] + m[1], sg * l.Mi[2] + m[2]], mz = pz * dot(M, ez) / d, my = py * dot(M, ey) / d;
       // (the force itself is spread over the length they share too: a wall standing on a slab is held all along its foot;
       // and so is the moment, pressing harder towards one end and pulling harder towards the other)
       const a = dot(F, ex), b = dot(F, ey), c = dot(F, ez); load += len(F);
       const j = l.j, ny = j ? dot(qrot(l.a.wr, l.na), ey) ** 2 : 0, nz = j ? dot(qrot(l.a.wr, l.na), ez) ** 2 : 0, sy = j ? j.kn * ny + j.ks * (1 - ny) : 0, sz = j ? j.kn * nz + j.ks * (1 - nz) : 0; if (j) springs++;
       if (d > 3 * dx) for (const k of [-0.4, -0.2, 0, 0.2, 0.4]) pt(x + k * d, a * 0.2, b * 0.2 + mz * k / 0.4, c * 0.2 - my * k / 0.4, -9, sy * 0.2, sz * 0.2);
       else { pt(x, a, b, c, -9, sy, sz); pt(x + d / 2, 0, mz, -my, -9); pt(x - d / 2, 0, -mz, my, -9); }
+      if (!slim) { pt(x, 0, 0, 0, -9); Qz[np - 1] = (1 - pz) * dot(M, ez); Qy[np - 1] = (py - 1) * dot(M, ey); }
     }
-    if (springs > 2 && !obj.held && L > 12 * Math.max(obj.half[1], obj.half[2] * 0.5)) { onSprings(Py, SPy, L, mat.E * obj.k.e * sec.Izz, xs); onSprings(Pz, SPz, L, mat.E * obj.k.e * sec.Iyy, xs); }
+    if (slim && springs > 2 && !obj.held) { onSprings(Py, SPy, L, mat.E * obj.k.e * sec.Izz, xs); onSprings(Pz, SPz, L, mat.E * obj.k.e * sec.Iyy, xs); }
     // where on the bent member each of them acts: a load that stands to one side of the line of thrust bends it further
     const ft = mat.strength * obj.k.s, fc = (mat.comp ?? mat.strength) * obj.k.s, fv = mat.shear * obj.k.s, Pcr = obj.Pcr * obj.k.e, E = mat.E * obj.k.e;
     const bow = obj.axial < -0.02 * Pcr ? L / 750 : 0;     // nothing is quite straight: a strut starts out a fraction of a per cent off true, towards its weak side
@@ -1061,7 +1064,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     let Fx = 0, Fy = 0, Fz = 0, My1 = 0, Mz1 = 0;
     for (let i = 0; i < np; i++) {
       const f = (X[i] + L / 2) / dx, k = clamp(Math.floor(f), 0, NS - 1), r = clamp(f - k, 0, 1); Xp[i] = X[i] + obj.u[k] + (obj.u[k + 1] - obj.u[k]) * r; Yp[i] = dev[k] + (dev[k + 1] - dev[k]) * r; Zp[i] = dew[k] + (dew[k + 1] - dew[k]) * r;
-      Fx += Px[i]; Fy += Py[i]; Fz += Pz[i]; Mz1 += Py[i] * Xp[i] - Px[i] * Yp[i]; My1 += Pz[i] * Xp[i] - Px[i] * Zp[i];
+      Fx += Px[i]; Fy += Py[i]; Fz += Pz[i]; Mz1 += Py[i] * Xp[i] - Px[i] * Yp[i] + Qz[i]; My1 += Pz[i] * Xp[i] - Px[i] * Zp[i] + Qy[i];
     }
     // weight + inertia as station loads that exactly balance the other forces on a rigid bar (d'Alembert)
     let Sz = 0, Sy = 0; for (let k = 0; k < n; k++) { const wk = k === 0 || k === NS ? dx / 2 : dx, x = xs[k] + obj.u[k]; Sz += wk * (x * x + dev[k] * dev[k]); Sy += wk * (x * x + dew[k] * dew[k]); }
@@ -1109,7 +1112,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     let i = 0, sx = 0, sy0 = 0, sz0 = 0, my0 = 0, mz0 = 0;                 // everything to the left of the station: forces, and their moments about the member's middle
     for (let k = 0; k < n; k++) {
       const x = xs[k];
-      for (; i < np && X[turn[i]] < x; i++) { const p = turn[i]; sx += Px[p]; sy0 += Py[p]; sz0 += Pz[p]; mz0 += Py[p] * Xp[p] - Px[p] * Yp[p]; my0 += Pz[p] * Xp[p] - Px[p] * Zp[p]; }
+      for (; i < np && X[turn[i]] < x; i++) { const p = turn[i]; sx += Px[p]; sy0 += Py[p]; sz0 += Pz[p]; mz0 += Py[p] * Xp[p] - Px[p] * Yp[p] + Qz[p]; my0 += Pz[p] * Xp[p] - Px[p] * Zp[p] + Qy[p]; }
       if (k) { const j = k - 1, xj = xs[j] + obj.u[j]; sx += Wx[j]; sy0 += Wy[j]; sz0 += Wz[j]; mz0 += Wy[j] * xj - Wx[j] * dev[j]; my0 += Wz[j] * xj - Wx[j] * dew[j]; }
       const xk = x + obj.u[k], th = Math.hypot(obj.a[k], obj.b[k]), sn = th > 1e-4 ? Math.sin(th) / th : 1, tx = Math.cos(th), ty = sn * obj.a[k], tz = sn * obj.b[k];
       const mz = thin && bedded[k] ? bed[k] * E * sec.Izz : (sy0 * xk - mz0 - sx * dev[k]) * run, my = (sz0 * xk - my0 - sx * dew[k]) * run, ax = -(sx * tx + sy0 * ty + sz0 * tz), qy = sy0 + ax * ty, qz = sz0 + ax * tz;
