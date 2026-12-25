@@ -149,7 +149,7 @@ def cherry():
         b.disc(0.07,(0.62,0.20,0.26),(0.70,0.25,0.32)); c,n=b.out(); c[...,:3]=c[...,:3]; L.append((c.astype(np.float32),n.astype(np.float32)))
     leaf=T.sprites('LeafSet015',sat=1.0,gain=1.0,tint=(1.0,0.72,0.55))[:2]; broadleaf('cherry',46,L*3+leaf[:1],T.bark('bark_cherry','Bark006',0.9,(0.55,0.46,0.44)),6.6,5.0,1.5,0.27,dict(length=0.42,n=17,leaf=(0.045,0.062),angle=0.9,spread=0.6,stem=0.0045,stalk=(0.16,0.10,0.09),dark=0.80,pitch=0.45,bare=0.04,shoots=7),variants=2,gap=0.090,thick=0.030,size=(0.36,0.58),points=24000,kill=0.42,step=0.18,reach=2.2,lift=0.02,wander=0.18,droop=0.15,thru=1.0,crown=lambda h: np.clip(np.sin(np.pi*np.clip(h,0,1)**0.95),0,1)**0.55*1.0,lump=0.34,skirt=0.05,sheet_px=1500)
 def momiji():                                                 # a Japanese maple, low and layered
-    L=T.sprites('LeafSet025',sat=0.2,gain=1.35,tint=(1.15,0.16,0.10)); L=[l for l in L if l[0].shape[0]>120]; broadleaf('momiji',47,L,T.bark('bark_momiji','Bark011',0.9,(0.62,0.60,0.56)),3.9,2.9,0.9,0.10,dict(length=0.40,n=11,leaf=(0.060,0.085),angle=0.9,spread=0.4),variants=2,gap=0.10,thick=0.016,size=(0.34,0.54),points=17000,kill=0.32,step=0.14,reach=1.7,lift=0.0,thru=1.1,rise=0.65,tip=0.004,crown=lambda h: np.clip(np.sin(np.pi*np.clip(h,0,1)**0.85),0,1)**0.6,least=(0.006,0.016,0.035),sheet_px=1450)
+    L=T.sprites('LeafSet025',sat=0.2,gain=1.22,tint=(1.00,0.20,0.13)); L=[l for l in L if l[0].shape[0]>120]; broadleaf('momiji',47,L,T.bark('bark_momiji','Bark011',0.9,(0.62,0.60,0.56)),3.9,2.9,0.9,0.10,dict(length=0.40,n=11,leaf=(0.060,0.085),angle=0.9,spread=0.4),variants=2,gap=0.10,thick=0.016,size=(0.34,0.54),points=17000,kill=0.32,step=0.14,reach=1.7,lift=0.0,thru=1.1,rise=0.65,tip=0.004,crown=lambda h: np.clip(np.sin(np.pi*np.clip(h,0,1)**0.85),0,1)**0.6,least=(0.006,0.016,0.035),sheet_px=1450)
 def bamboo():
     L=T.sprites('LeafSet013',sat=1.05,gain=1.15,tint=(0.90,1.0,0.55)); L=sorted(L,key=lambda l: float((l[0][...,:3].mean(-1)[l[0][...,3]>0.9]).std()))[:3]; rng=np.random.default_rng(48); sh=T.Sheet(2048); tw=[T.twig(sh,L,rng,1500,0.46,8,(0.11,0.17),0.55,0.25,width=0.44,stalk=(0.40,0.42,0.16),stem=0.0025,shoots=5,curl=0.2,thru=1.0,sangle=0.6) for _ in range(4)]; row=leafrow(sh,L[:6],min(260,2048-sh.y-sh.h-2)); T.save_sheet(sh,'bamboo'); info=dict(leaves=[dict(rect=[round(q/2048,5) for q in r['rect']],aspect=round(r['aspect'],4)) for r in row],hang=0.25)
     from PIL import Image
@@ -174,7 +174,17 @@ def bamboo():
 # ---------- the desert
 def juniper(): L=T.scale_sprigs(6); broadleaf('juniper',51,L,T.bark('bark_juniper','Bark002',0.8,(1.05,0.85,0.70)),3.6,2.0,0.6,0.17,dict(length=0.30,n=14,leaf=(0.075,0.125),angle=0.62,spread=0.45,shoots=8),variants=3,gap=0.085,thick=0.014,size=(0.24,0.40),points=15000,kill=0.24,step=0.12,reach=1.5,wander=0.22,thru=0.25,lump=0.40,skirt=0.6,sheet_px=1700,least=(0.006,0.018,0.04))
 def sage(): L=T.sprites('LeafSet002',sat=0.38,gain=1.10,tint=(1.0,1.0,0.86)); broadleaf('sage',52,L,T.bark('bark_sage','Bark002',0.4,(0.95,0.85,0.75)),0.82,0.62,0.05,0.020,dict(length=0.17,n=8,leaf=(0.035,0.055),angle=0.6,spread=0.35,shoots=5),variants=2,gap=0.045,thick=0.008,size=(0.12,0.21),points=9000,kill=0.105,step=0.05,reach=0.6,tip=0.0022,thru=0.4,lump=0.25,skirt=0.9,lowest=0.02,sheet_px=2300,least=(0.0028,0.006,0.010),k=0.08)
-def azalea(): L=T.sprites('LeafSet002',sat=1.0,gain=0.82,tint=(0.88,1.0,0.68)); broadleaf('azalea',53,L,T.bark('bark_azalea','Bark003',0.4,(0.8,0.75,0.7)),0.95,0.95,0.05,0.022,dict(length=0.17,n=10,leaf=(0.040,0.060),angle=0.7,spread=0.35,shoots=6),variants=2,gap=0.040,thick=0.008,size=(0.12,0.19),points=14000,kill=0.10,step=0.05,reach=0.6,tip=0.0022,lump=0.06,skirt=1.0,lowest=0.02,sheet_px=2300,least=(0.0028,0.006,0.010),k=0.10,crown=lambda h: np.sqrt(np.clip(1-h**2.4,0,1)))
+def azalea():                                                 # clipped round, and so full of flowers that the leaves hardly show
+    import flowers as FL; rng=np.random.default_rng(9)
+    for name,c0,c1,seed in (('azalea',(0.60,0.055,0.27),(0.86,0.22,0.47),53),('azalea_pale',(0.86,0.48,0.62),(0.95,0.84,0.88),54)):
+        L=[]
+        for i in range(5):
+            b=FL.Bloom(); t=rng.uniform(0,6.28); g=rng.uniform(0.92,1.05); a0,a1=np.array(c0)*g,np.clip(np.array(c1)*g,0,0.98)
+            for j in range(5): b.petal(t+(j+rng.normal(0,0.05))*2*np.pi/5,0.02,rng.uniform(0.86,0.98),0.34,a0,a1,notch=0.03,tip=1.35,cup=1.0,vein=0.10,seed=i*5+j)
+            for j in range(9): a=t+rng.uniform(-0.5,0.5); r=rng.uniform(0.25,0.62); q=np.hypot(FL.X-r*np.cos(a),FL.Y-r*np.sin(a))/0.024; b.over(np.array(c0)*0.72,FL.ss(1,0.6,q),b.n)
+            b.disc(0.05,np.array(c0)*0.8,np.array(c0)); c,n=b.out(); L.append((c.astype(np.float32),n.astype(np.float32)))
+        leaf=T.sprites('LeafSet002',sat=1.0,gain=0.82,tint=(0.88,1.0,0.68))[:2]
+        broadleaf(name,seed,L+L[:3]+leaf,T.bark('bark_azalea','Bark003',0.4,(0.8,0.75,0.7)),0.95,0.95,0.05,0.022,dict(length=0.17,n=15,leaf=(0.040,0.056),angle=0.8,spread=0.55,shoots=6),variants=2,gap=0.040,thick=0.008,size=(0.12,0.19),points=14000,kill=0.10,step=0.05,reach=0.6,tip=0.0022,lump=0.06,skirt=1.0,lowest=0.02,sheet_px=2300,least=(0.0028,0.006,0.010),k=0.10,crown=lambda h: np.sqrt(np.clip(1-h**2.4,0,1)))
 ALL=dict(oak=oak,palm=palm,bush=bush,jungle=jungle,hedge=hedge,beech=beech,poplar=poplar,maples=maples,birch=birch,spruce=spruce,spruce_snow=spruce_snow,garden_pine=garden_pine,cherry=cherry,momiji=momiji,bamboo=bamboo,juniper=juniper,sage=sage,azalea=azalea)
 if __name__=='__main__':
     import traceback

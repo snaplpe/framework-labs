@@ -6,7 +6,8 @@ export const PLACES: PlaceCard[] = [{ id: 'hill', name: 'The hill', line: 'Open 
   { id: 'alps', name: 'The mountains', line: 'Deep snow above an alpine valley', tries: ['Draw in the snow.', 'Turn the snowfall up.'] },
   { id: 'canyon', name: 'The red desert', line: 'Buttes, sage and a stone arch', tries: ['Draw in the sand.', 'Turn the wind up.'] },
   { id: 'lake', name: 'The lake', line: 'Autumn woods round a still lake', tries: ['Touch the water.', 'Whirl up the leaves.'] },
-  { id: 'garden', name: 'The garden', line: 'Cherry blossom, a pond and a tea house', tries: ['Rake the gravel.', 'Feed the carp.'] }];
+  { id: 'garden', name: 'The garden', line: 'Cherry blossom, a pond and a tea house', tries: ['Rake the gravel.', 'Feed the carp.'] },
+  { id: 'fire', name: 'Iceland', line: 'A volcano, a geyser and northern lights', tries: ['Set off the geyser.', 'Draw in the black sand.'] }];
 export async function loadPlace(id: string): Promise<PlaceKind> {
   switch (id) {
     case 'hill': return (await import('./hill')).default;
@@ -15,6 +16,7 @@ export async function loadPlace(id: string): Promise<PlaceKind> {
     case 'canyon': return (await import('./canyon')).default;
     case 'lake': return (await import('./lake')).default;
     case 'garden': return (await import('./garden')).default;
+    case 'fire': return (await import('./fire')).default;
     default: throw new Error(`no place called ${id}`);
   }
 }

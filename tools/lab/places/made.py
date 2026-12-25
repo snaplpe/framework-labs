@@ -386,8 +386,54 @@ def step(seed):
     return f
 def woodrake():
     b=Bag(); b.add('ash',cyl(0.015,1.75,n=14).rot('x',90).move(0,0.02,0.87),box((0.62,0.045,0.05),0.006,2).move(0,0.0,0),*[cyl(0.0085,0.11,r2=0.005,n=8).rot('x',180).move(x,-0.06,0) for x in np.linspace(-0.28,0.28,8)]); return b
+# ---------- the land of fire
+FIN.update(basalt=S('granite_broken',0x6d6a69,1.15,0.3,gain=0.62),tarred=S('timber',0x3b3735,1.15,0.35,gain=0.38),trim=S('satin',0xf3f1ea,1.0,0.4),slate2=S('timber',0x55514e,1.2,0.3,gain=0.42),walk=S('timber',0xb3a48f,1.2,0.2,gain=0.8))
+def columns(seed):
+    """a stretch of cliff, 9.6 m wide and 33 m high, that cooled into six-sided columns"""
+    def f():
+        b=Bag(); r=np.random.default_rng(seed); W,H=9.6,33.0; R=0.56; dx=R*1.72; dz=R*1.49; nx=int(W/dx)+1; ms=[]; big=noise(np.stack([np.linspace(0,3,nx*4+8),np.zeros(nx*4+8),np.zeros(nx*4+8)],1),1.3,seed,2)
+        for k in range(4 if L.Q else 3):
+            for i in range(-1,nx+1):
+                x=-W/2+(i+0.5*(k%2))*dx; z=1.2-k*dz+1.1*big[(i+nx)%len(big)]; hh=[r.uniform(0.0,0.10)+0.05*max(0,big[(i*2)%len(big)]),r.uniform(0.02,0.42)**1.6 if r.random()<0.5 else 0.0,r.uniform(0.70,0.97),r.uniform(0.965,1.0)][k]*H if k<3 else H*r.uniform(0.975,1.005)
+                if k==0: hh=H*(0.04+0.22*r.random()**2)
+                if k==1: hh=H*(0.10+0.62*r.random()**1.5) if r.random()<0.45 else H*r.uniform(0.86,0.96)
+                if k==2: hh=H*r.uniform(0.93,0.99)
+                n=max(2,int(hh/3.2)) if L.Q else 1; ys=np.linspace(0,hh,n+1); pr=[(0,-1.5)]+[(R*0.985,-1.5)]; q0=R*0.985
+                for j,y in enumerate(ys[1:]): q1=R*(0.965+0.045*r.random()); pr+=[(q0,y-0.05),(q0-0.045,y-0.02),(q1-0.045,y+0.005),(q1,y+0.03)] if (L.Q and j<n-1) else [(q0,y)]; q0=q1
+                pr+=[(0,hh+r.uniform(-0.06,0.10))]; m=lathe(pr,6,20).rot('y',30+r.normal(0,2.5)).rot('z',r.normal(0,0.35)).rot('x',r.normal(0,0.35)).move(x+r.normal(0,0.02),0,z+r.normal(0,0.03)); ms.append(m.tex(0.55,0,(r.random()*3,r.random()*3)))
+        b.add('basalt',*ms); return b
+    return f
+def basaltblock(seed):
+    def f(): b=Bag(); r=np.random.default_rng(seed); b.add('basalt',*[lathe([(0,-h/2),(0.52,-h/2),(0.55,-h/2+0.05),(0.54,h/2-0.06),(0.50,h/2),(0,h/2+0.05)],6,20).rot('z',90+r.normal(0,8)).rot('y',r.uniform(-25,25)).move(x,0.42+y,z).tex(0.55,0,tuple(r.random(2)*3)) for h,x,y,z in ((r.uniform(1.4,2.2),0,0,0),(r.uniform(0.8,1.3),r.uniform(0.5,1.0),0,r.uniform(0.9,1.1)),(r.uniform(0.9,1.4),-0.2,0.78,0.45))]); return b
+    return f
+def church():
+    """a small black church of tarred boards with white windows, as they stand on that coast"""
+    b=Bag(); r=np.random.default_rng(27); W,D,F,H=5.3,8.6,0.45,2.9; pitch=1.12; top=F+H+pitch*W/2; b.add('fieldstone',box((W+0.24,F+0.5,D+0.24),0.03,2).move(0,F/2-0.25,0))
+    def boards(w,y0,y1f,put_,cut=()):                      # upright boards with a lath over each joint
+        x=-w/2
+        while x<w/2-0.02:
+            q=min(0.205,w/2-x); xm=x+q/2; y1=y1f(xm); segs=[(y0,y1)]
+            for cx,cw,cy0,cy1 in cut: segs=[g for a,c in segs for g in ((a,min(c,cy0)),(max(a,cy1),c)) if g[1]-g[0]>0.02] if abs(xm-cx)<cw/2+q/2-0.03 else segs
+            b.add('tarred',*[put_(box((q-0.006,c-a,0.028),0.003,1).move(xm,(a+c)/2,0)).tex(1,0,(r.random()*2,r.random())) for a,c in segs],*([put_(box((0.042,y1f(x)-y0,0.018),0.003,0 if not L.Q else 1).move(x,(y0+y1f(x))/2,0.022)) for _ in (0,)] if not any(abs(x-cx)<cw/2 for cx,cw,_,_ in cut) else [])); x+=q
+    wins=[(z,0.86,F+0.95,F+2.35) for z in (-2.7,0.0,2.7)]; gable=lambda x: F+H+pitch*(W/2-abs(x))
+    for s_ in (-1,1): boards(D,F,lambda x: F+H,(lambda m,s_=s_: m.rot('y',90*s_).move(s_*W/2,0,0)),[(z*(-s_),w,a,c) for z,w,a,c in wins])
+    boards(W,F,gable,lambda m: m.rot('y',180).move(0,0,-D/2),[(0,0.0001,0,0)]); boards(W,F,gable,lambda m: m.move(0,0,D/2),[(0,1.25,F,F+2.25)])
+    def window(put_,w=0.86,h=1.40): hw=w/2; b.add('pane',put_(box((w-0.05,h-0.04,0.010),0.001,1).move(0,0,-0.03))); b.add('trim',*[put_(m) for m in [box((0.10,h+0.16,0.07),0.006,2).move(q*(hw+0.02),0,0.012) for q in (-1,1)]+[box((w+0.24,0.11,0.09),0.006,2).move(0,q*(h/2+0.03),0.014) for q in (-1,1)]+[box((0.032,h,0.032),0.003,1)]+[box((w,0.032,0.032),0.003,1).move(0,q*h,0) for q in (-0.17,0.17)]+[plate([(-hw-0.16,0),(hw+0.16,0),(0,0.26)],0.05,bevel=0.004,axis='z').move(0,h/2+0.08,0.02)]])
+    for s_ in (-1,1): [window(lambda m,z=z,s_=s_: m.rot('y',90*s_).move(s_*(W/2+0.012),F+1.65,z)) for z,*_ in wins]
+    ang=math.degrees(math.atan(pitch)); ln=(W/2+0.22)/math.cos(math.radians(ang)); ov=0.26
+    for s_ in (-1,1):
+        put_=lambda m,s_=s_: m.rot('z',-s_*ang).move(0,top+0.05,0); b.add('slate2',put_(box((ln,0.04,D+2*ov),0.004,1).move(s_*ln/2,0,0))); nr=int(ln/0.21) if L.Q else 4; b.add('slate2',*[put_(box((0.26 if L.Q else ln/4,0.016,D+2*ov-0.02),0.002,1).rot('z',s_*2.6).move(s_*(ln-0.12-(ln/nr)*i),0.030,0).tex(1,0,(0,i*0.23))) for i in range(nr)]); b.add('trim',*[put_(box((ln+0.02,0.17,0.035),0.004,1).move(s_*ln/2,-0.03,q*(D/2+ov))) for q in (-1,1)])
+    b.add('trim',*[box((0.13,H+0.1,0.13),0.008,2).move(sx*(W/2+0.01),F+H/2,sz*(D/2+0.01)) for sx in (-1,1) for sz in (-1,1)],box((0.12,2.30,0.10),0.006,2).move(-0.66,F+1.14,D/2+0.02),box((0.12,2.30,0.10),0.006,2).move(0.66,F+1.14,D/2+0.02),box((1.56,0.13,0.12),0.006,2).move(0,F+2.32,D/2+0.025),*[box((0.585,2.18,0.05),0.006,2).move(q*0.30,F+1.10,D/2-0.02) for q in (-1,1)],*[box((0.36,0.72,0.03),0.010,2).move(q*0.30,F+y,D/2+0.02) for q in (-1,1) for y in (0.52,1.52)]); b.add('brass',ball(0.034,16).move(0.09,F+1.05,D/2+0.045)); b.add('fieldstone',*[box((1.9-0.0*i,0.16,0.42),0.02,2).move(0,0.07+0.16*i,D/2+0.75-0.36*i) for i in range(3)])
+    tw,ty,th=1.75,top-0.95,2.05; tz=D/2-1.15; b.add('tarred',*[box((tw,th,0.04),0.004,1).rot('y',a).move(tw/2*math.sin(math.radians(a)),ty+th/2,tz+tw/2*math.cos(math.radians(a))) for a in (0,90,180,270)]); b.add('trim',*[box((0.11,th+0.04,0.11),0.006,2).move(sx*tw/2,ty+th/2,tz+sz*tw/2) for sx in (-1,1) for sz in (-1,1)],box((tw+0.34,0.12,tw+0.34),0.02,2).move(0,ty+th+0.03,tz),*[plate([(-0.32,0),(0.32,0),(0.32,0.72),(0.22,0.92),(0,1.00),(-0.22,0.92),(-0.32,0.72)],0.05,bevel=0.004,axis='z').rot('y',a).move((tw/2+0.02)*math.sin(math.radians(a)),ty+0.68,tz+(tw/2+0.02)*math.cos(math.radians(a))) for a in (0,90,270)]); b.add('char',*[box((0.46,0.055,0.03),0.004,1).rot('x',28).rot('y',a).move((tw/2+0.055)*math.sin(math.radians(a)),ty+0.80+0.10*k,tz+(tw/2+0.055)*math.cos(math.radians(a))) for a in (0,90,270) for k in range(8)])
+    ap=2.6; P=[(-tw/2-0.13,ty+th+0.08),(tw/2+0.13,ty+th+0.08)]; e=tw/2+0.15; v=np.array([(-e,0,-e),(e,0,-e),(e,0,e),(-e,0,e),(0,ap,0)],float)+np.array([0,ty+th+0.08,tz]); b.add('slate2',shade(v,np.array([(0,4,1),(1,4,2),(2,4,3),(3,4,0)]),10)); b.add('brass',ball(0.075,18).move(0,ty+th+0.08+ap+0.02,tz),box((0.042,0.78,0.030),0.004,1).move(0,ty+th+0.08+ap+0.44,tz),box((0.40,0.042,0.030),0.004,1).move(0,ty+th+0.08+ap+0.56,tz)); return b
+def boardwalk():
+    b=Bag(); r=np.random.default_rng(5); b.add('walk',*[box((0.138,0.036,1.30),0.004,1).move(-1.5+0.15*(i+0.5),0.20+r.normal(0,0.0015),r.normal(0,0.008)).tex(1,0,(r.random()*2,r.random())) for i in range(20)],*[box((3.0,0.12,0.06),0.005,1).move(0,0.12,z) for z in (-0.48,0.48)],*[box((0.10,0.55,0.10),0.006,1).move(x,-0.10,z) for x in (-1.2,1.2) for z in (-0.48,0.48)]); return b
+def cairn():
+    b=Bag(); r=np.random.default_rng(12); y=0.0; w=0.95
+    while y<1.75: h=r.uniform(0.16,0.26)*(1.1-0.35*y/1.75); n=max(1,int(w/0.42)); b.add('basalt',*[rock(r,(w/n*r.uniform(1.0,1.2) if n>1 else w,h*1.15,w/n*r.uniform(1.0,1.2) if n>1 else w*0.85),0).move((i-(n-1)/2)*w/n+r.normal(0,0.02),y+h/2,(k-(n-1)/2)*w/n+r.normal(0,0.02)).tex(1,0,tuple(r.random(2)*2)) for i in range(n) for k in range(n)]); y+=h*0.92; w*=0.86
+    return b
 FIN['fieldstone']=S('granite_broken',0xa39d90,1.1,0.25); FIN['fieldstone2']=S('sandstone_broken',0xb0a288,1.1,0.25)
 FIN['star']=S('leather',0xe0632a,1.1,0.4)
-ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench,woodpile=woodpile,snowman=snowman,sled=sled,skis=skis,lantern=lantern,hut=hut(True),cabin=hut(False),signpost=signpost,windpump=windpump,pumpwheel=pumpwheel,tank=tank,wirefence=wirefence,cartwheel=cartwheel,skull=skull,tumbleweed=tumbleweed,adirondack=adirondack,campfire=campfire,canoe=canoe,reeds=reeds,duck=duck(False),duckhen=duck(True),logpile=lambda: woodpile(False),toro=toro,yukimi=yukimi,archbridge=archbridge,wallbay=wallbay,teahouse=teahouse,torii=torii,bamboofence=bamboofence,basin=basin,shishiframe=shishiframe,shishitube=shishitube,step1=step(41),step2=step(42),step3=step(43),woodrake=woodrake)
+ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench,woodpile=woodpile,snowman=snowman,sled=sled,skis=skis,lantern=lantern,hut=hut(True),cabin=hut(False),signpost=signpost,windpump=windpump,pumpwheel=pumpwheel,tank=tank,wirefence=wirefence,cartwheel=cartwheel,skull=skull,tumbleweed=tumbleweed,adirondack=adirondack,campfire=campfire,canoe=canoe,reeds=reeds,duck=duck(False),duckhen=duck(True),logpile=lambda: woodpile(False),toro=toro,yukimi=yukimi,archbridge=archbridge,wallbay=wallbay,teahouse=teahouse,torii=torii,bamboofence=bamboofence,basin=basin,shishiframe=shishiframe,shishitube=shishitube,step1=step(41),step2=step(42),step3=step(43),woodrake=woodrake,columns1=columns(61),columns2=columns(62),columns3=columns(63),basaltblock1=basaltblock(5),basaltblock2=basaltblock(6),church=church,boardwalk=boardwalk,cairn=cairn)
 if __name__=='__main__':
     for n in sys.argv[1:] or list(ALL): put(n,ALL[n])
