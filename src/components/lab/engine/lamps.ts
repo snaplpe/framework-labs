@@ -9,7 +9,7 @@ type T3 = typeof THREE_NS;
 interface Bulb { o: Part; p: Vec3; w: number; indoors: boolean }       // w: how strong
 export interface Lamps { on: boolean; update(night: number, sim: Sim, camera: THREE_NS.Camera, stirred: boolean): void; bulbs: { x: number; y: number; z: number; w: number }[]; dispose(): void }
 // how strong each of them is; the rest go by how much of them shines
-const POWER: Record<string, number> = { floor_lamp: 1.5, wall_light: 0.9, lamp_post: 2.4, bedside: 0.7, porch_post: 0.24, fireplace: 1.1 };
+const POWER: Record<string, number> = { floor_lamp: 1.5, wall_light: 0.9, lamp_post: 2.4, bedside: 0.7, porch_post: 0.24, fireplace: 1.1, strip_light: 1.3 };
 export function createLamps(THREE: T3, scene: THREE_NS.Scene, kits: KitView, max: () => boolean): Lamps {
   const make = (far: number) => { const l = new THREE.PointLight(new THREE.Color(1.0, 0.70, 0.40), 0, far, 2); l.visible = false; l.position.set(0, -50, 0); scene.add(l); return l; }, keys = [make(14), make(14)], small = [make(7), make(7), make(7), make(7)], all = [...keys, ...small];
   for (const l of keys) { l.castShadow = true; l.shadow.mapSize.set(512, 512); l.shadow.camera.near = 0.12; l.shadow.camera.far = 14; l.shadow.bias = -0.004; l.shadow.normalBias = 0.02; l.shadow.radius = 3; l.shadow.autoUpdate = false; }

@@ -91,7 +91,7 @@ def gable_apex(K):
     t = math.tan(math.radians(32)); w = 0.31; h = 0.46; p = [(-w, h - w * t - 0.10), (-w + 0.05, h - w * t - 0.17), (-0.05, 0.0), (0.05, 0.0), (w - 0.05, h - w * t - 0.17), (w, h - w * t - 0.10), (w, h - w * t), (0, h), (-w, h - w * t)]; b = K.p('board', 'timber', 1.7); b.add(L.boxmap(plate(p, 0.024, bevel=0.0025, axis='z'), 1).move(0, 0, -0.013), 'char_wood')
     q = [(-0.17, h - 0.17 * t - 0.055), (0.0, h - 0.055), (0.17, h - 0.17 * t - 0.055), (0.03, 0.10), (-0.03, 0.10)]; b.add(L.boxmap(plate(q, 0.018, bevel=0.004, axis='z'), 1).move(0, 0, 0.008), 'char_wood', False); b.add(lathe([(0.0, 0.0), (0.016, 0.001), (0.018, 0.004), (0.012, 0.008), (0, 0.009)], 28).rot('x', 90).move(0, 0.235, 0.0165) if L.Q else None, 'galv', False)
 
-@kit('swan_neck', (0.079, 0.60, 0.583), carry=1500, floats=1, label='Swan neck', made='PVC bends from a gutter to its downpipe')
+@kit('swan_neck', (0.079, 0.60, 0.583), carry=1500, floats=1, label='Swan neck', made='PVC bends from a gutter to its downpipe', rigid=[[[-.0395, .0395]], [[-.30, -.22], [.22, .30]], [[-.2915, -.205], [.205, .2915]]])
 def swan_neck(K):
     """From the outlet under the gutter, in and down to the pipe on the wall. The wall is behind it (-z)."""
     g = K.p('pipe', 'pvc', 0.95); r = 0.034; y1, z1 = 0.60, 0.252; z0 = -0.252; P = [(0, y1, z1), (0, 0.535, z1), (0, 0.06 + 0.0, z0), (0, 0.0, z0)]; path = smooth(P, 0.085, 10); g.add(tube(path, r, 30), 'plastic_black')

@@ -29,6 +29,7 @@ const HEAD: P2[] = [[0, 0.036], [0.022, 0.036], [0.0225, 0.030], ...round(0.0225
 const NODES = 0.3347, NODE0 = 0.225;                         // as they are painted on the map of the culm
 const socket = (w: number, h: number): P2[] => [[-w / 2 - 0.0015, 0], [-w / 2, h * 0.85], [-w / 2 + 0.002, h], [w / 2 - 0.002, h], [w / 2, h * 0.85], [w / 2 + 0.0015, 0]];
 
+export const BOARDS = (sz: number) => Math.max(1, Math.round(10 * sz));      // how many boards there are on a wall panel, by its width
 export const FORMS: Record<string, Form> = {
   rebar: {                                                   // two ribs along it, and slanting ones across both halves, 10 mm apart
     outline: (o) => ring(20, radius(o)), rings: (L) => range(0, L, 0.00165),
@@ -60,7 +61,7 @@ export const FORMS: Record<string, Form> = {
   ridge: { bands: (L) => range(0, L, 0.45).slice(1, -1).map((at) => ({ at, shape: [[-0.03, 0], [-0.029, 0.006], [-0.024, 0.0085], [0.012, 0.0075], [0.014, 0]] })) },
   ridge_clay: { bands: (L) => Array.from({ length: Math.max(1, Math.round(L / 0.45)) }, (_, i) => ({ at: 0.026 + i * L / Math.max(1, Math.round(L / 0.45)), shape: [[-0.025, 0], [-0.024, 0.006], [-0.019, 0.009], [0.014, 0.008], [0.018, 0.0055], [0.02, 0]] })), bed: [[0.1005, -0.040], [0.0925, -0.062], [0.0905, -0.085], [0.0935, -0.112]] },      // (a long run is a row of them, each over the end of the next)
   wall_clad: {                                               // ten boards with a shadow gap between them
-    outline: (o, [sy, sz]) => { const y = Math.max(...o.map((p) => p[0])), z1 = Math.max(...o.map((p) => p[1])), out: P2[] = [], n = 10, w = 2 * z1 / n, g = 0.0035 * sz, d = 0.011 * sy, e = 0.0015; for (let i = 0; i < n; i++) { const a = -z1 + i * w, b = a + w; out.push([y - d, i ? a + 1e-5 : a], ...(i ? [[y - d, a + g] as P2] : []), [y - e, a + g], [y, a + g + e], [y, b - g - e], [y - e, b - g], [y - d, b - g]); } out.push([y - d, z1], [-y, z1], [-y, -z1]); return out.filter((p, i) => { const q = out[(i + 1) % out.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 2e-5; }); },
+    outline: (o, [sy, sz]) => { const y = Math.max(...o.map((p) => p[0])), z1 = Math.max(...o.map((p) => p[1])), out: P2[] = [], n = BOARDS(sz), w = 2 * z1 / n, g = 0.0035, d = 0.011 * sy, e = 0.0015; for (let i = 0; i < n; i++) { const a = -z1 + i * w, b = a + w; out.push([y - d, i ? a + 1e-5 : a], ...(i ? [[y - d, a + g] as P2] : []), [y - e, a + g], [y, a + g + e], [y, b - g - e], [y - e, b - g], [y - d, b - g]); } out.push([y - d, z1], [-y, z1], [-y, -z1]); return out.filter((p, i) => { const q = out[(i + 1) % out.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 2e-5; }); },
   },
   wall_brick: { outline: (o, [sy]) => { const y = Math.max(...o.map((p) => p[0])), d = 0.006 * sy; return o.map((p) => (p[0] > y - 1e-4 ? [p[0] - d, p[1]] : p)); }, bond: 'brickwork' },
   plinth: { outline: (o, [, sz]) => { const y0 = Math.min(...o.map((p) => p[0])), z = Math.max(...o.filter((p) => p[0] < y0 + 0.01).map((p) => p[1])); return o.map((p) => (Math.abs(p[1] - z) < 1e-4 ? [p[0], p[1] - 0.006 * sz] : p)); }, bond: 'brickwork', along: 0.225 },

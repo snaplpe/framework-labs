@@ -3,6 +3,7 @@
 import type * as THREE_NS from 'three';
 import { LIT, NOISE, OUT } from './glsl';
 import { HAZE, type Air, type Uniforms } from './air';
+import { packerOf } from '../../engine/pack';
 
 type T3 = typeof THREE_NS;
 export interface HeightInfo { n: number; size: number; lo: number; hi: number }
@@ -21,14 +22,14 @@ export async function things(url: string, ix: Record<string, [number, number]>):
 export async function chart(THREE: T3, url: string): Promise<THREE_NS.Texture> { const t = await new THREE.TextureLoader().loadAsync(url); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t; }
 /** A stack of pictures for the graphics card, filled as they arrive. */
 export function stack(THREE: T3, renderer: THREE_NS.WebGLRenderer, urls: string[], size: number, srgb: boolean): { texture: THREE_NS.Texture; ready: Promise<void>; dispose(): void } {
-  const gl = renderer.getContext() as WebGL2RenderingContext, id = gl.createTexture()!, t = new THREE.DataArrayTexture(null as never, size, size, urls.length), levels = Math.floor(Math.log2(size)) + 1, p = renderer.properties.get(t) as { __webglTexture: WebGLTexture; __webglInit: boolean }; p.__webglTexture = id; p.__webglInit = true; let dead = false;
-  const bind = () => renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, id); bind(); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, size, size, urls.length); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  const gl = renderer.getContext() as WebGL2RenderingContext, id = gl.createTexture()!, t = new THREE.DataArrayTexture(null as never, size, size, urls.length), levels = Math.floor(Math.log2(size)) + 1, p = renderer.properties.get(t) as { __webglTexture: WebGLTexture; __webglInit: boolean }; p.__webglTexture = id; p.__webglInit = true; let dead = false; const packer = packerOf(renderer);
+  const bind = () => renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, id); bind(); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, packer ? packer.format(srgb) : srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, size, size, urls.length); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
   const x = gl.getExtension('EXT_texture_filter_anisotropic'); if (x) gl.texParameterf(gl.TEXTURE_2D_ARRAY, x.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, renderer.capabilities.getMaxAnisotropy())); renderer.state.unbindTexture();
   const one = async (u: string, k: number) => {
     const b = await createImageBitmap(await (await fetch(u)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none', imageOrientation: 'flipY' }); if (dead) return b.close();
-    renderer.state.activeTexture(gl.TEXTURE0); bind(); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, k, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); b.close();
+    renderer.state.activeTexture(gl.TEXTURE0); bind(); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); if (packer) packer.layer(b, size, levels, srgb, id, k); else gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, k, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); b.close();
   };
-  const ready = (async () => { for (let i = 0; i < urls.length; i += 3) await Promise.all(urls.slice(i, i + 3).map((u, k) => one(u, i + k))); if (dead) return; bind(); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); renderer.state.unbindTexture(); })();
+  const ready = (async () => { for (let i = 0; i < urls.length; i += 3) await Promise.all(urls.slice(i, i + 3).map((u, k) => one(u, i + k))); if (dead || packer) return; bind(); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); renderer.state.unbindTexture(); })();
   return { texture: t, ready, dispose() { dead = true; gl.deleteTexture(id); } };
 }
 
