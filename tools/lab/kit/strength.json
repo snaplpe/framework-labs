@@ -142,7 +142,21 @@
   "foot_0|spandrel_0": 2,
   "foot_1|spandrel_1": 2,
   "left|foot_0": 2,
-  "right|foot_1": 2
+  "right|foot_1": 2,
+  "left|pane_0": 1.7,
+  "left|pane_1": 1.7,
+  "mid|pane_0": 1.7,
+  "mid|pane_1": 1.7,
+  "right|pane_0": 1.7,
+  "right|pane_1": 1.7,
+  "rail_0|pane_0": 1.7,
+  "rail_0|pane_1": 1.7,
+  "rail_1|pane_0": 1.7,
+  "rail_1|pane_1": 1.7,
+  "head_0|pane_0": 1.7,
+  "head_0|pane_1": 1.7,
+  "head_1|pane_0": 1.7,
+  "head_1|pane_1": 1.7
  },
  "steel_rail": {
   "left|top": 1.6,

@@ -42,12 +42,14 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
   let quality: Quality = 'max'; const models = new Map<string, Model>(), raws = new Map<string, ArrayBuffer>(), asked = new Set<string>(), geos = new Map<string, KitGeo>(), mats = new Map<string, THREE_NS.Material>(), clock = { value: 0 };
 
   // ---------- models ----------
+  let under = 0; const slips = new Map<string, number>();            // how many are on their way; how often one has failed to come
   async function fetchModel(name: string, q: Quality) {
-    const id = `${name}|${q}`; if (asked.has(id)) return; asked.add(id);
+    const id = `${name}|${q}`; if (asked.has(id)) return; asked.add(id); under++;
     try {
       const [raw] = await Promise.all([fetch(`/models/lab/${q}/${name}.bin`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }), MeshoptDecoder.ready]);
       raws.set(id, raw); models.set(id, unpack(raw)); geos.forEach((g, k) => { if (k.startsWith(`${name}|`) && g.q !== q) geos.delete(k); }); env.ready(name);
-    } catch (e) { console.warn('3D Lab: no model', name, q, e); }
+    } catch (e) { const n = (slips.get(id) ?? 0) + 1; slips.set(id, n); if (n < 4) setTimeout(() => { if (!models.has(id)) { asked.delete(id); void fetchModel(name, q); } }, 900 * n * n); else console.warn('3D Lab: no model', name, q, e); }      // (the connection dropped it: once more, a little later)
+    finally { under--; }
   }
   type Head = { dims: Vec3; reach: Vec3; uv: number; nv: number; nt: number; ranges: [string, number, number, number][]; vb: number; ib: number };
   const headOf = (raw: ArrayBuffer) => JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, new DataView(raw).getUint32(0, true)))) as Head;
@@ -106,7 +108,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
   const loader = new THREE.TextureLoader(), maps = new Map<string, THREE_NS.Texture>();
   // (until a map has come in there is a dab of its average colour in its place)
   const dab = (c: number) => { const e = document.createElement('canvas'); e.width = e.height = 1; const g = e.getContext('2d')!; g.fillStyle = `#${c.toString(16).padStart(6, '0')}`; g.fillRect(0, 0, 1, 1); return e; };
-  const map = (name: string, kind: 'color' | 'normal' | 'orm', use: (t: THREE_NS.Texture) => void) => { const url = `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${kind}.webp`; let t = maps.get(url); if (!t) { const made = (t = new THREE.Texture(dab(kind === 'color' ? TEXTURES[name]?.tint ?? 0xcccccc : kind === 'normal' ? 0x8080ff : 0xffd000))); made.needsUpdate = true; loader.load(url, (n) => { made.dispose(); made.image = n.image; made.needsUpdate = true; }); t.wrapS = t.wrapT = TEXTURES[name]?.once ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.anisotropy = env.aniso; if (kind === 'color') t.colorSpace = THREE.SRGBColorSpace; maps.set(url, t); } use(t); };
+  const map = (name: string, kind: 'color' | 'normal' | 'orm', use: (t: THREE_NS.Texture) => void) => { const url = `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${kind}.webp`; let t = maps.get(url); if (!t) { const made = (t = new THREE.Texture(dab(kind === 'color' ? TEXTURES[name]?.tint ?? 0xcccccc : kind === 'normal' ? 0x8080ff : 0xffd000))); made.needsUpdate = true; under++; loader.load(url, (n) => { under--; made.dispose(); made.image = n.image; made.needsUpdate = true; }, undefined, () => { under--; }); t.wrapS = t.wrapT = TEXTURES[name]?.once ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.anisotropy = env.aniso; if (kind === 'color') t.colorSpace = THREE.SRGBColorSpace; maps.set(url, t); } use(t); };
   const HEAD = 'varying vec4 vTint; varying vec4 vSurf; uniform float uClock, uShine, uGlare;\n', shine = { value: 3.2 }, glare = { value: 1 };       // how brightly lamps shine, and screens: less when the eye has opened to the dark
   const SEEN = `float seen = mix( 0.42, 1.0, pow( clamp( vTint.a, 0.0, 1.0 ), 0.85 ) ); reflectedLight.indirectDiffuse *= seen;
         #if defined( USE_ENVMAP ) && defined( STANDARD )
@@ -287,7 +289,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
 
   return {
     hire, quit, turnOut: (key: Car | Dent) => { const r = rigs.get(key); if (r) turnOut(key, r); }, livery: (key: Car | Dent, keys: string[]) => { const r = rigOf(key); return keys.map((k) => material(k, false, r)); }, depth: (key: Car | Dent) => rigOf(key).depth,
-    lamps, dim(lamp: number, screen: number) { shine.value = lamp; glare.value = screen; }, geometry, pieces, drop, skins, has: (name: string) => !!PIECES[name], material, materials, tick: (t: number) => { clock.value = t; },
+    lamps, dim(lamp: number, screen: number) { shine.value = lamp; glare.value = screen; }, geometry, pieces, drop, skins, get coming() { return under; }, fetch: (name: string) => { if (PIECES[name] || LOOKS[name]) void fetchModel(name, 'low'); }, has: (name: string) => !!PIECES[name], material, materials, tick: (t: number) => { clock.value = t; },
     get quality() { return quality; }, set quality(q: Quality) { quality = q; },
     // what only the other level of detail needs, once nothing on the page uses it any more
     shed() {

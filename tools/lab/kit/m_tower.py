@@ -26,7 +26,7 @@ def curtain_bay(K):
         # a roller blind behind the glass, let down as somebody left it
         q = K.p(f'blind_{k}', 'cloth', 1.6); q.off = True; drop = (0.55, 1.25)[k]; q.add(cyl(0.024, w - 0.05, n=22, along='x').move(cx, H - 0.105, z0 - 0.105), 'white_metal'); q.add(box((w - 0.07, drop, 0.0016), 0, 0).move(cx, H - 0.105 - drop / 2, z0 - 0.128), 'linen_white', False); q.add(cyl(0.008, w - 0.07, n=14, along='x').move(cx, H - 0.105 - drop, z0 - 0.128), 'alu', False); K.join(F[f'head{k}'], q, 300, 400, reach=0.09)
 
-@kit('brick_bay', (3.0, 3.6, 0.34), base=(0, 0, 0), carry=60000, label='Brick bay with a window', made='Brick-faced precast panel, deep aluminium window', rigid=[[[-1.50, -.95], [-.06, .06], [.95, 1.50]], [[-1.80, -.62], [1.20, 1.80]], [[-.17, .17]]])
+@kit('brick_bay', (3.0, 3.6, 0.34), base=(0, 0, 0), carry=600000, label='Brick bay with a window', made='Brick-faced precast panel, deep aluminium window', rigid=[[[-1.50, -.95], [-.06, .06], [.95, 1.50]], [[-1.80, -.62], [1.20, 1.80]], [[-.17, .17]]])
 def brick_bay(K):
     W, H, D = 3.0, 3.6, 0.30; ww, y0, y1 = 1.86, 1.10, 3.08; zf = D / 2 + 0.02; zb = zf - D; P = {}; c = 0.075
     # the panel, cast round its window: two piers, the breast under it, the head over it. Real brick slips on the outside, their joints raked
@@ -49,7 +49,7 @@ def brick_bay(K):
         for o, a, b, u, v in (('pier_l', -W / 2 + g, -ww / 2, 0.004, H - 0.004), ('pier_r', ww / 2, W / 2 - g, 0.004, H - 0.004), ('breast', -ww / 2, ww / 2, 0.004, y0), ('head', -ww / 2, ww / 2, y1, H - 0.004)): P[o].add(box((b - a, v - u, 0.036), 0, 0).move((a + b) / 2, (u + v) / 2, z - 0.0125), 'mortar', False)
     else:
         for o, a, b, u, v in (('pier_l', -W / 2 + g, -ww / 2, 0.004, H - 0.004), ('pier_r', ww / 2, W / 2 - g, 0.004, H - 0.004), ('breast', -ww / 2, ww / 2, 0.004, y0), ('head', -ww / 2, ww / 2, y1, H - 0.004)): P[o].add(box((b - a, v - u, 0.046), 0, 0).tex(1, 0, (a, u)).move((a + b) / 2, (u + v) / 2, z - 0.011), 'brick_wall', False)
-    for a, b in (('pier_l', 'breast'), ('pier_l', 'head'), ('pier_r', 'breast'), ('pier_r', 'head')): K.join(P[a], P[b], 60000, 90000)
+    for a, b in (('pier_l', 'breast'), ('pier_l', 'head'), ('pier_r', 'breast'), ('pier_r', 'head')): K.join(P[a], P[b], 200000, 260000)
     s = K.p('sill', 'precast', 62); s.add(plate([(-0.26, 0), (0.055, 0), (0.055, 0.048), (0.045, 0.058), (-0.26, 0.075)], ww + 0.10, bevel=0.002, axis='z').rot('y', -90).mirror('x').move(0, y0, zf - 0.005), 'concrete', box((ww, 0.07, 0.26), 0, 0).move(0, y0 + 0.035, zf - 0.13)); K.join(P['breast'], s, 9000, 14000, n=(0, 1, 0), reach=0.02)
     w = K.p('frame', 'alu6063', 26); a, b = y0 + 0.072, y1 - 0.004; f = 0.060; zw = zf - 0.185; rv = ww / 2 - 0.004
     for q in (frame_bar((-rv + f / 2, a), (-rv + f / 2, b), f, 0.085, zw), frame_bar((rv - f / 2, a), (rv - f / 2, b), f, 0.085, zw), frame_bar((-rv + f, a + f / 2), (rv - f, a + f / 2), f, 0.085, zw), frame_bar((-rv + f, b - f / 2), (rv - f, b - f / 2), f, 0.085, zw), frame_bar((0.22, a + f), (0.22, b - f), f, 0.085, zw)): w.add(q, BZ)

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PREBUILT, type PrebuiltKind } from './engine/prebuilt';
 import { STYLES, type Style } from './engine/architect';
 import type { Drawing, Lab as Engine } from './engine/view';
@@ -11,12 +11,13 @@ type Ask = { style: Style | null; seed?: number } | { ready: PrebuiltKind };
 
 export default function BuildPanel({ engine, busy, last }: { engine: Engine | null; busy: boolean; last: Drawing | null }) {
   const [style, setStyle] = useState<Style | null>(null), [no, setNo] = useState(''), [full, setFull] = useState<Ask | null>(null), [drawing, setDrawing] = useState(false);
-  // The page says that it is at work before it is: putting up two hundred parts takes a moment.
-  const soon = (f: () => void) => { setDrawing(true); setFull(null); requestAnimationFrame(() => requestAnimationFrame(() => { try { f(); } finally { setDrawing(false); } })); };
-  const draw = (want: Style | null, how: { seed?: number; swap?: boolean; clear?: boolean } = {}) => soon(() => {
-    if (!engine) return; const d = engine.generate(want, how); if (d.full) setFull({ style: d.style, seed: d.seed }); else setNo('');
+  useEffect(() => { engine?.fetchAhead(); }, [engine]);
+  // The page says that it is at work before it is: what a building is drawn with has to be fetched, and putting up two hundred parts takes a moment.
+  const soon = (f: () => Promise<void>) => { setDrawing(true); setFull(null); requestAnimationFrame(() => requestAnimationFrame(() => { f().catch((e) => console.error('3D Lab: that building did not go up.', e)).finally(() => setDrawing(false)); })); };
+  const draw = (want: Style | null, how: { seed?: number; swap?: boolean; clear?: boolean } = {}) => soon(async () => {
+    if (!engine) return; const d = await engine.generate(want, how); if (d.full) setFull({ style: d.style, seed: d.seed }); else setNo('');
   });
-  const ready = (k: PrebuiltKind, clear = false) => soon(() => { if (engine && !engine.putUp(k, clear)) setFull({ ready: k }); });
+  const ready = (k: PrebuiltKind, clear = false) => soon(async () => { if (engine && !await engine.putUp(k, clear)) setFull({ ready: k }); });
   const clearAndBuild = () => { if (!full) return; if ('ready' in full) ready(full.ready, true); else draw(full.style, { seed: full.seed, clear: true }); };
   const off = !engine || busy || drawing, number = Number(no);
   return (

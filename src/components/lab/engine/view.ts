@@ -88,10 +88,11 @@ export interface Lab {
   turn(mode: 'yaw' | 'roll' | 'pitch', deg: number): void;
   removeSelected(): void;
   place(what: PrebuiltKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }): void;   // drag a prebuilt assembly out of the panel
-  putUp(what: PrebuiltKind, clear?: boolean): boolean;            // or have it put where there is room for it; false: there is none (clear: take everything else away first)
+  putUp(what: PrebuiltKind, clear?: boolean): Promise<boolean>;    // or have it put where there is room for it; false: there is none (clear: take everything else away first)
   // A building nobody has seen before, put where there is room. swap: in place of the last one, if that still stands as it was put.
-  generate(style: Style | null, how?: { seed?: number; swap?: boolean; clear?: boolean }): Drawing;
+  generate(style: Style | null, how?: { seed?: number; swap?: boolean; clear?: boolean }): Promise<Drawing>;
   takeAway(): void;                      // the last one goes again
+  fetchAhead(): void;                    // get what they are made of on its way
   setFrozen(on: boolean): void;          // freeze: nothing falls or moves until it is switched off
   simulate(kind: HazardKind, level: number, heading: number): void;   // start a disaster; it acts on everything in the scene
   stopSimulation(): void;
@@ -841,7 +842,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const sel = selected && sim.objects.includes(selected) ? selected : null;
     for (const l of sim.links) {
       if (n >= MAXL) break;
-      if (viewMode === 'material' && (sim.hazard || (l.a !== sel && l.b !== sel && l.util < 0.5))) continue;      // with the real surfaces showing, only the selected part's fixings and any that are working hard
+      if (viewMode === 'material' && (sim.hazard || ((!sel || (l.a !== sel && l.b !== sel)) && l.util < 0.5))) continue;      // with the real surfaces showing, only the selected part's fixings and any that are working hard
       const p = sim.linkPoint(l);
       studs.setMatrixAt(n, m4.makeTranslation(p[0], p[1], p[2]));
       studs.setColorAt(n++, l.util < 0.05 ? IDLE : ramp(l.util));
@@ -1051,18 +1052,33 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const lotOf = (n: number) => sim.objects.filter((o) => (o.lot ?? o.stem) === n);       // all that is left of a building, in one piece or not
   const middle = (parts: Part[]): [number, number] => { let x = 0, z = 0; for (const o of parts) { x += o.wp[0]; z += o.wp[2]; } return [clamp(x / parts.length, -SLAB[0], SLAB[0]), clamp(z / parts.length, -SLAB[1], SLAB[1])]; };
   function wipe(parts: Part[]) { if (parts.some((o) => o.lot === undefined)) debris.clear(); for (const o of parts) sim.remove(o); selected = hovered = null; }      // (a wreck goes with its crumbs)
-  function putDown(list: Placed[], old: Part[], clear: boolean): boolean {
-    if (clear) { sim.clear(); debris.clear(); effects.clear(); saved = null; old = []; drawn = null; selected = hovered = null; }
-    const gone = new Set(old), plan = planOf(list), t = controls.target, spot = findSpot(plan, sim.objects.filter((o) => !gone.has(o)).map(groundOf), SLAB, [camera.position.x, camera.position.z], old.length ? middle(old) : [clamp(t.x, -SLAB[0], SLAB[0]), clamp(t.z, -SLAB[1], SLAB[1])]); if (!spot) return false;
-    if (old.length) wipe(old); const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; selected = hovered = null; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return true;
+  // Everything these parts are drawn with, sent for before they are put up, so that they do not go up bare. After eight seconds they go up all the same, and the rest comes in as it arrives.
+  async function sendFor(list: Placed[]) {
+    const t0 = performance.now(), had = new Set<string>(); for (const p of list) {
+      const s = p.scale ?? [1, 1, 1], ck = p.coats ? coatsKey(p.coats) : '', key = `${p.kind}|${s}|${ck}`; if (had.has(key)) continue; had.add(key);
+      if (isSolidKind(p.kind as PartKind)) { const d = SOLIDS[p.kind as SolidKind].dims; solidLook(p.kind as SolidKind, [d[0] * s[0], d[1] * s[1], d[2] * s[2]], false, false, p.coats, ck); } else void lookOf(p.kind as MemberKind, p.coats, ck).mats;
+    }
+    const coming = () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready); for (let quiet = 0; alive && quiet < 2 && performance.now() - t0 < 8000;) { await new Promise((r) => setTimeout(r, 40)); if (coming()) quiet = 0; else quiet++; }
   }
+  const roomFor = (list: Placed[], old: Part[], clear: boolean) => {
+    const gone = new Set(old), plan = planOf(list), t = controls.target; return { plan, spot: findSpot(plan, clear ? [] : sim.objects.filter((o) => !gone.has(o)).map(groundOf), SLAB, [camera.position.x, camera.position.z], old.length ? middle(old) : [clamp(t.x, -SLAB[0], SLAB[0]), clamp(t.z, -SLAB[1], SLAB[1])]) };
+  };
+  async function putDown(list: Placed[], old: () => Part[], clear: boolean): Promise<'up' | 'full' | 'off'> {
+    if (!roomFor(list, old(), clear).spot) return 'full'; await sendFor(list); if (!alive || sim.hazard) return 'off';            // (off: a disaster was started before it was here)
+    const was = old(), { plan, spot } = roomFor(list, was, clear); if (!spot) return 'full';                          // (somebody may have put something there in the meantime)
+    if (clear) { sim.clear(); debris.clear(); effects.clear(); saved = null; hazard = null; drawn = null; } else if (was.length) wipe(was);
+    const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; selected = hovered = null; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return 'up';
+  }
+  // The light models of everything the architect uses (2 MB), as soon as anybody looks at the panel.
+  let ahead = false; const fetchAhead = () => { if (ahead) return; ahead = true; for (const k of Object.keys(STYLES) as Style[]) for (const n of [1, 2]) for (const p of design(k, n).parts) kits.fetch(p.kind); };
   // Left to choose the number itself it goes on until it has drawn one that there is room for.
-  function generate(style: Style | null, how: { seed?: number; swap?: boolean; clear?: boolean } = {}): Drawing {
-    const kinds = Object.keys(STYLES) as Style[], old = how.swap && drawn ? lotOf(drawn.lot) : [], t0 = performance.now(); let drawing: Drawing;
+  async function generate(style: Style | null, how: { seed?: number; swap?: boolean; clear?: boolean } = {}): Promise<Drawing> {
+    const kinds = Object.keys(STYLES) as Style[], last = drawn, old = () => (how.swap && last ? lotOf(last.lot) : []), t0 = performance.now(); let drawing: Drawing;
     do {
-      let kind = style ?? kinds[Math.floor(Math.random() * kinds.length)]; if (!style && drawn && kind === drawn.drawing.style) kind = kinds[(kinds.indexOf(kind) + 1 + Math.floor(Math.random() * (kinds.length - 1))) % kinds.length];
+      let kind = style ?? kinds[Math.floor(Math.random() * kinds.length)]; if (!style && last && kind === last.drawing.style) kind = kinds[(kinds.indexOf(kind) + 1 + Math.floor(Math.random() * (kinds.length - 1))) % kinds.length];
       const seed = how.seed ?? 1 + Math.floor(Math.random() * 99999), d = design(kind, seed); drawing = { style: kind, seed, name: d.name, note: d.note, parts: d.parts.length, tonnes: 0 };
-      if (putDown(d.parts, old, !!how.clear)) { drawn = { drawing, lot: lots }; drawing.tonnes = lotOf(lots).reduce((m, o) => m + o.mass, 0) / 1000; return drawing; }
+      const done = await putDown(d.parts, old, !!how.clear); if (done === 'off') return drawing;
+      if (done === 'up') { const made = lotOf(lots); drawing.tonnes = made.reduce((m, o) => m + o.mass, 0) / 1000; drawn = { drawing, lot: lots }; return drawing; }
     } while (!how.seed && performance.now() - t0 < 900);
     return { ...drawing, full: true };
   }
@@ -1425,13 +1441,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { packed, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { packed, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
     spawn, turn,
     removeSelected: () => removePart(selected),
-    attach, detach, place: placePrebuilt, putUp: (what, clear) => putDown(PREBUILT[what].build([0, 0, 0]), [], !!clear), generate, takeAway: () => { if (drawn) wipe(lotOf(drawn.lot)); drawn = null; }, simulate, stopSimulation,
+    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) wipe(lotOf(drawn.lot)); drawn = null; }, simulate, stopSimulation,
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
