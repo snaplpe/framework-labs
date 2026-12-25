@@ -118,8 +118,110 @@ def oldbench():
     b.add('teak_grey',*[box((W,0.026,0.092),0.005,2).move(0,0.445,0.02+0.108*k).tex(1,0,(r.random(),r.random())) for k in range(4)],*[box((W,0.10,0.024),0.005,2).rot('x',-12).move(0,0.62+0.155*k,-0.085-0.033*k).tex(1,0,(r.random(),r.random())) for k in range(3)])
     for s in (-1,1): x=s*(W/2-0.16); b.add('teak_grey',box((0.062,0.445,0.062),0.006,2).move(x,0.215,0.33),box((0.062,0.98,0.062),0.006,2).rot('x',-9).move(x,0.48,-0.055),box((0.050,0.070,0.44),0.005,2).move(x,0.395,0.15),box((0.070,0.030,0.50),0.008,3).move(x,0.665,0.12),box((0.055,0.24,0.055),0.005,2).move(x,0.55,0.33))
     b.add('teak_grey',box((W-0.38,0.055,0.03),0.005,2).move(0,0.17,0.15)); return b
+# ---------- the snow and the mountains
+FIN.update(snow=dict(S('render',0xffffff,1.0,0.15),tint=[1.034,1.10,1.262]),carrot=S('satin',0xe2702a,1.1,0.4),scarf=S('cloth_wool',0xb02c26,gloss=0.1),felt=S('cloth_wool',0x26262b,gloss=0.1),split=S('timber',0xd9b98e,1.1,0.3),ends=S('endgrain',0xe0c39a,1.1,0.3),bark2=S('bark',0xffffff,1.0,0.2,gain=1.3),oldlog=S('timber',0x7a5233,1.15,0.35,gain=0.85),board3=S('timber',0x6a452b,1.15,0.35,gain=0.8),shingle=S('timber',0x8b8378,1.2,0.3,gain=0.8),shut=S('satin',0x3f6b46,1.0,0.5),ski=S('satin',0xc4281f,0.5,1.0),ski2=S('satin',0xf3f3f0,0.5,1.0),ash=S('cab_oak',0xe2bd86,0.9,0.7),blacksteel=S('powder',0x24262a,0.9,0.7,0.4),yellow=S('satin',0xf2c21c,0.8,0.7),
+    pane=dict(map=None,tint=[0.035,0.045,0.05],rough=0.05,gloss=1.0,metal=0,thru=0,glow=[1.0,0.56,0.24]),lamp=dict(map=None,tint=[0.75,0.62,0.42],rough=0.5,gloss=0.3,metal=0,thru=0,glow=[1.9,1.05,0.42]),ice=dict(map=None,tint=[0.62,0.72,0.80],rough=0.08,gloss=1.0,metal=0,thru=0.5))
+lump=lambda m,amp,f,seed,angle=80: shade(m.p+m.n*(amp*noise(m.p,f,seed,3))[:,None],m.t,angle)
+def pillow(w,d,t,seed,n=40,q=6.0,wob=0.10):                 # snow that lies on something flat: full in the middle, rounded over at its edges
+    k=seg(n,14); a=np.linspace(-1,1,k+1); a=np.sign(a)*np.abs(a)**0.62; U,V=np.meshgrid(a,a); f=np.clip(1-np.abs(U)**q,0,1)**0.36*np.clip(1-np.abs(V)**q,0,1)**0.36; e=np.stack([U*w/2,0*U,V*d/2],2); N=noise(e+(seed*3.1,0,0),1.1,seed,3); X=U*w/2*(1+0.035*N*(np.abs(U)>0.9)); Z=V*d/2*(1+0.035*N*(np.abs(V)>0.9)); return up(grid(np.stack([X,t*f*(1+wob*2.2*N),Z],2)))
+def splitlog(r,rad_,ln,kind):                                # firewood: a round, a half or a quarter; what is bark, what is split wood and what are its ends
+    n=14 if L.Q else 6; a1=[2*math.pi,math.pi,math.pi/2,math.pi/3][kind]; A=np.linspace(0,a1,n+1); wob=1+0.05*np.sin(A*3+r.random()*6); arc=np.stack([rad_*wob*np.cos(A),rad_*wob*np.sin(A)],1); z=np.array([-ln/2,ln/2]); out={}
+    g=grid(np.array([[(x,y,zz) for x,y in arc] for zz in z])); c=np.array([0,0,0]); o=g.p*(1,1,0); g=fix(g if (g.n*o).sum()>0 else Mesh(g.p,-g.n,g.uv,g.t)); out['bark2']=[g]
+    if kind:
+        f=[]
+        for P,Q_ in ((arc[-1],(0,0)),((0,0),arc[0])): v=grid(np.array([[(P[0]+(Q_[0]-P[0])*u,P[1]+(Q_[1]-P[1])*u,zz) for u in np.linspace(0,1,3)] for zz in z])); mid=arc[len(arc)//2]; f.append(fix(v if (v.n@np.array([mid[0],mid[1],0]))[0]<0 else Mesh(v.p,-v.n,v.uv,v.t)))
+        out['split']=f
+    e=[]
+    for zz in z: q=np.array([[(0,0,zz)]*(n+1),[(x,y,zz) for x,y in arc]]); v=grid(q,q[...,:2]*1.0+r.random(2)); s_=np.sign(zz); v=Mesh(v.p,np.tile([0,0,s_],(len(v.p),1)).astype(np.float32),v.uv,v.t); e.append(fix(v))
+    out['ends']=e; return out
+def woodpile():
+    b=Bag(); r=np.random.default_rng(12); W,H,D=2.3,1.15,0.36; y=0.10
+    b.add('post',*[box((0.09,1.35,0.09),0.006,2).move(s*(W/2+0.07),0.62,0) for s in (-1,1)],*[box((W+0.3,0.08,0.08),0.006,2).move(0,0.05,z) for z in (-0.12,0.12)]); x=-W/2; row=0
+    while y<H:
+        x=-W/2+(0.04 if row%2 else 0); top=0
+        while x<W/2-0.05:
+            k=int(r.choice([0,1,2,2,2,3],p=[0.16,0.24,0.2,0.2,0.1,0.1])); q=r.uniform(0.055,0.085) if k==0 else r.uniform(0.075,0.125); w={0:2*q,1:2*q,2:q*1.25,3:q*1.1}[k]; parts=splitlog(r,q,D+r.normal(0,0.012),k); turn={0:r.uniform(0,360),1:r.choice([0,180])+r.normal(0,7),2:r.choice([45,225])+r.normal(0,9),3:r.choice([60,240])+r.normal(0,9)}[k]
+            for f,ms in parts.items(): b.add(f,*[m.rot('z',turn).move(x+w/2,y+0.05+r.normal(0,0.004),r.normal(0,0.012)) for m in ms])
+            x+=w*0.97; top=max(top,0.105)
+        y+=0.098; row+=1
+    b.add('snow',pillow(W+0.34,D+0.20,0.17,3).move(0,H+0.03,0)); return b
+def snowman():
+    b=Bag(); r=np.random.default_rng(2); n=72 if L.Q else 26
+    for i,(q,y) in enumerate(((0.43,0.37),(0.315,0.95),(0.222,1.40))): b.add('snow',lump(ball(q,n,(1,0.93,1)),0.085*q,2.1/q*0.42,5+i).move(0.01*i,y,0))
+    b.add('snow',lump(lathe([(0.30,-0.05),(0.345,0.0),(0.30,0.05)],n),0.02,6,9).move(0,0.68,0)); b.add('carrot',lump(lathe([(0,-0.03),(0.022,-0.02),(0.021,0.0),(0.015,0.09),(0.006,0.17),(0,0.18)],18).rot('x',84),0.0022,60,3).move(0.018,1.395,0.205))
+    coal=lambda q: rock(r,(q,q*0.9,q*0.7),0); b.add('char',*[coal(0.042).move(0.02+s*0.078,1.475,0.193) for s in (-1,1)],*[coal(0.026).move(0.02+0.105*math.sin(a),1.395-0.095*math.cos(a)*1.0-0.005,0.196+0.018*math.cos(a)) for a in np.linspace(-1.05,1.05,6)],*[coal(0.040).move(0.012,y,z) for y,z in ((1.10,0.283),(0.97,0.312),(0.84,0.298))])
+    for s in (-1,1):
+        A=np.array([(s*0.27,1.02,0.02),(s*0.46,1.13,0.06),(s*0.63,1.30,0.10),(s*0.74,1.36,0.16)]); b.add('bark2',tube(smooth([tuple(a) for a in A],0.05),0.013,9),*[tube([tuple(A[2]+(A[3]-A[2])*k),tuple(A[2]+(A[3]-A[2])*k+np.array(d))],0.007,6) for k,d in ((0.1,(s*0.03,0.13,0.03)),(0.6,(s*0.12,0.03,-0.02)),(0.9,(s*0.05,0.11,0.06)))])
+    t=np.linspace(0,2*math.pi,seg(60,24)+1)[:-1]; b.add('scarf',tube([(0.012+(0.232+0.012*math.sin(3*a))*math.cos(a),1.195+0.018*math.sin(a+0.6)+0.01*math.sin(4*a),(0.225+0.012*math.cos(5*a))*math.sin(a)) for a in t],0.043,14,closed=True))
+    for dx,ln,a in ((0.10,0.40,7),(0.155,0.31,-6)): u=np.linspace(0,1,seg(18,6)+1); w=np.linspace(-0.5,0.5,seg(8,3)+1); P=np.array([[(0.075*q,-ln*v,0.012*math.sin(v*7+dx*30)+0.004*math.cos(q*9)) for q in w] for v in u]); g=grid(P); g=g if g.n[:,2].mean()>0 else Mesh(g.p,-g.n,g.uv,g.t); b.add('scarf',two(fix(g)).rot('x',-9).rot('z',a).move(dx,1.19,0.272))
+    b.add('felt',lathe([(0,0.0),(0.275,0.0),(0.285,0.008),(0.275,0.018),(0.158,0.022),(0.150,0.04),(0.152,0.20),(0.160,0.225),(0.150,0.236),(0,0.238)],40).rot('z',-8).rot('x',-5).move(0.03,1.565,-0.01)); b.add('scarf',lathe([(0.1585,0.03),(0.162,0.032),(0.162,0.066),(0.1585,0.068)],40).rot('z',-8).rot('x',-5).move(0.03,1.565,-0.01)); return b
+def sled():
+    b=Bag(); W=0.30
+    for s in (-1,1):
+        P=smooth([(s*W/2,0.018,-0.56),(s*W/2,0.018,0.34),(s*W/2,0.09,0.56),(s*W/2,0.27,0.60)],0.10,10); b.add('ash',sweep([(-0.013,-0.013),(0.013,-0.013),(0.013,0.013),(-0.013,0.013)],P,angle=40)); b.add('steel',sweep([(-0.012,-0.0155),(0.012,-0.0155),(0.012,-0.013),(-0.012,-0.013)],P,angle=40)); b.add('ash',*[box((0.022,0.215,0.030),0.004,2).move(s*W/2,0.135,z) for z in (-0.40,-0.04,0.28)])
+    b.add('ash',*[box((W+0.05,0.030,0.026),0.004,2).move(0,0.236,z) for z in (-0.40,-0.04,0.28)],*[box((0.036,0.012,1.10),0.004,2).move(x,0.258,-0.06) for x in np.linspace(-0.142,0.142,6)],cyl(0.012,W+0.02,n=14,along='x').move(0,0.27,0.60)); b.add('steel',*[cyl(0.004,0.003,n=10).move(x,0.2655,z) for x in np.linspace(-0.142,0.142,6) for z in (-0.40,-0.04,0.28)])
+    b.add('rope',tube(smooth([(-W/2+0.02,0.27,0.60),(-0.10,0.06,0.80),(0.04,0.018,0.92),(0.16,0.03,0.78),(W/2-0.02,0.27,0.60)],0.08,8),0.0055,8)); return b
+def skis():
+    b=Bag()
+    for i,(x,lean) in enumerate(((-0.055,4),(0.075,-5))):
+        n=seg(50,14); t=np.linspace(0,1,n+1); LN=1.72; tip=np.clip((t-0.86)/0.14,0,1); w=0.033+0.012*np.abs(2*t-1)**2; w=w*np.clip((1.0-t)/0.05,0,1)**0.5+0.004; y=t*LN; z=0.13*tip**2.1; R=[]
+        for a,b0,c in zip(w,y,z): R.append([(-a,b0,c-0.006),(a,b0,c-0.006),(a,b0,c+0.006),(-a,b0,c+0.006)])
+        m=[]; Q_=np.array(R)
+        for k in range(4): g=grid(np.stack([Q_[:,k],Q_[:,(k+1)%4]],1)); o=(Q_[:,k]+Q_[:,(k+1)%4])/2-Q_.mean(1); g=g if (g.n.reshape(-1,3)@np.array(o[2])).mean()>0 else Mesh(g.p,-g.n,g.uv,g.t); m.append(fix(g))
+        k=merge(m); f=lambda q: q.move(0,-0.30,0).rot('x',-8+i*2).rot('z',lean).rot('y',12*i).move(x,0,0.02*i); b.add('ski',f(k)); b.add('ski2',f(box((0.058,0.34,0.0015),0.0005,1).move(0,1.18,0.0068)),f(box((0.05,0.18,0.0015),0.0005,1).move(0,0.42,0.0068))); b.add('blacksteel',f(box((0.062,0.085,0.045),0.008,3).move(0,0.98,0.030)),f(box((0.066,0.10,0.055),0.010,3).move(0,0.66,0.034)),f(box((0.050,0.34,0.012),0.003,2).move(0,0.80,0.011)))
+    for s in (-1,1): f=lambda q: q.move(0,-0.16,0).rot('z',s*11).rot('x',-12).move(s*0.24,0,0.06); b.add('steel',f(cyl(0.0085,1.16,r2=0.006,n=14).rot('x',180).move(0,0.60,0))); b.add('blacksteel',f(cyl(0.0155,0.135,r2=0.0175,n=16,bevel=0.004).move(0,1.20,0)),f(lathe([(0.008,0),(0.046,0.004),(0.048,0.008),(0.044,0.012),(0.008,0.010)],24).move(0,0.115,0)),f(tube(smooth([(0.012,1.26,0),(0.05,1.16,0.02),(0.02,1.09,0.02),(-0.012,1.24,0)],0.02,5),0.0035,6)))
+    return b
+def lantern():
+    """a post with a storm lantern on its arm; the lantern shines when it gets dark"""
+    b=Bag(); b.add('oldlog',box((0.105,2.35,0.105),0.010,3).move(0,0.92,0),box((0.62,0.075,0.070),0.008,2).move(0.20,1.96,0),box((0.050,0.42,0.050),0.006,2).rot('z',-45).move(0.155,1.80,0)); b.add('iron',tube(smooth([(0.42,1.93,0),(0.42,1.86,0),(0.445,1.84,0),(0.42,1.815,0),(0.40,1.835,0)],0.012,5),0.005,8))
+    f=lambda q: q.move(0.42,1.46,0); b.add('blacksteel',f(tube(smooth([(-0.066,0.055,0),(-0.082,0.22,0),(-0.03,0.345,0),(0.03,0.345,0),(0.082,0.22,0),(0.066,0.055,0)],0.05,8),0.0045,8)),f(lathe([(0,0),(0.070,0),(0.076,0.008),(0.074,0.045),(0.050,0.062),(0.034,0.066),(0.034,0.075),(0,0.075)],36)),f(lathe([(0.030,0.215),(0.052,0.220),(0.056,0.232),(0.034,0.252),(0.030,0.275),(0.040,0.282),(0.020,0.300),(0,0.302)],36)),*[f(tube([(x,0.05,z),(x,0.235,z)],0.003,7)) for x,z in ((0.052,0),(-0.052,0),(0,0.052),(0,-0.052))]); b.add('lamp',f(lathe([(0.031,0.075),(0.050,0.110),(0.053,0.145),(0.046,0.185),(0.032,0.215)],32))); return b
+def hut(snowy=True):
+    """a small log house on a stone foot, its gable to the front"""
+    def f():
+        b=Bag(); r=np.random.default_rng(31); W,D=5.4,4.8; y0=0.62; h=0.205; rows=11; H=y0+rows*h; pitch=0.44; ov=0.75; top=H+pitch*W/2
+        for s in (-1,1):
+            for y in (0.10,0.38):
+                for ax,LN,o in ((0,W,D/2),(1,D,W/2)):
+                    x=-LN/2-0.05
+                    while x<LN/2: w=r.uniform(0.34,0.62); k=rock(r,(w*1.05,0.34,0.36),0).move(x+w/2,y,0); k=k.move(0,0,s*o) if ax==0 else k.rot('y',90).move(s*o,0,0); b.add('fieldstone' if r.random()<0.6 else 'fieldstone2',k.tex(1,0,tuple(r.random(2)*2))); x+=w
+        b.add('slate',box((W-0.1,y0,D-0.1),0.01,1).move(0,y0/2-0.05,0)); wins=[(-1.45,'z',1),(1.45,'z',1),(-0.9,'x',1),(0.9,'x',1),(0.0,'x',-1),(0.0,'z',-1)]; wy,ww,wh=y0+1.28,0.86,0.86
+        def log(a0,a1,y,ax,o,cuts):
+            segs=[(a0,a1)]
+            for c0,c1 in cuts: segs=[q for (p0,p1) in segs for q in ((p0,min(p1,c0)),(max(p0,c1),p1)) if q[1]-q[0]>0.05]
+            for p0,p1 in segs: m=box((p1-p0,h*0.985,0.17),0.028,3 if L.Q else 1).move((p0+p1)/2,y,0).tex(1,0,(r.random()*3,r.random())); m=m.move(0,0,o) if ax=='z' else m.rot('y',90).move(o,0,0); b.add('oldlog',m)
+        for k in range(rows):
+            y=y0+(k+0.5)*h
+            for ax,LN,O in (('z',W,D/2),('x',D,W/2)):
+                for s in (-1,1):
+                    cuts=[(c-ww/2,c+ww/2) if ax=='z' else (-c-ww/2,-c+ww/2) for c,a,q in wins if a==ax and q==s and abs(y-wy)<wh/2+h*0.3]
+                    if ax=='z' and s==1 and y<y0+2.05: cuts.append((-0.46,0.46))
+                    log(-LN/2-0.22,LN/2+0.22,y+(0 if ax=='z' else h*0.0),ax,s*O,cuts)
+        for s in (-1,1):                                      # boards in the gables
+            x=-W/2+0.02
+            while x<W/2-0.05: w=r.uniform(0.16,0.23); hh=pitch*(W/2-max(abs(x),abs(x+w))); (hh>0.05) and b.add('board3',box((w-0.008,hh,0.04),0.004,1).move(x+w/2,H+hh/2,s*(D/2+0.03)).tex(1,0,(r.random(),r.random()))); x+=w
+        for c,a,q in wins:
+            g=[box((ww+0.02,0.06,0.10),0.006,2).move(0,s*(wh/2),0) for s in (-1,1)]+[box((0.06,wh,0.10),0.006,2).move(s*(ww/2-0.02),0,0) for s in (-1,1)]+[box((0.035,wh-0.05,0.05),0.004,1),box((ww-0.05,0.035,0.05),0.004,1)]; pl=lambda m: (m.move(c,wy,D/2) if q>0 else m.rot('y',180).move(c,wy,-D/2)) if a=='z' else (m.rot('y',90*q).move(q*W/2,wy,c)); b.add('white',*[pl(m) for m in g]); b.add('pane',pl(box((ww-0.05,wh-0.05,0.012),0.001,1).move(0,0,-0.02)))
+            for s in (-1,1): sh=[box((0.115,wh+0.06,0.03),0.004,1).move((i-1)*0.12,0,0) for i in range(3)]+[box((0.35,0.06,0.02),0.003,1).move(0,j*0.28,0.024) for j in (-1,1)]; b.add('shut',*[pl(m.move(s*(ww/2+0.21),0,0.12)) for m in sh])
+            b.add('snow' if snowy else 'board3',pl(pillow(ww+0.1,0.16,0.07,int(c*7)%9,14).move(0,-wh/2+0.03,0.10)) if snowy else pl(box((ww+0.1,0.03,0.16),0.004,1).move(0,-wh/2-0.03,0.08)))
+        b.add('board3',*[box((0.145,2.0,0.05),0.005,1).move((i-2.5)*0.15,y0+1.02,D/2+0.02).tex(1,0,(r.random(),r.random())) for i in range(6)],box((1.0,0.10,0.22),0.008,2).move(0,y0+2.08,D/2+0.02)); b.add('iron',box((0.7,0.05,0.012),0.003,1).move(-0.05,y0+0.45,D/2+0.05),box((0.7,0.05,0.012),0.003,1).move(-0.05,y0+1.6,D/2+0.05),cyl(0.02,0.05,n=12,along='z').move(0.33,y0+1.0,D/2+0.07)); b.add('fieldstone',*[box((1.3-0.0*i,0.19,0.34),0.03,3).move(0,0.095+0.19*i,D/2+0.86-0.32*i) for i in range(3)])
+        ang=math.degrees(math.atan(pitch)); ln=(W/2+ov)/math.cos(math.radians(ang)); dl=D+2*ov
+        for s in (-1,1):
+            put_=lambda m: m.rot('z',-s*ang).move(0,top+0.06,0); b.add('oldlog',*[put_(box((0.12,0.15,dl-0.1),0.015,2).rot('y',0).move(s*(ln*f_),-0.10,0)) for f_ in (0.03,0.42,0.76)]); b.add('board3',*[put_(box((ln,0.03,0.24),0.004,1).move(s*ln/2,0.0,-dl/2+0.12+0.25*i)) for i in range(int(dl/0.25))],put_(box((ln,0.17,0.035),0.005,1).move(s*ln/2,-0.03,dl/2+0.01)),put_(box((ln,0.17,0.035),0.005,1).move(s*ln/2,-0.03,-dl/2-0.01)))
+            nr=int(ln/0.27)
+            for i in range(nr):                              # shingles, row upon row
+                z=-dl/2; 
+                while z<dl/2-0.02: w=min(r.uniform(0.10,0.20) if L.Q else 0.5,dl/2-z); b.add('shingle',put_(box((0.36,0.016,w-0.005),0.002,0).rot('z',s*2.4).move(s*(ln-0.15-0.27*i),0.030+r.normal(0,0.002),z+w/2)).tex(1,0,(r.random(),r.random()))) if (not snowy or i<2) else None; z+=w
+            if snowy: b.add('snow',put_(pillow(ln+0.10,dl+0.16,0.46,5+s,44).move(s*(ln/2+0.02),0.02,0)))
+            if snowy: b.add('ice',*[put_(Mesh(*[None]*4) if False else lathe([(0.0,-q),(0.006,-q*0.8),(0.014,-q*0.3),(0.022,0)],9).rot('z',s*ang).move(s*(ln-0.0),-0.02,z)) for z,q in zip(r.uniform(-dl/2+0.1,dl/2-0.1,26),r.gamma(3.0,0.075,26)+0.06)])
+        for y in np.arange(H-0.2,top+0.95,0.24): b.add('fieldstone',*[rock(r,(0.36,0.27,0.36),0).move(1.35+sx*0.16,y,-0.9+sz*0.16) for sx in (-1,1) for sz in (-1,1)])
+        b.add('slate',box((0.92,0.07,0.92),0.01,1).move(1.35,top+1.02,-0.9)); snowy and b.add('snow',pillow(0.98,0.98,0.26,8,20).move(1.35,top+1.05,-0.9)); return b
+    return f
+def signpost():
+    b=Bag(); b.add('steel',cyl(0.030,2.75,n=24,bevel=0.004).move(0,1.0,0)); 
+    for i,(y,a,w) in enumerate(((2.16,20,0.62),(1.96,-155,0.58),(1.76,28,0.50))): o=[(0,-0.075),(w,-0.075),(w+0.075,0),(w,0.075),(0,0.075)]; g=plate(o,0.006,bevel=0.0015,axis='z').move(0.02,0,0.034); b.add('yellow',g.move(0,y,0).rot('y',a)); b.add('char',*[box((q,0.020,0.0012),0.0002,1).move(0.10+q/2,y+dy,0.0382).rot('y',a) for q,dy in ((w*0.62,0.026),(w*0.45,-0.026))])
+    b.add('steel',ball(0.034,20).move(0,2.38,0)); return b
 FIN['fieldstone']=S('granite_broken',0xa39d90,1.1,0.25); FIN['fieldstone2']=S('sandstone_broken',0xb0a288,1.1,0.25)
 FIN['star']=S('leather',0xe0632a,1.1,0.4)
-ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench)
+ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench,woodpile=woodpile,snowman=snowman,sled=sled,skis=skis,lantern=lantern,hut=hut(True),cabin=hut(False),signpost=signpost)
 if __name__=='__main__':
     for n in sys.argv[1:] or list(ALL): put(n,ALL[n])

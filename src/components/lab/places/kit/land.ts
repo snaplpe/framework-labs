@@ -114,7 +114,7 @@ export async function createLand(THREE: T3, renderer: THREE_NS.WebGLRenderer, o:
         Ground g = mixGround(p.xz, w, smoothstep(6.0, 60.0, dist)); vec3 tn = texture(tTint, p.xz * uHigh.y + 0.5).rgb * 2.0; g.col *= mix(vec3(dot(tn, vec3(0.3333))), tn, w[0]); vec3 T = normalize(vec3(N.y, -N.x, 0.0)), B = cross(N, T); vec3 soil = g.col;
         N = normalize(T * g.n.x - B * g.n.y + N * g.n.z); open *= 0.55 + 0.45 * smoothstep(0.0, 0.55, g.h);
         ${o.paint ?? ''}
-        float nl = max(dot(N, uSun), 0.0), sh = nl > 0.0 ? sunShade(p, ln.xyz) : 0.0; vec3 V = normalize(uEye - p); L += g.col * (uSunCol * sunK * nl * sh + skyIrr(N) * skyK * open);
+        float nl = max(dot(N, uSun), 0.0), sh = nl > 0.0 ? sunShade(p, ln.xyz) : 0.0; vec3 V = normalize(uEye - p); L += g.col * (uSunCol * sunK * nl * sh + skyIrr(N) * skyK * open + lampIrr(p, N));
         if (gloss > 0.0) { float r = mix(g.rough, 0.12, wet), a = r * r, F = 0.03 + 0.97 * fres(dot(N, V)); vec3 H = normalize(V + uSun); float nh = max(dot(N, H), 0.0), d = nh * nh * (a * a - 1.0) + 1.0; L = L * (1.0 - F * gloss) + gloss * (F * mirrored(reflect(-V, N), r) * open + uSunCol * nl * sh * min(a * a / (d * d) * 0.08, 30.0)); }
         ${o.finish ?? ''}
         gl_FragColor = vec4(L, 1.0); ${OUT} }`,

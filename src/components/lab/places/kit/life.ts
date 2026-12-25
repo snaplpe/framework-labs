@@ -177,5 +177,6 @@ export function createSheep(THREE: T3, air: Air, o: { count: number; at: [number
     }); herd.done();
   }, dispose() { herd.dispose(); } };
 }
+export const CHOUGH: BirdLook = { back: [0.014, 0.014, 0.018], under: [0.016, 0.016, 0.02], tip: [0.008, 0.008, 0.01], head: [0.014, 0.014, 0.018], beak: [0.80, 0.55, 0.06], span: 0.80, chord: 0.145, long: 0.38, pointed: 0.35 };
 export const SWALLOW: BirdLook = { back: [0.02, 0.035, 0.09], under: [0.72, 0.62, 0.50], tip: [0.015, 0.02, 0.04], head: [0.03, 0.04, 0.10], beak: [0.02, 0.02, 0.02], span: 0.33, chord: 0.050, long: 0.19, pointed: 1, fork: 1.1 };
 export const BUZZARD: BirdLook = { back: [0.12, 0.075, 0.045], under: [0.36, 0.27, 0.18], tip: [0.03, 0.022, 0.018], head: [0.16, 0.11, 0.07], beak: [0.30, 0.25, 0.08], span: 1.25, chord: 0.27, long: 0.52, pointed: 0.15 };

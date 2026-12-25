@@ -73,7 +73,7 @@ export function createGrass(THREE: T3, o: { air: Air; land: Land; trace: Trace |
           void main() {
             vec3 N = normalize(vN), V = normalize(uEye - vP); float t = vT, sh = sunShade(vP, vec3(0.0, 1.0, 0.0)); vec3 c = mix(vA, vC, smoothstep(0.0, 0.85, t)); float deep = mix(0.22, 1.0, smoothstep(0.0, 0.9, t)) * vS;
             float nl = dot(N, uSun), lit = max(nl, 0.0) * 0.85 + 0.15 * max(0.0, nl * 0.5 + 0.5), back = max(-nl, 0.0) * 0.6 + 0.4 * pow(max(dot(-V, uSun), 0.0), 3.0); vec3 thr = vec3(c.r * 1.25, c.g * 1.35, c.b * 0.55);
-            vec3 L = (c * lit + thr * back * 0.85) * uSunCol * sh * mix(0.45, 1.0, deep) + c * skyIrr(normalize(N + vec3(0.0, 0.7, 0.0))) * deep; vec3 H = normalize(V + uSun); L += uSunCol * sh * 0.05 * pow(max(dot(N, H), 0.0), 22.0) * (0.3 + t) + skyIrr(reflect(-V, N)) * 0.05 * pow(1.0 - max(dot(N, V), 0.0), 3.0) * deep;
+            vec3 L = (c * lit + thr * back * 0.85) * uSunCol * sh * mix(0.45, 1.0, deep) + c * skyIrr(normalize(N + vec3(0.0, 0.7, 0.0))) * deep; vec3 H = normalize(V + uSun); L += uSunCol * sh * 0.05 * pow(max(dot(N, H), 0.0), 22.0) * (0.3 + t) + skyIrr(reflect(-V, N)) * 0.05 * pow(1.0 - max(dot(N, V), 0.0), 3.0) * deep; L += c * lampIrr(vP, normalize(N + vec3(0.0, 0.7, 0.0))) * deep;
             gl_FragColor = vec4(L, 1.0); ${OUT} }` });
       const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 1 + rings.length * 0.1; group.add(mesh); rings.push({ mesh, geo, at, most: cells, S, from, to, mat });
     }
