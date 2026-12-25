@@ -5,23 +5,23 @@ import lib as L
 from lib import *
 from parts import *
 from kit import kit
+import bricks
 
 # ---------- on the roof and the walls ----------
 def brickwork(K, y, courses, under, seed=4, S=0.552):
-    """A square stack, laid brick by brick; each course is four lengths of two or three bricks that will come away together."""
-    r = np.random.default_rng(seed); c = 0.075; b = 0.1025; fins = ['brick', 'brick2', 'brick3', 'brick']; lead = under[0] if under else None
-    def run(name, w, x, y, z, turn, n0):                                       # a length of wall one brick thick: whole bricks with a half at one end or the other
-        p = K.p(name, 'brick', w * b * 0.065 * 1900 * 1.08); at = -w / 2; k = 0; m = []
-        while at < w / 2 - 0.01:
-            l = min(0.215 if (k or n0) else 0.1025, w / 2 - at); q = box((l, 0.065, b), 0.004, 2).move(at + l / 2, 0, 0); q.p += r.normal(0, 0.0008, 3); p.add(q.tex(1, 0, (r.random(), r.random())).rot('y', turn).move(x, y, z), fins[r.integers(4)], False); at += l + 0.010; k += 1
-        p.add(box((w - 0.002, c - 0.0004, b - 0.012), 0, 0).rot('y', turn).move(x, y - 0.0, z), 'mortar', False); p.bulk = [box((w, c, b), 0, 0).rot('y', turn).move(x, y, z)]; return p
+    """A square stack, laid brick by brick: two stretchers to a side, each side starting against the end of the last, the next course the other way round. A side of a course comes away together."""
+    r = np.random.default_rng(seed); c = 0.075; b = 0.1025; j = 0.010; fins = ['brick', 'brick2', 'brick3', 'brick']; lead = under[0] if under else None; n = [seed * 1000]
+    def side(name, s, y, k, odd):
+        w = s - b - j; p = K.p(name, 'brick', w * b * 0.065 * 1900 * 1.08); at = -s / 2; turn = 90 * k; l = (w - j) / 2; hand = -1 if odd else 1
+        for q in range(2):
+            n[0] += 1; x = at + l / 2 + q * (l + j); m = bricks.brick((l, 0.065, b), n[0], (2, 0, 2, 2, 1, 1), gap=0.07); m.p += r.normal(0, 0.0011, 3) * (1, 0.6, 1); m = m.rot('y', r.normal(0, 0.35)).rot('x', r.normal(0, 0.5)); m = m.move(hand * x, 0, s / 2 - b / 2).rot('y', turn).move(0, y, 0); p.add(m, fins[r.integers(4)], False)
+        e = 0.0055; core = box((w + j - e, c + 0.0004, b - 2 * e), 0, 0); p.add(core.tex(1, 0, (r.random(), r.random())).move(hand * (at + e + (w + j - e) / 2), 0, s / 2 - b / 2).rot('y', turn).move(0, y, 0), 'mortar', False); p.bulk = [box((w, c, b), 0, 0).move(hand * (at + w / 2), 0, s / 2 - b / 2).rot('y', turn).move(0, y, 0)]; return p
     def course(i, s, y, under):
-        t = i % 2; d = s / 2 - b / 2; long_, short = s, s - 2 * b - 0.02; A = [run(f'c{i}_{k}', long_, *((0, y, sg * d, 0) if not t else (sg * d, y, 0, 90)), k % 2) for k, sg in enumerate((-1, 1))]; B = [run(f'c{i}_{k + 2}', short, *((sg * d, y, 0, 90) if not t else (0, y, sg * d, 0)), 1) for k, sg in enumerate((-1, 1))]
+        A = [side(f'c{i}_{k}', s, y, k, i % 2) for k in range(4)]
+        for k in range(4): K.join(A[k], A[(k + 1) % 4], 900, 1300, reach=0.014)
         for a in A:
-            for q in B: K.join(a, q, 900, 1300, reach=0.013)
-        for a in A + B:
-            for u in under: K.join(u, a, 3800 if (a in A) else 2600, 6500, n=(0, 1, 0), reach=0.012) if touches(u, a) else None
-        return A + B
+            for u in under: K.join(u, a, 3400, 6500, n=(0, 1, 0), reach=0.012) if touches(u, a) else None
+        return A
     def touches(u, a): p, q = u.bulk[0], a.bulk[0]; return all(min(p.hi()[k], q.hi()[k]) - max(p.lo()[k], q.lo()[k]) > 0.05 for k in (0, 2)) or u is lead
     under = under or []
     for i, s in enumerate(courses): under = course(i, s, y + c / 2, under); y += c

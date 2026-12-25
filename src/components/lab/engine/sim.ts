@@ -31,6 +31,7 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Fixing, FixingKey, Material, MemberKind, MemberSpec, PartKind, Section, SolidKind, SolidSpec } from './parts';
 import { PIECES } from './pieces.ts';
+import { coatsKey, type Coats } from './coat.ts';
 import { JOINT, kitBody, type KitBody } from './kitbody.ts';
 import { axisOf, boxOf, dentOf, holds as yields, hurtAt, limitOf, luck, newCar, reshape, shatters, shiftAt, sideOf, type Car, type Crush, type Dent } from './cars.ts';
 import { createStructure, joint, LEVER, node, type Joint, type Node, type Structure } from './structure.ts';
@@ -91,6 +92,7 @@ interface Shape { cell?: number; make(): RAPIER.ColliderDesc; feel: Vec3; p: Vec
 interface Feel { c: Vec3; q: Quat; h: Vec3; exact: boolean; v?: Vec3[] }
 interface Common extends Carried {
   lot?: number;         // which ready-made building it came with, until somebody moves it by itself
+  coats?: Coats; ck?: string;    // what it is painted with, surface by surface, and that as one word (only for the eye)
   id: number; label: string; mat: Material; body: Body; mass: number;
   half: Vec3; off: Vec3;  // bounding box: half sizes, and its centre measured from the body's origin (the centroid)
   pv: Vec3;             // its velocity at the last reading (for its acceleration)
@@ -127,7 +129,7 @@ export interface Block extends Common {
 // which side of the section was being stretched, and how suddenly it went (0 slowly, 1 with a bang).
 export interface Break { seed: number; at: number; pull: [number, number]; bang: number }
 // What a broken piece came from: its surface, its grain and its strength are still those of the whole.
-export interface Whole { id: number; kind: PartKind; label: string; mat: Material; bases: Solid[]; rho: number; L: number; uo: number; fullL: number; scale: number[]; dims: Vec3; wall: Masonry | null; tiled: [number, number] | null; kit?: KitBody | null }
+export interface Whole { id: number; kind: PartKind; label: string; mat: Material; bases: Solid[]; rho: number; L: number; uo: number; fullL: number; scale: number[]; dims: Vec3; wall: Masonry | null; tiled: [number, number] | null; kit?: KitBody | null; coats?: Coats; ck?: string }
 // A piece of something that broke: one or more cells still holding together, in the frame of the whole it came from (`home`: where its middle was there).
 export interface Chunk extends Common {
   kind: PartKind; from: Whole; cells: Cell[]; bonds: Bond[]; home: Vec3; dims: Vec3;
@@ -530,7 +532,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       Mz: arr(), My: arr(), N: arr(), Vy: arr(), Vz: arr(), u: arr(), v: arr(), w: arr(), a: arr(), b: arr(), kz: arr(), ky: arr(), kvz: arr(), kvy: arr(), kpz: arr(), kpy: arr(), util: arr(), om: [0, 0], rides: 0,
       hot: 0, blow: 0, blowK: 0, spring: 0, shock: 0, bang: 0, tearK: -1, roll: round ? (sec.pieces[0] as ['round', number])[1] : 0, cap: mat.strength, maxK: 0, mode: 'bending', tension: 0, tensionK: 0, tensionAt: [0, 0],
       axial: 0, Pcr: Math.PI * Math.PI * mat.E * sec.Imin / (L * L), overT: 0, buckled: false, defl: 0, set: 0, yielded: false, piece: L < fullL - 1e-6, ends: [null, null], sum: 0, turn: 0, steady: false, skipped: 0, uo, scale, fullL };
-    o.friction = mat.friction; o.bounce = 0.05;
+    o.friction = mat.friction; o.bounce = 0.05; if (K.coats) { o.coats = K.coats; o.ck = coatsKey(K.coats); }
     o.om = [Math.PI ** 2 * Math.sqrt(mat.E * sec.Izz * L / m) / (L * L), Math.PI ** 2 * Math.sqrt(mat.E * sec.Iyy * L / m) / (L * L)];
     o.J = [rl * (sec.Izz + sec.Iyy), 0, 0, 0, m * L * L / 12 + rl * sec.Iyy, -rl * sec.Iyz, 0, -rl * sec.Iyz, m * L * L / 12 + rl * sec.Izz];
     // would it sag two millimetres under its own weight and a kilonewton a metre?
@@ -543,11 +545,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // ---- pieces of things that have broken
   const ruleOf = new Map<Material, Rule>(); for (const [k, m] of Object.entries(MATERIALS)) if (RULES[k]) ruleOf.set(m, RULES[k]);
   const TILED: Record<string, [number, number]> = { pantiles: [6, 0.34] };              // roof tiles laid as one patch: how many side by side, and how far apart up the slope
-  const WALLS: Record<string, Masonry> = { brick_wall: { l: 0.225, h: 0.075, run: 2 }, block_wall: { l: 0.45, h: 0.225, run: 1 } };
+  const WALLS: Record<string, Masonry> = { brick_wall: { l: 0.24, h: 0.075, run: 2 }, block_wall: { l: 0.45, h: 0.225, run: 1 } };
   let rubble = 0;                          // how many there are
   // A part as one solid, for cutting up. Null for what does not come apart in lumps: metal, tubes and trays, and made-up things like a fridge.
   function wholeOf(o: Part): Whole | null {
-    if (isChunk(o)) return o.from; if (!isMember(o) && o.kit) return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases: [], rho: 1, L: 0, uo: 0, fullL: 0, scale: [...o.scale], dims: [...o.dims], wall: null, tiled: null, kit: o.kit }; if (!ruleOf.has(o.mat)) return null;
+    if (isChunk(o)) return o.from; if (!isMember(o) && o.kit) return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases: [], rho: 1, L: 0, uo: 0, fullL: 0, scale: [...o.scale], dims: [...o.dims], wall: null, tiled: null, kit: o.kit, coats: o.coats, ck: o.ck }; if (!ruleOf.has(o.mat)) return null;
     let bases: Solid[], L = 0, uo = 0, fullL = 0;
     if (isMember(o)) {
       const h = o.sec.hull; let A = 0; for (let i = 0; i < h.length; i++) { const a = h[i], b = h[(i + 1) % h.length]; A += (a[0] * b[1] - a[1] * b[0]) / 2; } L = o.L; uo = o.uo; fullL = o.fullL;
@@ -555,7 +557,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (!bases.length) return null;
     } else { if (!o.checked) return null; bases = [o.shape === 'cyl' ? post(o.dims[0] / 2, o.dims[1]) : box(o.half)]; }
     let V = 0; const tiled = TILED[o.kind] ?? null; for (const b of tiled ? tiling((o as Member).sec.outer, -L / 2, L / 2, tiled[0], tiled[1]) : bases.map((b) => cellOf(b))) V += b.vol;
-    return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases, rho: o.mass / V, L, uo, fullL, scale: [...o.scale], dims: [2 * o.half[0], 2 * o.half[1], 2 * o.half[2]], wall: WALLS[o.kind] ?? null, tiled };
+    return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases, rho: o.mass / V, L, uo, fullL, scale: [...o.scale], dims: [2 * o.half[0], 2 * o.half[1], 2 * o.half[2]], wall: WALLS[o.kind] ?? null, tiled, coats: o.coats, ck: o.ck };
   }
   // The contact solver only looks at the first four corners of a face. On one with more a piece would teeter: all but four corners, spread as wide as they go, are
   // set back by a hair, so that it rests on those four.
@@ -1353,7 +1355,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     remove(obj);
     for (let i = 0; i + 1 < cuts.length; i++) {
       const x0 = cuts[i], x1 = cuts[i + 1], cx = (x0 + x1) / 2, a = at(obj.a, cx), b = at(obj.b, cx), P = add(t, qrot(q, [cx + at(obj.u, cx), at(obj.v, cx), at(obj.w, cx)])), r = qmul(q, turnAt(a, b));
-      const p = addMember(obj.kind, P, r, x1 - x0, null, obj.uo + x0 + L / 2, obj.scale, obj.fullL); p.ends = [i ? cracks[i] : obj.ends[0], i + 2 < cuts.length ? cracks[i + 1] : obj.ends[1]];
+      const p = addMember(obj.kind, P, r, x1 - x0, null, obj.uo + x0 + L / 2, obj.scale, obj.fullL); p.coats = obj.coats; p.ck = obj.ck; p.ends = [i ? cracks[i] : obj.ends[0], i + 2 < cuts.length ? cracks[i + 1] : obj.ends[1]];
       // the bend it had there, in its own stations; and the place of its axis that puts every section where it was
       if (obj.defl > 0.001) {
         for (let k = 0; k <= NS; k++) { const x = cx + p.xs[k]; p.kz[k] = at(obj.kz, x); p.ky[k] = at(obj.ky, x); p.kvz[k] = at(obj.kvz, x); p.kvy[k] = at(obj.kvy, x); p.kpz[k] = at(obj.kpz, x); p.kpy[k] = at(obj.kpy, x); }

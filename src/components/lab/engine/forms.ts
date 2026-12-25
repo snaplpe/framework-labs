@@ -12,6 +12,8 @@ export interface Form {
   out?(X: number, t: number, L: number, r: number, side: number): number;    // how far out the surface stands: at X, a fraction t of the way round, for a part L long and r in radius; `side`: just before (-1) or just after (1) a step
   lift?(X: number, y: number, side: number): number;           // for flat parts: how much higher the upper face lies
   bands?(L: number): Band[];
+  bond?: string;                                               // laid brick by brick on its outer face (see laid.ts)
+  along?: number;                                              // ... in courses along the part instead of up it, to this height
 }
 
 const bump = (x: number, w: number) => { const t = Math.abs(x) / w; return t >= 1 ? 0 : (1 - t * t) * (1 - t * t); }, ease = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -59,5 +61,7 @@ export const FORMS: Record<string, Form> = {
   wall_clad: {                                               // ten boards with a shadow gap between them
     outline: (o, [sy, sz]) => { const y = Math.max(...o.map((p) => p[0])), z1 = Math.max(...o.map((p) => p[1])), out: P2[] = [], n = 10, w = 2 * z1 / n, g = 0.0035 * sz, d = 0.011 * sy, e = 0.0015; for (let i = 0; i < n; i++) { const a = -z1 + i * w, b = a + w; out.push([y - d, i ? a + 1e-5 : a], ...(i ? [[y - d, a + g] as P2] : []), [y - e, a + g], [y, a + g + e], [y, b - g - e], [y - e, b - g], [y - d, b - g]); } out.push([y - d, z1], [-y, z1], [-y, -z1]); return out.filter((p, i) => { const q = out[(i + 1) % out.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 2e-5; }); },
   },
+  wall_brick: { outline: (o, [sy]) => { const y = Math.max(...o.map((p) => p[0])), d = 0.006 * sy; return o.map((p) => (p[0] > y - 1e-4 ? [p[0] - d, p[1]] : p)); }, bond: 'brickwork' },
+  plinth: { outline: (o, [, sz]) => { const y0 = Math.min(...o.map((p) => p[0])), z = Math.max(...o.filter((p) => p[0] < y0 + 0.01).map((p) => p[1])); return o.map((p) => (Math.abs(p[1] - z) < 1e-4 ? [p[0], p[1] - 0.006 * sz] : p)); }, bond: 'brickwork', along: 0.225 },
   roof_tiles: { steps: (L) => range(0, Math.ceil(L / 0.3 - 1e-6) * 0.3, 0.3).slice(1, -1), lift: (X, y, side) => { if (y < 0) return 0; const k = X / 0.3 + side * 1e-4, f = k - Math.floor(k); return 0.015 * f - 0.0075; } },
 };
