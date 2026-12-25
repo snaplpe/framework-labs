@@ -37,6 +37,7 @@ export interface Sea {
   splash(x: number, z: number, r: number, up: number, vx?: number, vz?: number): void;
   waves(h: number): void;                                    // how high the swell is, m
   at(x: number, z: number): { y: number; depth: number; vx: number; vz: number };      // the water at a place, as it was a few frames ago
+  breaking(n: number, f: (x: number, y: number, z: number, vx: number, vz: number, h: number) => void): void;      // looks at n places in the surf and tells of those where a wave is breaking
   level: number; dispose(): void;
 }
 const NETW = 3.2;                                            // metres of the net of light before it repeats
@@ -171,6 +172,7 @@ export function createSea(THREE: T3, renderer: THREE_NS.WebGLRenderer, o: { bay:
     },
     splash(x, z, r, up, vx = 0, vz = 0) { const [d, t] = polar(x, z); if (d < SHORE.d0 || d > SHORE.d1 || queue.length > 24) return; const ux = (bay.cx - x), uz = (bay.cz - z), l = Math.hypot(ux, uz) || 1; queue.push([d, t, r, up, (vx * ux + vz * uz) / l, (-vx * uz + vz * ux) / l]); },
     waves(h) { H = h; setSwell(); },
+    breaking(n, f) { for (let k = 0; k < n; k++) { const i = 12 + Math.floor(Math.random() * 40), j = Math.floor(Math.random() * 64), a = 4 * (j * 64 + i), b = a - 4, c = a + 4, h = back[a + 1]; if (h < 0.12) continue; const rise = back[a] - back[b], v = -back[a + 2]; if (rise < 0.14 || v < 1.2 || back[c] - back[a] > rise * 1.2) continue; const d = SHORE.d0 + (i + Math.random()) / 64 * (SHORE.d1 - SHORE.d0), t0 = (j + Math.random()) / 64 * SHORE.period, t = t0 + SHORE.period * Math.floor(Math.random() * 4 - 2), an = t / bay.r, r = bay.r - d, ux = -bay.sz * Math.sin(an) - bay.sx * Math.cos(an), uz = bay.sx * Math.sin(an) - bay.sz * Math.cos(an); f(bay.cx + r * ux, bay.level + back[a], bay.cz + r * uz, ux * v, uz * v, rise); } },
     at(x, z) { const [d, t] = polar(x, z); if (d > SHORE.d1) return { y: bay.level, depth: 3.3 + 0.03 * (d - 90), vx: 0, vz: 0 }; const i = Math.max(0, Math.min(63, Math.floor((d - SHORE.d0) / (SHORE.d1 - SHORE.d0) * 64))), j = ((Math.floor(t / SHORE.period * 64) % 64) + 64) % 64, k = 4 * (j * 64 + i), ux = (bay.cx - x), uz = (bay.cz - z), l = Math.hypot(ux, uz) || 1, a = back[k + 2], b = back[k + 3]; return { y: bay.level + back[k], depth: d < SHORE.d0 ? 0 : back[k + 1], vx: (a * ux - b * uz) / l, vz: (a * uz + b * ux) / l }; },
     dispose() { trash.forEach((t) => t.dispose()); quad.geometry.dispose(); },
   };

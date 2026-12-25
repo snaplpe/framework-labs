@@ -6,6 +6,8 @@ import { chart, things } from './kit/land';
 import { createGrass } from './kit/grass';
 import { createNursery, createPlants } from './kit/plants';
 import { createProps } from './kit/props';
+import { GULL, createCrabs, createFlock, createPod, createSchool } from './kit/life';
+import { createSpray } from './kit/motes';
 import { SHALLOWS, SHORE, createSea, type Bay } from './kit/sea';
 
 const S = [0.5736, -0.8192], R = 420, FAR = 40, bay: Bay = { cx: S[0] * (FAR + R), cz: S[1] * (FAR + R), r: R, level: -1.6, sx: S[0], sz: S[1] };
@@ -41,6 +43,10 @@ const kind: PlaceKind = {
       props.add('driftlog', put([[-11.5, 44, 1.35, 0.95], [-14, -78, 1.8, 1.0]]), { sink: 0.10 }), props.add('driftwood', put(Array.from({ length: 34 }, () => [-9.6 - rnd() * 2.2, (rnd() - 0.5) * 190, rnd() * 6.3, 0.35 + rnd() * 0.75] as [number, number, number, number])), { sink: 0.05 }), props.add('shells', at.shell, { tilt: 0.7, lean: 1, vary: 0.25, fine: 1.4, mirror: false }), props.add('starfish', put([[-3.1, 3.2, 1, 1.1], [-4.4, -9, 2, 0.9], [-5.2, 12.4, 3, 1], [-2.6, 21, 4, 1.2], [-6.0, -21, 5, 1], [-4.0, 33, 6, 0.8]]), { lean: 1, sink: 0.1, mirror: false }),
       props.add('jetty', put([[-17, -44, Math.PI, 1], [7.071, -44, Math.PI, 1]]), { y: -0.46, lean: 0, look: `float wt = 1.0 - smoothstep(-0.2, 0.55, vP.y + 1.6 + 0.2 * vnoise(vP.xz * 7.0)); c *= mix(1.0, 0.40, wt); c = mix(c, vec3(0.03, 0.05, 0.02), 0.5 * wt * vnoise(vec2(vP.x * 9.0, vP.y * 5.0)));` }), props.add('boat', put([[-9.2, 27, 0.35, 1]]), { sink: 0.0, tilt: 0.16 }), props.add('parasol', put([[-13.6, 5.2, 0.4, 1]]), { lean: 0 }), props.add('lounger', put([[-13.9, 3.9, 0.10, 1], [-13.7, 6.5, -0.12, 1]]), { lean: 0.6 }), props.add('towel', put([[-11.3, 9.4, 0.3, 1]]), { lean: 1 }), props.add('surfboard', put([[-19.2, 15.3, 0.7, 1]]), { lean: 0, tilt: 0.12, sink: 0.12 }),
     ]);
+    // ---------- what is alive
+    const spray = createSpray(THREE, air, max ? 1600 : 500), gulls = createFlock(THREE, air, { look: GULL, count: max ? 11 : 7, centre: [18, 13, -52], roam: [58, 8, 46], speed: 8.5, floor: (x, z) => Math.max(land.height(x, z), -1.6) }), crabs = createCrabs(THREE, air, { homes: Array.from({ length: max ? 18 : 10 }, () => spot(-5.5 - rnd() * 6.5, -16 + rnd() * 52)), ground: (x, z) => land.height(x, z) + 0.002, wet: (x, z) => sea.at(x, z).depth });
+    const fish = createSchool(THREE, air, { look: { long: 0.16, deep: 0.52, wide: 0.20, back: [0.02, 0.10, 0.30], side: [0.03, 0.22, 0.60], belly: [0.75, 0.62, 0.05], fin: [0.80, 0.60, 0.04] }, count: max ? 34 : 18, at: [...spot(17, 8), 0].map((v, i, a) => [a[0], -2.6, a[1]][i]) as [number, number, number], roam: 9, speed: 0.55, water: (x, z) => { const y = land.height(x, z); return [y + 0.02, Math.max(y, -1.75)]; } });
+    const pod = createPod(THREE, air, { path: (q) => { const t = 60 - q * 1.25, a = t / R, r = R - 150; return [bay.cx + r * (-S[1] * Math.sin(a) - S[0] * Math.cos(a)), bay.cz + r * (S[0] * Math.sin(a) - S[1] * Math.cos(a))]; }, level: -1.6, every: 34, splash: (x, y, z, big) => spray.burst(x, y, z, 12, 3.2 * big, 1.6, 0.35) }); near.add(spray.mesh, gulls.herd.mesh, crabs.herd.mesh, fish.herd.mesh, pod.herd.mesh); let scare: [number, number, number] | null = null;
     await laid; await land.ready; const all = [...palms, ...bushes, ...trees]; await new Promise((r) => { const f = () => (all.every((s) => Object.values(s.tex).every((t) => t.image)) ? r(0) : setTimeout(f, 30)); f(); }); plants.settle(); let was: [number, number] | null = null, heading = 0;
     for (let i = 0; i < 90; i++) sea.update(1 / 30, g.camera);
     return {
@@ -48,12 +54,12 @@ const kind: PlaceKind = {
       knobs: [{ id: 'waves', label: 'Waves', min: 0.2, max: 2.2, step: 0.05, value: rough, show: (v) => (v < 0.45 ? 'calm' : v < 0.9 ? 'gentle' : v < 1.4 ? 'lively' : 'heavy') }, { id: 'wind', label: 'Wind', min: 0, max: 14, step: 0.5, value: 4.5, show: (v) => `${v} m/s` }],
       turn(id, v) { if (id === 'waves') { rough = v; sea.waves(v); } if (id === 'wind') air.set({ wind: [air.state.wind[0], air.state.wind[1], v] }); },
       point(p, v, down) {
-        if (!p) { was = null; return; } const w = sea.at(p[0], p[2]), speed = Math.hypot(v[0], v[1]);
+        scare = p; if (!p) { was = null; return; } const w = sea.at(p[0], p[2]), speed = Math.hypot(v[0], v[1]);
         if (w.depth > 0.03) { if (down || speed > 0.5) sea.splash(p[0], p[2], 0.55, down ? -0.10 : -0.03, v[0] * 0.05, v[1] * 0.05); was = null; return; }
         if (!down) { was = null; return; } if (was && Math.hypot(p[0] - was[0], p[2] - was[1]) > 0.05) { trace.stamp({ x: was[0], z: was[1], r: 0.055, deep: 0.03, to: [p[0], p[2]] }); was = [p[0], p[2]]; } else if (!was) { trace.stamp({ x: p[0], z: p[2], r: 0.06, deep: 0.03 }); was = [p[0], p[2]]; } heading = Math.atan2(v[1], v[0]); void heading;
       },
-      update(dt) { sea.update(dt, g.camera); plants.update(g.camera); grass.update(g.camera); props.update(g.camera); },
-      detail(m) { max = m; grass.detail(m); }, dispose() { props.dispose(); plants.dispose(); nursery.dispose(); grass.dispose(); map.dispose(); sea.dispose(); land.dispose(); },
+      update(dt) { sea.update(dt, g.camera); plants.update(g.camera); grass.update(g.camera); props.update(g.camera); const eye = g.camera.position; gulls.update(dt, eye); crabs.update(dt, eye, scare); fish.update(dt, scare); pod.update(dt); if (dt > 0) sea.breaking(max ? 26 : 9, (x, y, z, vx, vz, h) => { if ((x - eye.x) ** 2 + (z - eye.z) ** 2 < 14000) spray.burst(x, y + 0.05, z, 2, 1.0 + 2.2 * h, 0.9, 0.16 + 0.22 * h, vx * 0.75, vz * 0.75); }); spray.update(dt); },
+      detail(m) { max = m; grass.detail(m); }, dispose() { spray.dispose(); gulls.dispose(); crabs.dispose(); fish.dispose(); pod.dispose(); props.dispose(); plants.dispose(); nursery.dispose(); grass.dispose(); map.dispose(); sea.dispose(); land.dispose(); },
     };
   },
 };
