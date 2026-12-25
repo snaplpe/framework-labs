@@ -80,6 +80,20 @@ const GEAR = 'M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L1
 const load = <T,>(key: string, fallback: T): T => { try { const v = window.localStorage.getItem(key); return v ? JSON.parse(v) as T : fallback; } catch { return fallback; } };
 const save = (key: string, v: unknown) => { try { window.localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode: the choice just lasts for this visit */ } };
 
+// On foot: what to press, a stick for thumbs on a touch screen, and the way back.
+function WalkBar({ engine, stop }: { engine: Engine | null; stop(): void }) {
+  const [at, setAt] = useState<[number, number]>([0, 0]), touch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  const move = (e: React.PointerEvent<HTMLDivElement>) => { const r = e.currentTarget.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 - 1, y = 1 - (e.clientY - r.top) / r.height * 2, l = Math.max(1, Math.hypot(x, y)); setAt([x / l, y / l]); engine?.stick(x / l, y / l); }, rest = () => { setAt([0, 0]); engine?.stick(0, 0); };
+  return (
+    <>
+      <div className="lab-walk lab-panel" role="status">
+        <span>{touch ? 'Drag to look round. The stick walks.' : <>Drag to look round. <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk, <kbd>Shift</kbd> to run.</>}</span>
+        <button type="button" onClick={stop}>Stop walking{touch ? '' : <> <kbd>V</kbd></>}</button>
+      </div>
+      {touch && <div className="lab-stick" aria-label="Walk" onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); move(e); }} onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) move(e); }} onPointerUp={rest} onPointerCancel={rest}><i style={{ transform: `translate(${at[0] * 34}px, ${-at[1] * 34}px)` }} /></div>}
+    </>
+  );
+}
 const VIEWS: { id: ViewMode; label: string; hint: string }[] = [
   { id: 'material', label: 'Materials', hint: 'Show the real surfaces' },
   { id: 'util', label: 'Stress', hint: 'Colour every part by how much of its strength is in use' },
@@ -97,7 +111,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], hazard: null };
+const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], hazard: null };
 
 const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
@@ -181,17 +195,18 @@ export default function Lab() {
   useEffect(() => { engine.current?.setPins(pins && !painting); }, [pins, painting, phase]);       // (the weak points would only be in the way of the brush)
   const hz = HAZARDS[hzKind], level = Math.min(hzLevel[hzKind] ?? 1, hz.levels.length - 1);
   const [frozen, setFrozen] = useState(false);
+  const walking = useRef(false); walking.current = snap.walking; const toggleWalk = useCallback(() => engine.current?.walk(!walking.current), []);
   const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && painting) { e.preventDefault(); engine.current?.unpaint(); return; }
       if ((t instanceof HTMLInputElement && t.type !== 'range') || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key.toLowerCase() === 'z') toggleFreeze(); else if (e.key.toLowerCase() === 'p') togglePaint(); else if (e.key === 'Escape') setPainting(false);
+      if (e.key.toLowerCase() === 'z') toggleFreeze(); else if (e.key.toLowerCase() === 'v') toggleWalk(); else if (e.key.toLowerCase() === 'p') togglePaint(); else if (e.key === 'Escape') { setPainting(false); if (walking.current) engine.current?.walk(false); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleFreeze, togglePaint, painting]);
+  }, [toggleFreeze, togglePaint, toggleWalk, painting]);
   const grab = useCallback((kind: PartKind, e: ReactPointerEvent<HTMLElement>, size: Custom | undefined) => {
     if (e.button !== 0 || !engine.current) return;
     e.preventDefault();
@@ -353,7 +368,8 @@ export default function Lab() {
                   <button type="button" className="lab-tool" onClick={() => setConfirmRestart(false)}>Cancel</button>
                 </span>
               ) : <button type="button" className="lab-tool" onClick={() => setConfirmRestart(true)} title="Throw everything away and start again with the scene the lab opens with">Restart project</button>}
-              <button type="button" className="lab-tool lab-tool-wide" onClick={() => engine.current?.clear()}>Clear all</button>
+              <button type="button" className="lab-tool" aria-pressed={snap.walking} onClick={toggleWalk} title="Go about on foot, at eye height, up the steps and through the doors. Drag to look round, W A S D to walk, Shift to run. (V)"><i />Walk around</button>
+              <button type="button" className="lab-tool" onClick={() => engine.current?.clear()}>Clear all</button>
             </div>
           </div>}
 
@@ -449,7 +465,9 @@ export default function Lab() {
           {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
         </div>
 
-        {!painting && <div className="lab-partbar lab-panel" role="group" aria-label="Rotate the selected part">
+        {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
+
+        {!painting && !snap.walking && <div className="lab-partbar lab-panel" role="group" aria-label="Rotate the selected part">
           <span>{snap.selected ?? 'Click a part to select it'}</span>
           {TURNS.map((t) => (
             <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>

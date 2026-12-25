@@ -36,6 +36,7 @@ import { TEXTURES } from './textures';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { createCalm, createDisplacer } from './calm';
 import { createLamps } from './lamps';
+import { createRig } from './rig';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
 
@@ -49,6 +50,7 @@ export type ViewMode = 'material' | 'util' | 'tension';
 export type Tone = 'ok' | 'warn' | 'bad';
 export interface Row { label: string; value: string }
 export interface Snapshot {
+  walking: boolean;                      // on foot
   count: number;
   selected: string | null;               // label of the selected part (the rotate bar acts on it)
   fixed: number;                         // how many fixings the selected part has
@@ -92,6 +94,7 @@ export interface Lab {
   unpaint(): boolean;                    // take back the last stroke
   swatch(map: string, stuff: Stuff, coat: Coat | null): Promise<string>;   // a picture of a finish on that surface
   go(id: string | null): Promise<boolean>;      // to a place, or back to the slab; everything that has been built comes along
+  walk(on: boolean): void; stick(x: number, y: number): void;      // go about on foot; and the on-screen stick for that
   setHour(h: number): void; turnKnob(id: string, v: number): void; actHere(id: string): void; touchGround(on: boolean): void;      // the hour, what can be changed, and what can be set going
   detail: Detail;
   setDetail(d: Detail): void;
@@ -897,7 +900,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let touching = false, onGround = false;
   const onDown = (e: PointerEvent) => {
     if (onGround) { onGround = false; controls.enabled = true; return; }      // (a second finger: back to looking round)
-    if (e.button !== 0) return; if (stage?.on && (touching || e.shiftKey) && !brush) { onGround = true; controls.enabled = false; try { canvas.setPointerCapture(e.pointerId); } catch { /* it has gone again */ } return; } if (brush) { press = { x: e.clientX, y: e.clientY }; return; }      // (with the brush out a drag still turns the view: only a click paints)
+    if (e.button !== 0) return; if (stage?.on && (touching || e.shiftKey) && !brush) { onGround = true; controls.enabled = false; try { canvas.setPointerCapture(e.pointerId); } catch { /* it has gone again */ } return; } if (brush) { press = { x: e.clientX, y: e.clientY }; return; } if (rig.walking) return;      // (on foot a drag looks round, whatever is in the way; with the brush out a drag still turns the view: only a click paints)
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
     e.stopImmediatePropagation();
@@ -913,7 +916,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   canvas.addEventListener('pointerdown', onDown);
   const controls = new OrbitControls(camera, canvas);
   controls.target.set(-4.8, 0.4, -0.4); controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches; controls.dampingFactor = 0.08;
-  controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1.2; controls.maxDistance = 40; controls.update();
+  controls.minDistance = 1.2; controls.maxDistance = 40;
+  // on foot, doors open by themselves
+  const DOORS = /^(door|slider|inner_door|gate|garage)$/, ajar = () => new Set(sim.objects.filter((o) => DOORS.test(o.kind)));
+  const rig = createRig(THREE, camera, controls, canvas, { floor: (x, z) => (stage?.place ? stage.place.land.height(x, z) : 0) + sim.groundAt()[1], near: () => (stage?.place ? 0.35 : 0.12), bound: () => (stage?.on ? 200 : 60), button: () => (touching && stage?.on ? 2 : 0), calm: !controls.enableDamping,
+    under: (x, y, z) => { const h = sim.raycast([x, y, z], [0, -1, 0], ajar()); return h && h.normal.y > 0.3 ? h.point[1] : null; }, wall: (x, y, z, dx, dz, far) => { const h = sim.raycast([x, y, z], [dx, 0, dz], ajar()); return h && h.obj ? Math.hypot(h.point[0] - x, h.point[2] - z) : far + 9; } }); rig.update(0);
   let steering = false; controls.addEventListener('start', () => { steering = true; }); controls.addEventListener('end', () => { steering = false; });
 
   const onMove = (e: PointerEvent) => {
@@ -930,7 +937,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       canvas.style.cursor = BRUSH; if (e.buttons || performance.now() - looked < 60) return; looked = performance.now(); const a = surfaceAt(e); hovered = a?.o ?? null; if (a?.o !== over?.o || a?.s.id !== over?.s.id) { over = a; opts.onAim?.(aimOf(a)); } return;
     }
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
-    hovered = hit && !(touching && stage?.on) ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : touching && stage?.on ? 'crosshair' : '';
+    hovered = hit && !(touching && stage?.on) && !rig.walking ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : touching && stage?.on ? 'crosshair' : '';
   };
   const endDrag = (e: PointerEvent | null) => {
     if (onGround) { onGround = false; controls.enabled = true; hand.down = false; if (!e || e.pointerType === 'touch') hand.on = false; return; }
@@ -1203,7 +1210,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       let l = 9, r = -9, b = 9, t = -9; for (const p of pts) { va.copy(p).sub(at); const z = d - va.dot(from), x = va.dot(right) / (z * k * camera.aspect), y = va.dot(up) / (z * k); l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y); }
       d = Math.min(controls.maxDistance - 1, d * Math.pow(Math.max((r - l) / (x1 - x0), (t - b) / (y1 - y0)), 0.7)); at.addScaledVector(right, 0.7 * ((l + r) / 2 - (x0 + x1) / 2) * k * camera.aspect * d).addScaledVector(up, 0.7 * ((b + t) / 2 - (y0 + y1) / 2) * k * d);
     }
-    controls.target.copy(at); camera.position.copy(at).addScaledVector(from, d); controls.update();
+    rig.walk(false); rig.reset(); controls.target.copy(at); camera.position.copy(at).addScaledVector(from, d); rig.update(0);
   }
   let typed = '';
   const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [], acts: stage!.place?.acts ?? [], sea: stage!.kind?.sea, touch: touching });
@@ -1217,7 +1224,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   async function go(id: string | null): Promise<boolean> {
     if (id === stage!.id && !stage!.busy) return true; tell(id ?? 'lab');
     try {
-      if (!await stage!.go(id)) return false; touching = false; settleIn(); const v = stage!.kind?.view; controls.maxDistance = v ? 110 : 40; controls.maxPolarAngle = Math.PI * (v ? 0.53 : 0.495); if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3; tell(); return true;
+      if (!await stage!.go(id)) return false; touching = false; controls.mouseButtons.RIGHT = THREE.MOUSE.PAN; settleIn(); const v = stage!.kind?.view; controls.maxDistance = v ? 110 : 40; if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3; tell(); return true;
     } catch (e) { console.error('3D Lab: that place did not open.', e); opts.onToast('That place could not be loaded. Check the connection and try again.', 'bad'); tell(); return false; }
   }
   const toMeadow = () => { const back = stage!.id === 'hill'; void go(back ? null : 'hill').then((ok) => { if (ok) opts.onToast(back ? 'Back in the lab.' : 'You found the hill.', 'ok'); }); };
@@ -1308,14 +1315,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       (frameBox.material as THREE.LineBasicMaterial).opacity = f === h || f === hovered ? 0.95 : 0.45;
     }
     // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
-    if (!manual && !steering) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
-    controls.update(); if (stage!.place) { const y = stage!.place.land.height(camera.position.x, camera.position.z) + 0.35; if (camera.position.y < y) { camera.position.y = y; camera.lookAt(controls.target); } }
+    if (!manual && !steering && !rig.active && !rig.moving) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
+    rig.update(fx);
     const weak = weakest(), tens = tensest();
     updatePins(weak, tens);
     if (tick++ % 6 === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
-        count: sim.objects.length, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
+        walking: rig.walking, count: sim.objects.length, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
         weak: [...weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
           ...sim.links.filter((l) => l.util > 0.03).map((l) => ({ label: `${l.count} ${l.fixing.name}`, where: `${l.a.label} to ${l.b ? l.b.label.toLowerCase() : 'the platform'} · ${fmt(Math.max(l.tension, l.shear) / 1000, 2)} kN`, pct: Math.round(l.util * 100), tone: tone(l.util) }))].sort((a, b) => b.pct - a.pct).slice(0, 3),
         hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} · ${hazard.level.name}`, canReset: !!saved, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
@@ -1333,7 +1340,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { stage, go, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1346,7 +1353,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     brush: (b, again) => { const was = !!brush; brush = b; if (b && again && coated?.stuff === again) for (const [o, id] of coated.list) if (sim.objects.includes(o)) paintPart(o, id, b.coats[again] ?? null); if (!b) { coated = null; over = null; press = null; canvas.style.cursor = ''; if (was) opts.onAim?.(null); } },
     unpaint: () => { coated = null; const s = strokes.pop(); if (!s) return false; for (const { o, coats } of s) if (sim.objects.includes(o)) repaint(o, coats); return true; },
     swatch: (map, stuff, coat) => swatches.ask(map, stuff, coat),
-    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); }, actHere: (id) => { stage!.act(id); tell(); }, touchGround: (on) => { touching = on; canvas.style.cursor = ''; tell(); },
+    walk: (on) => { if (on && !rig.walking) { const c = camera.position, t = controls.target; const d = va.copy(c).sub(t).setY(0); if (d.length() > 14) { d.setLength(14); rig.walk(true, [t.x + d.x, 3, t.z + d.z]); } else rig.walk(true); } else rig.walk(on); }, stick: (x, y) => rig.stick(x, y),
+    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); }, actHere: (id) => { stage!.act(id); tell(); }, touchGround: (on) => { touching = on; controls.mouseButtons.RIGHT = on ? null as never : THREE.MOUSE.PAN; canvas.style.cursor = ''; tell(); },
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
@@ -1358,7 +1366,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       window.removeEventListener('pointercancel', onCancel); window.removeEventListener('keydown', onKey);
       canvas.removeEventListener('pointermove', onHand); canvas.removeEventListener('pointerleave', onHand); canvas.removeEventListener('pointerdown', onHand); canvas.removeEventListener('pointerup', onHand);
       canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('pointerdown', onDown);
-      media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
+      media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); rig.dispose(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
       THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();

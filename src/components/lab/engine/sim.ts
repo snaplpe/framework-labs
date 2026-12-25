@@ -239,7 +239,7 @@ export interface Sim {
   linkPoint(l: Link): Vec3;
   groupOf(obj: Part): Part[];                             // it and everything fixed to it, directly or through other parts
   clear(): void;
-  raycast(o: Vec3, d: Vec3, exclude?: Part | null): { obj: Part | null; point: Vec3; normal: { x: number; y: number; z: number } } | null;
+  raycast(o: Vec3, d: Vec3, exclude?: Part | Set<Part> | null): { obj: Part | null; point: Vec3; normal: { x: number; y: number; z: number } } | null;
   stands(x: number, z: number): boolean;     // is there something there that one would walk into?
   partOf(c: RAPIER.Collider): Part | null;                // whose collision shape is this?
   ofCar(car: Car): Part | null;                           // what a vehicle is now: bits come off it, and what is left is a new part
@@ -683,9 +683,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
   // ================= picking and dragging =================
   function standsAt(x: number, z: number) { const hit = world.castRay(new R.Ray({ x, y: 1.7, z }, { x: 0, y: -1, z: 0 }), 1.55, true); return !!hit && owner.has(hit.collider.handle); }
-  function raycast(o: Vec3, d: Vec3, exclude: Part | null = null) {
+  function raycast(o: Vec3, d: Vec3, exclude: Part | Set<Part> | null = null) {
     // a carried part, and everything fixed to it and carried with it, is not in the way of the cursor
-    const skip = exclude ? new Set(sim.held === exclude ? carry : [exclude]) : null;
+    const skip = exclude instanceof Set ? exclude : exclude ? new Set(sim.held === exclude ? carry : [exclude]) : null;
     const hit = world.castRayAndGetNormal(new R.Ray(xyz(o), xyz(d)), 200, true, undefined, undefined, undefined, undefined, skip ? (c) => { const p = owner.get(c.handle); return !p || !skip.has(p); } : undefined);
     if (!hit) return null;
     const t = hit.timeOfImpact;
