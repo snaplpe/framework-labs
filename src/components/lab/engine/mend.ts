@@ -77,7 +77,7 @@ export interface Trouble {
   build?: { kind: SolidKind; at: [number, number][]; lot?: number };                                                                 // what is put up besides
   joints: Map<number, Mended>; on: Map<number, Fit[]>;                                                                               // worked out by `scan`: what goes on every fixing, and on parts by themselves
 }
-interface Mended { hard: Hard; n: number; T: number; V: number; fits: Fit[] }
+interface Mended { hard: Hard; n: number; T: number; V: number; fits: Fit[]; shade?: Shade }
 const NAMES: Partial<Record<Group, string>> = {
   tiles: 'Roof tiles', roof: 'Roof panels to each other', top: 'Roof to the walls', corner: 'Walls to each other', foot: 'Walls to the ground floor', floor: 'Floors', frame: 'The frame', trim: 'Gutters and roof edges', solar: 'Rooftop equipment', chimney: 'Chimney', glazing: 'Windows and doors',
   facade: 'Façade', shaft: 'Concrete shaft', porch: 'Porch and decking', rail: 'Railings', stairs: 'Stairs', out: 'Things in the garden', in: 'Things indoors', loose: 'Loose things', base: 'Ground floor', wall: 'Wall panels', gable: 'Gables', cars: 'The side the cars come from', fire: 'What the fire fed on',
@@ -141,7 +141,9 @@ const metalwork = (kind: string, coats?: Coats): Coat | undefined => {
   if (a !== 'trim') return undefined; const c = coats && Object.values(coats).find((c) => /powder|paint|enamel|plastic/.test(c.k)), tint = (MEMBERS as unknown as Record<string, { skin?: { tint?: number } }>)[kind]?.skin?.tint; return c ?? (tint === undefined ? undefined : { k: 'powder', c: tint, g: 0.35, w: 0 });      // gutters and boards come in a colour of their own
 };
 export type Shade = 'its own colour' | 'black' | 'white' | 'zinc';
-export function shadeFor(a: { kind: string; coats?: Coats }, b: { kind: string; coats?: Coats } | null): { shade: Shade; coat?: Coat } {
+/** `room`: it is seen from indoors, and `house` is the colour of the metalwork there. */
+export function shadeFor(a: { kind: string; coats?: Coats }, b: { kind: string; coats?: Coats } | null, room = false, house?: Coat): { shade: Shade; coat?: Coat } {
+  if (room && ![a, b].some((o) => o && /frame|facade|rail/.test(areaOf(o.kind)))) return house ? { shade: 'its own colour', coat: { ...house, k: 'powder', w: 0 } } : { shade: 'zinc' };
   for (const o of [a, b]) { const c = o && metalwork(o.kind, o.coats); if (c) return { shade: 'its own colour', coat: { ...c, k: 'powder', w: 0 } }; }
   const wood = (o: { kind: string } | null) => !!o && /timber|oak|glulam|lvl|plywood|clt_clad|bamboo|wpc/.test(stuffIn(o.kind)), pale = (o: { kind: string } | null) => !!o && /^(wall_render|gable|partition|wall_brick|gable_brick)$/.test(o.kind);
   return wood(a) || wood(b) ? { shade: 'black', coat: BLACK } : pale(a) || pale(b) ? { shade: 'white', coat: WHITE } : { shade: 'zinc' };
@@ -156,13 +158,13 @@ function livery(parts: Part[], lot?: number): Coat | undefined { const n = new M
 // Where it would be stumbled over, or looks like nothing on earth, it stays out of sight: at the foot of a door, under a mat.
 const plainly = (l: Link) => { const k = [l.a.kind, l.b?.kind ?? '']; return k.includes('doormat') || (k.some((x) => /door|slider|garage/.test(x)) && Math.abs(qrot(l.a.wr, l.na)[1]) > 0.7); };
 export function* scan(sim: Sim, list: Trouble[], r: Report, saved: Saved, parts: Part[], links: Link[], run: Run): Generator<void> {
-  const F = fitter(sim), there = (o: Part | null): o is Part => !!o && sim.objects.includes(o);
+  const F = fitter(sim), there = (o: Part | null): o is Part => !!o && sim.objects.includes(o), liv = new Map<number | undefined, Coat | undefined>(), house = (o: Part) => { if (!liv.has(o.lot)) liv.set(o.lot, livery(parts, o.lot)); return liv.get(o.lot); };
   for (const t of list) {
     const sit = (i: number, f: ReturnType<typeof F.within>, coats?: Coats) => { if (f.length) t.on.set(i, F.inside(parts[i], f, coats)); };
     for (const i of t.links) {
       const l = links[i]; if (!l) continue; const h = harder(l, t.need), key = fixingKey(l.fixing), m: Mended = { ...h, fits: [] }; t.joints.set(i, m); if (!there(l.a)) continue;
       for (const n of [saved.links[i].a, saved.links[i].b]) { const o = n < 0 ? null : parts[n]; if (o && 'sec' in o && !o.fits && !t.on.has(n)) { if (key === 'tile' && o.kind === 'pantiles') sit(n, F.hooks(o)); else if (key === 'cap' && /^ridge/.test(o.kind)) sit(n, F.caps(o, 2)); } }
-      if (l.fits || key === 'tile' || key === 'cap' || key === 'flash' || plainly(l)) continue; const c = shadeFor(l.a, l.b).coat, f = key === 'footing' ? F.piles(l, h.n) : F.onJoint(l, h.hard, h.n); if (f.length) m.fits = F.inside(l.a, f, c && { galv: c }); yield;
+      if (l.fits || key === 'tile' || key === 'cap' || key === 'flash' || plainly(l)) continue; const f = key === 'footing' ? F.piles(l, h.n) : F.onJoint(l, h.hard, h.n); if (f.length) { const c = shadeFor(l.a, l.b, f.every((x) => x.in), house(l.a)); m.shade = c.shade; m.fits = F.inside(l.a, f, c.coat && { galv: c.coat }); } yield;
     }
     if (t.tough > 1) for (const i of t.parts) { const o = parts[i], a = o && areaOf(o.kind); if (!there(o) || o.fits || t.on.has(i)) continue; const c = shadeFor(o, null).coat; if (o.kind === 'stack') sit(i, F.bands(o)); else if (['porch', 'rail', 'stairs', 'out', 'trim', 'part'].includes(a)) sit(i, F.within(o), c && { galv: c }); yield; }
     tell(t, r, saved, links, run);
@@ -179,7 +181,7 @@ export function mend(sim: Sim, t: Trouble, parts: Part[], links: Link[], floor =
     const had = { T: l.Tcap, V: l.Vcap, firm: l.firm, fits: l.fits }; back.push(() => { l.Tcap = had.T; l.Vcap = had.V; l.firm = had.firm; l.fits = had.fits; if (l.j) { l.j.T = had.T; l.j.V = had.V; } });
     l.Tcap = Math.max(l.Tcap, m.T); l.Vcap = Math.max(l.Vcap, m.V); l.firm = Math.max(l.firm ?? 1, clamp(Math.sqrt(r), 1, 2.5)); if (l.j) { l.j.T = l.Tcap; l.j.V = l.Vcap; } if (l.fits || !m.fits.length) return; l.fits = m.fits; for (const f of m.fits) fits.push({ o: l.a, f });
   };
-  if (t.key === 'loose') { const F = fitter(sim); for (const i of t.parts) { const o = parts[i]; if (!o || o.links.length || !here.has(o)) continue; const l = sim.attach(o); if (!l.length) continue; back.push(() => { if (sim.objects.includes(o)) sim.detach(o); }); for (const x of l) { const h = harder(x, 5), c = shadeFor(x.a, x.b).coat; strong(x, { ...h, fits: F.inside(x.a, F.onJoint(x, h.hard, h.n), c && { galv: c }) }, 5); } } }
+  if (t.key === 'loose') { const F = fitter(sim); for (const i of t.parts) { const o = parts[i]; if (!o || o.links.length || !here.has(o)) continue; const l = sim.attach(o); if (!l.length) continue; back.push(() => { if (sim.objects.includes(o)) sim.detach(o); }); for (const x of l) { const h = harder(x, 5), f = F.onJoint(x, h.hard, h.n), c = shadeFor(x.a, x.b, f.every((q) => q.in), livery(parts, o.lot)).coat; strong(x, { ...h, fits: F.inside(x.a, f, c && { galv: c }) }, 5); } } }
   for (const i of t.links) { const l = links[i], m = t.joints.get(i); if (l && m && live.has(l)) strong(l, m, t.need); }
   t.on.forEach((f, i) => { const o = parts[i]; if (!o || !here.has(o) || o.fits) return; keep(o); o.fits = f; for (const x of f) fits.push({ o, f: x }); });
   if (t.tough > 1 || t.guard > 1) for (const i of t.parts) { const o = parts[i]; if (!o || !here.has(o)) continue; keep(o); if (t.guard > 1) o.guard = Math.max(o.guard ?? 1, t.guard); if (t.tough > 1) { o.tough = Math.max(o.tough ?? 1, t.tough); o.k.s = Math.max(o.k.s, o.tough); } }

@@ -1,5 +1,5 @@
 // What happened and what is done about it, in words somebody who has never built anything can follow, and with the numbers that go with them.
-import { areaOf, HARD, labelOf, shadeFor, stuffIn, type Area, type Hard, type Report, type Run, type Trouble } from './mend.ts';
+import { areaOf, HARD, labelOf, stuffIn, type Area, type Hard, type Report, type Run, type Trouble } from './mend.ts';
 import type { Fault, Link } from './sim.ts';
 import type { Saved } from './state.ts';
 
@@ -69,8 +69,8 @@ export function tell(t: Trouble, r: Report, saved: Saved, links: Link[], run: Ru
   t.why = say.join(' ');
   // ---- what goes in: counted as it can be seen; where it is all out of sight, as it was reckoned ----
   const seen = new Map<string, number>(), hidden = new Map<Hard, number>(), shade = new Map<string, number>(); let was = 0, now = 0; const see = (kind: string) => seen.set(kind, (seen.get(kind) ?? 0) + 1);
-  t.joints.forEach((m, i) => { const l = links[i]; was += l.Tcap; now += m.T; for (const f of m.fits) see(f.kind); if (!m.fits.length) hidden.set(m.hard, (hidden.get(m.hard) ?? 0) + m.n); if (m.fits.length) { const q = saved.links[i], c = shadeFor(saved.parts[q.a], q.b < 0 ? null : saved.parts[q.b]).shade; shade.set(c, (shade.get(c) ?? 0) + 1); } }); t.on.forEach((l) => l.forEach((f) => see(f.kind)));
-  const put: string[] = [], times = was > 0 ? now / was : 1, colour = Array.from(shade).sort((a, b) => b[1] - a[1])[0]?.[0], tone = colour === 'black' ? ', in black to go with the timber' : colour === 'white' ? ', in white like the walls' : colour === 'its own colour' ? ', painted like the metalwork next to them' : '';
+  t.joints.forEach((m, i) => { const l = links[i]; was += l.Tcap; now += m.T; for (const f of m.fits) see(f.kind); if (!m.fits.length) hidden.set(m.hard, (hidden.get(m.hard) ?? 0) + m.n); if (m.shade) shade.set(m.shade, (shade.get(m.shade) ?? 0) + 1); }); t.on.forEach((l) => l.forEach((f) => see(f.kind)));
+  const put: string[] = [], times = was > 0 ? now / was : 1, colour = Array.from(shade).sort((a, b) => b[1] - a[1])[0]?.[0], tone = colour === 'black' ? ', in black to go with the timber' : colour === 'white' ? ', in white like the walls' : colour === 'its own colour' ? ', painted like the rest of the metalwork' : '';
   const holds = times > 1.4 ? (t.joints.size === 1 ? ` The joint then holds about ${Math.round(times)} times as much.` : ` Each joint then holds about ${Math.round(times)} times as much.`) : '';
   if (t.key === 'tiles') { const h = seen.get('fit_hook') ?? 0, c = seen.get('fit_cap') ?? 0; if (h || c) put.push(`${h ? `A steel storm hook on the nose of every tile, ${h.toLocaleString('en-US')} in all` : ''}${h && c ? ', and ' : ''}${c ? `${h ? 'two' : 'Two'} sealed screws through every ridge tile` : ''}.${holds}`); else if (t.joints.size) put.push(`Longer screws and clips under every tile.${holds}`); }
   else {

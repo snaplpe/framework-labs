@@ -14,7 +14,7 @@ const MODEL: Record<Hard, Model> = {
 };
 // how far its legs reach along either surface, or a plate to either side of the seam and across
 const REACH: Record<string, [number, number]> = { fit_tie: [0.062, 0.062], fit_angle: [0.105, 0.105], fit_hold: [0.063, 0.34], fit_cleat: [0.15, 0.15], fit_strap: [0.12, 0.02], fit_plate: [0.12, 0.06], fit_gusset: [0.16, 0.10] };
-interface Spot { kind: string; p: Vec3; x: Vec3; y: Vec3; z: Vec3 }
+interface Spot { kind: string; p: Vec3; x: Vec3; y: Vec3; z: Vec3; in?: boolean }      // in: it is in a room
 // on small things small hardware
 const SMALL: Record<string, string> = { fit_angle: 'fit_tie', fit_hold: 'fit_tie', fit_cleat: 'fit_tie', fit_plate: 'fit_strap', fit_gusset: 'fit_strap', fit_bolt: 'fit_cap' };
 
@@ -51,11 +51,13 @@ export function fitter(sim: Sim) {
     const tries = sides.map((s) => {
       const E = add(P, scale(s.d, s.r)), A = inside(a, add(E, sub(scale(s.d, 0.012), scale(nn, 0.010)))), B = inside(b, add(E, add(scale(s.d, 0.012), scale(nn, 0.010)))); if (A && B) return null;
       return (q: number): Spot | null => { const X = add(E, scale(s.e, q * s.l)); return A ? corner(X, s.d, nn, a, b, M.corner) : B ? corner(X, s.d, scale(nn, -1), b, a, M.corner) : flush(X, s.d, nn, a, b, M.flush); };
-    }).map((f, i) => { const s = f && (f(0) || f(0.3) || f(-0.3)); return s ? { f: f!, l: sides[i].l, in: indoors(s) } : null; }).filter((x): x is NonNullable<typeof x> => !!x);
+    }).map((f, i) => { const e = 0.5 - 0.022 / Math.max(0.05, sides[i].l), s = f && (f(0) || f(0.3) || f(-0.3) || f(e) || f(-e)); return s ? { f: f!, l: sides[i].l, in: indoors(s) } : null; }).filter((x): x is NonNullable<typeof x> => !!x);
     // (where it can go in a room it does, and the outside stays as it was)
     if (tries.some((x) => x.in)) for (let i = tries.length - 1; i >= 0; i--) if (!tries[i].in) tries.splice(i, 1); const slim = tries.every((x) => !x.in) && M.flush === 'fit_plate';
-    if (tries.length) { const all = tries.reduce((s, x) => s + x.l, 0); for (const x of tries) { const wide = 0.11, room = Math.max(1, Math.floor(x.l / wide)), m = Math.min(room, Math.ceil(x.l / 0.42) + 1, Math.max(1, Math.round(n * x.l / all))); for (let k = 0; k < m; k++) { const edge = Math.min(0.5, 0.06 / Math.max(x.l, 0.06)), q = m === 1 ? 0 : (-0.5 + edge) + (1 - 2 * edge) * k / (m - 1), s = x.f(q); if (s) out.push(slim && s.kind === 'fit_plate' ? { ...s, kind: 'fit_strap' } : s); } } }
-    if (!out.length) for (const d of [nn, scale(nn, -1)]) { const m = Math.min(n, Math.max(1, Math.floor(l.len / 0.14))); for (let k = 0; k < m; k++) { const s = through(add(P, scale(t, l.len * ((k + 0.5) / m - 0.5) * 0.94)), d, a, b, M.through); if (s) out.push(s); } if (out.length) break; }
+    if (tries.length) { const all = tries.reduce((s, x) => s + x.l, 0); for (const x of tries) { const wide = 0.11, room = Math.max(1, Math.floor(x.l / wide)), m = Math.min(room, Math.ceil(x.l / 0.42) + 1, Math.max(1, Math.round(n * x.l / all))); let got = 0; const put = (q: number) => { const s = x.f(q); if (!s) return; got++; out.push({ ...s, in: x.in, ...(slim && s.kind === 'fit_plate' ? { kind: 'fit_strap' } : {}) }); }, edge = Math.min(0.5, 0.06 / Math.max(x.l, 0.06)); for (let k = 0; k < m; k++) put(m === 1 ? 0 : (-0.5 + edge) + (1 - 2 * edge) * k / (m - 1));
+      if (!got) for (const at of [0.022, 0.045]) for (const g of [-1, 1]) if (got < 2) put(g * (0.5 - at / Math.max(0.05, x.l))); } }      // (what stands on legs meets the floor only at the corners)
+    if (!out.length) for (const d of [nn, scale(nn, -1)]) { const m = Math.min(n, Math.max(1, Math.floor(l.len / 0.14))); for (let k = 0; k < m; k++) { const Q = add(P, scale(t, l.len * ((k + 0.5) / m - 0.5) * 0.94)), s = through(Q, d, a, b, M.through); if (s && len(sub(s.p, Q)) < 0.34) out.push({ ...s, in: indoors(s) }); }      // (it goes through the joint, not through the seat of a chair above it)
+      if (out.length) break; }
     return out;
   }
   /** Small angles in the corners of a thing's own joints: where its rails meet its posts, its legs its seat. */
