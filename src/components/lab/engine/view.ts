@@ -903,6 +903,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const controls = new OrbitControls(camera, canvas);
   controls.target.set(-4.8, 0.4, -0.4); controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches; controls.dampingFactor = 0.08;
   controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1.2; controls.maxDistance = 40; controls.update();
+  let steering = false; controls.addEventListener('start', () => { steering = true; }); controls.addEventListener('end', () => { steering = false; });
 
   const onMove = (e: PointerEvent) => {
     if (pending && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 5) {
@@ -1282,6 +1283,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       frameBox.scale.set(f.half[0] * 2 + 0.03, f.half[1] * 2 + 0.03, f.half[2] * 2 + 0.03);
       (frameBox.material as THREE.LineBasicMaterial).opacity = f === h || f === hovered ? 0.95 : 0.45;
     }
+    // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
+    if (!manual && !steering) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
     controls.update();
     const weak = weakest(), tens = tensest();
     updatePins(weak, tens);
@@ -1299,7 +1302,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
     { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if (shaken > 0 || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
-    if (effects.plain()) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air()); swatches.work();
+    if (effects.plain() && !torrent.murk) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air(), torrent.murk); swatches.work();
     renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
