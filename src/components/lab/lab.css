@@ -122,6 +122,9 @@
 .lab-side { position: absolute; right: 16px; top: 14px; width: 292px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100% - 28px); }
 .lab-top { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .lab-home { font-weight: 600; font-size: 12.5px; color: var(--quiet); text-decoration: none; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
+.lab-more { display: none; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); cursor: pointer; }
+.lab-more svg { width: 19px; height: 19px; }
+.lab-more[aria-expanded='true'] { border-color: var(--blue); color: var(--blue); }
 .lab-home:hover { color: var(--ink); border-color: hsl(var(--input)); }
 .lab .theme-toggle { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--quiet); cursor: pointer; }
 .lab .theme-toggle:hover { color: var(--ink); border-color: hsl(var(--input)); }
@@ -195,7 +198,9 @@
   .lab-mark { width: 26px; height: 26px; }
   .lab-side { width: auto; left: auto; right: 10px; top: 10px; }
   .lab-inspect, .lab-weak, .lab-legend, .lab-home { display: none; }
+  .lab-more { display: grid; }
   .lab-tools { width: 290px; max-width: calc(100vw - 20px); }
+  .lab-tools:not([data-open]), .lab-partbar[data-idle] { display: none; }
   .lab-partbar { bottom: 8px; padding: 6px 8px; gap: 4px; }
   .lab-partbar > span { width: 100%; text-align: center; margin: 0 0 2px; }
   .lab-partbar kbd { display: none; }

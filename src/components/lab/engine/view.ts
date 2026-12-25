@@ -1110,9 +1110,17 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     return u < 0.5 ? 'Within capacity' : u < 0.85 ? 'Working hard' : 'Close to its limit';
   }
   const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
+  // with nothing picked out: all of it together
+  function overall(): Snapshot['inspector'] {
+    if (!sim.objects.length) return null; let mass = 0, whole = 0, bits = 0, top = 0, hard: Part | null = null; for (const o of sim.objects) { mass += o.mass; if (isChunk(o) || (isMember(o) && o.piece)) bits++; else whole++; if (!isChunk(o) && o.maxUtil > top) { top = o.maxUtil; hard = o; } }
+    let work = 0, wl: (typeof sim.links)[number] | null = null, down = 0; for (const l of sim.links) { if (!l.b) down++; if (l.util > work) { work = l.util; wl = l; } } const u = Math.max(top, work), d = drawn && lotOf(drawn.lot).length ? drawn.drawing : null;
+    const rows: Row[] = [{ label: 'Parts', value: bits ? `${whole} whole, ${bits} broken pieces` : String(whole) }, { label: 'Weight', value: mass < 1000 ? fmt(mass, 0) + ' kg' : fmt(mass / 1000, mass < 1e4 ? 1 : 0) + ' tonnes' }, { label: 'Fixings', value: sim.links.length ? `${sim.links.length}, ${down} of them to the ground` : 'None yet' }];
+    if (hard) rows.push({ label: 'Hardest-working part', value: `${hard.label} · ${fmt(top * 100, 0)}%` }); if (wl) rows.push({ label: 'Hardest-working fixing', value: `${wl.fixing.name} · ${fmt(work * 100, 0)}%` });
+    return { eyebrow: 'Everything here', name: d ? d.name : `${sim.objects.length} ${sim.objects.length === 1 ? 'part' : 'parts'}`, status: u >= 1 ? 'Something is overloaded' : u > 0.8 ? 'Close to its limit' : 'Within capacity', tone: tone(u), used: clamp(u, 0, 1), rows };
+  }
   function inspect(): Snapshot['inspector'] {
-    const o = sim.held || hovered || selected || sim.objects[0];
-    if (!o) return null;
+    const o = sim.held || hovered || selected;
+    if (!o) return overall();
     const u = o.maxUtil, mat = o.mat, mpa = (v: number, d = 1) => fmt(v / 1e6, d) + ' MPa', kn = (v: number) => fmt(v / 1000, 2) + ' kN';
     const rows: Row[] = [{ label: 'Material', value: mat.name }];
     if (isChunk(o)) {

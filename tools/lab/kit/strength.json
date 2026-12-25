@@ -137,12 +137,12 @@
   "c0_3|c0_0": 2
  },
  "curtain_bay": {
-  "mid|foot_0": 2,
-  "mid|foot_1": 2,
-  "foot_0|spandrel_0": 2,
-  "foot_1|spandrel_1": 2,
-  "left|foot_0": 2,
-  "right|foot_1": 2,
+  "mid|foot_0": 3,
+  "mid|foot_1": 3,
+  "foot_0|spandrel_0": 3,
+  "foot_1|spandrel_1": 3,
+  "left|foot_0": 3,
+  "right|foot_1": 3,
   "left|pane_0": 1.7,
   "left|pane_1": 1.7,
   "mid|pane_0": 1.7,
@@ -162,5 +162,12 @@
   "left|top": 1.6,
   "right|top": 1.6,
   "top|bars": 1.6
+ },
+ "chiller": {
+  "skid|case": 2,
+  "case|fan_0": 2,
+  "case|fan_1": 2,
+  "case|pipes": 2,
+  "case|panel": 2
  }
 }

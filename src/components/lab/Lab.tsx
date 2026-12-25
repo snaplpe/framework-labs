@@ -184,7 +184,7 @@ export default function Lab() {
   const togglePins = () => setPins((on) => !on);
   // the Simulate panel
   const [confirmRestart, setConfirmRestart] = useState(false);
-  const [simOpen, setSimOpen] = useState(false);
+  const [simOpen, setSimOpen] = useState(false), [toolsOpen, setToolsOpen] = useState(false);      // (toolsOpen: on a phone, where there is no room to have them out all the time)
   const [painting, setPainting] = useState(false);                       // the brush is out
   const [aim, setAim] = useState<Aim | null>(null);
   useEffect(() => { if (where.sea !== undefined) setHzDir(where.sea); }, [where.id, where.sea]);      // by the sea, waves come from the sea
@@ -325,9 +325,12 @@ export default function Lab() {
       <div className="lab-side">
           <div className="lab-top">
             <Link href="/" className="lab-home">← Start page</Link>
+            <button type="button" className="lab-more" aria-expanded={toolsOpen} aria-label={toolsOpen ? 'Hide the tools' : 'Show the tools'} onClick={() => setToolsOpen((o) => !o)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>{toolsOpen ? <path d="M6 6l12 12M18 6 6 18" /> : <path d="M4 7h10M18 7h2M4 12h2M10 12h10M4 17h8M16 17h4M16 5v4M8 10v4M14 15v4" />}</svg>
+            </button>
             <ThemeToggle />
           </div>
-          {!painting && <div className="lab-tools lab-panel">
+          {!painting && <div className="lab-tools lab-panel" data-open={toolsOpen || undefined}>
             <div className="lab-tabs" role="group" aria-label="What to show">
               {VIEWS.map((v) => <button key={v.id} type="button" aria-pressed={view === v.id} title={v.hint} onClick={() => chooseView(v.id)}>{v.label}</button>)}
             </div>
@@ -399,7 +402,7 @@ export default function Lab() {
                     </label>
                   )}
                   <p className="lab-sim-note">{!!hz.reveal ? 'Reset scene afterwards puts everything back.' : hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Aimed at the selected part, or the biggest thing you have built. Reset scene afterwards puts everything back.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
-                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{!!hz.reveal ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
+                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); setToolsOpen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{!!hz.reveal ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
                   {snap.hazard && !snap.hazard.running && <p className="lab-sim-last">Last run: {snap.hazard.title}. {snap.hazard.damage.broken} broken, {snap.hazard.damage.loose} fixings gone, {snap.hazard.damage.burnt} burnt, {snap.hazard.damage.gone} carried off.</p>}
                 </>
               )}
@@ -454,7 +457,7 @@ export default function Lab() {
 
         {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
 
-        {!painting && !snap.walking && <div className="lab-partbar lab-panel" role="group" aria-label="Rotate the selected part">
+        {!painting && !snap.walking && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
           <span>{snap.selected ?? 'Click a part to select it'}</span>
           {TURNS.map((t) => (
             <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
