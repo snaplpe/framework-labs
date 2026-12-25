@@ -15,6 +15,7 @@ interface Program { isReady(): boolean; getUniforms(): unknown; getAttributes():
 interface Job { list: THREE_NS.Mesh[]; at: number; look: Look; wait: Set<Program>; done: () => void; all: boolean }
 
 export function createWarmer(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRenderer, scene: THREE_NS.Scene, camera: THREE_NS.Camera, lamps: () => THREE_NS.Light[]): Warmer {
+  const FEW = 6;                             // so many at a time: whoever asks the card something in the meantime has to wait until it is through with them
   const jobs: Job[] = [], other = new THREE.Scene(), into = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }), marks = new WeakMap<THREE_NS.BufferGeometry, string>();
   const markOf = (g: THREE_NS.BufferGeometry) => { let m = marks.get(g); if (!m) { m = Object.keys(g.attributes).sort().join() + (Object.keys(g.morphAttributes).length ? '+' : ''); marks.set(g, m); } return m; };
   // one of each: what a program is made for is a material, the kind of shape it lies on, and whether there are copies of it
@@ -32,7 +33,7 @@ export function createWarmer(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRen
       do {
         const m = job.list[job.at++], up = m.parent; if (!up && !(m as THREE_NS.InstancedMesh).isInstancedMesh) continue;                    // (gone in the meantime)
         for (const q of renderer.compile(m, camera, other as unknown as THREE_NS.Scene) as unknown as Set<THREE_NS.Material>) { const p = (renderer.properties.get(q) as unknown) as { programs?: Map<string, Program>; lightsStateVersion: number }; p.programs?.forEach((x) => job.wait.add(x)); p.lightsStateVersion = -1; }
-      } while (job.at < job.list.length && performance.now() < until);
+      } while (job.at < job.list.length && job.wait.size < FEW && performance.now() < until);
     } finally { other.children = []; lit.forEach((l, i) => { l.visible = seen[i]; }); renderer.setRenderTarget(was); }
   }
   return {
@@ -40,7 +41,7 @@ export function createWarmer(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRen
     warm(list, look) { return new Promise((done) => { jobs.push({ list: list ? kinds(list) : [], at: list ? 0 : -1, look, wait: new Set(), done, all: !list }); }); },
     step(ms) {
       const until = performance.now() + ms; while (jobs.length) {
-        const j = jobs[0]; if (j.at < 0) { j.list = kinds(scene.children); j.at = 0; } if (j.at < j.list.length) ask(j, until);
+        const j = jobs[0]; if (j.at < 0) { j.list = kinds(scene.children); j.at = 0; } if (j.at < j.list.length && j.wait.size < FEW) ask(j, until);
         // (what the program wants to know is asked for here too, as soon as it is there: that is an errand to the driver of its own)
         for (const p of j.wait) { if (performance.now() > until) return; if (p.isReady()) { p.getUniforms(); p.getAttributes(); j.wait.delete(p); } }
         if (j.at < j.list.length || j.wait.size) return; jobs.shift(); j.done();

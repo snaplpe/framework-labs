@@ -858,7 +858,7 @@ export const SOLIDS = {
   picket_fence: { label: 'Picket fence', shape: 'box', dims: [1.800, 0.950, 0.070], density: 139.2, made: 'Painted pine', material: 'timber', model: 'kit', style: 'picket_fence', skin: { top: '#eeece4' } },
   steel_rail: { label: 'Steel railing', shape: 'box', dims: [1.500, 1.050, 0.060], density: 214.8, made: 'Black steel, upright bars', material: 's355', model: 'kit', style: 'steel_rail', skin: { top: '#2b2d30' } },
   curtain_bay: { fix: 'mullion', head: 'stack', label: 'Curtain wall bay', shape: 'box', dims: [3.000, 3.600, 0.240], density: 86.79, made: 'Aluminium, double glazed, one storey high', material: 'alu6063', model: 'kit', style: 'curtain_bay', skin: { top: '#4a4037' } },
-  brick_bay: { fix: 'hang', label: 'Brick bay with a window', shape: 'box', dims: [3.000, 3.600, 0.340], density: 990.6, made: 'Brick-faced precast panel, deep aluminium window', material: 'rc', model: 'kit', style: 'brick_bay', skin: { top: '#8e4a3a' } },
+  brick_bay: { fix: 'tieback', label: 'Brick bay with a window', shape: 'box', dims: [3.000, 3.600, 0.340], density: 990.6, made: 'Brick-faced precast panel, deep aluminium window', material: 'rc', model: 'kit', style: 'brick_bay', skin: { top: '#8e4a3a' } },
   lobby_doors: { fix: 'mullion', head: 'stack', label: 'Lobby entrance', shape: 'box', dims: [3.000, 3.600, 0.300], density: 128.9, made: 'Sliding glass doors in a steel portal', material: 's355', model: 'kit', style: 'lobby_doors', skin: { top: '#4a4037' } },
   strip_light: { fix: 'bracket', label: 'Ceiling light', shape: 'box', dims: [1.500, 0.075, 0.260], density: 119.7, made: 'Steel tray, frosted diffuser', material: 'alu6063', model: 'kit', style: 'strip_light', skin: { top: '#f1f1ee' } },
   desk_bench: { label: 'Office desks for four', shape: 'box', dims: [3.196, 1.210, 2.050], density: 25.86, made: 'White tops on steel legs, screens, chairs', material: 'timber', model: 'kit', style: 'desk_bench', skin: { top: '#f1f1ee' } },
@@ -984,10 +984,13 @@ const FIXINGS = {
   tie:     { name: 'stainless wall ties', one: 'wall tie', tension: 1900, shear: 1100, spacing: 0.45, max: 10, kn: 1.5e6, ks: 1.5e5, give: 0.02 },      // what holds a skin of brick to a house: it cannot come away, but the two can settle each in its own way
   flash:   { name: 'strips of lead flashing', one: 'strip of flashing', tension: 700, shear: 700, spacing: 0.3, max: 6, kn: 2e4, ks: 1.2e4, give: 0.08 },      // where a chimney goes through a roof: it keeps the rain out and lets the two move
   hang:    { name: 'façade brackets', one: 'façade bracket', tension: 16000, shear: 34000, spacing: 1.2, max: 8, kn: 3e7, ks: 2.4e7, give: 0.02, last: true },      // cast into the edge of a floor, to hang a façade on
+  // Heavy panels of brick and concrete stand on one another down to the ground. The floors only keep them from falling over: a bolt in an upright slot, so that a frame that gives under its load does not
+  // end up hanging on its own cladding.
+  tieback: { name: 'slotted tie-back brackets', one: 'tie-back bracket', tension: 22000, shear: 4000, spacing: 0.75, max: 8, kn: 4e7, ks: 1.5e6, give: 0.04, last: true },
   // What tall buildings are held together with. Studs welded to the steel and grouted into the concrete: floor planks on their beams, columns on a floor (resistance after Eurocode 4, less for the narrow
   // joints between planks). Bars running from one pour of concrete into the next: a lift shaft, and the floors tied into it. Between two units of a curtain wall there is only a pair of interlocking
   // mullions with gaskets: it keeps the wind out and lets every floor move by itself.
-  stud:    { name: 'grouted shear studs (Ø19)', one: 'shear stud', tension: 36000, shear: 62000, spacing: 0.3, max: 12, kn: 1.6e8, ks: 0.8e8, give: 0.01 },
+  stud:    { name: 'grouted shear studs (Ø19)', one: 'shear stud', tension: 36000, shear: 62000, spacing: 0.3, max: 12, kn: 4e8, ks: 1.2e8, give: 0.01 },
   base:    { name: 'holding-down bolts (M20)', one: 'holding-down bolt', tension: 60000, shear: 45000, spacing: 0.15, max: 8, kn: 1.7e8, ks: 0.9e8, give: 0.012 },      // cast into a floor slab, for a steel column to stand on
   cast:    { name: 'steel bars, cast in', one: 'pair of bars', tension: 90000, shear: 70000, spacing: 0.25, max: 24, kn: 6e8, ks: 4e8, give: 0.02 },
   clamp:   { name: 'anchors in a clamping channel', one: 'channel anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 2e7, ks: 1.2e7, give: 0.012, last: true },      // a glass balustrade
@@ -1013,6 +1016,7 @@ export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: 
   const tiles = (m: Material | null, r?: FixingKey) => r === 'tile' || r === 'cap' || (!!m && classOf.get(m) === 'tile'), stone = (m: Material | null) => !!m && classOf.get(m) === 'mineral'; if ((tiles(a, ra) && stone(b)) || (tiles(b, rb) && stone(a))) return FIXINGS.flash;
   const hard = (r?: FixingKey) => r === 'stud' || r === 'cast' || r === 'base', one = (m: Material) => a === m || b === m;
   if (ra === 'mullion' && rb === 'mullion') return FIXINGS.mullion; if (ra === 'mullion') ra = 'hang'; if (rb === 'mullion') rb = 'hang';
+  if (ra === 'tieback' || rb === 'tieback') { const o = ra === 'tieback' ? rb : ra; if (!b || o === 'tieback' || o === 'base') return FIXINGS.mineral; }      // (on one another, and on what is under the lowest: set in resin)
   if (hard(ra) || hard(rb)) {      // (these only between reinforced concrete and itself, and concrete and structural steel; to anything else such a part is fixed the way that thing is fixed)
     if ((!ra || hard(ra)) && (!rb || hard(rb))) { if (a === MATERIALS.rc && b === MATERIALS.rc && (ra === 'cast' || rb === 'cast')) return FIXINGS.cast; if (one(MATERIALS.s355) && one(MATERIALS.rc)) return ra === 'base' || rb === 'base' ? FIXINGS.base : FIXINGS.stud; }
     if (hard(ra)) ra = undefined; if (hard(rb)) rb = undefined;
