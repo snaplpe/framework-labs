@@ -56,13 +56,17 @@ If the work is interrupted: read this file, look at the unticked boxes, carry on
 
 ## Done, and where it is
 
-Live since 24 December, 3:39 pm.
+Live since 24 December, 3:39 pm; porch, finishes, bricks and plaster since 6:32 pm.
 
 - **Physics** (`sim.ts`, `structure.ts`, `fracture.ts`): Rapier for what moves, a structural solver for what holds together. What is worth knowing:
   - A wheel or a foot pushes no harder than what lies under it can push back (`backing()`), or a loose panel is shot off by a car's springs.
   - Rubble that is wedged and only trembles goes to sleep after five seconds.
   - Fixings in burning timber weaken as EN 1995-1-2 6.2.2.1 has it (`charred()`); without that a burning house stood far too long.
   - A building carries everything that belongs to it when it is picked up (`company()`, `lot`).
+  - What is small and loose does not count as ground for a building: it is taken along if it lies in it, and shoved out from under it when it is let down (`minor()`, `clearWay()`); otherwise
+    a bit of a broken lamp under one corner racks the whole house apart.
+  - The links of a bending member run into each other as blunt points (`linkOf()`). With square ends a load whose edge stood over a joint was squeezed sideways with ten times its weight, and
+    the plank broke. A member sags no faster than its load can follow (`follow()`).
   - A fixing over a wide patch is spread over four corners (legs on a floor); brickwork is bedded all the way round its flue.
   - A skin of brick is held by wall ties (`FIXINGS.tie`): stiff across, soft along, so that house and brick can settle each in its own way.
 - **Light in rooms** (`sky.ts`, `skywork.ts`, `sky.worker.ts`): how much sky every place sees, solved in a grid in a worker, one bounce. The eye adapts (`seeRooms`).
@@ -84,6 +88,11 @@ the model is dressed again from its packed file (`wearing()`), so any surface of
 
 Every brick on a map is made for itself: creases, sand, kiln flashes, chipped arrises, and mortar with its own sand. Maps: `bricks` (single faces, for models built brick by brick), `brickwork`, `blockwork`, `mortar`.
 The render is some six hundred strokes of a float, each flattening what lies under it. In numbers, not baked in Blender: a brick wall 2.4 m high at 0.4 mm a point is made in lengths, joined inside a joint.
+
+## Speed
+
+A frame at rest costs next to nothing: members are only bent again when they have moved by more than a fiftieth of a millimetre (`bentSince()`), and the shadow map is only drawn again when something has
+moved, come, gone or changed its shape (`shaken`), with a look every 24 frames all the same. `scratch/shade.cjs` compares the picture with one whose shadows are fresh after everything that can change them.
 
 ## Tests
 
