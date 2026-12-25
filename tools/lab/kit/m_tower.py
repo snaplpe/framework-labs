@@ -75,7 +75,7 @@ def lobby_doors(K):
 def strip_light(K):
     p = K.p('tray', 'steel', 2.6); p.add(box((1.5, 0.052, 0.26), 0.004, 3).move(0, 0.049, 0), 'white_metal'); d = K.p('diffuser', 'acrylic', 0.9); pr = [(-0.118, 0.026), (-0.112, 0.010), (-0.08, 0.002), (0.08, 0.002), (0.112, 0.010), (0.118, 0.026)]; d.add(plate([(x, y) for x, y in pr], 1.484, bevel=0.0006, axis='z').rot('y', 90), 'panel_light', box((1.48, 0.024, 0.23), 0, 0).move(0, 0.014, 0)); K.join(p, d, 500, 700, n=(0, -1, 0), reach=0.012)
 
-@kit('desk_bench', (3.196, 1.21, 2.05), carry=14000, solid=(3.196, 0.74, 1.7), label='Office desks for four', made='White tops on steel legs, screens, chairs')
+@kit('desk_bench', (3.196, 1.21, 2.05), carry=14000, label='Office desks for four', made='White tops on steel legs, screens, chairs')
 def desk_bench(K):
     f = K.p('frame', 'steel', 38); W, D = 3.2, 1.64
     for x in (-W / 2 + 0.05, 0, W / 2 - 0.05): f.add(merge(*[box((0.05, 0.70, 0.05), 0.004, 2).move(x, 0.35, z) for z in (-D / 2 + 0.10, D / 2 - 0.10)], box((0.05, 0.05, D - 0.25), 0.004, 2).move(x, 0.675, 0)), 'black_metal')
@@ -84,7 +84,7 @@ def desk_bench(K):
         t = K.p(f'top_{i}', 'chipboard', 21); t.add(box((W / 2 - 0.004, 0.026, D / 2 - 0.02), 0.002, 2).move(x, 0.715, s * (D / 4 + 0.005)), 'white'); K.join(f, t, 3000, 5000, n=(0, 1, 0), reach=0.02)
         m = K.p(f'screen_{i}', 'alu6063', 5.5); zc = s * 0.22; sc = box((0.62, 0.365, 0.022), 0.006, 3).move(0, 0.30, 0); face = box((0.602, 0.340, 0.003), 0.001, 1).move(0, 0.303, 0.0115); st = merge(box((0.19, 0.008, 0.16), 0.004, 3).move(0, 0.004, -0.01), box((0.045, 0.24, 0.018), 0.006, 3).move(0, 0.125, -0.028)); yaw = r.normal(0, 7) + (0 if s > 0 else 180)
         for q, fi in ((sc, 'plastic_black'), (face, 'desk_screen'), (st, 'alu')): m.add(q.rot('y', yaw).move(x + r.normal(0, 0.06), 0.728, zc), fi, None if fi != 'desk_screen' else False)
-        K.rest(t, m); t.add(box((0.43, 0.014, 0.125), 0.004, 3).rot('y', yaw + r.normal(0, 4)).move(x - 0.05, 0.735, s * 0.50), 'plastic_white', False); t.add(ball(0.03, 18, (1, 0.55, 1.6)).move(x + s * 0.30, 0.738, s * 0.50), 'plastic_black', False)
+        K.join(t, m, 90, 110, n=(0, 1, 0), reach=0.012); t.add(box((0.43, 0.014, 0.125), 0.004, 3).rot('y', yaw + r.normal(0, 4)).move(x - 0.05, 0.735, s * 0.50), 'plastic_white', False); t.add(ball(0.03, 18, (1, 0.55, 1.6)).move(x + s * 0.30, 0.738, s * 0.50), 'plastic_black', False)
         if r.random() < 0.6: t.add(lathe([(0.034, 0), (0.040, 0.09), (0.037, 0.09), (0.031, 0.006), (0, 0.006)], 28).move(x + 0.52, 0.728, s * 0.40), ('ceramic', 'ceramic_blue')[i % 2], False)
         if r.random() < 0.7: t.add(box((0.21, 0.012, 0.297), 0.001, 1).rot('y', r.uniform(-25, 25)).move(x - 0.52, 0.734, s * 0.52), ('paper', 'cloth_navy', 'cloth_rust', 'cloth_green')[i], False)
         c = K.p(f'chair_{i}', 'alu6063', 13); cz = s * (D / 2 + 0.02 - 0.12); y = r.uniform(-28, 28) + (180 if s > 0 else 0); base = merge(*[box((0.26, 0.028, 0.045), 0.008, 3).move(0.15, 0.075, 0).rot('z', -4).rot('y', a) for a in range(0, 360, 72)], cyl(0.026, 0.36, n=20).move(0, 0.26, 0)); [c.add(q, fi, h) for q, fi, h in ((base.rot('y', y).move(x + r.normal(0, .08), 0, cz), 'black_metal', box((0.5, 0.42, 0.5), 0, 0).move(x, 0.23, cz)),)]; cx = c.parts[0][0].p.mean(0)[0]

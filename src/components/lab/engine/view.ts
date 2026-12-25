@@ -154,6 +154,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     return window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 820;
   })();
   if (!weak || /[?&]pack=1/.test(window.location.search)) createPacker(renderer);      // (a processor drawing by itself would be longer about the packing than it is worth)
+  // (what a card can read in one go: three.js warns past sixteen, the least any of them does for the pixels alone; the shape of the land is read as well, which counts by itself)
+  { const gl = renderer.getContext() as WebGL2RenderingContext; (renderer.capabilities as { maxTextures: number }).maxTextures = Math.max(renderer.capabilities.maxTextures, gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) as number); }
   let quality: Detail = opts.detail ?? (weak ? 'low' : 'max');
   const loader = new THREE.TextureLoader();
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -796,7 +798,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         if (!v.burnt) { const base = v.mesh.material as THREE.Material | THREE.Material[]; v.burnt = (Array.isArray(base) ? base : [base]).map((m) => { const c = m.clone() as THREE.MeshStandardMaterial; c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; c.userData.base = c.color ? c.color.clone() : null; return c; }); v.burntOne = !Array.isArray(base); }
         // timber goes black as it chars, with a dull ember glow while it burns; bare metal glows from dull red (550 C) to orange (950 C)
         const black = Math.min(1, fs.char / 0.004), heat = Math.min(1, Math.max(0, (fs.T - 520) / 430)), glowing = fs.burning ? 0.1 + 0.14 * heat : fs.char > 0 ? 0.04 * heat : 0.9 * heat * heat;
-        for (const m of v.burnt) { const b = m.userData.base as THREE.Color | null; if (b) m.color.copy(b).multiplyScalar(1 - 0.93 * black); if (m.emissive) { m.emissive.setRGB(1, 0.16 + 0.3 * heat, 0.02); m.emissiveIntensity = glowing; } }
+        for (const m of v.burnt) { const b = m.userData.base as THREE.Color | null; if (b) m.color.copy(b).multiplyScalar(1 - 0.93 * black); if (m.emissive) { m.emissive.setRGB(1, 0.16 + 0.3 * heat, 0.02); m.emissiveIntensity = glowing * (stage!.on ? 0.8 / stage!.exposure : 1); } }
         v.mesh.material = v.burntOne ? v.burnt[0] : v.burnt;
       }
       const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if ((v.caster ?? v.mesh).castShadow !== cast) shaken = 2; if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
@@ -994,7 +996,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const DUSTY: Record<string, number> = { concrete: 1, brick: 1, clay: 0.85, plaster: 1, sandstone: 1, granite: 0.7, wood: 0.4, board: 0.45, foam: 0.12, glass: 0.08, dice: 0.08, plastic: 0.04, metal: 0.03 };       // how much of a cloud it makes when it breaks
   const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
   const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05,
-    open: () => !!stage?.on, lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
+    open: () => !!stage?.on, eye: () => { if (!stage?.on) return { scale: 1, lab: 1, dark: 0 }; const e = stage.exposure; return { scale: Math.min(1, 1.6 / e), lab: 0.8 / e, dark: Math.min(1, Math.max(0, Math.log2(e / 2.6) / 3.2)) }; }, lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
   function starter() {
     if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
     hazard = null; picked = false;
@@ -1238,10 +1240,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let typed = '';
   const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [], acts: stage!.place?.acts ?? [], sea: stage!.kind?.sea, touch: touching });
   // Out in the open the physics gets the lie of the land, and water finds its level by it: where the land falls away a flood lies lower, and over the sea it comes in on top of the sea.
-  const dry = -1e6, lieOf = (x: number, z: number) => stage!.place!.land.height(x, z), rest = (x: number, z: number) => { const h = (lieOf(x, z) * 2 + lieOf(x + 5, z) + lieOf(x - 5, z) + lieOf(x, z + 5) + lieOf(x, z - 5)) / 6; return Math.max(Math.min(h, 0), stage!.place!.water?.(x, z, true) ?? dry); }, calm = createCalm(sim, createDisplacer({ MATERIALS, SOLIDS } as never));
+  const dry = -1e6, lieOf = (x: number, z: number) => stage!.place?.land.height(x, z) ?? 0, rest = (x: number, z: number) => { const h = (lieOf(x, z) * 2 + lieOf(x + 5, z) + lieOf(x - 5, z) + lieOf(x, z + 5) + lieOf(x, z - 5)) / 6; return Math.max(Math.min(h, 0), stage!.place!.water?.(x, z, true) ?? dry); }, calm = createCalm(sim, createDisplacer({ MATERIALS, SOLIDS } as never));
   let marked = 1; const lamps = createLamps(THREE, scene, kits, () => quality === 'max');
   // the lamps of what has been built come on as it gets dark; in the lab they always glow
-  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred); if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } } else kits.dim(3.2, 1);
+  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred); if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
     const k = a ? 0.8 / stage!.exposure : 1; if (k !== marked) { marked = k; (frameBox.material as THREE.LineBasicMaterial).color.set(0x2563eb).multiplyScalar(k); (arrows.material as THREE.MeshBasicMaterial).color.set(0xb5179e).multiplyScalar(k); } }
   function settleIn() { const h = stage!.place ? lieOf : null; sim.setLand(h); debris.setLand(h); }
   async function go(id: string | null): Promise<boolean> {
@@ -1304,14 +1306,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const onHand = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); hand.on = e.type !== 'pointerleave' && (e.pointerType !== 'touch' || onGround); hand.down = (e.buttons & 1) > 0 && (onGround || e.type !== 'pointerup'); hand.at.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
   canvas.addEventListener('pointermove', onHand); canvas.addEventListener('pointerleave', onHand); canvas.addEventListener('pointerdown', onHand); canvas.addEventListener('pointerup', onHand);
   let last = performance.now(), toll = 0, tick = 0,                       // (toll: what a second of physics has been costing, in ms)
-    raf = 0, sunWas = NaN, bitsWere = 0;
+    raf = 0, sunWas = NaN, bitsWere = 0, slips = 0;
   let manual = false, post: (() => void) | null = null;
   function frame(now: number) {
     if (!alive) return;
     const gap = now - last; let dt = Math.max(0, Math.min(gap / 1000, 0.1)); last = now;       // (the first frame may carry a time from before the lab was there)
     // The physics gets 22 ms of a frame. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
     // catch up: all of it, weather and dust included, goes on smoothly in slightly slower motion.
-    if (!manual) { pace(gap - sums, now); if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
+    if (!manual) { pace(gap - sums, now); if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); try { advance(dt); } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
+     if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
     raf = requestAnimationFrame(frame);
   }
   // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)

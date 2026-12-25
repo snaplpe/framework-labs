@@ -19,13 +19,15 @@ export const LIT = `
   uniform vec3 uSun, uSunCol, uSh[9], uEye; uniform float uTime; uniform vec4 uWind, uTwist;
   uniform highp sampler2D uNear; uniform mat4 uNearM; uniform vec4 uNearP;
   uniform highp sampler2DShadow uMid; uniform mat4 uMidM; uniform vec4 uMidP;
-  uniform float uLamp; uniform vec4 uBulb[14], uGloom;
+  uniform float uLamp; uniform vec4 uBulb[14], uGloom, uBlaze;
   uniform sampler2D uCloud, uHills; uniform vec4 uCloudP, uHillsP; uniform samplerCube uRound;
   vec3 skyIrr(vec3 n) {
     return max(vec3(0.0), uSh[0] + uSh[1] * n.y + uSh[2] * n.z + uSh[3] * n.x + uSh[4] * (n.x * n.y) + uSh[5] * (n.y * n.z) + uSh[6] * (3.0 * n.z * n.z - 1.0) + uSh[7] * (n.x * n.z) + uSh[8] * (n.x * n.x - n.y * n.y));
   }
   // the lamps of the place: warm light that reaches a dozen metres, after dark
-  vec3 lampIrr(vec3 p, vec3 n) { float s = 0.0; if (uLamp <= 0.0) return vec3(0.0); for (int i = 0; i < 14; i++) { vec4 b = uBulb[i]; if (b.w <= 0.0) continue; vec3 d = b.xyz - p; float q = dot(d, d), f = 1.0 - q / 324.0; if (f <= 0.0) continue; s += (0.86 * max(dot(n, d) / sqrt(q), 0.0) + 0.14) * b.w * f * f / (q + 0.10); } return vec3(1.0, 0.56, 0.25) * s * uLamp; }
+  // (and a house on fire, which lights up everything for sixty metres round: uBlaze is where, and how bright)
+  vec3 lampIrr(vec3 p, vec3 n) { vec3 blaze = vec3(0.0); if (uBlaze.w > 0.0) { vec3 d = uBlaze.xyz - p; float q = dot(d, d), f = max(0.0, 1.0 - q * q / 1.7e7); blaze = vec3(1.0, 0.20, 0.023) * (0.8 * max(dot(n, d) / sqrt(q), 0.0) + 0.2) * uBlaze.w * f * f / pow(q + 3.0, 0.8); }
+    float s = 0.0; if (uLamp <= 0.0) return blaze; for (int i = 0; i < 14; i++) { vec4 b = uBulb[i]; if (b.w <= 0.0) continue; vec3 d = b.xyz - p; float q = dot(d, d), f = 1.0 - q / 324.0; if (f <= 0.0) continue; s += (0.86 * max(dot(n, d) / sqrt(q), 0.0) + 0.14) * b.w * f * f / (q + 0.10); } return blaze + vec3(1.0, 0.56, 0.25) * s * uLamp; }
   // everything round about as a shiny thing mirrors it, the blurrier the rougher the thing is (the sun is left out)
   vec3 mirrored(vec3 r, float rough) { vec3 c = textureLod(uRound, r, rough * 7.0).rgb; return uGloom.a > 0.0 ? mix(c, uGloom.rgb * (0.62 + 0.38 * smoothstep(0.0, 0.6, r.y)), uGloom.a) : c; }      // (uGloom: a sky that has closed over, and how far)
   float fres(float c) { c = clamp(1.0 - c, 0.0, 1.0); float d = c * c; return d * d * c; }      // how much more a surface mirrors the flatter one looks along it

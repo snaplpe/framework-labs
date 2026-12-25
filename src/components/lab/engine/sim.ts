@@ -791,6 +791,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     links.push(l); a.links.push(l); b?.links.push(l); touched.add(a.cl); if (b) touched.add(b.cl); wakeMates(a); if (b) wakeMates(b);
     return l;
   }
+  // A thin sheet is screwed down all along its length and not only at its middle: from one row of screws to the next it carries itself, and no further.
+  function fasten(a: Part, b: Part, p: Patch): Link[] {
+    const s = [a, b].find((o) => isMember(o) && o.half[1] < 0.02 && o.L > 1.7) as Member | undefined, n = s && Math.abs(dot(unit(p.t), qrot(s.wr, [1, 0, 0]))) > 0.9 ? clamp(Math.ceil(p.len / 1.15), 1, 6) : 1;
+    return Array.from({ length: n }, (_, k) => makeLink(a, b, add(p.p, scale(p.t, p.len * ((k + 0.5) / n - 0.5))), p.n, p.len / n, p.t, p.wide));
+  }
   function unlink(l: Link) {
     const i = links.indexOf(l); if (i < 0) return; links.splice(i, 1);
     for (const o of [l.a, l.b]) if (o) { o.links.splice(o.links.indexOf(l), 1); touched.add(o.cl); wakeMates(o); }
@@ -802,7 +807,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const made: Link[] = [];
     for (const b of objects) {
       if (b === obj || b.held || obj.links.some((l) => mate(l, obj) === b)) continue;
-      const p = touching(obj, b, reach); if (p) made.push(makeLink(obj, b, p.p, p.n, p.len, p.t, p.wide));
+      const p = touching(obj, b, reach); if (p) made.push(...fasten(obj, b, p));
     }
     if (!made.length && toPlatform && !obj.links.length) { const l = anchor(obj, reach); if (l) made.push(l); }
     flush(); return made;
@@ -811,7 +816,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // well made: their strengths scatter by a fifth or so either way, which is why a building gives way in one place first and not all at once.
   function assemble(parts: Part[], reach = 0.006, founded: Part[] = []) {
     world.propagateModifiedBodyPositionsToColliders();
-    for (let i = 0; i < parts.length; i++) for (let j = 0; j < i; j++) { const a = parts[i], b = parts[j]; if (a.links.some((l) => mate(l, a) === b)) continue; const p = touching(a, b, reach); if (p) { const l = makeLink(a, b, p.p, p.n, p.len, p.t, p.wide), r = rng(7919 * (i + 1) + 104729 * (j + 1)), f = Math.exp(0.2 * clamp(Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(6.2832 * r()), -2, 2)); l.Tcap *= f; l.Vcap *= f; } }
+    for (let i = 0; i < parts.length; i++) for (let j = 0; j < i; j++) { const a = parts[i], b = parts[j]; if (a.links.some((l) => mate(l, a) === b)) continue; const p = touching(a, b, reach); if (p) { const r = rng(7919 * (i + 1) + 104729 * (j + 1)); for (const l of fasten(a, b, p)) { const f = Math.exp(0.2 * clamp(Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(6.2832 * r()), -2, 2)); l.Tcap *= f; l.Vcap *= f; } } }
     for (const o of founded) anchor(o, reach);
     flush();
   }
@@ -998,6 +1003,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // cracks there. A solid bar or a sheet spreads the bend over several thicknesses and can be folded nearly flat, as in the bend test.
   const foldLimit = (o: Member) => (o.sec.A > 3 * o.sec.box[2] * o.sec.box[3] ? 12 : 4) * (o.mat.elong ?? 0.15) / (o.L / NS);
   const Yp = new Float64Array(NP), Zp = new Float64Array(NP), Xp = new Float64Array(NP), dev = new Float64Array(NS + 1), dew = new Float64Array(NS + 1), back = new Uint8Array(NS + 1);
+  // A thin sheet screwed down flat along something stiffer cannot bend by itself there: it takes the shape of what is under it. Which stations lie on something, and how that curves.
+  const bedded = new Uint8Array(NS + 1), bed = new Float64Array(NS + 1);
   function solveMember(obj: Member, alpha: number, dt: number) {
     const { L, xs, sec, mat } = obj, t = obj.wp, q = obj.wr, ex = qrot(q, [1, 0, 0]), ey = qrot(q, [0, 1, 0]), ez = qrot(q, [0, 0, 1]), n = NS + 1, dx = L / NS;
     let load = 0; np = 0;
@@ -1006,10 +1013,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (obj.held) { const w = obj.mass * G; pt(obj.grabX, w * ex[1], w * ey[1], w * ez[1], -9); }   // the hand carrying it
     // fixings: each passes a force and a moment into the member where it is fixed. The moment goes in as a pair of forces at the two ends
     // of the length the parts overlap, the way a beam built into a wall levers against the near and far edges of its pocket.
-    let runLo = Infinity, runHi = -Infinity;
+    let runLo = Infinity, runHi = -Infinity; const thin = obj.half[1] < 0.02; if (thin) { bedded.fill(0); bed.fill(0); }
     for (const l of obj.links) {
       const sg = l.a === obj ? 1 : -1, P = linkPoint(l), r = sub(P, t), lap = lapAlong(obj, l), d = clamp(lap[1], 0.06, L / 2), x = clamp(lap[0], -L / 2 + d / 2, L / 2 - d / 2), F: Vec3 = [sg * l.Fi[0], sg * l.Fi[1], sg * l.Fi[2]];
       runLo = Math.min(runLo, x - d / 2); runHi = Math.max(runHi, x + d / 2);
+      if (thin && l.b && lap[1] > 0.3) {
+        const m = l.a === obj ? l.b : l.a; if (Math.abs(dot(qrot(l.a.wr, l.na), ey)) > 0.9 && m.half[1] > 1.5 * obj.half[1]) {
+          const along = isMember(m) && Math.abs(dot(qrot(m.wr, [1, 0, 0]), ex)) > 0.9 ? m : null, up = along ? Math.sign(dot(qrot(m.wr, [0, 1, 0]), ey)) * (Math.abs(dot(qrot(m.wr, [0, 1, 0]), ey)) > 0.9 ? 1 : 0) : 0;
+          for (let k = Math.max(0, Math.ceil((lap[0] - lap[1] / 2 + L / 2) / dx - 0.3)); k <= NS && xs[k] <= lap[0] + lap[1] / 2 + 0.3 * dx; k++) { bedded[k] = 1; if (along && up) { const k2 = Math.round((dot(sub(add(t, scale(ex, xs[k])), m.wp), qrot(m.wr, [1, 0, 0])) / along.L + 0.5) * NS); if (k2 >= 0 && k2 <= NS) bed[k] = up * along.kz[k2]; } }
+        }
+      }
       const fk = (x + L / 2) / dx, k0 = clamp(Math.floor(fk), 0, NS - 1), fr = fk - k0, cx = x + obj.u[k0] + (obj.u[k0 + 1] - obj.u[k0]) * fr, cy = obj.v[k0] + (obj.v[k0 + 1] - obj.v[k0]) * fr, cz = obj.w[k0] + (obj.w[k0 + 1] - obj.w[k0]) * fr;
       const m = cross([r[0] - cx * ex[0] - cy * ey[0] - cz * ez[0], r[1] - cx * ex[1] - cy * ey[1] - cz * ez[1], r[2] - cx * ex[2] - cy * ey[2] - cz * ez[2]], F), M: Vec3 = [sg * l.Mi[0] + m[0], sg * l.Mi[1] + m[1], sg * l.Mi[2] + m[2]], mz = dot(M, ez) / d, my = dot(M, ey) / d;
       // (the force itself is spread over the length they share too: a wall standing on a slab is held all along its foot;
@@ -1076,7 +1089,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       for (; i < np && X[turn[i]] < x; i++) { const p = turn[i]; sx += Px[p]; sy0 += Py[p]; sz0 += Pz[p]; mz0 += Py[p] * Xp[p] - Px[p] * Yp[p]; my0 += Pz[p] * Xp[p] - Px[p] * Zp[p]; }
       if (k) { const j = k - 1, xj = xs[j] + obj.u[j]; sx += Wx[j]; sy0 += Wy[j]; sz0 += Wz[j]; mz0 += Wy[j] * xj - Wx[j] * dev[j]; my0 += Wz[j] * xj - Wx[j] * dew[j]; }
       const xk = x + obj.u[k], th = Math.hypot(obj.a[k], obj.b[k]), sn = th > 1e-4 ? Math.sin(th) / th : 1, tx = Math.cos(th), ty = sn * obj.a[k], tz = sn * obj.b[k];
-      const mz = (sy0 * xk - mz0 - sx * dev[k]) * run, my = (sz0 * xk - my0 - sx * dew[k]) * run, ax = -(sx * tx + sy0 * ty + sz0 * tz), qy = sy0 + ax * ty, qz = sz0 + ax * tz;
+      const mz = thin && bedded[k] ? bed[k] * E * sec.Izz : (sy0 * xk - mz0 - sx * dev[k]) * run, my = (sz0 * xk - my0 - sx * dew[k]) * run, ax = -(sx * tx + sy0 * ty + sz0 * tz), qy = sy0 + ax * ty, qz = sz0 + ax * tz;
       { const m = Math.abs(mz) / sec.Sz + Math.abs(my) / sec.Sy, s = ax / sec.A, b = Math.max((m + s) / ft, (m - s) / fc, Math.max(Math.abs(qy) / sec.Avy, Math.abs(qz) / sec.Avz) / fv); if (b > blow) { blow = b; blowK = k; } spring += (mz * mz / sec.Izz + my * my / sec.Iyy) * (k === 0 || k === NS ? 0.5 : 1); }     // this instant, unsmoothed
       obj.Mz[k] += alpha * (mz - obj.Mz[k]); obj.My[k] += alpha * (my - obj.My[k]); obj.N[k] += alpha * (ax - obj.N[k]); obj.Vy[k] += alpha * (qy - obj.Vy[k]); obj.Vz[k] += alpha * (qz - obj.Vz[k]);
       const Mz = obj.Mz[k], My = obj.My[k], sa = obj.N[k] / sec.A; nsum += obj.N[k];
@@ -1355,7 +1368,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const p: Vec3 = [0, 0, 0], h: Vec3 = [0, 0, 0]; for (let i = 0; i < n; i++) { const nd = nodes[i], e = nd[key], q: Vec3 = [e[0] * nd.m, e[1] * nd.m, e[2] * nd.m], y = cross(sub(fr.at[i], mid), q), z = mv(nd.I as number[], [e[3], e[4], e[5]]); for (let k = 0; k < 3; k++) { p[k] += q[k]; h[k] += y[k] + z[k]; } }
       const u = scale(p, 1 / o.mass), t = mv(inv3(o.J), h); for (let i = 0; i < n; i++) { const e = nodes[i][key], y = cross(t, sub(fr.at[i], mid)); for (let k = 0; k < 3; k++) { e[k] -= u[k] + y[k]; e[3 + k] -= t[k]; } }
     }
-    let top = 0, lets: Set<Bond> | null = null; fr.js.forEach((j, i) => { if (j.T > 25) top = Math.max(top, j.util); if (j.gone) (lets ??= new Set()).add(fr.of[i]); }); o.kitU = top; if ((globalThis as any).__KD && o.kind === (globalThis as any).__KD) { const K = kitOf(o)!, nm = (c: number) => K.spec.pieces[K.zones[cells[c].piece!].piece].n; const l = fr.js.map((j, i) => ({ j, b: fr.of[i] })).sort((p, q) => q.j.util - p.j.util).slice(0, 6); console.log(sim.time.toFixed(3), o.kind, l.map(({ j, b }) => `${nm(b.a)}-${nm(b.b)} ${(j.util * 100).toFixed(0)}% F ${j.F.map((x) => x.toFixed(0))} T ${j.T.toFixed(0)} V ${j.V.toFixed(0)} m ${j.moment.toFixed(1)}`).join(' | ')); } return lets;
+    let top = 0, lets: Set<Bond> | null = null; fr.js.forEach((j, i) => { if (j.T > 25) top = Math.max(top, j.util); if (j.gone) (lets ??= new Set()).add(fr.of[i]); }); o.kitU = top; return lets;
   }
   function undo(o: Block | Chunk, lets: Set<Bond>): Part[] {
     const w = wholeOf(o); if (!w?.kit) return []; const cells = isChunk(o) ? o.cells : w.kit.cells, src = isChunk(o) ? o.bonds : w.kit.bonds, bonds = src.map((b) => (lets.has(b) ? { ...b, k: 0 } : { ...b })), b0 = Array.from(lets)[0], P = add(o.wp, qrot(o.wr, sub(b0.c, isChunk(o) ? o.home : [0, 0, 0]))), fr = frames.get(o)!, q = o.wr, dir = qrot(q, b0.n);

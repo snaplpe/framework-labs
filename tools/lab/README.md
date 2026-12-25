@@ -8,6 +8,7 @@ Offline scripts behind the lab's assets and numbers. None of them run on the sit
 | `bake_textures.py` | Blender's Python (`bpy`, Cycles) | Procedural, real-scale node graphs for every material (steels, zinc, stainless, cast iron, aluminium, softwood, oak, glulam, LVL, CLT, OSB, bamboo, composites, concrete, sandstone ...), baked to raw colour / height / roughness arrays in `out/raw/`. |
 | `pack_textures.py` | Python with `numpy`, `Pillow` | Turns the raw bakes into `public/textures/lab/*_color.webp`, `*_normal.webp` and `*_orm.webp` (occlusion, roughness, metalness), plus preview sheets in `out/`, and writes `engine/textures.ts` (each map's real size and average colour). |
 | `fea_check.py` | The BlendTopo add-on's `core` package, `numpy` | Runs a 3D voxel finite-element model of the starter scene's loaded plank and compares it with beam theory. |
+| `tests/rest.test.mjs` | Node 22.18+ | Puts every model that is made of pieces down on the ground eight ways: nothing may break or work near its limit just from standing there. `kit/strengthen.mjs` finds how strong a weak joint has to be and writes it to `kit/strength.json`, which `kit/pack.mjs` multiplies in. |
 | `tests/physics.test.mjs` | Node 22.18+ | Runs the real engine headless and checks it against hand calculations: `npm run test:lab`. |
 
 `out/` is scratch space and is not committed.

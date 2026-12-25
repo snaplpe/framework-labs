@@ -306,7 +306,7 @@ def timber_pack(K):
         p.mass = 972 / 90 * (2 if j < 7 else 1)
         for d in ((1, 0), (0, 1)):
             q = G.get((i + d[0], j + d[1]))
-            if q: K.join(p, q, 1100, 1300, n=(0, d[1], d[0]), at=(0, (j * 2 + (2 if d[1] else 1)) * h, (i - 2.5 + d[0] / 2) * w), size=(2.0, 0.09 if d[0] else 0.18))
+            if q: K.join(p, q, 9000, 10000, n=(0, d[1], d[0]), at=(0, (j * 2 + (2 if d[1] else 1)) * h, (i - 2.5 + d[0] / 2) * w), size=(2.0, 0.09 if d[0] else 0.18))
     for x in (-0.85, 0, 0.85):
         for j in range(8):
             y0, y1 = 2 * j * h, min(0.75, (2 * j + 2) * h)

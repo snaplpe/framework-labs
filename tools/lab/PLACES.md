@@ -41,8 +41,16 @@ Work goes on branch `lab-places`; `main` is merged only when everything is finis
 3. crevices, then haze by depth, dust and tornado volumes, glare, print
 
 ## State
-- 25 Dec, night: air (sky, clouds, stars), land, grass, marks, trees, stage and the Location tab work, in the bench and in the real lab; the hill has land, grass, oaks, woods. Beach begun.
-- Still to do for the hill: hedges, wildflowers, scanned stones, dry-stone wall, butterflies, birds, sheep; grass seen from above is a little dark.
+- All seven are finished: hill, beach (the ocean), alps, canyon, lake, garden, fire (Iceland). Every card has a picture (`public/places/<id>/card.webp`, 640 x 360).
+- Lights of a disaster at night: `Eye` in engine/effects.ts. In the lab the eye is always open as wide; at night in a place thirty times wider, so whatever is given in the lab's own light
+  (rain, lightning, a fire, dust) is scaled by it, and the sky of a storm is as dark as the night. A house on fire lights up the land round it (`uBlaze` in kit/glsl.ts).
+- What is far off fades into the sky of the storm (`uShut`, `uShutLow` in kit/air.ts) and not into the clear one.
+- Do not fast-forward by switching `renderer.render` off while in a place: the sky and the light are drawn by the same renderer, and what comes out is white fog. Switch `picture.render` off instead.
+
+## Speed and memory (measured on an RTX 4060 Ti, 1920 x 1080, Max)
+- 6.7 to 9.4 ms a frame in a place, 4 ms in the lab. Two things made that: the stencil that comes with the depth is not resolved (`resolveStencilBuffer: false`: on Windows that goes by way of the
+  processor and took two thirds of every frame), and big pictures are packed into BC7 on the graphics card as they come in (engine/pack.ts), a quarter of the memory.
+- To see where the time goes on a real card: `EXT_disjoint_timer_query_webgl2` round `renderer.renderBufferDirect`, and round `blitFramebuffer`.
 
 ## How to look at things
 - `/home/claude/labtest/bench/run.cjs place.ts script.js "?low"` bundles the places against a stand-in house in a second (no site build). In the script: `await open('hill', hour)`, `stage.settle()`,

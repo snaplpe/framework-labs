@@ -111,7 +111,10 @@ export function createStage(env: StageEnv): Stage {
     },
     hour(h) { air?.set({ hour: h }); }, turn(k, v) { if (!place) return; const q = place.knobs.find((x) => x.id === k); if (q) q.value = v; place.turn(k, v); due = Math.max(due, 2); },
     act(k) { place?.act?.(k); },
-    mood(m, left, sky, far, flash, domed, wind, vortex) { if (air) air.storm({ m, sun: left, sky, far, flash, domed, wind, vortex }); },
+    mood(m, left, sky, far, flash, domed, wind, vortex) {
+      if (!air) return; const u = domed ? ((env.dome as THREE_NS.Mesh | undefined)?.material as THREE_NS.ShaderMaterial | undefined)?.uniforms : null, a = u?.thin.value as THREE_NS.Color, b = u?.thick.value as THREE_NS.Color;      // (the cloud of a storm on the whole: half way between its thin and its thick)
+      air.storm({ m, sun: left, sky, far, flash, domed, over: u ? [(a.r + b.r) / 2, (a.g + b.g) / 2, (a.b + b.b) / 2, u.cover.value as number] : undefined, wind, vortex });
+    },
     rained(wet, rain) { if (air) (air.uniforms.uRain.value as THREE_NS.Vector2).set(wet, rain); },
     point(at, down, dt) {
       if (!place?.point) return; if (!at) { place.point(null, [0, 0], false); hadHand = false; return; } ray.setFromCamera(at, camera); const o = ray.ray.origin, d = ray.ray.direction; let t = 0.3, hit = false;
