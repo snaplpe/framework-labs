@@ -6,8 +6,8 @@ typedef double f64; typedef int i32; typedef unsigned char u8;
 typedef struct {
   i32 n, m, nb, moving, factors, its, spare0, spare1;
   i32 *order, *colPtr, *rows, *updPtr, *up, *ia, *ib, *pa, *pb, *off; u8 *soft, *inK, *foot;
-  f64 *Ga, *Gb, *D, *Dt, *cap, *Lo, *Dg, *Lt, *mass, *I, *q, *v, *acc, *res, *dq, *q0, *v0, *f, *y, *loc, *set, *drag, *p, *slip, *press, *T, *V, *grip, *give, *left, *len, *wide, *util, *tension, *shear, *moment, *pull, *push;
-  f64 dt, cm, ck, GAMMA, BETA, VISCOUS, AIRY, SOFT, OPEN, EASE, G;
+  f64 *Ga, *Gb, *D, *Dt, *cap, *Lo, *Dg, *Lt, *mass, *I, *q, *v, *acc, *res, *dq, *q0, *v0, *f, *y, *loc, *set, *drag, *p, *slip, *press, *T, *V, *grip, *give, *left, *len, *wide, *util, *tension, *shear, *moment, *pull, *push, *kp, *kslip, *kpress;
+  f64 dt, cm, ck, GAMMA, BETA, VISCOUS, AIRY, SOFT, OPEN, EASE, G, first;
 } S;
 static inline f64 sq(f64 x) { return __builtin_sqrt(x); }
 static inline f64 ab(f64 x) { return __builtin_fabs(x); }
@@ -132,21 +132,30 @@ static f64 look(S *s) {
   i32 N = 6 * s->n; f64 a = 1 / (s->BETA * s->dt * s->dt), g = s->GAMMA * s->dt; for (i32 k = 0; k < N; k++) { s->acc[k] = (s->q[k] - s->q0[k]) * a; s->v[k] = s->v0[k] + g * s->acc[k]; }
   forces(s, 1, 1); residual(s, 1); f64 x = 0; const f64 *r = s->res; for (i32 i = 0; i < s->n; i++) { i32 k = 6 * i; const f64 *I = s->I + 9 * i; f64 J = (I[0] + I[4] + I[8]) / 3; x += (r[k] * r[k] + r[k + 1] * r[k + 1] + r[k + 2] * r[k + 2]) / s->mass[i] + (r[k + 3] * r[k + 3] + r[k + 4] * r[k + 4] + r[k + 5] * r[k + 5]) / J; } return x;
 }
-// one step in time; the state goes in and comes out in q, v, acc, p, slip and press. Returns whether a fixing has let go (its slip is past its give)
-i32 EXPORT(step)(S *s) {
-  i32 N = 6 * s->n; f64 dt = s->dt;
-  for (i32 k = 0; k < N; k++) { s->q0[k] = s->q[k] + dt * s->v[k] + dt * dt * (0.5 - s->BETA) * s->acc[k]; s->v0[k] = s->v[k] + dt * (1 - s->GAMMA) * s->acc[k]; }
-  i32 it = 0; f64 left = look(s), first = left;
-  for (; it < 10; it++) {
-    if (it && (small(s, 2e-4) || (it > 3 && left < 1e-4 * first))) break; i32 same = s->moving; for (i32 e = 0; e < s->m && same; e++) if (s->soft[e] != s->inK[e] || s->soft[e] == 1 || s->soft[e] == 3) same = 0;
-    if (!same) factor(s, s->cm, s->ck); solve(s, s->res, s->dq); for (i32 k = 0; k < N; k++) s->q[k] += s->dq[k];
-    f64 now = look(s), part = 1, best = now, at = 1;
+static void copy(f64 *to, const f64 *from, i32 n) { for (i32 i = 0; i < n; i++) to[i] = from[i]; }
+// One step in time; the state goes in and comes out in q, v, acc, p, slip and press. Returns whether a fixing has let go (its slip is past its give).
+// again: the step just taken once more, under other loads (f), beginning at where that one ended up, which is close by.
+i32 EXPORT(step)(S *s, i32 again) {
+  i32 N = 6 * s->n, m = s->m; f64 dt = s->dt;
+  if (again) { copy(s->p, s->kp, 6 * m); copy(s->slip, s->kslip, m); copy(s->press, s->kpress, m); }
+  else {
+    copy(s->kp, s->p, 6 * m); copy(s->kslip, s->slip, m); copy(s->kpress, s->press, m);
+    for (i32 k = 0; k < N; k++) { s->q0[k] = s->q[k] + dt * s->v[k] + dt * dt * (0.5 - s->BETA) * s->acc[k]; s->v0[k] = s->v[k] + dt * (1 - s->GAMMA) * s->acc[k]; }
+  }
+  i32 it = 0, poor = 0; f64 left = look(s); if (!again) s->first = left;
+  for (; it < 12; it++) {
+    i32 giving = 0, other = !s->moving; for (i32 e = 0; e < m; e++) { u8 k = s->soft[e]; if (k == 1 || k == 3) giving = 1; if (k != s->inK[e]) other = 1; }
+    if (it && (small(s, giving ? 1e-3 : 2e-4) || (giving && left < 1e-3 * s->first))) break;
+    i32 fresh = 0; if (other || poor) { factor(s, s->cm, s->ck); fresh = 1; }
+    solve(s, s->res, s->dq); for (i32 k = 0; k < N; k++) s->q[k] += s->dq[k]; f64 now = look(s);
+    if (!fresh && now > 0.25 * left) { for (i32 k = 0; k < N; k++) s->q[k] -= s->dq[k]; look(s); factor(s, s->cm, s->ck); solve(s, s->res, s->dq); for (i32 k = 0; k < N; k++) s->q[k] += s->dq[k]; now = look(s); }
+    f64 part = 1, best = now, at = 1;
     for (i32 h = 0; h < 4 && now > 0.9 * left; h++) { f64 to = part / 2; for (i32 k = 0; k < N; k++) s->q[k] += (to - part) * s->dq[k]; part = to; now = look(s); if (now < best) { best = now; at = part; } }
     if (at != part) { for (i32 k = 0; k < N; k++) s->q[k] += (at - part) * s->dq[k]; now = look(s); }
-    left = now;
+    poor = now > 0.04 * left; left = now;
   }
-  s->its = it; look(s); bear(s); i32 gone = 0;
-  for (i32 e = 0; e < s->m; e++) { if (!s->soft[e]) continue; i32 c = s->foot[e] ? 3 : 6; for (i32 r = 0; r < c; r++) s->p[6 * e + r] += s->set[6 * e + r]; if (s->foot[e]) continue; s->slip[e] += s->drag[e]; if (s->slip[e] > s->give[e]) gone = 1; }
+  s->its = it; bear(s); i32 gone = 0;
+  for (i32 e = 0; e < m; e++) { if (!s->soft[e]) continue; i32 c = s->foot[e] ? 3 : 6; for (i32 r = 0; r < c; r++) s->p[6 * e + r] += s->set[6 * e + r]; if (s->foot[e]) continue; s->slip[e] += s->drag[e]; if (s->slip[e] > s->give[e]) gone = 1; }
   return gone;
 }
 void EXPORT(gives)(S *s, i32 i, f64 *C) {

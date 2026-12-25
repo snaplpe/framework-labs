@@ -65,7 +65,9 @@ export interface Structure {
   settle(f: Float64Array): void;                      // as built: at rest under these loads, nothing in motion
   ease(e: number): void;                              // a fixing put in just now, between parts that may already have moved: it carries nothing yet
   step(f: Float64Array): boolean;                     // one step of dt under these loads; true if a fixing let go
-  undo(): void;                                       // takes the last step back, to try it with other loads
+  // The same in three parts, for when the loads depend on the outcome: a step is tried, perhaps again and again with other loads (each time from the same state), and then it stands.
+  // Until then only the speeds of the nodes are up to date.
+  begin(f: Float64Array): void; again(f: Float64Array): void; finish(): boolean;
   retime(dt: number): void;                           // steps of another length from here on
   // how readily node i gives when it is struck: the change of speed within a step (movement, turn) for a unit of impulse, 6 x 6. With what
   // it is fixed to behind it a heavy panel hardly gives; hanging by one screw it gives as easily as if it were loose.
@@ -75,7 +77,7 @@ export interface Structure {
 }
 
 // ---------- the C version, and the memory its assemblies live in: blocks that are handed out, given back and used again ----------
-interface Kern { memory: WebAssembly.Memory; __heap_base: WebAssembly.Global; settle(p: number): void; step(p: number): number; gives(p: number, i: number, C: number): void }
+interface Kern { memory: WebAssembly.Memory; __heap_base: WebAssembly.Global; settle(p: number): void; step(p: number, again: number): number; gives(p: number, i: number, C: number): void }
 let kern: Kern | null | undefined, top = 0; const pool = new Map<number, number[]>();
 export const FAST = { on: true };       // (the tests switch it off to compare)
 function kernel(): Kern | null {
@@ -342,45 +344,47 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     for (let r = 0; r < 6; r++) { let s = 0; for (let c = 0; c < 6; c++) { s += Ga[g + 6 * r + c] * nodes[j.a].q[c]; if (j.b >= 0) s += Gb[g + 6 * r + c] * nodes[j.b].q[c]; } j.p[r] = s; }
   }
 
-  const kept = new Float64Array(18 * n + 8 * m);
-  function undo() {
-    let k = 0; for (const o of nodes) { for (let c = 0; c < 6; c++) { o.q[c] = kept[k]; o.v[c] = kept[k + 1]; o.a[c] = kept[k + 2]; k += 3; } }
-    for (const j of joints) { for (let r = 0; r < 6; r++) j.p[r] = kept[k++]; j.slip = kept[k++]; j.press = kept[k++]; j.gone = false; }
-  }
-  const keep = () => { let k = 0; for (const o of nodes) for (let c = 0; c < 6; c++) { kept[k++] = o.q[c]; kept[k++] = o.v[c]; kept[k++] = o.a[c]; } for (const j of joints) { for (let r = 0; r < 6; r++) kept[k++] = j.p[r]; kept[k++] = j.slip; kept[k++] = j.press; } }
-  function step(f: Float64Array): boolean {
-    keep();
-    load('q', q0); load('v', v0); load('a', acc);
-    // where it would get to with no change of acceleration forced on it: the starting guess, and Newmark's history terms
-    for (let k = 0; k < q.length; k++) { q0[k] += dt * v0[k] + dt * dt * (0.5 - BETA) * acc[k]; v0[k] += dt * (1 - GAMMA) * acc[k]; }
-    load('q', q);
+  const kp = new Float64Array(6 * m), kslip = new Float64Array(m), kpress = new Float64Array(m); let begun = 0;
+  function go(f: Float64Array, again: boolean) {
+    if (again) joints.forEach((j, e) => { for (let r = 0; r < 6; r++) j.p[r] = kp[6 * e + r]; j.slip = kslip[e]; j.press = kpress[e]; });
+    else {
+      joints.forEach((j, e) => { for (let r = 0; r < 6; r++) kp[6 * e + r] = j.p[r]; kslip[e] = j.slip; kpress[e] = j.press; }); load('q', q0); load('v', v0); load('a', acc);
+      // where it would get to with no change of acceleration forced on it: Newmark's history terms
+      for (let k = 0; k < q.length; k++) { q0[k] += dt * v0[k] + dt * dt * (0.5 - BETA) * acc[k]; v0[k] += dt * (1 - GAMMA) * acc[k]; } load('q', q);
+    }
     const move = () => { for (let k = 0; k < q.length; k++) { acc[k] = (q[k] - q0[k]) / (BETA * dt * dt); v[k] = v0[k] + GAMMA * dt * acc[k]; } };
     // Newton's method: move by what the present stiffness says is missing, look at what is left, and again. Where that overshoots (a
-    // fixing has just begun to give, a foot has come down) only part of the way is taken.
+    // fixing has just begun to give, a foot has come down) only part of the way is taken. Working the stiffness out afresh is most of the
+    // work, so it is kept, from step to step too, for as long as it does its job: until something has begun or ceased to give, or it leaves more than a fifth over.
     const missing = () => { let x = 0; for (let i = 0; i < n; i++) { const k = 6 * i, o = nodes[i], J = (o.I[0] + o.I[4] + o.I[8]) / 3; x += (res[k] * res[k] + res[k + 1] * res[k + 1] + res[k + 2] * res[k + 2]) / o.m + (res[k + 3] * res[k + 3] + res[k + 4] * res[k + 4] + res[k + 5] * res[k + 5]) / J; } return x; };
-    const look = () => { move(); forces(true, true); residual(f, true); return missing(); };
-    let it = 0, left = look(); const first = left;
-    for (; it < 10; it++) {
-      if (it && (small(f, 2e-4) || (it > 3 && left < 1e-4 * first))) break;         // (coming apart, it is near enough when a hundredth of what was missing is left)
-      let same = moving; for (let e = 0; e < m && same; e++) if (soft[e] !== inK[e] || soft[e] === 1 || soft[e] === 3) same = false;
-      if (!same) factor(cm, ck);
-      solve(res, dq); for (let k = 0; k < q.length; k++) q[k] += dq[k];
-      let now = look(), part = 1, best = now, at = 1;
-      for (let h = 0; h < 4 && now > 0.9 * left; h++) { const to = part / 2; for (let k = 0; k < q.length; k++) q[k] += (to - part) * dq[k]; part = to; now = look(); if (now < best) { best = now; at = part; } }
-      if (at !== part) { for (let k = 0; k < q.length; k++) q[k] += (at - part) * dq[k]; now = look(); }
-      left = now;
+    const look = () => { move(); forces(true, true); residual(f, true); return missing(); }, by = (w: number) => { for (let k = 0; k < q.length; k++) q[k] += w * dq[k]; };
+    let it = 0, poor = false, left = look(); if (!again) begun = left;
+    for (; it < 12; it++) {
+      let giving = false, other = !moving; for (let e = 0; e < m; e++) { if (soft[e] === 1 || soft[e] === 3) giving = true; if (soft[e] !== inK[e]) other = true; }
+      if (it && (small(f, giving ? 1e-3 : 2e-4) || (giving && left < 1e-3 * begun))) break;         // (coming apart, it is near enough when a thirtieth of what was missing is left)
+      const fresh = other || poor; if (fresh) factor(cm, ck);
+      solve(res, dq); by(1); let now = look();
+      if (!fresh && now > 0.25 * left) { by(-1); look(); factor(cm, ck); solve(res, dq); by(1); now = look(); }
+      let part = 1, best = now, at = 1;
+      for (let h = 0; h < 4 && now > 0.9 * left; h++) { const to = part / 2; by(to - part); part = to; now = look(); if (now < best) { best = now; at = part; } }
+      if (at !== part) { by(at - part); now = look(); }
+      poor = now > 0.04 * left; left = now;
     }
-    stats.its = it; move(); forces(true, true); out(); bear();
-    let gone = false;
+    stats.its = it; bear();
     for (let e = 0; e < m; e++) {
       const j = joints[e]; if (!soft[e]) continue;
       if (j.foot) { for (let r = 0; r < 3; r++) j.p[r] += set[6 * e + r]; continue; }
       for (let r = 0; r < 6; r++) j.p[r] += set[6 * e + r];
-      j.slip += drag[e]; if (j.slip > j.give) { j.gone = true; gone = true; }
+      j.slip += drag[e];
     }
+    for (let i = 0; i < n; i++) for (let c = 0; c < 6; c++) nodes[i].v[c] = v[6 * i + c];
+  }
+  function finish(): boolean {
+    let gone = false; for (const j of joints) if (!j.foot && j.slip > j.give) { j.gone = true; gone = true; } out();
     for (let i = 0; i < n; i++) { const o = nodes[i], k = 6 * i; for (let c = 0; c < 6; c++) { o.q[c] = q[k + c]; o.v[c] = v[k + c]; o.a[c] = acc[k + c]; } }
     return gone;
   }
+  const begin = (f: Float64Array) => go(f, false), again = (f: Float64Array) => go(f, true), step = (f: Float64Array) => { begin(f); return finish(); };
   const unit = new Float64Array(6 * n), got = new Float64Array(6 * n);
   function gives(i: number) {
     if (!moving) factor(cm, ck); const C = new Float64Array(36), k = GAMMA / (BETA * dt * dt);
@@ -397,13 +401,13 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
   }
   // ---------- the same in C: everything it needs in one block of its memory ----------
   const k = FAST.on ? kernel() : null; if (k) {
-    const I32 = ['order', 'colPtr', 'rows', 'updPtr', 'up', 'ia', 'ib', 'pa', 'pb', 'off'], U8 = ['soft', 'inK', 'foot'], F64 = ['Ga', 'Gb', 'D', 'Dt', 'cap', 'Lo', 'Dg', 'Lt', 'mass', 'I', 'q', 'v', 'acc', 'res', 'dq', 'q0', 'v0', 'f', 'y', 'loc', 'set', 'drag', 'p', 'slip', 'press', 'T', 'V', 'grip', 'give', 'left', 'len', 'wide', 'util', 'tension', 'shear', 'moment', 'pull', 'push'];
+    const I32 = ['order', 'colPtr', 'rows', 'updPtr', 'up', 'ia', 'ib', 'pa', 'pb', 'off'], U8 = ['soft', 'inK', 'foot'], F64 = ['Ga', 'Gb', 'D', 'Dt', 'cap', 'Lo', 'Dg', 'Lt', 'mass', 'I', 'q', 'v', 'acc', 'res', 'dq', 'q0', 'v0', 'f', 'y', 'loc', 'set', 'drag', 'p', 'slip', 'press', 'T', 'V', 'grip', 'give', 'left', 'len', 'wide', 'util', 'tension', 'shear', 'moment', 'pull', 'push', 'kp', 'kslip', 'kpress'];
     let widest = 1; for (let c = 0; c < n; c++) widest = Math.max(widest, colPtr[c + 1] - colPtr[c]);
-    const size: Record<string, number> = { order: n, colPtr: n + 1, rows: nb, updPtr: n + 1, up: up.length, ia: m, ib: m, pa: m, pb: m, off: m, soft: m, inK: m, foot: m, Ga: 36 * m, Gb: 36 * m, D: 6 * m, Dt: 36 * m, cap: 3 * m, Lo: 36 * nb, Dg: 36 * n, Lt: 36 * widest, mass: n, I: 9 * n, loc: 6 * m, set: 6 * m, p: 6 * m };
-    for (const x of ['q', 'v', 'acc', 'res', 'dq', 'q0', 'v0', 'f', 'y']) size[x] = 6 * n; const len = (x: string) => size[x] ?? m, head = 344, at0: Record<string, number> = {}; let end = head;
+    const size: Record<string, number> = { order: n, colPtr: n + 1, rows: nb, updPtr: n + 1, up: up.length, ia: m, ib: m, pa: m, pb: m, off: m, soft: m, inK: m, foot: m, Ga: 36 * m, Gb: 36 * m, D: 6 * m, Dt: 36 * m, cap: 3 * m, Lo: 36 * nb, Dg: 36 * n, Lt: 36 * widest, mass: n, I: 9 * n, loc: 6 * m, set: 6 * m, p: 6 * m, kp: 6 * m };
+    for (const x of ['q', 'v', 'acc', 'res', 'dq', 'q0', 'v0', 'f', 'y']) size[x] = 6 * n; const len = (x: string) => size[x] ?? m, head = 352, at0: Record<string, number> = {}; let end = head;
     for (const x of F64) { at0[x] = end; end += 8 * len(x); } for (const x of I32) { at0[x] = end; end += 4 * len(x); } for (const x of U8) { at0[x] = end; end += len(x); } const got36 = (end + 7) & ~7; end = got36 + 288;
     const [P, room] = take(end); let buf: ArrayBufferLike | null = null, H: Int32Array, W: Float64Array, B: Uint8Array; const F: Record<string, Float64Array> = {};
-    const see = () => { if (buf === k.memory.buffer) return; buf = k.memory.buffer; H = new Int32Array(buf, P, 60); W = new Float64Array(buf, P + 240, 11); B = new Uint8Array(buf, P + at0.inK, m); for (const x of F64) F[x] = new Float64Array(buf, P + at0[x], len(x)); };
+    const see = () => { if (buf === k.memory.buffer) return; buf = k.memory.buffer; H = new Int32Array(buf, P, 62); W = new Float64Array(buf, P + 248, 12); B = new Uint8Array(buf, P + at0.inK, m); for (const x of F64) F[x] = new Float64Array(buf, P + at0[x], len(x)); };
     see(); new Uint8Array(k.memory.buffer, P, end).fill(0); H![0] = n; H![1] = m; H![2] = nb; [...I32, ...U8, ...F64].forEach((x, i) => { H[8 + i] = P + at0[x]; });
     const ints: Record<string, ArrayLike<number>> = { order, colPtr, rows, updPtr, up, ia: joints.map((j) => j.a), ib: joints.map((j) => j.b), pa, pb, off }; for (const x of I32) new Int32Array(k.memory.buffer, P + at0[x], len(x)).set(ints[x]);
     B!.fill(255); new Uint8Array(k.memory.buffer, P + at0.foot, m).set(joints.map((j) => +j.foot)); F.Ga.set(Ga); F.Gb.set(Gb); F.D.set(D); F.cap.set(cap); nodes.forEach((o, i) => { F.mass[i] = o.m; for (let c = 0; c < 9; c++) F.I[9 * i + c] = o.I[c]; });
@@ -417,14 +421,16 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
         for (let x = 0; x < 3; x++) { j.F[x] = R[r + x] * l[o] + R[r + 3 + x] * l[o + 1] + R[r + 6 + x] * l[o + 2]; j.Mo[x] = R[r + x] * l[o + 3] + R[r + 3 + x] * l[o + 4] + R[r + 6 + x] * l[o + 5]; }
       } stats.factors = H[4]; stats.its = H[5];
     };
-    const stepC = (f: Float64Array) => { keep(); enter(f); const gone = k.step(P); see(); leave(); return !!gone; }; let live = true; const drop = () => { if (live) { live = false; back(P, room); } };
+    // (only the speeds are copied out until the step stands: the memory of the C version keeps the rest)
+    const speeds = () => { see(); const b = F.v; for (let i = 0; i < n; i++) { const o = nodes[i].v, s = 6 * i; for (let r = 0; r < 6; r++) o[r] = b[s + r]; } }; let gone = 0;
+    const beginC = (f: Float64Array) => { enter(f); gone = k.step(P, 0); speeds(); }, againC = (f: Float64Array) => { see(); F.f.set(f); gone = k.step(P, 1); speeds(); }, finishC = () => { see(); leave(); return !!gone; }, stepC = (f: Float64Array) => { beginC(f); return finishC(); }; let live = true; const drop = () => { if (live) { live = false; back(P, room); } };
     return {
-      nodes, joints, get dt() { return dt; }, ease, undo, stats, drop,
+      nodes, joints, get dt() { return dt; }, ease, stats, drop, begin: beginC, again: againC, finish: finishC,
       settle(f) { rest(f, (g) => { enter(g); k.settle(P); see(); leave(); for (const o of nodes) { o.v.fill(0); o.a.fill(0); } }, stepC); },
       step: stepC,
       retime(d) { if (d === dt) return; dt = d; pace(); see(); timing(); H[3] = 0; B.fill(255); },
       gives(i) { see(); k.gives(P, i, P + got36); see(); return new Float64Array(k.memory.buffer, P + got36, 36).slice(); },
     };
   }
-  return { nodes, joints, get dt() { return dt; }, settle: (f: Float64Array) => rest(f, settle, step), ease, step, undo, drop() { /* nothing to give back */ }, retime(d) { if (d === dt) return; dt = d; pace(); inK.fill(255); moving = false; }, gives, stats };
+  return { nodes, joints, get dt() { return dt; }, settle: (f: Float64Array) => rest(f, settle, step), ease, step, begin, again, finish, drop() { /* nothing to give back */ }, retime(d) { if (d === dt) return; dt = d; pace(); inK.fill(255); moving = false; }, gives, stats };
 }
