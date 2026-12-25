@@ -318,8 +318,76 @@ def duck(hen=False):
         if not hen: b.add('d_black',*[tube(smooth([(0.006*s,0.090,-0.19),(0.008*s,0.112,-0.215),(0.006*s,0.124,-0.195)],0.012,6),0.0035,7) for s in (-1,1)])
         return b
     return f
+# ---------- the garden
+FIN.update(toro=S('granite_broken',0xb0ada2,1.1,0.25,gain=1.15),vermil=S('satin',0xc43c1f,0.75,0.8,gain=0.95),sumi=S('satin',0x1e1b19,0.6,0.9),bronze=S('brushed',0x6a5c46,1.1,0.8,0.8),plaster=S('render',0xf6f1e6,1.0,0.1),kawara=S('concrete',0x5c646d,0.85,0.7,gain=0.8),cedar=S('timber',0x6b4a30,1.1,0.4,gain=0.8),cedar_grey=S('timber',0x8f8273,1.15,0.3,gain=0.75),bark_roof=S('timber',0x6f5a48,1.25,0.15,gain=0.6),
+    shoji=dict(map=None,tint=[0.74,0.71,0.63],rough=0.9,gloss=0.05,metal=0,thru=0.35,glow=[1.0,0.64,0.32]),chochin=dict(map=None,tint=[0.62,0.085,0.045],rough=0.8,gloss=0.1,metal=0,thru=0.5,glow=[1.25,0.26,0.10]))
+hexa=lambda pr: lathe(pr,6,20)
+def fire(b,y,r,h):                                           # where the light is: posts, a sill and a lintel round a core that shines
+    b.add('toro',*[cyl(0.030,h,n=10).move(r*math.cos(a),y+h/2,r*math.sin(a)) for a in np.linspace(0,2*math.pi,7)[:-1]],*[box((r*0.95,h,0.030),0.004,1).rot('y',-math.degrees(a)+90).move(r*0.87*math.cos(a),y+h/2,r*0.87*math.sin(a)) for a in (math.pi/6+math.pi/3*k for k in (1,4))],*[tube([(r*0.98*math.cos(a),y+q,r*0.98*math.sin(a)) for a in np.linspace(0,2*math.pi,7)[:-1]],0.022,6,closed=True) for q in (0.02,h-0.02)]); b.add('lamp',lathe([(0,y+0.02),(r*0.52,y+0.03),(r*0.52,y+h-0.03),(0,y+h-0.02)],18))
+def toro():
+    """a stone lantern of the Kasuga kind"""
+    b=Bag(); b.add('toro',hexa([(0,-0.05),(0.33,-0.05),(0.33,0.10),(0.28,0.14),(0.255,0.20),(0,0.20)]),lathe([(0.25,0.20),(0.225,0.255),(0.17,0.30),(0,0.30)],30),lathe([(0.128,0.29),(0.120,0.60),(0.152,0.625),(0.152,0.70),(0.120,0.725),(0.124,1.05),(0,1.05)],30),lathe([(0.12,1.03),(0.20,1.09),(0.255,1.14),(0,1.14)],30),hexa([(0,1.13),(0.285,1.13),(0.30,1.16),(0.30,1.235),(0.24,1.255),(0,1.255)])); fire(b,1.25,0.185,0.285)
+    b.add('toro',hexa([(0,1.88),(0.075,1.87),(0.12,1.80),(0.20,1.725),(0.32,1.665),(0.425,1.635),(0.440,1.600),(0.430,1.560),(0.22,1.535),(0,1.535)]),lathe([(0,1.85),(0.080,1.86),(0.094,1.90),(0.050,1.935),(0.080,1.985),(0.078,2.04),(0.030,2.105),(0,2.13)],26))
+    for k in range(6): a=math.pi/3*k; c,s=math.cos(a),math.sin(a); q=[(0.395,1.605),(0.435,1.640),(0.455,1.690),(0.430,1.725),(0.400,1.705),(0.415,1.680)]; b.add('toro',tube([(r*c,y,r*s) for r,y in smooth([(r,y,0) for r,y in q],0.01,3)] if False else [(r*c,y,r*s) for r,y in q],0.026,8))
+    return b
+def yukimi():
+    """a low lantern with a wide roof, for the snow to lie on, by the water"""
+    b=Bag()
+    for k in range(3): a=2*math.pi/3*k+0.4; c,s=math.cos(a),math.sin(a); b.add('toro',tube([(r*c,y,r*s) for r,y in ((0.40,-0.10),(0.39,0.08),(0.33,0.24),(0.22,0.34),(0.12,0.38))],0.058,10))
+    b.add('toro',hexa([(0,0.34),(0.33,0.36),(0.36,0.39),(0.36,0.445),(0.29,0.465),(0,0.465)])); fire(b,0.46,0.205,0.215); b.add('toro',hexa([(0,0.89),(0.07,0.885),(0.16,0.85),(0.34,0.80),(0.56,0.755),(0.66,0.735),(0.672,0.71),(0.65,0.680),(0.26,0.672),(0,0.672)]),lathe([(0,0.87),(0.060,0.88),(0.070,0.905),(0.045,0.93),(0.064,0.97),(0.022,1.02),(0,1.03)],24)); return b
+def archbridge():
+    b=Bag(); r=np.random.default_rng(3); LN,W,H=9.6,1.95,1.30; Y=lambda x: H*(1-(2*x/LN)**2); sl=lambda x: math.degrees(math.atan(-8*H*x/LN**2)); n=60
+    b.add('deck',*[box((0.150,0.045,W-0.14),0.005,2 if L.Q else 1).rot('z',sl(x)).move(x,Y(x)+r.normal(0,0.002),0).tex(1,0,(r.random()*2,r.random())) for x in np.linspace(-LN/2+0.08,LN/2-0.08,n)])
+    X=np.linspace(-LN/2-0.05,LN/2+0.05,seg(48,16)+1); pr=lambda a,h: [(-a,-h),(a,-h),(a,h),(-a,h)]
+    for s in (-1,1):
+        z=s*(W/2-0.05); b.add('vermil',sweep(pr(0.055,0.12),[(x,Y(x)-0.13,z) for x in X],angle=40),sweep(pr(0.045,0.032),[(x,Y(x)+0.44,z) for x in X],angle=40),sweep(pr(0.022,0.030),[(x,Y(x)+0.22,z) for x in X],angle=40),tube([(x,Y(x)+0.76,z) for x in np.linspace(-LN/2+0.05,LN/2-0.05,seg(48,16)+1)],0.050,16))
+        for i,x in enumerate(np.linspace(-LN/2+0.05,LN/2-0.05,7)): big=i in (0,3,6); h=1.02 if big else 0.76; b.add('vermil',cyl(0.066 if big else 0.045,h+0.30,n=22,bevel=0.006).move(x,Y(x)+h/2-0.15,z)); big and b.add('bronze',lathe([(0.071,0),(0.071,0.13),(0.050,0.155),(0.048,0.175),(0.070,0.20),(0.078,0.235),(0.060,0.285),(0.022,0.325),(0,0.345)],24).move(x,Y(x)+h-0.02,z))
+        b.add('vermil',*[box((0.05,0.20,0.05),0.004,1).move(x,Y(x)+0.33,z) for x in np.linspace(-LN/2+0.45,LN/2-0.45,22)])
+    for x in (-2.6,0.0,2.6): b.add('vermil',box((0.14,0.16,W+0.25),0.010,2).move(x,Y(x)-0.33,0),*[cyl(0.082,Y(x)+1.9,n=20).move(x,Y(x)-0.35-(Y(x)+1.9)/2,s*(W/2-0.16)) for s in (-1,1)])
+    return b
+def wallbay():
+    """three metres of garden wall: stones, white plaster between dark posts, and a coping of grey tiles"""
+    b=Bag(); r=np.random.default_rng(9); W=3.0; x=-W/2
+    while x<W/2-0.02: w=min(r.uniform(0.30,0.62),W/2-x); b.add('toro',*[box((w-0.012,0.40,0.40),0.028,3 if L.Q else 1).move(x+w/2,0.10,0).tex(1,0,tuple(r.random(2)*2))]); x+=w
+    b.add('plaster',box((W,1.34,0.24),0.004,1).move(0,0.97,0)); b.add('cedar',box((0.15,1.45,0.30),0.008,2).move(-W/2,1.0,0),box((W+0.02,0.13,0.34),0.008,2).move(0,1.67,0),box((W+0.02,0.10,0.27),0.008,2).move(0,0.36,0),*[box((0.055,0.055,0.92),0.004,1).move(q,1.765,0) for q in np.arange(-W/2+0.15,W/2,0.30)])
+    b.add('kawara',*[box((W+0.01,0.022,0.50),0.003,1).rot('x',s*25).move(0,1.885,s*0.235) for s in (-1,1)],cyl(0.078,W+0.01,n=20,along='x').move(0,2.02,0),box((W+0.01,0.07,0.15),0.004,1).move(0,1.975,0)); nt=15 if L.Q else 8
+    for s in (-1,1): b.add('kawara',*[cyl(0.034,0.50,n=12 if L.Q else 6,along='z').rot('x',s*25).move(q,1.905,s*0.235) for q in np.linspace(-W/2+W/nt/2,W/2-W/nt/2,nt)],*[cyl(0.044,0.022,n=14 if L.Q else 6,along='z').rot('x',s*25).move(q,1.800,s*0.470) for q in np.linspace(-W/2+W/nt/2,W/2-W/nt/2,nt)])
+    return b
+def teahouse():
+    b=Bag(); r=np.random.default_rng(15); W,D,F=4.9,3.9,0.52; H=2.55; EX,EZ=W/2+1.35,D/2+1.65; zc=0.35
+    b.add('toro',*[rock(r,(0.36,0.24,0.36),0,0.8).move(x,0.02,z).tex(1,0,tuple(r.random(2)*2)) for x in np.linspace(-W/2,W/2,4) for z in (-D/2,0,D/2,D/2+1.0)],rock(r,(1.1,0.26,0.55),0,0.9).move(0.55,0.08,D/2+1.55)); post=lambda x,z,y0=0.1,y1=F+H: box((0.115,y1-y0,0.115),0.008,2).move(x,(y0+y1)/2,z)
+    b.add('cedar',*[post(x,z) for x in (-W/2,-W/6,W/6,W/2) for z in (-D/2,D/2)],*[post(s*W/2,0) for s in (-1,1)],*[post(x,D/2+1.0,0.1,F+2.28) for x in (-W/2,-W/6,W/6,W/2)],*[box((W+0.4,0.15,0.11),0.008,2).move(0,F+q,s*D/2) for s in (-1,1) for q in (H-0.05,1.86,-0.06)],*[box((0.11,0.15,D+0.4),0.008,2).move(s*W/2,F+q,0) for s in (-1,1) for q in (H-0.05,1.86,-0.06)],box((W+0.6,0.14,0.11),0.008,2).move(0,F+2.22,D/2+1.0),box((W+0.3,0.13,0.10),0.008,2).move(0,F-0.10,D/2+1.0))
+    b.add('cedar_grey',*[box((W+0.25,0.032,0.118),0.004,1).move(0,F,D/2+0.10+0.124*i).tex(1,0,(r.random(),r.random())) for i in range(8)]); b.add('board3',box((W,0.04,D),0.004,1).move(0,F-0.02,0))
+    b.add('plaster',box((W-0.1,H-0.05,0.06),0.002,1).move(0,F+H/2,-D/2),box((0.06,H-0.05,D-0.1),0.002,1).move(W/2,F+H/2,0),box((0.06,H-0.05,D-0.1),0.002,1).move(-W/2,F+H/2,0),box((W-0.1,H-1.95,0.05),0.002,1).move(0,F+(H+1.93)/2,D/2))
+    pw=(W-0.36)/4
+    for i in range(4):                                       # sliding doors of paper
+        x=-W/2+0.18+pw*(i+0.5); z=D/2+0.012*(1 if i in (1,2) else -1); b.add('shoji',box((pw-0.05,1.74,0.006),0.001,1).move(x,F+0.92,z-0.008)); b.add('cedar',*[box((0.034,1.80,0.030),0.003,1).move(x+s*(pw/2-0.02),F+0.92,z) for s in (-1,1)],*[box((pw-0.02,0.042,0.030),0.003,1).move(x,F+0.92+q,z) for q in (-0.88,0.88)],*[box((0.009,1.72,0.014),0.001,0).move(x+(k-1)*pw/4 if False else x+(k-1)*(pw-0.07)/4*1.0,F+0.92,z+0.004) for k in range(3)],*[box((pw-0.07,0.009,0.014),0.001,0).move(x,F+0.92-0.72+0.206*k,z+0.004) for k in range(8)],box((pw-0.06,0.26,0.016),0.002,1).move(x,F+0.19,z))
+    for s in (-1,1):                                         # a round window in either side
+        t=np.linspace(0,2*math.pi,seg(48,20)+1)[:-1]; b.add('cedar',tube([(s*(W/2+0.035),F+1.32+0.56*math.sin(a),0.56*math.cos(a)) for a in t],0.034,10,closed=True)); b.add('shoji',cyl(0.55,0.01,n=48,along='x').move(s*(W/2+0.036),F+1.32,0)); b.add('cedar',*[box((0.014,2*math.sqrt(max(0,0.3025-q*q)),0.014),0.001,0).move(s*(W/2+0.048),F+1.32,q) for q in (-0.33,-0.11,0.11,0.33)],*[box((0.014,0.014,2*math.sqrt(max(0,0.3025-q*q))),0.001,0).move(s*(W/2+0.048),F+1.32+q,0) for q in (-0.33,-0.11,0.11,0.33)])
+    # the roof: hipped, a little hollow, its corners turned up, laid with bark
+    nx,nz=seg(84,26),seg(72,22); u=np.linspace(-1,1,nx+1); v=np.linspace(-1,1,nz+1); U,V=np.meshgrid(u,v); dd=np.minimum((1-np.abs(U))*EX,(1-np.abs(V))*EZ); t=dd/EZ; up_=1.72*(0.62*t+0.38*t**1.9); step=0.018*(dd/0.115-np.floor(dd/0.115)); cor=0.26*(np.abs(U)*np.abs(V))**5; Yr=F+2.18+up_-step*(1 if L.Q else 0)+cor; P=np.stack([U*EX,Yr,V*EZ+zc],2); b.add('bark_roof',up(grid(P,np.stack([P[...,0],P[...,2]],2)))); q=[(u_*EX,F+2.18+0.26*(abs(u_)*abs(v_))**5-0.005,v_*EZ+zc) for u_,v_ in [(a,-1) for a in np.linspace(-1,1,25)]+[(1,a) for a in np.linspace(-1,1,25)][1:]+[(a,1) for a in np.linspace(1,-1,25)][1:]+[(-1,a) for a in np.linspace(1,-1,25)][1:-1]]; b.add('cedar',sweep([(-0.022,-0.075),(0.022,-0.075),(0.022,0.030),(-0.022,0.030)],q,closed=True,angle=30))
+    Ps=P.copy(); Ps[...,1]=F+2.16+0.26*(np.abs(U)*np.abs(V))**5+np.minimum(dd*0.30,0.5); g=grid(Ps); g=g if g.n[:,1].mean()<0 else Mesh(g.p,-g.n,g.uv,g.t[:,::-1]); b.add('board3',g); b.add('cedar',*[box((0.055,0.07,1.45),0.004,1).rot('x',s*-17).move(x,F+2.30,s*(EZ-0.78)+zc) for s in (-1,1) for x in np.arange(-EX+0.35,EX-0.3,0.36)])
+    rl=EX-EZ+0.32; b.add('kawara',box((2*rl,0.16,0.26),0.015,2).move(0,F+2.18+1.72+0.04,zc),cyl(0.085,2*rl+0.06,n=20,along='x').move(0,F+2.18+1.72+0.16,zc)); b.add('chochin',*[lathe([(0.0,0.0),(0.07,0.0),(0.13,0.05),(0.165,0.13),(0.172,0.21),(0.160,0.30),(0.120,0.38),(0.07,0.42),(0,0.42)],26).move(x,F+1.62,D/2+1.05) for x in (-W/3,W/3)]); b.add('sumi',*[cyl(0.075,0.035,n=20).move(x,F+1.62+q,D/2+1.05) for x in (-W/3,W/3) for q in (0.0,0.42)],*[cyl(0.004,0.16,n=6).move(x,F+2.12,D/2+1.05) for x in (-W/3,W/3)]); return b
+def torii():
+    b=Bag(); H=3.5
+    for s in (-1,1): b.add('vermil',cyl(0.185,H,r2=0.155,n=36,bevel=0.01).rot('z',s*2.2).move(s*1.42,H/2,0)); b.add('sumi',cyl(0.205,0.42,r2=0.200,n=36,bevel=0.012).rot('z',s*2.2).move(s*1.483,0.18,0))
+    xs=np.linspace(-2.45,2.45,seg(30,12)+1); cur=lambda x,y: y+0.20*abs(x/2.45)**2.4; b.add('vermil',box((3.75,0.25,0.12),0.010,2).move(0,2.70,0),box((0.20,0.52,0.11),0.008,2).move(0,3.08,0),sweep([(-0.10,-0.12),(0.10,-0.12),(0.12,0.10),(-0.12,0.10)],[(x*0.95,cur(x,3.47),0) for x in xs],angle=30)); b.add('sumi',sweep([(-0.17,-0.05),(0.17,-0.05),(0.20,0.06),(0.0,0.13),(-0.20,0.06)],[(x,cur(x,3.64),0) for x in xs],angle=30)); return b
+def bamboofence():
+    b=Bag(); W,H=1.8,1.45; r=np.random.default_rng(8); n=26; b.add('bamboo',*[cyl(0.031+r.normal(0,0.002),H-0.05+r.normal(0,0.008),n=14 if L.Q else 7).move(-W/2+W*(i+0.5)/n,H/2,0).tex(1,0,(r.random()*3,r.random())) for i in range(n)],*[cyl(0.027,W+0.04,n=14 if L.Q else 7,along='x').move(0,y,s*0.052) for y in (0.28,0.68,1.08,H-0.02) for s in (-1,1)],cyl(0.045,W+0.05,n=16,along='x').move(0,H+0.03,0)); b.add('cedar',cyl(0.055,H+0.35,n=16).move(-W/2,H/2-0.1,0)); b.add('sumi',*[tube([(x+0.022*math.cos(a),y+0.040*math.sin(a),0.052+0.028*math.cos(a*1.0)) for a in np.linspace(0,2*math.pi,9)[:-1]],0.0055,5,closed=True) for y in (0.28,0.68,1.08) for x in np.arange(-W/2+0.18,W/2,0.36)]); return b
+def basin():
+    """a stone basin to rinse one's hands, with a spout of bamboo"""
+    b=Bag(); k=lathe([(0,-0.06),(0.33,-0.06),(0.40,0.02),(0.445,0.16),(0.45,0.32),(0.415,0.46),(0.375,0.525),(0.33,0.545),(0.262,0.545),(0.240,0.52),(0.225,0.44),(0.16,0.375),(0,0.36)],60 if L.Q else 24); k=lump(k,0.045,3.4,4,55); k=Mesh(k.p*(1.12,1,0.95),k.n,k.uv,k.t); b.add('toro',k); b.add('water',lathe([(0,0.482),(0.236,0.482)][::-1],36) if False else up(grid(np.array([[(c*0.236*math.cos(a),0.482,c*0.236*math.sin(a)) for a in np.linspace(0,2*math.pi,37)] for c in (0.0,1.0)]))))
+    b.add('bamboo',cyl(0.042,1.12,n=20).move(-0.62,0.50,-0.05),cyl(0.030,0.60,n=18,along='x').rot('z',-13).move(-0.40,0.83,-0.05)); f=lambda q: q.rot('y',30).move(0.03,0.555,0.02); b.add('bamboo',f(cyl(0.040,0.075,n=20)),f(cyl(0.0075,0.52,n=10,along='x').move(0.28,0.01,0))); return b
+def shishiframe():
+    b=Bag(); r=np.random.default_rng(4); b.add('bamboo',*[cyl(0.026,0.62,n=16).move(0,0.25,s*0.085) for s in (-1,1)],cyl(0.012,0.26,n=10,along='z').move(0,0.42,0),cyl(0.036,0.98,n=18).move(0.44,0.42,0),cyl(0.026,0.40,n=16,along='x').rot('z',12).move(0.27,0.80,0)); b.add('toro',rock(r,(0.30,0.17,0.24),0).move(-0.40,0.045,0),rock(r,(0.22,0.14,0.22),0).move(0.25,0.02,0.18)); return b
+def shishitube(): b=Bag(); b.add('bamboo',cyl(0.036,0.78,n=20,along='x').move(-0.05,0,0)); b.add('straw',cyl(0.030,0.006,n=16,along='x').move(-0.44,0,0)); return b
+def step(seed):
+    def f(): b=Bag(); r=np.random.default_rng(seed); b.add('toro',rock(r,(r.uniform(0.56,0.70),0.17,r.uniform(0.44,0.56)),0,1.0)); return b
+    return f
+def woodrake():
+    b=Bag(); b.add('ash',cyl(0.015,1.75,n=14).rot('x',90).move(0,0.02,0.87),box((0.62,0.045,0.05),0.006,2).move(0,0.0,0),*[cyl(0.0085,0.11,r2=0.005,n=8).rot('x',180).move(x,-0.06,0) for x in np.linspace(-0.28,0.28,8)]); return b
 FIN['fieldstone']=S('granite_broken',0xa39d90,1.1,0.25); FIN['fieldstone2']=S('sandstone_broken',0xb0a288,1.1,0.25)
 FIN['star']=S('leather',0xe0632a,1.1,0.4)
-ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench,woodpile=woodpile,snowman=snowman,sled=sled,skis=skis,lantern=lantern,hut=hut(True),cabin=hut(False),signpost=signpost,windpump=windpump,pumpwheel=pumpwheel,tank=tank,wirefence=wirefence,cartwheel=cartwheel,skull=skull,tumbleweed=tumbleweed,adirondack=adirondack,campfire=campfire,canoe=canoe,reeds=reeds,duck=duck(False),duckhen=duck(True),logpile=lambda: woodpile(False))
+ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench,woodpile=woodpile,snowman=snowman,sled=sled,skis=skis,lantern=lantern,hut=hut(True),cabin=hut(False),signpost=signpost,windpump=windpump,pumpwheel=pumpwheel,tank=tank,wirefence=wirefence,cartwheel=cartwheel,skull=skull,tumbleweed=tumbleweed,adirondack=adirondack,campfire=campfire,canoe=canoe,reeds=reeds,duck=duck(False),duckhen=duck(True),logpile=lambda: woodpile(False),toro=toro,yukimi=yukimi,archbridge=archbridge,wallbay=wallbay,teahouse=teahouse,torii=torii,bamboofence=bamboofence,basin=basin,shishiframe=shishiframe,shishitube=shishitube,step1=step(41),step2=step(42),step3=step(43),woodrake=woodrake)
 if __name__=='__main__':
     for n in sys.argv[1:] or list(ALL): put(n,ALL[n])
