@@ -117,10 +117,12 @@ export async function createLand(THREE: T3, renderer: THREE_NS.WebGLRenderer, o:
         vec3 p = vP; float dist = distance(p, uEye), k = nearLand(p.xz), wet = 0.0, gloss = 0.0, w[${n}]; vec4 m = mix(texture(tMix1, p.xz * uHigh.y + 0.5), texture(tMix0, p.xz * uHigh.x + 0.5), k), ln = leanAt(p.xz); m.w = 1.0 - m.w; vec3 N = ln.xyz, L = vec3(0.0), sunK = vec3(1.0), skyK = vec3(1.0); float open = ln.w, rest = 1.0;
         ${info.layers.map((_, i) => (i ? `w[${i}] = m.${'xyzw'[i - 1]}; rest -= w[${i}];` : '')).join(' ')} w[0] = max(rest, 0.0);
         Ground g = mixGround(p.xz, w, smoothstep(6.0, 60.0, dist)); vec3 tn = texture(tTint, p.xz * uHigh.y + 0.5).rgb * 2.0; g.col *= mix(vec3(dot(tn, vec3(0.3333))), tn, w[0]); vec3 T = normalize(vec3(N.y, -N.x, 0.0)), B = cross(N, T); vec3 soil = g.col;
-        N = normalize(T * g.n.x - B * g.n.y + N * g.n.z); open *= 0.55 + 0.45 * smoothstep(0.0, 0.55, g.h);
+        N = normalize(T * g.n.x - B * g.n.y + N * g.n.z); open *= 0.62 + 0.38 * smoothstep(0.0, 0.5, g.h);
         ${o.paint ?? ''}
+        // (what is sheltered from the sky is lit by what is round it: a hollow in pale sand is hardly darker than the sand, one in black earth is)
+        vec3 shy = open / (1.0 - 0.85 * g.col * (1.0 - open));
         if (uRain.x > 0.0) { float flat1 = smoothstep(0.90, 0.995, ln.y), n0 = vnoise(p.xz * 0.23) * 0.65 + vnoise(p.xz * 0.9) * 0.35, pool = smoothstep(0.52, 0.66, n0 + 0.10 * uRain.x + 0.10 * (0.5 - g.h)) * uRain.x * flat1 * ${num(o.soak ?? 1)}, damp1 = uRain.x * ${num(Math.min(1, 0.2 + (o.soak ?? 1)))}; g.col *= mix(1.0, 0.58, damp1); vec2 rg = pool > 0.01 && dist < 30.0 ? rings1(p.xz) * uRain.y * 0.22 : vec2(0.0); N = normalize(mix(N, normalize(vec3(rg.x, 1.0, rg.y)), pool * 0.96)); wet = max(wet, damp1 * 0.55 + pool); gloss = max(gloss, max(damp1 * 0.22, pool)); }
-        float nl = max(dot(N, uSun), 0.0), sh = nl > 0.0 ? sunShade(p, ln.xyz) : 0.0; vec3 V = normalize(uEye - p); L += g.col * (uSunCol * sunK * nl * sh + skyIrr(N) * skyK * open + lampIrr(p, N));
+        float nl = max(dot(N, uSun), 0.0), sh = nl > 0.0 ? sunShade(p, ln.xyz) : 0.0; vec3 V = normalize(uEye - p); L += g.col * (uSunCol * sunK * nl * sh + skyIrr(N) * skyK * shy + lampIrr(p, N));
         if (gloss > 0.0) { float r = mix(g.rough, 0.12, wet), a = r * r, F = 0.03 + 0.97 * fres(dot(N, V)); vec3 H = normalize(V + uSun); float nh = max(dot(N, H), 0.0), d = nh * nh * (a * a - 1.0) + 1.0; L = L * (1.0 - F * gloss) + gloss * (F * mirrored(reflect(-V, N), r) * open + uSunCol * nl * sh * min(a * a / (d * d) * 0.08, 30.0)); }
         ${o.finish ?? ''}
         gl_FragColor = vec4(L, 1.0); ${OUT} }`,

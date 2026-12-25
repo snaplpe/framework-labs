@@ -340,7 +340,7 @@ export default function Lab() {
                 {DETAILS.map((d) => <button key={d.id} type="button" aria-pressed={detail === d.id} title={d.hint} onClick={() => chooseDetail(d.id)}>{d.label}</button>)}
               </div>
             </div>
-            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => { setPainting(false); setSimOpen((o) => !o); }} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
+            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => { setPainting(false); if (!simOpen) engine.current?.expect(); setSimOpen((o) => !o); }} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
               {snap.hazard?.running ? `${snap.hazard.title} running` : 'Simulate a disaster'}
             </button>

@@ -11,7 +11,7 @@ export interface Twins {
   drop(): void; dispose(): void; readonly count: number;
 }
 
-export function createTwins(THREE: typeof THREE_NS, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer, camera: THREE_NS.Camera): Twins {
+export function createTwins(THREE: typeof THREE_NS, scene: THREE_NS.Scene, warm: (list: THREE_NS.Object3D[]) => Promise<void>): Twins {
   const sets = new Map<string, Set2>(), LEAST = 4, M = new THREE.Matrix4(), hidden = new THREE.Matrix4().makeScale(0, 0, 0); let turn = 0, count = 0;
   const keyOf = (v: Lone) => { const g = v.mesh.geometry, m = v.mesh.material; if (v.keyG === g && v.keyM === m && v.key) return v.key; v.keyG = g; v.keyM = m; return (v.key = `${g.id}|${Array.isArray(m) ? m.map((x) => x.id).join() : m.id}|${v.caster ? v.caster.geometry.id : v.mesh.castShadow ? 1 : 0}`); };
   const away = (s: Set2) => { for (const m of [s.main, s.cast]) if (m) { scene.remove(m); m.dispose(); } };
@@ -19,8 +19,8 @@ export function createTwins(THREE: typeof THREE_NS, scene: THREE_NS.Scene, rende
     const cap = Math.max(8, Math.ceil(n * 1.25)), copy = (of: THREE_NS.Mesh) => { const m = new THREE.InstancedMesh(of.geometry, of.material as THREE_NS.Material, cap); m.count = 0; m.frustumCulled = false; m.renderOrder = of.renderOrder; m.receiveShadow = of.receiveShadow; m.castShadow = of.castShadow; m.onBeforeShadow = of.onBeforeShadow; m.onAfterShadow = of.onAfterShadow; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); return m; };
     const s: Set2 = { main: copy(v.mesh), cast: v.caster ? copy(v.caster) : null, ready: false, cap, at: [], seen: turn };
     // (the shaders for copies are not those for a single one)
-    const both = [s.main, s.cast].filter(Boolean) as THREE_NS.InstancedMesh[]; both.forEach((m) => { m.count = 1; m.setMatrixAt(0, hidden); }); const g = new THREE.Group(); both.forEach((m) => g.add(m));
-    renderer.compileAsync(g, camera, scene).catch(() => undefined).then(() => { both.forEach((m) => { m.count = 0; scene.add(m); }); s.ready = true; }); return s;
+    const both = [s.main, s.cast].filter(Boolean) as THREE_NS.InstancedMesh[]; both.forEach((m) => { m.count = 1; m.setMatrixAt(0, hidden); });
+    void warm(both).then(() => { both.forEach((m) => { m.count = 0; scene.add(m); }); s.ready = true; }); return s;
   }
   return {
     get count() { return count; },

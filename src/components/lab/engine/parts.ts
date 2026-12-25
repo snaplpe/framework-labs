@@ -678,9 +678,9 @@ export const MEMBERS = {
   channel:      { label: 'Steel channel',         size: 'UPE 160',        material: 's355',      L: 3.0, section: S.channel,      skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   tee:          { label: 'Steel tee',             size: 'T 80 × 80 × 9',  material: 's355',      L: 3.0, section: S.tee,          skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   gfrp_i:       { label: 'Glass-fibre I-beam',    size: '200 × 100 × 10', material: 'gfrp',      L: 3.0, section: S.gfrp_i,       skin: { face: 'gfrp', cap: 'gfrp' } },
-  glulam:       { label: 'Glulam beam',           size: '90 × 315',       material: 'glulam',    L: 3.0, section: S.glulam,       skin: { face: 'glulam', around: 'true', cap: 'glulam_end', relief: 1.2 } },
+  glulam:       { label: 'Glulam beam',           size: '90 × 315',       material: 'glulam',    L: 3.0, section: S.glulam, fix: 'heavy',       skin: { face: 'glulam', around: 'true', cap: 'glulam_end', relief: 1.2 } },
   lvl:          { label: 'LVL beam',              size: '45 × 300',       material: 'lvl',       L: 3.0, section: S.lvl,          skin: { face: 'lvl', around: 'true', cap: 'lvl_end', relief: 1.2 } },
-  oak_beam:     { label: 'Oak beam',              size: '150 × 150',      material: 'oak',       L: 3.0, section: S.oak_beam,     skin: { face: 'oak', cap: 'oak_end', relief: 1.3 } },
+  oak_beam:     { label: 'Oak beam',              size: '150 × 150',      material: 'oak',       L: 3.0, section: S.oak_beam, fix: 'heavy',     skin: { face: 'oak', cap: 'oak_end', relief: 1.3 } },
   t_beam:       { label: 'Precast floor beam',    size: 'T 150 deep',     material: 'rc',        L: 3.0, section: S.t_beam,       skin: { face: 'precast', cap: 'precast' } },
   stone_lintel: { label: 'Sandstone lintel',      size: '150 × 200',      material: 'sandstone', L: 1.8, section: S.stone_lintel, skin: { face: 'sandstone', cap: 'sandstone' } },
   rc_lintel:    { label: 'Concrete lintel',       size: '100 × 140',      material: 'rc',        L: 2.4, section: S.rc_lintel,    skin: { face: 'precast', cap: 'precast' } },
@@ -690,8 +690,8 @@ export const MEMBERS = {
   shs:         { label: 'Square hollow post',    size: '100 × 100 × 5',  material: 's355',     L: 3.0, section: S.shs,         skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   iron_column: { label: 'Cast-iron column',      size: 'Ø150 × 20',      material: 'castiron', L: 3.0, section: S.iron_column, skin: { face: 'castiron', cap: 0x8e9196, relief: 1.4 } },
   rc_column:   { label: 'Concrete column',       size: '250 × 250',      material: 'rc',       L: 3.0, section: S.rc_column,   skin: { face: 'precast', cap: 'precast' } },
-  post:        { label: 'Timber post',           size: '100 × 100',      material: 'timber',   L: 3.0, section: S.post,        skin: { face: 'timber', around: 'true', v0: 0.36, cap: 'endgrain', relief: 1.3 } },
-  pole:        { label: 'Round timber pole',     size: 'Ø150',           material: 'timber',   L: 3.0, section: S.pole,        skin: { face: 'pole', around: 'fit', cap: 'endgrain', relief: 1.3 } },
+  post:        { label: 'Timber post',           size: '100 × 100',      material: 'timber',   L: 3.0, section: S.post, fix: 'heavy',        skin: { face: 'timber', around: 'true', v0: 0.36, cap: 'endgrain', relief: 1.3 } },
+  pole:        { label: 'Round timber pole',     size: 'Ø150',           material: 'timber',   L: 3.0, section: S.pole, fix: 'heavy',        skin: { face: 'pole', around: 'fit', cap: 'endgrain', relief: 1.3 } },
   bamboo:      { label: 'Bamboo culm',           size: 'Ø100 × 10',      material: 'bamboo',   L: 3.0, section: S.bamboo,      skin: { face: 'bamboo', around: 'fit', cap: 'bamboo_end', relief: 1.4 } },
 
   // ---- tubes and pipes
@@ -724,7 +724,7 @@ export const MEMBERS = {
   decking:        { label: 'Timber deck board',    size: '28 × 145', material: 'timber', L: 3.0, section: S.decking,        skin: { face: 'timber', around: 'true', v0: 0.05, cap: 'endgrain', capAt: [0.03, -0.10], relief: 1.3 } },
   floorboard:     { label: 'T&G floorboard',       size: '21 × 137', material: 'timber', L: 3.0, section: S.floorboard,     skin: { face: 'timber', around: 'true', v0: 0.40, cap: 'endgrain', capAt: [-0.04, -0.11], relief: 1.3 } },
   arris_rail:     { label: 'Arris rail',           size: '75 × 75 triangular', material: 'timber', L: 3.0, section: S.arris_rail, skin: { face: 'timber', around: 'true', v0: 0.2, cap: 'endgrain', capAt: [0.02, -0.05], relief: 1.3 } },
-  sleeper:        { label: 'Oak sleeper',          size: '150 × 250', material: 'oak',   L: 2.6, section: S.sleeper,        skin: { face: 'oak', cap: 'oak_end', relief: 1.3 } },
+  sleeper:        { label: 'Oak sleeper',          size: '150 × 250', material: 'oak',   L: 2.6, section: S.sleeper, fix: 'heavy',        skin: { face: 'oak', cap: 'oak_end', relief: 1.3 } },
 
   // ---- slabs and panels
   clt:        { label: 'CLT panel',             size: '100 mm',       material: 'clt',     L: 3.0, section: S.clt,        skin: { face: 'clt', panel: { edge: 'clt_edge' }, cap: 'clt_end', relief: 1.2 } },
@@ -966,6 +966,8 @@ const FIXINGS = {
   gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16, kn: 3e6, ks: 2e6, give: 0.012 },
   sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8, kn: 6e6, ks: 4e6, give: 0.006 },
   wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.3, max: 16, kn: 5.7e6, ks: 2.5e6, give: 0.02 },
+  // Posts and beams of a timber frame are bolted together, with a toothed ring in every joint and wide washers (Eurocode 5, 8 and 9: M12 with 62 mm connectors, in 140 mm timber).
+  heavy:   { name: 'bolts with toothed rings (M12)', one: 'bolt with a toothed ring', tension: 13000, shear: 16000, spacing: 0.2, max: 8, kn: 1.2e7, ks: 1.4e7, give: 0.015 },
   // Cross-laminated timber is put together with long screws, and stood on heavy brackets nailed to it (characteristic strengths of 8 mm screws and
   // of angle brackets as tested on CLT walls: Gavric, Fragiacomo and Ceccotti 2015). Both stretch a long way before they let go.
   clt:     { name: 'long timber screws (8 × 200)', one: 'long screw', tension: 5400, shear: 3300, spacing: 0.3, max: 16, kn: 9e6, ks: 3.6e6, give: 0.03 },
@@ -985,8 +987,8 @@ const FIXINGS = {
   // What tall buildings are held together with. Studs welded to the steel and grouted into the concrete: floor planks on their beams, columns on a floor (resistance after Eurocode 4, less for the narrow
   // joints between planks). Bars running from one pour of concrete into the next: a lift shaft, and the floors tied into it. Between two units of a curtain wall there is only a pair of interlocking
   // mullions with gaskets: it keeps the wind out and lets every floor move by itself.
-  stud:    { name: 'grouted shear studs (Ø19)', one: 'shear stud', tension: 36000, shear: 62000, spacing: 0.3, max: 12, kn: 4e8, ks: 1.2e8, give: 0.01 },
-  base:    { name: 'holding-down bolts (M20)', one: 'holding-down bolt', tension: 60000, shear: 45000, spacing: 0.15, max: 8, kn: 4e8, ks: 1.5e8, give: 0.012 },      // cast into a floor slab, for a steel column to stand on
+  stud:    { name: 'grouted shear studs (Ø19)', one: 'shear stud', tension: 36000, shear: 62000, spacing: 0.3, max: 12, kn: 1.6e8, ks: 0.8e8, give: 0.01 },
+  base:    { name: 'holding-down bolts (M20)', one: 'holding-down bolt', tension: 60000, shear: 45000, spacing: 0.15, max: 8, kn: 1.7e8, ks: 0.9e8, give: 0.012 },      // cast into a floor slab, for a steel column to stand on
   cast:    { name: 'steel bars, cast in', one: 'pair of bars', tension: 90000, shear: 70000, spacing: 0.25, max: 24, kn: 6e8, ks: 4e8, give: 0.02 },
   clamp:   { name: 'anchors in a clamping channel', one: 'channel anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 2e7, ks: 1.2e7, give: 0.012, last: true },      // a glass balustrade
   // The upper edge of a unit: against the edge of the next floor, or in a channel under it. The wind cannot push it in or pull it out, but the floor may go up and down past it.
@@ -1015,6 +1017,7 @@ export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: 
     if ((!ra || hard(ra)) && (!rb || hard(rb))) { if (a === MATERIALS.rc && b === MATERIALS.rc && (ra === 'cast' || rb === 'cast')) return FIXINGS.cast; if (one(MATERIALS.s355) && one(MATERIALS.rc)) return ra === 'base' || rb === 'base' ? FIXINGS.base : FIXINGS.stud; }
     if (hard(ra)) ra = undefined; if (hard(rb)) rb = undefined;
   }
+  if (ra === 'heavy' && rb === 'heavy') return FIXINGS.heavy; if (ra === 'heavy') ra = undefined; if (rb === 'heavy') rb = undefined;      // (heavy timber to anything thinner: screws, as ever)
   if (ra || rb) { const x = FIXINGS[(ra ?? rb)!], y = FIXINGS[(rb ?? ra)!]; return x.tension <= y.tension ? x : y; }
   const ca = classOf.get(a), cb = b ? classOf.get(b) : 'mineral';
   if (!ca || !cb) return FIXINGS.strap;

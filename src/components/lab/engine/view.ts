@@ -36,6 +36,7 @@ import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
 import { createTwins } from './twins';
+import { createWarmer } from './warm';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { findSpot, planOf, setDown } from './plot';
 import { createCalm, createDisplacer } from './calm';
@@ -96,6 +97,7 @@ export interface Lab {
   fetchAhead(): void;                    // get what they are made of on its way
   setFrozen(on: boolean): void;          // freeze: nothing falls or moves until it is switched off
   simulate(kind: HazardKind, level: number, heading: number): void;   // start a disaster; it acts on everything in the scene
+  expect(): void;                        // one is about to be chosen: what a fire is drawn with takes the graphics card a while to get ready
   stopSimulation(): void;
   attach(): void;                        // fix the selected part to whatever it is touching
   detach(): void;
@@ -806,7 +808,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       const a = v.was, b = v.to, n = v.now; if (!a || !b || !n) return; let l = 0; for (let i = 0; i < 7; i++) n[i] = a[i] + (b[i] - a[i]) * blend; for (let i = 3; i < 7; i++) l += n[i] * n[i]; l = 1 / Math.sqrt(l || 1); for (let i = 3; i < 7; i++) n[i] *= l; lay(v.o, v);
     });
   }
-  const twins = createTwins(THREE, scene, renderer, camera), alike: PartView[] = [];
+  const warmer = createWarmer(THREE, renderer, scene, camera, () => lamps.lights), twins = createTwins(THREE, scene, (list) => warmer.warm(list, {})), alike: PartView[] = [];
   function syncViews() {
     const seen = new Set<number>(); alike.length = 0; if (slow) blend = 0;
     for (const o of sim.objects) {
@@ -1108,10 +1110,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     return { ...drawing, full: true };
   }
   // A new building is put together before one's eyes: every part comes down into its place, the lowest first. (It stands from the first moment as far as the physics goes.)
-  let rising: { from: Map<number, number>; t: number; end: number } | null = null; const DOWN = 0.6, LIFT = 1.7;
+  let rising: { from: Map<number, number>; t: number; end: number; hold: number } | null = null; const DOWN = 0.6, LIFT = 1.7;      // hold: for how much longer it may wait for its shaders, s
   function raise(parts: Part[]) {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; const low = (o: Part) => { const g = sim.worldHalfHeight(o); return o.wp[1] - g; }, order = parts.map((o) => [low(o), o.id] as const).sort((a, b) => a[0] - b[0]), all = clamp(0.9 + parts.length * 0.006, 1.2, 4.2), from = new Map<number, number>();
-    order.forEach(([, id], i) => from.set(id, all * Math.pow(i / order.length, 0.85))); rising = { from, t: 0, end: all + DOWN };
+    order.forEach(([, id], i) => from.set(id, all * Math.pow(i / order.length, 0.85))); const mine = rising = { from, t: 0, end: all + DOWN, hold: 5 };
+    syncViews(); void warmer.warm(parts.flatMap((o) => views.get(o.id)?.mesh ?? []), {}).then(() => { mine.hold = 0; });
   }
 
   // ---------- readouts ----------
@@ -1355,8 +1358,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (stage!.on) return; const c = sun.shadow.camera, over = Math.max(0, tall - 9), top = cover.top + over * 0.58, near = cover.near - over; if (c.top !== top || c.near !== near) { c.top = top; c.near = near; c.updateProjectionMatrix(); shaken = 3; }
   }
   let marked = 1; const lamps = createLamps(THREE, scene, kits, () => quality === 'max');
+  let dusk: { on: boolean; ok: boolean } | null = null;      // with the lamps on everything takes other shaders than without: those are made first
+  const lampsReady = (on: boolean) => { if (!dusk || dusk.on !== on) { const d: { on: boolean; ok: boolean } = { on, ok: false }; dusk = d; void warmer.warm(null, { lamps: on }).then(() => { d.ok = true; }); } return dusk.ok; };
   // the lamps of what has been built come on as it gets dark; in the lab they always glow
-  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred); light.lamps = Math.PI * night; if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
+  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred, lampsReady); light.lamps = Math.PI * night; if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
     const k = a ? 0.8 / stage!.exposure : 1; if (k !== marked) { marked = k; (frameBox.material as THREE.LineBasicMaterial).color.set(0x2563eb).multiplyScalar(k); (arrows.material as THREE.MeshBasicMaterial).color.set(0xb5179e).multiplyScalar(k); } }
   function settleIn() { const h = stage!.place ? lieOf : null; sim.setLand(h); debris.setLand(h); }
   async function go(id: string | null): Promise<boolean> {
@@ -1454,7 +1459,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
     platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
     if (news) handleEvents();
-    if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
+    if (rising && rising.hold > 0) rising.hold -= fx; else if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
     if (news) { syncViews(); updateArrows(); updateStuds(); } if (slow) glideViews(1 / spread);
     const h = sim.held && sim.held.ghost ? sim.held : null;
     const f = h || (hovered && sim.objects.includes(hovered) ? hovered : selected && sim.objects.includes(selected) ? selected : null);
@@ -1485,19 +1490,19 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
     { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if ((shaken > 0 && !(slow && tick & 1)) || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
-    twins.move(); const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
+    warmer.step(slow ? 2 : 6); twins.move(); const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
     renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { packed, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { packed, warmer, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
     spawn, turn,
     removeSelected: () => removePart(selected),
-    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) wipe(lotOf(drawn.lot)); drawn = null; }, simulate, stopSimulation,
+    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) wipe(lotOf(drawn.lot)); drawn = null; }, simulate, stopSimulation, expect: () => { if (!stage!.on && !warmer.busy) void warmer.warm(null, { direct: true }); },
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
@@ -1521,7 +1526,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
       THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
-      twins.dispose(); delete (window as unknown as { __lab?: unknown }).__lab;
+      warmer.dispose(); twins.dispose(); delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
 }
