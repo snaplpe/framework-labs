@@ -359,9 +359,9 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     // fixing has just begun to give, a foot has come down) only part of the way is taken.
     const missing = () => { let x = 0; for (let i = 0; i < n; i++) { const k = 6 * i, o = nodes[i], J = (o.I[0] + o.I[4] + o.I[8]) / 3; x += (res[k] * res[k] + res[k + 1] * res[k + 1] + res[k + 2] * res[k + 2]) / o.m + (res[k + 3] * res[k + 3] + res[k + 4] * res[k + 4] + res[k + 5] * res[k + 5]) / J; } return x; };
     const look = () => { move(); forces(true, true); residual(f, true); return missing(); };
-    let it = 0, left = look();
+    let it = 0, left = look(); const first = left;
     for (; it < 10; it++) {
-      if (it && small(f, 2e-4)) break;
+      if (it && (small(f, 2e-4) || (it > 3 && left < 1e-4 * first))) break;         // (coming apart, it is near enough when a hundredth of what was missing is left)
       let same = moving; for (let e = 0; e < m && same; e++) if (soft[e] !== inK[e] || soft[e] === 1 || soft[e] === 3) same = false;
       if (!same) factor(cm, ck);
       solve(res, dq); for (let k = 0; k < q.length; k++) q[k] += dq[k];

@@ -1269,7 +1269,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // A pane is also a plate held along its edges, that breaks when the wind, the water or something leaning on it bends it past its strength.
   // cap: what it takes pressed square on, spread over it, N. u, w: its two ways along; edge: what it takes pressed on its edges along each before it buckles, free and held in a frame
   interface Pane { cell: number; n: Vec3; cap: number; load: number; hot: number; was: number; u: Vec3; w: Vec3; edge: [number, number][]; side: [number, number]; held: number }
-  interface Frame { was: Float64Array; st: Structure; js: Joint[]; of: Bond[]; node: number[]; at: Vec3[]; f: Float64Array; sum: Float64Array; n: number; fresh: boolean; calm: number; panes: Map<Solid, Pane> }
+  interface Frame { was: Float64Array; st: Structure; js: Joint[]; of: Bond[]; node: number[]; at: Vec3[]; f: Float64Array; sum: Float64Array; n: number; fresh: boolean; calm: number; panes: Map<Solid, Pane>; grips: Map<Link, Grip>; raw: Float64Array }
+  interface Grip { i: number; x: Vec3; Ji: number[]; at: Float64Array }
   const frames = new WeakMap<Part, Frame>(), SKIP = 2, popped: [Block | Chunk, Pane][] = [];
   function panesOf(cells: Cell[]): Map<Solid, Pane> {
     const out = new Map<Solid, Pane>(), size = new Map<Solid, { lo: Vec3; hi: Vec3; m: number; cell: number }>(); cells.forEach((c, i) => { const R = lib[c.mat!] ? ruleOf.get(lib[c.mat!]) : undefined; if (!R || (R.way !== 'dice' && R.way !== 'glass')) return; const e = extent(c.s), had = size.get(c.zone); if (!had) size.set(c.zone, { lo: e.lo, hi: e.hi, m: c.vol * c.rho!, cell: i }); else { had.m += c.vol * c.rho!; for (let k = 0; k < 3; k++) { had.lo[k] = Math.min(had.lo[k], e.lo[k]); had.hi[k] = Math.max(had.hi[k], e.hi[k]); } } });
@@ -1289,7 +1290,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       // (a piece that is split across is as strong in bending as its section: a sixth of its depth against the solver's lever arm for fixings)
       const H = holds(b) * (b.joint ? 1 : 0.4), left = b.k / b.k0, T = b.joint ? b.pull! * left : H, V = b.joint ? b.shear! * left : H, loose = b.joint && H < 25; js.push(joint({ a: p, b: q, ra: sub(b.c, at[p]), rb: sub(b.c, at[q]), n: scale(b.n, d), t, kn: Math.max(2e5, H * 900), ks: Math.max(1.5e5, H * 700), len: l, wide, T, V, grip: 0.45, give: loose ? 0.06 : b.joint ? 0.014 : 0.004 })); of.push(b);
     }
-    const n = 6 * m.length; fr = { st: createStructure(m.map((x, i) => node(x, I[i])), js, SKIP * DT), js, of, node: no, at, f: new Float64Array(n).fill(1e30), sum: new Float64Array(n), was: new Float64Array(n), n: 0, fresh: true, calm: 0, panes: panesOf(cells) }; for (const b of bonds) if (b.k > 0 && !b.fast) for (const c of [b.a, b.b]) { const g = fr.panes.get(cells[c].zone); if (g) g.held++; } frames.set(o, fr); return fr;
+    const n = 6 * m.length; fr = { st: createStructure(m.map((x, i) => node(x, I[i])), js, SKIP * DT), js, of, node: no, at, f: new Float64Array(n).fill(1e30), sum: new Float64Array(n), was: new Float64Array(n), n: 0, fresh: true, calm: 0, panes: panesOf(cells), grips: new Map(), raw: new Float64Array(n) }; for (const b of bonds) if (b.k > 0 && !b.fast) for (const c of [b.a, b.b]) { const g = fr.panes.get(cells[c].zone); if (g) g.held++; } frames.set(o, fr); return fr;
   }
   const press = (g: Pane, f: Vec3, blow = 1) => { g.load += dot(f, g.n) * blow; g.side[0] += Math.abs(dot(f, g.u)) / 2; g.side[1] += Math.abs(dot(f, g.w)) / 2; };
   // Is any glass in it bent, or pressed on its edges, harder than it can take? Glass that has been so for a moment goes.
@@ -1301,28 +1302,39 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   const plates = new WeakMap<Part, Map<Solid, Pane>>();
   function lonePane(o: Chunk) { let m = plates.get(o); if (!m) plates.set(o, (m = panesOf(o.cells))); if (!m.size) return; const inv = qinv(o.wr), g = Array.from(m.values())[0]; for (const c of o.cs) if (c.F > 1e-3) press(g, qrot(inv, c.f), c.other === -3 ? 1 : 3); glassUnder(o, m, 1); }
+  // Where a fixing bears on a model and which of its pieces hold it. It stays the same while the two are fixed together, so it is worked out once.
+  function gripOf(o: Block | Chunk, l: Link, cells: Cell[], fr: Frame, inv: Quat): Grip {
+    const p = inKit(o, linkPoint(l)), t = qrot(inv, qrot(l.a.wr, l.ta)), q = cross(qrot(inv, qrot(l.a.wr, l.na)), t), ends = kitOf(o)?.spec.solid ? [-0.44, -0.147, 0.147, 0.44] : [-0.46, 0.46], u = l.len > 0.25 ? ends.map((x) => x * l.len) : [0], v = l.wide > 0.25 ? ends.map((x) => x * l.wide) : [0], i = fr.node[nearestCell(cells, p)], x = sub(p, fr.at[i]);
+    if (u.length * v.length === 1) return { i, x, Ji: [], at: new Float64Array(0) };
+    const rs = u.flatMap((x, i) => v.flatMap((y, j): Vec3[] => (u.length === 4 && v.length === 4 && i % 3 && j % 3 ? [] : [add(scale(t, x), scale(q, y))]))), J = [1e-6, 0, 0, 0, 1e-6, 0, 0, 0, 1e-6]; for (const r of rs) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) J[3 * i + j] += (i === j ? dot(r, r) : 0) - r[i] * r[j];
+    return { i, x, Ji: Array.from(inv3(J)), at: new Float64Array(rs.flatMap((r) => { const P = add(p, r), n = fr.node[nearestCell(cells, P)]; return [...r, ...sub(P, fr.at[n]), n]; })) };
+  }
   function strainKit(o: Block | Chunk, cells: Cell[], bonds: Bond[]): Set<Bond> | null {
     const fr = frameOf(o, cells, bonds); if (!fr.js.length) return null; const n = fr.at.length, f = fr.sum, inv = qinv(o.wr), mid: Vec3 = isChunk(o) ? add(o.home, o.cm) : o.cm;
     const put = (i: number, p: Vec3, q: Vec3) => { const x = cross(sub(p, fr.at[i]), q); for (let k = 0; k < 3; k++) { f[6 * i + k] += q[k]; f[6 * i + 3 + k] += x[k]; } };
     const car = carOf(o); if (car) { const by = (piece: number) => { const K = kitOf(o)!, i = cells.findIndex((c) => K.zones[c.piece!].piece === piece); return i < 0 ? -1 : fr.node[i]; }, core = by(car.core), feet = stands.get(car) ?? []; for (const c of o.cs) if (c.F > 1e-3) { const w = feet.find((x) => x.c === c), i = w ? by(car.wheels[w.w].piece) : core; put(i < 0 ? core : i, inKit(o, c.p), scale(qrot(inv, c.f), w ? 1 : Math.min(1, 60 * o.mass * G / c.F))); } }
     else for (const c of o.cs) if (c.F > 1e-3) { const p = inKit(o, c.p), i = nearestCell(cells, p), f = qrot(inv, c.f), g = fr.panes.size ? fr.panes.get(cells[i].zone) : undefined; put(fr.node[i], p, f); if (g) press(g, f, c.other === -3 ? 1 : 3); }
     // (a fixing over a wide patch, four legs on a floor or the length of a frame in a wall, holds whichever pieces lie within that patch; brickwork, a ring round its flue, is bedded all the way round)
-    const ends = kitOf(o)?.spec.solid ? [-0.44, -0.147, 0.147, 0.44] : [-0.46, 0.46];
     for (const l of o.links) {
-      const sg = l.a === o ? 1 : -1, p = inKit(o, linkPoint(l)), F = scale(qrot(inv, l.Fi), sg), M = scale(qrot(inv, l.Mi), sg), t = qrot(inv, qrot(l.a.wr, l.ta)), q = cross(qrot(inv, qrot(l.a.wr, l.na)), t), u = l.len > 0.25 ? ends.map((x) => x * l.len) : [0], v = l.wide > 0.25 ? ends.map((x) => x * l.wide) : [0];
-      if (u.length * v.length === 1) { const i = fr.node[nearestCell(cells, p)]; put(i, p, F); for (let j = 0; j < 3; j++) f[6 * i + 3 + j] += M[j]; continue; }
-      const at = u.flatMap((x, i) => v.flatMap((y, j): Vec3[] => (u.length === 4 && v.length === 4 && i % 3 && j % 3 ? [] : [add(scale(t, x), scale(q, y))]))), k = at.length, J = [1e-6, 0, 0, 0, 1e-6, 0, 0, 0, 1e-6]; for (const r of at) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) J[3 * i + j] += (i === j ? dot(r, r) : 0) - r[i] * r[j]; const c = mv(inv3(J), M), rest = [...M] as Vec3;
-      for (const r of at) { const P = add(p, r), g = add(scale(F, 1 / k), cross(c, r)), m = cross(r, cross(c, r)); put(fr.node[nearestCell(cells, P)], P, g); for (let j = 0; j < 3; j++) rest[j] -= m[j]; }
-      const i = fr.node[nearestCell(cells, p)]; for (let j = 0; j < 3; j++) f[6 * i + 3 + j] += rest[j];
+      let g = fr.grips.get(l); if (!g) fr.grips.set(l, (g = gripOf(o, l, cells, fr, inv))); const F = qrot(inv, l.Fi), M = qrot(inv, l.Mi), sg = l.a === o ? 1 : -1; for (let j = 0; j < 3; j++) { F[j] *= sg; M[j] *= sg; }
+      const { i, x, Ji, at } = g, h = 6 * i, m = at.length / 7; if (!m) { f[h] += F[0]; f[h + 1] += F[1]; f[h + 2] += F[2]; f[h + 3] += M[0] + x[1] * F[2] - x[2] * F[1]; f[h + 4] += M[1] + x[2] * F[0] - x[0] * F[2]; f[h + 5] += M[2] + x[0] * F[1] - x[1] * F[0]; continue; }
+      const c0 = Ji[0] * M[0] + Ji[1] * M[1] + Ji[2] * M[2], c1 = Ji[3] * M[0] + Ji[4] * M[1] + Ji[5] * M[2], c2 = Ji[6] * M[0] + Ji[7] * M[1] + Ji[8] * M[2], F0 = F[0] / m, F1 = F[1] / m, F2 = F[2] / m; let [r0, r1, r2] = M;
+      for (let k = 0; k < at.length; k += 7) {                                // [where from the middle of the patch, where from the middle of its piece, which piece]
+        const a = at[k], b = at[k + 1], c = at[k + 2], u = at[k + 3], v = at[k + 4], w = at[k + 5], q = 6 * at[k + 6], t0 = c1 * c - c2 * b, t1 = c2 * a - c0 * c, t2 = c0 * b - c1 * a, g0 = F0 + t0, g1 = F1 + t1, g2 = F2 + t2;
+        f[q] += g0; f[q + 1] += g1; f[q + 2] += g2; f[q + 3] += v * g2 - w * g1; f[q + 4] += w * g0 - u * g2; f[q + 5] += u * g1 - v * g0; r0 -= b * t2 - c * t1; r1 -= c * t0 - a * t2; r2 -= a * t1 - b * t0;
+      }
+      f[h + 3] += r0; f[h + 4] += r1; f[h + 5] += r2;
     }
-    if (++fr.n < SKIP) return null; for (let i = 0; i < f.length; i++) f[i] /= fr.n;
+    // Its joints are worked out every other step from the mean of what pressed on it; in a standing building, at 120 steps a second, every fourth, as long as that hardly changes.
+    if (++fr.n < SKIP) return null; if (DT < 0.01 && !car && o.cl.anchored && fr.n < 2 * SKIP) { const w = 0.15 * o.mass * G * fr.n; let near = !fr.fresh; for (let i = 0; i < f.length && near; i++) near = Math.abs(f[i] - fr.raw[i] * fr.n) < w; if (near) return null; }
+    for (let i = 0; i < f.length; i++) fr.raw[i] = f[i] /= fr.n; const lapse = fr.n * DT;
     if (fr.panes.size) { fr.js.forEach((j, i) => { const b = fr.of[i]; for (const c of [b.a, b.b]) { const g = fr.panes.get(cells[c].zone); if (g) press(g, scale(j.F, fr.n), 0); } }); glassUnder(o, fr.panes, fr.n); } fr.n = 0;
     // what they come to speeds the whole of it up, and every piece takes its share of that along
     const F: Vec3 = [0, 0, 0], M: Vec3 = [0, 0, 0]; for (let i = 0; i < n; i++) { const q: Vec3 = [f[6 * i], f[6 * i + 1], f[6 * i + 2]], y = cross(sub(fr.at[i], mid), q); for (let k = 0; k < 3; k++) { F[k] += q[k]; M[k] += f[6 * i + 3 + k] + y[k]; } }
     const a = scale(F, 1 / o.mass), al = mv(inv3(o.J), M), w = qrot(inv, o.cl.w), nodes = fr.st.nodes; let same = 0, big = o.mass * G;
     for (let i = 0; i < n; i++) { const nd = nodes[i], r = sub(fr.at[i], mid), ac = add(a, add(cross(al, r), cross(w, cross(w, r)))), Ia = mv(nd.I as number[], al); for (let k = 0; k < 3; k++) { f[6 * i + k] -= nd.m * ac[k]; f[6 * i + 3 + k] -= Ia[k]; } } for (let i = 0; i < f.length; i++) { same = Math.max(same, Math.abs(f[i] - fr.f[i])); big = Math.max(big, Math.abs(f[i])); }
     if (same < 0.02 * big + 0.5 && fr.calm > 12) { f.fill(0); return null; } fr.calm = same < 0.02 * big + 0.5 ? fr.calm + 1 : 0; fr.f.set(f); f.fill(0);
-    for (let i = 0; i < n; i++) for (let k = 0; k < 6; k++) fr.was[6 * i + k] = nodes[i].v[k]; fr.js.forEach((j, i) => { j.left = o.k.s * (car ? car.left.get(fr.of[i].tag) ?? 1 : 1); }); if (fr.fresh && len(o.cl.v) < 0.1) fr.st.settle(fr.f); else { fr.st.retime(SKIP * DT); fr.st.step(fr.f); } fr.fresh = false;
+    for (let i = 0; i < n; i++) for (let k = 0; k < 6; k++) fr.was[6 * i + k] = nodes[i].v[k]; fr.js.forEach((j, i) => { j.left = o.k.s * (car ? car.left.get(fr.of[i].tag) ?? 1 : 1); }); if (fr.fresh && len(o.cl.v) < 0.1) fr.st.settle(fr.f); else { fr.st.retime(lapse); fr.st.step(fr.f); } fr.fresh = false;
     // only what the pieces do against one another counts: anything that moves or turns them all alike belongs to the body
     for (const key of ['v', 'q'] as const) {
       const p: Vec3 = [0, 0, 0], h: Vec3 = [0, 0, 0]; for (let i = 0; i < n; i++) { const nd = nodes[i], e = nd[key], q: Vec3 = [e[0] * nd.m, e[1] * nd.m, e[2] * nd.m], y = cross(sub(fr.at[i], mid), q), z = mv(nd.I as number[], [e[3], e[4], e[5]]); for (let k = 0; k < 3; k++) { p[k] += q[k]; h[k] += y[k] + z[k]; } }
@@ -1869,7 +1881,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     clusters.forEach((cl) => { if (beat % 3 === cl.id % 3) within(cl); });
     // ---- the members and the lumps
-    const crowd = work.length > 160, snap: Member[] = [], smashes: { o: Part; P: Vec3; n: Vec3; r: number; x: number; v: number; m: Meet | null }[] = [], crushed: Block[] = [], fallen: Block[] = [], flat: Chunk[] = [], undone: [Block | Chunk, Set<Bond>][] = [], cracked: [Block | Chunk, Cut][] = [];
+    const crowd = DT < 0.01 || work.length > 160, snap: Member[] = [], smashes: { o: Part; P: Vec3; n: Vec3; r: number; x: number; v: number; m: Meet | null }[] = [], crushed: Block[] = [], fallen: Block[] = [], flat: Chunk[] = [], undone: [Block | Chunk, Set<Bond>][] = [], cracked: [Block | Chunk, Cut][] = [];
     for (const o of work) {
       const age = sim.time - Math.max(o.released, o.born), settled = !o.held && age > 0.15, hit = hitParts.get(o), x = hit && !o.held && age > (isChunk(o) ? 0.04 : 0.15) ? harm(o, hit) : 0;
       if (isMember(o)) {
