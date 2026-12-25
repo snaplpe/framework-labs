@@ -944,7 +944,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (same && (cl.calm || (cl.lazy && beat % 4 !== cl.id % 4))) { leant(cl); return gone; }
     const st = cl.st!;
     for (const o of cl.parts) for (const l of o.links) if (l.a === o && l.j) { l.j.T = Math.max(l.Tcap, 1); l.j.V = Math.max(l.Vcap, 1); l.j.left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1) * charred(l)); }      // a fixing is no better than the weaker of the two parts it is in
-    const first = cl.green; if (first) { st.settle(f); cl.green = false; sink(cl); } else { st.begin(f); const tries = new Map<Meet, Try>(); for (let k = 0; k < 7 && outran(cl, tries, k === 6); k++) { f = loadsOn(cl); st.again(f); } st.finish(); }
+    const first = cl.green; if (first) { st.settle(f); cl.green = false; sink(cl); } else { st.begin(f); const tries = new Map<Meet, Try>(), most = DT > 0.01 ? (n > 220 ? 3 : n > 100 ? 5 : 7) : 7; for (let k = 0; k < most && outran(cl, tries, k === most - 1); k++) { f = loadsOn(cl); st.again(f); } st.finish(); }
     cl.f = f;
     // (a fixing can fling a part no faster than this, and nothing else in here can go faster than what pushes it)
     for (const o of cl.parts) {

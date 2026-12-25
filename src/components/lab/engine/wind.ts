@@ -36,7 +36,7 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
   const { world } = sim, ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }), memos = new Map<Part, Memo>(); let frameNo = 0, epoch = 0, had = -1, last = -1;
   const isMember = (o: Part) => 'sec' in o, isChunk = (o: Part) => 'cells' in o;
   function cast(o: Part, p: Vec3, d: Vec3, reach: number): { t: number; o: Part | null } | null { ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = d[0]; ray.dir.y = d[1]; ray.dir.z = d[2]; const h = world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (c) => sim.partOf(c) !== o); return h ? { t: h.timeOfImpact, o: sim.partOf(h.collider) } : null; }
-  const give = (o: Part, p: Vec3, f: Vec3) => { const F = len(f); if (F < 0.05) return; o.ext.push({ p, f, F, other: -3 }); o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true); };
+  const give = (o: Part, p: Vec3, f: Vec3) => { const F = len(f); if (F < 0.05) return; o.ext.push({ p, f, F, other: -3 }); if (!o.cl.anchored) o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true); };      // (what is fixed to the ground feels it in its fixings: see `strain`)
   // ---- the shell of the building, as it was: whatever had weather on one side and a room on the other
   let shell: Leaf[] | null = null, cpi = 0;
   const cpe = (c: number, Cs: number) => (c < 0 ? -0.85 * c - Cs * (1 + c) * (1 + c) : -0.5 * c - Cs * (1 - c) * (1 - c));       // c: the face's outward direction against the wind's (-1 facing it, 0 along it, 1 turned away)
@@ -82,12 +82,12 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
     }
     const u0 = w.vel(c), s0 = len(u0); if (s0 < 1) return; const d0 = scaleTo(u0, 1 / s0); if (!m) memos.set(o, (m = { at: -99, epoch: -1, p: [1e9, 0, 0], d: d0, see: new Uint8Array(30), calm: new Float32Array(30), edge: new Float32Array(30), over: 0, lee: 1 }));
     const age = frameNo - m.at, shifted = Math.abs(o.wp[0] - m.p[0]) + Math.abs(o.wp[1] - m.p[1]) + Math.abs(o.wp[2] - m.p[2]) > 0.08; if (m.epoch < 0 || (age > 6 + (o.id % 7) && (shifted || m.epoch !== epoch || dot(m.d, d0) < 0.96)) || age > 150 + (o.id % 40)) look(o, m, c, ax, d0); if (!m.lee) return;
-    const big = Math.max(h[0], h[1], h[2]) > 0.9; let lift = 0;
+    const big = Math.max(h[0], h[1], h[2]) > 0.9, most = Math.max(h[0] * h[1], h[1] * h[2], h[0] * h[2]); let lift = 0;
     for (let i = 0; i < 3; i++) {
-      const j = (i + 1) % 3, k = (i + 2) % 3, long = h[j] >= h[k] ? j : k, dA = 4 * h[j] * h[k] / 5; if (dA < 2e-4) continue;
+      const j = (i + 1) % 3, k = (i + 2) % 3, long = h[j] >= h[k] ? j : k, dA = 4 * h[j] * h[k] / 5; if (dA < 2e-4) continue; const wide = big && h[j] * h[k] > 0.05 * most, thin = h[i] < 0.4, seen: (Vec3 | null)[] = [null, null, null, null, null];      // (the gust is looked up all along a big face that is out in it; both sides of something thin are in the same one, and in a room there is none)
       for (const s of [0, 1]) for (let e = 0; e < 5; e++) {
         const id = (2 * i + s) * 5 + e, see = m.see[id]; if (!see) continue; const sg = s ? 1 : -1, n: Vec3 = [sg * ax[i][0], sg * ax[i][1], sg * ax[i][2]], a = FR[e] * h[long], p: Vec3 = [c[0] + n[0] * h[i] + ax[long][0] * a, c[1] + n[1] * h[i] + ax[long][1] * a, c[2] + n[2] * h[i] + ax[long][2] * a];
-        const u = big ? w.vel(p) : u0, r: Vec3 = [p[0] - o.wp[0], p[1] - o.wp[1], p[2] - o.wp[2]], rel: Vec3 = [u[0] - lv.x - (av.y * r[2] - av.z * r[1]), u[1] - lv.y - (av.z * r[0] - av.x * r[2]), u[2] - lv.z - (av.x * r[1] - av.y * r[0])], U = len(rel); if (U < 0.3) continue; const q0 = 0.5 * RHO * U * U, fall = w.drop ? w.drop(p) : 0; let P: number;         // pressure on the face, above that of the still air far off
+        const u = wide && see === 1 ? (thin ? (seen[e] ??= w.vel(p)) : w.vel(p)) : u0, r: Vec3 = [p[0] - o.wp[0], p[1] - o.wp[1], p[2] - o.wp[2]], rel: Vec3 = [u[0] - lv.x - (av.y * r[2] - av.z * r[1]), u[1] - lv.y - (av.z * r[0] - av.x * r[2]), u[2] - lv.z - (av.x * r[1] - av.y * r[0])], U = len(rel); if (U < 0.3) continue; const q0 = 0.5 * RHO * U * U, fall = w.drop ? w.drop(p) : 0; let P: number;         // pressure on the face, above that of the still air far off
         if (see === 2) P = cpi * q0 - fall * 0.45;                                            // in a room: a little air always leaks out
         else { const Cs = o.cl.parts.length > 12 ? 0.62 + (big ? 0.55 : 0.95) * Math.exp(-m.edge[id] / 0.55) : 0.6, co = dot(n, rel) / U; const calm = m.calm[id]; P = (cpe(co, Cs) * calm - (co < -0.3 ? 0.45 * (1 - calm) : 0)) * q0 - fall;          // (in the wake of something else the air pulls on every side alike)
           if (o.cl.parts.length > 12 && !loose && n[1] > 0.25) lift += -P * n[1] * dA; }
