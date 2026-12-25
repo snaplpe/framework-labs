@@ -134,7 +134,7 @@ def splitlog(r,rad_,ln,kind):                                # firewood: a round
     e=[]
     for zz in z: q=np.array([[(0,0,zz)]*(n+1),[(x,y,zz) for x,y in arc]]); v=grid(q,q[...,:2]*1.0+r.random(2)); s_=np.sign(zz); v=Mesh(v.p,np.tile([0,0,s_],(len(v.p),1)).astype(np.float32),v.uv,v.t); e.append(fix(v))
     out['ends']=e; return out
-def woodpile():
+def woodpile(snowy=True):
     b=Bag(); r=np.random.default_rng(12); W,H,D=2.3,1.15,0.36; y=0.10
     b.add('post',*[box((0.09,1.35,0.09),0.006,2).move(s*(W/2+0.07),0.62,0) for s in (-1,1)],*[box((W+0.3,0.08,0.08),0.006,2).move(0,0.05,z) for z in (-0.12,0.12)]); x=-W/2; row=0
     while y<H:
@@ -144,7 +144,7 @@ def woodpile():
             for f,ms in parts.items(): b.add(f,*[m.rot('z',turn).move(x+w/2,y+0.05+r.normal(0,0.004),r.normal(0,0.012)) for m in ms])
             x+=w*0.97; top=max(top,0.105)
         y+=0.098; row+=1
-    b.add('snow',pillow(W+0.34,D+0.20,0.17,3).move(0,H+0.03,0)); return b
+    b.add('snow',pillow(W+0.34,D+0.20,0.17,3).move(0,H+0.03,0)) if snowy else b.add('board3',*[box((0.142,0.022,D+0.34),0.003,1).rot('x',7).move(-W/2-0.14+0.15*i,H+0.10,0.02).tex(1,0,(i*0.31,i*0.13)) for i in range(int((W+0.34)/0.15))]); return b
 def snowman():
     b=Bag(); r=np.random.default_rng(2); n=72 if L.Q else 26
     for i,(q,y) in enumerate(((0.43,0.37),(0.315,0.95),(0.222,1.40))): b.add('snow',lump(ball(q,n,(1,0.93,1)),0.085*q,2.1/q*0.42,5+i).move(0.01*i,y,0))
@@ -264,8 +264,62 @@ def tumbleweed():
         if L.Q:
             for j in range(2): i=int(r.integers(4,8)); p=np.array(P[i]); g=PR.unit(np.cross(p,r.normal(0,1,3)))*r.uniform(0.07,0.14); tw.append(tube([tuple(p),tuple(p*0.99+g*0.6),tuple(p*0.97+g)],0.0026,4,cap=False))
     b.add('straw',*tw); return b
+# ---------- the lake
+FIN.update(chairwood=S('timber',0xb98a5c,1.05,0.4,gain=0.9),canoe_red=S('satin',0xa8261c,0.65,0.9),canoe_in=S('cab_oak',0xd8ab72,0.85,0.7),reed=dict(map=None,tint=[0.23,0.20,0.075],rough=0.7,gloss=0.3,metal=0,thru=0.5),reed2=dict(map=None,tint=[0.34,0.25,0.11],rough=0.7,gloss=0.3,metal=0,thru=0.5),cattail=S('cloth_wool',0x6b3c1d,1.0,0.1),ashes=S('powder',0x8a8580,1.2,0.05),burnt=S('bark',0x3c3632,1.2,0.1),d_body=S('cloth_wool',0x9a9288,0.9,0.25),d_side=S('cloth_wool',0xc8c4bc,0.9,0.25),d_breast=S('cloth_wool',0x5a3420,0.9,0.3),d_head=dict(map=None,tint=[0.012,0.075,0.040],rough=0.35,gloss=1.0,metal=0.35,thru=0),d_white=S('satin',0xf2f2ee,1.0,0.3),d_bill=S('satin',0xd9b53a,0.7,0.6),d_black=S('satin',0x16161a,0.8,0.5),d_hen=S('hessian',0x9a7650,1.0,0.2),d_hen2=S('hessian',0xc09a6a,1.0,0.2))
+def adirondack():
+    """a deep chair of planks to sit in by the water"""
+    b=Bag(); W=0.56; w=[]
+    for s in (-1,1):
+        w+=[plate([(-0.50,0.02),(0.36,0.31),(0.36,0.385),(0.26,0.40),(-0.50,0.115)],0.024,bevel=0.004,axis='x').move(s*(W/2+0.012),0,0) if False else sweep([(-0.012,-0.045),(0.012,-0.045),(0.012,0.045),(-0.012,0.045)],[(s*(W/2+0.012),0.05,-0.52),(s*(W/2+0.012),0.335,0.34)],angle=30)]
+        w+=[box((0.026,0.56,0.095),0.004,2).move(s*(W/2+0.038),0.28,0.31),box((0.135,0.024,0.74),0.014,3).move(s*(W/2+0.055),0.575,0.02),box((0.026,0.42,0.060),0.004,2).rot('x',14).move(s*(W/2+0.030),0.375,-0.22)]
+    for i in range(6): z=0.335-i*0.083; y=0.385-0.333*(0.34-z)*1.0; w.append(box((W+0.03,0.020,0.074),0.004,2).rot('x',-18.4).move(0,y+0.012,z).tex(1,0,(i*0.31,i*0.17)))
+    n=7
+    for i in range(n): x=(i-(n-1)/2)*0.079; h=0.86-0.10*abs(i-(n-1)/2)**1.6*0.35; pl=plate(poly_round([(-0.034,0),(0.034,0),(0.034,h),(-0.034,h)],0.022,5),0.018,bevel=0.003,axis='z'); w.append(pl.rot('z',-x*18).rot('x',-24).move(x*0.86,0.19,-0.115).tex(1,0,(i*0.23,i*0.41)))
+    w+=[box((W+0.05,0.022,0.065),0.004,2).rot('x',-24).move(0,0.36,-0.205),box((W-0.05,0.022,0.055),0.004,2).rot('x',-24).move(0,0.79,-0.395)]; b.add('chairwood',*w); return b
+def campfire():
+    """a ring of stones, and what is left of last night's fire"""
+    b=Bag(); r=np.random.default_rng(6); n=13; b.add('fieldstone',*[rock(r,(r.uniform(0.20,0.30),r.uniform(0.15,0.21),r.uniform(0.18,0.25)),0).rot('y',r.uniform(0,360)).move(0.55*math.cos(a),0.05,0.55*math.sin(a)).tex(1,0,tuple(r.random(2)*2)) for a in np.linspace(0,2*math.pi,n+1)[:-1]+r.normal(0,0.04,n)])
+    k=seg(26,10); q=np.linspace(0,1,seg(8,4)+1); a=np.linspace(0,2*math.pi,k+1); b.add('ashes',up(grid(np.array([[(0.50*u*math.cos(t),0.055*(1-u**2)+0.012*math.sin(9*t+u*8)*u+0.012,0.50*u*math.sin(t)) for t in a] for u in q]))))
+    for i in range(5): t=i*1.256+0.3; P=[(0.06*math.cos(t),0.30-0.0*i,0.06*math.sin(t)),(0.40*math.cos(t),0.065,0.40*math.sin(t))]; b.add('burnt',tube(P,0.038-0.004*(i%2),12))
+    for s,ln,tt in ((1.45,1.35,0.3),(-1.45,1.2,-0.4)): b.add('bark2',cyl(0.165,ln,n=30,along='x',bevel=0.012).rot('y',90+tt*30).move(s,0.13,0.1)); b.add('ends',*[cyl(0.155,0.006,n=30,along='x').move(e*ln/2,0,0).rot('y',90+tt*30).move(s,0.13,0.1) for e in (-1,1)])
+    return b
+def canoe():
+    b=Bag(); LN=4.7; n=seg(56,18); K=seg(16,8); st=np.linspace(0,1,n+1); half=lambda t: 0.44*np.clip(1-abs(2*t-1)**2.3,0,1)**0.85+0.004; sheer=lambda t: 0.34+0.23*abs(2*t-1)**3.2; keel=lambda t: 0.0+0.10*np.clip((abs(2*t-1)-0.90)/0.10,0,1)**1.6; out=[]
+    for sg,off in ((1,0.0),(-1,-0.012)):
+        R=[]
+        for t in st: z=(t-0.5)*LN; w=max(0.003,half(t)+off); R.append([(w*np.sign(u)*abs(u)**0.62*(1.0+0.05*math.sin(math.pi*abs(u))),keel(t)-off+(sheer(t)-keel(t))*abs(u)**2.6,z) for u in np.linspace(-1,1,2*K+1)])
+        g=grid(np.array(R)); o=g.p*(1,0,0)+np.array([0,-0.35,0]); g=fix(g if ((g.n*o).sum(1).mean()>0)==(sg>0) else Mesh(g.p,-g.n,g.uv,g.t)); b.add('canoe_red' if sg>0 else 'canoe_in',g)
+    for s in (-1,1): b.add('ash',tube([(s*half(t),sheer(t)+0.004,(t-0.5)*LN) for t in st],0.014,10))
+    b.add('ash',*[box((2*half(t)-0.01,0.022,w),0.005,2).move(0,sheer(t)-0.045,(t-0.5)*LN) for t,w in ((0.22,0.20),(0.50,0.06),(0.77,0.20))],*[tube([(s*half(t)*np.sign(1)*abs(u)**0.62*0.985,keel(t)+0.014+(sheer(t)-keel(t))*abs(u)**2.6,(t-0.5)*LN) for u in np.linspace(0,1,9)],0.006,6) for s in (-1,1) for t in np.linspace(0.08,0.92,seg(22,8))])
+    f=lambda q: q.rot('x',86).rot('y',4).move(0.10,0.30,0.25); b.add('ash',f(cyl(0.015,1.15,n=14)),f(box((0.185,0.50,0.012),0.006,3).move(0,-0.78,0)),f(cyl(0.022,0.09,n=14,along='x',bevel=0.006).move(0,0.60,0))); return b
+def reeds():
+    b=Bag(); r=np.random.default_rng(17); n=110 if L.Q else 34; A,B_=[],[]
+    for i in range(n):
+        a=r.uniform(0,6.28); q=0.42*math.sqrt(r.random()); h=r.uniform(1.0,1.9); lean=r.uniform(0.05,0.42)*(1 if i%5 else 2.2); da=r.uniform(0,6.28); t=np.linspace(0,1,seg(7,3)+1); P=np.array([(q*math.cos(a)+lean*math.cos(da)*u**2.2,-0.45+(h+0.45)*(u-0.16*lean*u**3),q*math.sin(a)+lean*math.sin(da)*u**2.2) for u in t]); side=np.array([-math.sin(da),0,math.cos(da)]); w=0.0095*(1-t**3)[:,None]+0.0008; g=grid(np.stack([P-side*w,P,P+side*w],1)); (A if r.random()<0.55 else B_).append(two(g))
+    b.add('reed',*A); b.add('reed2',*B_)
+    for i in range(9 if L.Q else 4): a=r.uniform(0,6.28); q=0.38*math.sqrt(r.random()); h=r.uniform(1.35,1.95); x,z=q*math.cos(a),q*math.sin(a); dx,dz=r.normal(0,0.07,2); b.add('reed2',tube([(x,-0.4,z),(x+dx*0.4,h*0.6,z+dz*0.4),(x+dx,h,z+dz)],0.0042,6)); b.add('cattail',lathe([(0,-0.10),(0.010,-0.098),(0.0135,-0.08),(0.0135,0.075),(0.009,0.092),(0.0025,0.098),(0.0018,0.17),(0,0.172)],12).move(x+dx,h+0.05,z+dz))
+    return b
+def duck(hen=False):
+    """a mallard, afloat: the water line is at y = 0, the beak looks to +z"""
+    def f():
+        b=Bag(); n=seg(34,14); t=np.linspace(0,1,seg(26,12)+1); BD,SD,BR=('d_hen','d_hen2','d_hen') if hen else ('d_body','d_side','d_breast')
+        def body(t0,t1,fin,lo=-1.0,hi=1.0,off=0.0):
+            R=[]
+            for u in np.linspace(t0,t1,max(3,int(len(t)*(t1-t0)))): z=-0.215+0.36*u; w=0.082*math.sin(math.pi*min(1,u*0.93+0.05))**0.62*(1-0.25*(u<0.2)*(0.2-u)/0.2); hh=0.074*math.sin(math.pi*min(1,u*0.88+0.09))**0.55; y=0.028+0.050*max(0,(0.22-u)/0.22)**1.5+0.012*max(0,(u-0.75)/0.25); R.append([((w+off)*math.cos(a)*(1),y+(hh+off)*math.sin(a),z) for a in np.linspace(lo*math.pi/2 if False else 0,2*math.pi,n+1)[:-1]])
+            return R
+        full=body(0.0,1.0,None); m=loft([[(p[0],p[2],-p[1]) for p in r_] for r_ in full]).rot('x',90) if False else None
+        P=np.array(full); g=grid(np.concatenate([P,P[:,:1]],1)); c=P.mean(1); o=g.p-np.array([0,0.03,0]); g=fix(g if (g.n*o*(1,1,0)).sum(1).mean()>0 else Mesh(g.p,-g.n,g.uv,g.t)); cz=g.p[g.t].mean(1); part=lambda k: Mesh(g.p,g.n,g.uv,g.t[k]); front=cz[:,2]>0.055; back_=(cz[:,1]>0.055)&~front; b.add(BR,part(front)); b.add(BD,part(back_)); b.add(SD,part(~front&~back_))
+        neck=tube(smooth([(0,0.045,0.105),(0,0.10,0.135),(0,0.155,0.140)],0.03,8),0.027,seg(20,10)); head=ball(0.0385,seg(30,14),(0.88,0.95,1.18)).move(0,0.180,0.150); HD='d_hen2' if hen else 'd_head'; b.add(HD,head); lo_=[(0,0.10,0.135),(0,0.155,0.140)]
+        b.add(HD if hen else 'd_head',tube([(0,0.118,0.137),(0,0.165,0.142)],0.0275,seg(20,10))); b.add(BR,tube([(0,0.04,0.10),(0,0.075,0.122),(0,0.108,0.134)],0.030,seg(20,10)))
+        if not hen: b.add('d_white',tube([(0,0.106,0.1335),(0,0.119,0.137)],0.0295,seg(20,10)))
+        b.add('d_bill',lump(ball(0.018,seg(20,10),(0.82,0.36,1.75)),0.0,1,1).move(0,0.172,0.214)); b.add('d_black',*[ball(0.0052,10).move(s*0.0305,0.190,0.168) for s in (-1,1)])
+        tail=plate([(-0.030,0),(0.030,0),(0.012,-0.085),(-0.012,-0.085)],0.006,bevel=0.002,axis='y').rot('x',18).move(0,0.076,-0.195); b.add('d_hen2' if hen else 'd_white',tail)
+        for s in (-1,1): w=lump(ball(0.05,seg(24,12),(0.28,0.62,2.35)),0.0,1,1).rot('y',-s*4).rot('x',-6).move(s*0.066,0.062,-0.055); b.add(BD,w)
+        if not hen: b.add('d_black',*[tube(smooth([(0.006*s,0.090,-0.19),(0.008*s,0.112,-0.215),(0.006*s,0.124,-0.195)],0.012,6),0.0035,7) for s in (-1,1)])
+        return b
+    return f
 FIN['fieldstone']=S('granite_broken',0xa39d90,1.1,0.25); FIN['fieldstone2']=S('sandstone_broken',0xb0a288,1.1,0.25)
 FIN['star']=S('leather',0xe0632a,1.1,0.4)
-ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench,woodpile=woodpile,snowman=snowman,sled=sled,skis=skis,lantern=lantern,hut=hut(True),cabin=hut(False),signpost=signpost,windpump=windpump,pumpwheel=pumpwheel,tank=tank,wirefence=wirefence,cartwheel=cartwheel,skull=skull,tumbleweed=tumbleweed)
+ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench,woodpile=woodpile,snowman=snowman,sled=sled,skis=skis,lantern=lantern,hut=hut(True),cabin=hut(False),signpost=signpost,windpump=windpump,pumpwheel=pumpwheel,tank=tank,wirefence=wirefence,cartwheel=cartwheel,skull=skull,tumbleweed=tumbleweed,adirondack=adirondack,campfire=campfire,canoe=canoe,reeds=reeds,duck=duck(False),duckhen=duck(True),logpile=lambda: woodpile(False))
 if __name__=='__main__':
     for n in sys.argv[1:] or list(ALL): put(n,ALL[n])
