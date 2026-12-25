@@ -35,6 +35,7 @@ import { createPost } from './post';
 import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
+import { createTwins } from './twins';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { findSpot, planOf, setDown } from './plot';
 import { createCalm, createDisplacer } from './calm';
@@ -499,6 +500,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   interface PartView {
     o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    twin?: boolean; off?: boolean;                                   // drawn together with others that look the same (twins.ts); not there yet, while a building goes up
     now?: Float64Array; was?: Float64Array; to?: Float64Array | null;      // where it is drawn; and in slow motion, between where and where (place and turn, see `poses`)
     at?: Float64Array; bent?: Float32Array; shown?: ViewMode;        // where it was, how it was bent and in which colours when it was last drawn
     geo?: THREE.BufferGeometry; vk?: Uint8Array; vf?: Float32Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
@@ -797,15 +799,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function lay(o: Part, v: PartView) {
     const n = v.now!; if (v.slots && !v.home) { MX.compose(PS.set(n[0], n[1], n[2]), QT.set(n[3], n[4], n[5], n[6]), ONE); for (const s of v.slots) s.pool.mesh.setMatrixAt(s.at, MX); return; }
     v.mesh.position.set(n[0], n[1], n[2]); v.mesh.quaternion.set(n[3], n[4], n[5], n[6]).normalize(); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
-    const t = rising?.from.get(o.id), k = t === undefined ? 1 : clamp((rising!.t - t) / DOWN, 0, 1); v.mesh.visible = k > 0; if (k < 1) v.mesh.position.y += LIFT * Math.pow(1 - k, 3);
+    const t = rising?.from.get(o.id), k = t === undefined ? 1 : clamp((rising!.t - t) / DOWN, 0, 1); v.off = k <= 0; v.mesh.visible = !v.off && !v.twin; if (k < 1) v.mesh.position.y += LIFT * Math.pow(1 - k, 3);
   }
   function glideViews(by: number) {
     blend = Math.min(1, blend + by); views.forEach((v) => {
       const a = v.was, b = v.to, n = v.now; if (!a || !b || !n) return; let l = 0; for (let i = 0; i < 7; i++) n[i] = a[i] + (b[i] - a[i]) * blend; for (let i = 3; i < 7; i++) l += n[i] * n[i]; l = 1 / Math.sqrt(l || 1); for (let i = 3; i < 7; i++) n[i] *= l; lay(v.o, v);
     });
   }
+  const twins = createTwins(THREE, scene, renderer, camera), alike: PartView[] = [];
   function syncViews() {
-    const seen = new Set<number>(); if (slow) blend = 0;
+    const seen = new Set<number>(); alike.length = 0; if (slow) blend = 0;
     for (const o of sim.objects) {
       let v = views.get(o.id);
       if (!v) views.set(o.id, (v = makeView(o)));
@@ -832,10 +835,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         v.mesh.material = v.burntOne ? v.burnt[0] : v.burnt;
       }
       const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if ((v.caster ?? v.mesh).castShadow !== cast) shaken = 2; if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
+      if (!isMember(o) && !isChunk(o)) { if (viewMode === 'material' && !v.rig && !o.ghost && !v.burnt && Array.isArray(v.mesh.material)) alike.push(v); else if (v.twin) { v.twin = false; v.mesh.visible = !v.off; } }
       if (isMember(o)) updateMember(o, v);
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
       else if (viewMode === 'tension') diverge(-o.maxUtil, v.stress.color);      // a block is only ever squeezed
     }
+    twins.sort(alike); for (const v of alike) v.mesh.visible = !v.off && !v.twin;
     kits.tick(sim.time); refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.material : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
     views.forEach((v, id) => {
       if (seen.has(id)) return;
@@ -1425,7 +1430,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!manual) {
       pace(gap - sums, now); if (!sim.midway) { const w = toll / 60, was = slow; slow = slow ? w > 15 : w > 26; if (slow && !was) { spread = clamp(w / 16, 2, 12); taken4 = 0; } }
       try {
-        if (slow) { advance(1 / 60 / spread, undefined, clamp(34 - (gap - sums), 9, 22)); }
+        if (slow) { advance(Math.max(1 / 60, sim.pace) / spread, undefined, clamp(34 - (gap - sums), 9, 22)); }
         else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
       } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
     }
@@ -1435,8 +1440,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // One frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion). ms: the physics may take no longer than that of
   // this picture, and goes on with the same step of a sixtieth of a second in the next; dt is then how much of it this picture stands for.
   function advance(dt: number, fx = dt, ms = 0) {
-    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place, whole = ms ? 1 / 60 : dt; let news = true; if (!ms) { sim.finish(); if (slow) { slow = false; } } if (here?.water && dt > 0 && !(ms && sim.midway)) { const f = sim.hazard && hazard ? hazard.flow : null; calm(whole, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); }
-    if (ms) { news = sim.slice(whole, ms); taken4++; spent += performance.now() - t0; if (news) { spread += (taken4 - spread) * 0.3; toll += (spent * 60 - toll) * 0.2; taken4 = spent = 0; } } else if (dt > 0) sim.step(dt); sums = performance.now() - t0;
+    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place, whole = ms ? Math.max(1 / 60, sim.pace) : dt; let news = true; sim.coarse = slow; if (!ms) { sim.finish(); slow = false; } if (here?.water && dt > 0 && !(ms && sim.midway)) { const f = sim.hazard && hazard ? hazard.flow : null; calm(whole, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); }
+    if (ms) { news = sim.slice(whole, ms); taken4++; spent += performance.now() - t0; if (news) { spread += (taken4 - spread) * 0.3; toll += (spent / whole - toll) * 0.2; taken4 = spent = 0; } } else if (dt > 0) sim.step(dt); sums = performance.now() - t0;
     // (the ground glides along with everything else)
     { const g = sim.groundAt(); if (!slow) { under[0] = g[0]; under[1] = g[1]; under[2] = g[2]; } else for (let k = 0, f = 1 / Math.max(1, (1 - (news ? 0 : blend)) * spread); k < 3; k++) under[k] += (g[k] - under[k]) * f; }
     { const g = under; debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
@@ -1477,13 +1482,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
     { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if ((shaken > 0 && !(slow && tick & 1)) || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
-    const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
+    twins.move(); const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
     renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { packed, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { packed, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1513,7 +1518,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
       THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
-      delete (window as unknown as { __lab?: unknown }).__lab;
+      twins.dispose(); delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
 }

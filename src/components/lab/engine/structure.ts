@@ -359,8 +359,8 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     // work, so it is kept, from step to step too, for as long as it does its job: until more than one fixing in a hundred has begun or ceased to give, or it leaves more than a fifth over.
     const missing = () => { let x = 0; for (let i = 0; i < n; i++) { const k = 6 * i, o = nodes[i], J = (o.I[0] + o.I[4] + o.I[8]) / 3; x += (res[k] * res[k] + res[k + 1] * res[k + 1] + res[k + 2] * res[k + 2]) / o.m + (res[k + 3] * res[k + 3] + res[k + 4] * res[k + 4] + res[k + 5] * res[k + 5]) / J; } return x; };
     const look = () => { move(); forces(true, true); residual(f, true); return missing(); }, by = (w: number) => { for (let k = 0; k < q.length; k++) q[k] += w * dq[k]; };
-    let it = 0, poor = false, left = look(); if (!again) begun = left;
-    for (; it < 12; it++) {
+    let it = 0, poor = false, left = look(); if (!again) begun = left; const most = n > 200 ? 6 : n > 100 ? 9 : 12;      // (a big one that is coming apart all over: what is still missing then is made up for in the next step)
+    for (; it < most; it++) {
       let giving = false, few = 0; for (let e = 0; e < m; e++) { if (soft[e] === 1 || soft[e] === 3) giving = true; if (soft[e] !== inK[e]) few++; }
       if (it && (small(f, giving ? 1e-3 : 2e-4) || (giving && left < 1e-3 * begun))) break;         // (coming apart, it is near enough when a thirtieth of what was missing is left)
       const fresh = !moving || few > m / 100 || poor; if (fresh) factor(cm, ck);

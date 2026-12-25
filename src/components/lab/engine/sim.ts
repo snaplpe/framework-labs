@@ -269,6 +269,8 @@ export interface Sim {
   slice(frameDt: number, ms: number): boolean;            // the same, but only for so long: true once it is done (and until then it goes on from where it was)
   finish(): void;                                         // the rest of a step that is being worked out in slices
   readonly midway: boolean;                               // is there one?
+  coarse: boolean;                                        // steps of a fortieth of a second will do for the biggest wrecks
+  readonly pace: number;                                  // how long a step is, s
   free(): void;
 }
 
@@ -289,9 +291,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   let grade = -1;
   function tune() {
     let n = 0, busy = 0; clusters.forEach((cl) => { if (!cl.anchored && !cl.calm) n++; if (!cl.calm) busy += cl.parts.length; });      // (busy: all the parts of what is moving or being shaken, fixed together or not)
-    const g = n <= (grade === 0 ? 50 : 36) ? 0 : n <= (grade === 1 ? 110 : 85) ? 1 : n <= (grade === 2 ? 260 : 210) ? 2 : n <= (grade === 3 ? 470 : 400) ? 3 : 4, pace = n > (DT > 0.01 ? 130 : 210) || busy > (DT > 0.01 ? 90 : 110) ? 1 / 60 : 1 / 120; if (g === grade && pace === DT) return; grade = g;
+    const g = n <= (grade === 0 ? 50 : 36) ? 0 : n <= (grade === 1 ? 110 : 85) ? 1 : n <= (grade === 2 ? 260 : 210) ? 2 : n <= (grade === 3 ? 470 : 400) ? 3 : n <= (grade === 4 ? 780 : 680) ? 4 : 5, pace = n > (DT > 0.01 ? 130 : 210) || busy > (DT > 0.01 ? 90 : 110) ? (sim.coarse && n > (DT > 0.02 ? 420 : 520) ? 1 / 40 : 1 / 60) : 1 / 120; if (g === grade && pace === DT) return; grade = g;
     if (pace !== DT) { DT = pace; world.timestep = DT; clusters.forEach((cl) => cl.st?.retime(DT)); }
-    const it = [32, 24, 14, 8, 6][g]; world.numSolverIterations = it; world.integrationParameters.contact_natural_frequency = it * 11 / (120 * DT);
+    // (in a crowd a beam is one box and not two flanges and a web: nine in ten of the pairs looked at do not touch, and there are nine times as many between things of three pieces)
+    if (g >= 3) for (const o of objects) if (isMember(o) && o.sec.pieces.length > 1 && o.feel.length > 1 && !o.held) { unlay(o); chain(o, rough(o)); lay(o); }
+    const it = [32, 24, 14, 8, 6, 4][g]; world.numSolverIterations = it; world.integrationParameters.contact_natural_frequency = it * 11 / (120 * DT);
   }
 
   const ground = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
@@ -482,7 +486,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const rest = every.filter((x) => !x.out && x.l > 0.07).sort((a, b) => b.l - a.l), must = every.filter((x) => x.out), big = [...must, ...rest.slice(0, Math.max(8, 30 - must.length))];
       for (const { q, e } of big.length || kit.spec.solid ? big : kit.cells.slice(0, 1).map((q) => ({ q, e: extent(q.s) }))) {
         const pts = new Float32Array(3 * q.s.v.length), h: Vec3 = [(e.hi[0] - e.lo[0]) / 2, (e.hi[1] - e.lo[1]) / 2, (e.hi[2] - e.lo[2]) / 2], c: Vec3 = [...q.c]; q.s.v.forEach((v, i) => pts.set([v[0] - c[0], v[1] - c[1], v[2] - c[2]], 3 * i));
-        o.shapes.push(shape(() => R.ColliderDesc.convexHull(pts) ?? R.ColliderDesc.cuboid(h[0], h[1], h[2]), c)); o.feel.push({ c: [(e.lo[0] + e.hi[0]) / 2, (e.lo[1] + e.hi[1]) / 2, (e.lo[2] + e.hi[2]) / 2], q: QI, h, exact: false, v: q.s.v.map((v): Vec3 => [...v]) });
+        if (boxy(q, h)) o.shapes.push(shape(() => R.ColliderDesc.cuboid(h[0], h[1], h[2]), [(e.lo[0] + e.hi[0]) / 2, (e.lo[1] + e.hi[1]) / 2, (e.lo[2] + e.hi[2]) / 2])); else o.shapes.push(shape(() => R.ColliderDesc.convexHull(pts) ?? R.ColliderDesc.cuboid(h[0], h[1], h[2]), c)); o.feel.push({ c: [(e.lo[0] + e.hi[0]) / 2, (e.lo[1] + e.hi[1]) / 2, (e.lo[2] + e.hi[2]) / 2], q: QI, h, exact: false, v: q.s.v.map((v): Vec3 => [...v]) });
       }
     } else if (K.hit?.length) {
       // A fitting or a piece of furniture that is not simply a box: a table is a top on four legs, a parasol a base, a pole and a
@@ -530,8 +534,10 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const v: number[] = [], tip = 0.45 * h, at = (x: number, s: number) => { for (const [a, b] of ring) v.push(x, y + (a - y) * s, z + (b - z) * s); };
     at(-h / 2, 1); at(h / 2, 1); if (!first) at(-h / 2 - tip, 0.25); if (!last) at(h / 2 + tip, 0.25); return new Float32Array(v);
   }
+  // In a crowd: as few links as come within 3 mm of the bend, and none so long that, lying askew, it seems to be in the way of everything round it.
+  const rough = (o: Member) => clamp(Math.max(Math.ceil(Math.sqrt(o.defl / 0.003)), Math.ceil(o.L / 1.7)), 1, 12);
   function chain(o: Member, links: number) {
-    const { sec, L } = o, h = L / links, pieces = sec.pieces.length ? sec.pieces : [['box', ...sec.box] as ['box', number, number, number, number]];
+    const { sec, L } = o, h = L / links, pieces = sec.pieces.length && !(grade >= 3 && sec.pieces.length > 1) ? sec.pieces : [['box', ...sec.box] as ['box', number, number, number, number]];
     o.shapes = []; o.feel = [];
     for (const p of pieces) {
       let y = 0, z = 0, q = QI, make: (j: number) => RAPIER.ColliderDesc, half: [number, number]; const cut = (ring: number[][]) => [0, 1, 2].map((k) => linkOf(h, ring, k === 0, k === 2)), which = (j: number) => (j === 0 ? 0 : j === links - 1 ? 2 : 1);
@@ -593,6 +599,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     } return out;
   }
   // car: this piece is the rest of a vehicle; warp: it has been bent out of the shape its cells have
+  // Rails, boards, panes: what fills its box to within a twentieth is a box as far as anything that touches it goes, and boxes are found out about ten times as fast.
+  const boxy = (q: Cell, h: Vec3) => q.vol > 0.95 * 8 * h[0] * h[1] * h[2];
   function addChunk(from: Whole, cells: Cell[], bonds: Bond[], pos: Vec3, quat: Quat, car: Car | null = null, warp: ((p: Vec3) => Vec3) | null = null, off = false): Chunk {
     let V = 0; const c: Vec3 = [0, 0, 0], lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity], J = [0, 0, 0, 0, 0, 0, 0, 0, 0];
     const rho = (q: Cell) => q.rho ?? from.rho; let mass = 0;
@@ -602,9 +610,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const half: Vec3 = [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2], most = Math.max(half[0], half[1], half[2]), ways = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]).filter((_, i) => half[i] > 0.4 * most);
     const o: Chunk = { ...common(), id: nextId++, kind: from.kind, label: from.label, mat, mass, half, off: [(hi[0] + lo[0]) / 2 - c[0], (hi[1] + lo[1]) / 2 - c[1], (hi[2] + lo[2]) / 2 - c[2]], from, cells, bonds, home: c, dims: [2 * half[0], 2 * half[1], 2 * half[2]], cuts: mass > CRUMB && !from.kit ? sections(cells, bonds, ways, 4) : [], crumb: mass < CRUMB && cells.every((q) => q.zone === cells[0].zone), worst: null };
     o.J = J; o.friction = mat.friction; o.bounce = 0.04; o.stem = from.stem; if (car) { o.car = car; o.friction = 0.45; carShapes(o, car, c); garage.set(car, o); }
-    if (!car) for (const q of cells) {
+    // (in a crowd, a piece whose cells fill up what is drawn tight round them all is that one shape)
+    let one: Float32Array | null = null; if (!car && !from.kit && cells.length > 1 && grade >= 2) {
+      one = new Float32Array(cells.flatMap((q) => q.s.v.flatMap((v) => { const p = sub(warp ? add(v, warp(v)) : v, c); return [p[0] * 0.985, p[1] * 0.985, p[2] * 0.985]; }))); const d = R.ColliderDesc.convexHull(one), t = d && world.createCollider(d.setSensor(true)), all = t ? t.volume() : 0; if (t) world.removeCollider(t, false); if (!(all > 0) || V < 0.84 * all) one = null;
+      if (one) { const v: Vec3[] = []; for (let i = 0; i < one.length; i += 3) v.push([one[i], one[i + 1], one[i + 2]]); const pts = one; o.shapes.push(shape(() => R.ColliderDesc.convexHull(pts) ?? R.ColliderDesc.cuboid(half[0], half[1], half[2]), [0, 0, 0])); o.feel.push({ c: [...o.off], q: QI, h: half, exact: false, v }); }
+    }
+    if (!car && !one) for (const q of cells) {
       const n = q.s.v.length, pts = new Float32Array(3 * n), a: Vec3 = [Infinity, Infinity, Infinity], b: Vec3 = [-Infinity, -Infinity, -Infinity], v = q.s.v.map((p): Vec3 => sub(warp ? add(p, warp(p)) : p, c)); for (const p of v) for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], p[k]); b[k] = Math.max(b[k], p[k]); }
       const h: Vec3 = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2], f = Math.max(0.94, 1 - 0.0005 / Math.min(h[0], h[1], h[2])), m = sub(q.c, c);        // a hair smaller than it is, so that pieces lying side by side in a crack are not wedged
+      if (from.kit && !warp && boxy(q, h)) { const g = [0, 1, 2].map((k) => Math.max(0.6 * h[k], h[k] - 0.0006)) as Vec3; o.shapes.push(shape(() => R.ColliderDesc.cuboid(g[0], g[1], g[2]), [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2])); o.feel.push({ c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], q: QI, h, exact: false, v }); continue; }
       const e = proud(q.s); v.forEach((p, i) => pts.set([(p[0] - m[0]) * f - e[3 * i], (p[1] - m[1]) * f - e[3 * i + 1], (p[2] - m[2]) * f - e[3 * i + 2]], 3 * i));
       o.shapes.push(shape(() => R.ColliderDesc.convexHull(pts) ?? R.ColliderDesc.cuboid(h[0], h[1], h[2]), m)); o.feel.push({ c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], q: QI, h, exact: false, v });
     }
@@ -1186,7 +1200,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   // the collision shape follows the bent shape, so loads sit in the sag
   function follow(obj: Member, dt: number, settled: boolean) {
     const { L, xs } = obj, dx = L / NS, step2 = L / obj.shapes.length * obj.feel.length;
-    if (obj.defl > 0.004 && settled && obj.shapes.length === obj.feel.length && L > 0.6) { unlay(obj); chain(obj, clamp(Math.round(L / 0.25), 3, 12)); lay(obj); }       // stiff no longer: from here on its shape follows the bend
+    // Stiff no longer: from here on its shape follows the bend. With hundreds of things in motion that is done with as few links as will come within 3 mm of it.
+    const most = clamp(Math.round(L / 0.25), 3, 12), few = grade >= 3, now = obj.shapes.length / obj.feel.length, want = few ? rough(obj) : most;
+    if (settled && L > 0.6 && (now === 1 ? obj.defl > (few ? 0.012 : 0.004) : few && (beat + obj.id) % 16 === 0 && (want > 1.3 * now || now > 1.6 * want + 1))) { unlay(obj); chain(obj, want); lay(obj); }
     if (obj.shapes.length === obj.feel.length || !settled) return; let stopped = 0;
     for (const sh of obj.shapes) {
       const s = sh.seg!, fk = (s.x + L / 2) / dx, k = clamp(Math.floor(fk), 0, NS - 1), r = fk - k, mix = (f: Float32Array) => f[k] + (f[k + 1] - f[k]) * r;
@@ -2092,7 +2108,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     while (acc >= DT - 1e-9 && steps < 6) { yield* tick(); acc -= DT; steps++; }
     if (!steps) return;
     contacts.length = 0; for (const o of objects) for (const c of o.cs) if (c.other !== -3) contacts.push(c);
-    for (const o of [...objects]) if (o.wp[1] < (landAt ? landAt(o.wp[0], o.wp[2]) : 0) - 8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > (isChunk(o) && rubble > 100 ? 0.16 : 1) * AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); remove(o); }
+    for (const o of [...objects]) if (o.wp[1] < (landAt ? landAt(o.wp[0], o.wp[2]) : 0) - 8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > (isChunk(o) && rubble > 100 ? (o.mass < 25 && rubble > 350 ? 0.07 : 0.16) : 1) * AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); remove(o); }
     flush();
   }
 
@@ -2122,7 +2138,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
     world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; }, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
-    addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), linkPoint, groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; },
+    addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), linkPoint, groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; }, coarse: false, get pace() { return DT; },
     free() { world.free(); },
   };
   return sim;
