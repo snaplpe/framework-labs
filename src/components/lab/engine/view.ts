@@ -1140,21 +1140,23 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!sim.objects.length) return null; let mass = 0, whole = 0, bits = 0, top = 0, hard: Part | null = null; for (const o of sim.objects) { mass += o.mass; if (isChunk(o) || (isMember(o) && o.piece)) bits++; else whole++; if (!isChunk(o) && o.maxUtil > top) { top = o.maxUtil; hard = o; } }
     let work = 0, wl: (typeof sim.links)[number] | null = null, down = 0; for (const l of sim.links) { if (!l.b) down++; if (l.util > work) { work = l.util; wl = l; } } const u = Math.max(top, work), d = drawn && lotOf(drawn.lot).length ? drawn.drawing : null;
     const rows: Row[] = [{ label: 'Parts', value: bits ? `${whole} whole, ${bits} broken pieces` : String(whole) }, { label: 'Weight', value: mass < 1000 ? fmt(mass, 0) + ' kg' : fmt(mass / 1000, mass < 1e4 ? 1 : 0) + ' tonnes' }, { label: 'Fixings', value: sim.links.length ? `${sim.links.length}, ${down} of them to the ground` : 'None yet' }];
-    if (hard) rows.push({ label: 'Hardest-working part', value: `${hard.label} · ${fmt(top * 100, 0)}%` }); if (wl) rows.push({ label: 'Hardest-working fixing', value: `${wl.fixing.name} · ${fmt(work * 100, 0)}%` });
+    if (hard) rows.push({ label: 'Hardest-working part', value: `${hard.label} · ${share(top)}` }); if (wl) rows.push({ label: 'Hardest-working fixing', value: `${wl.fixing.name} · ${share(work)}` });
     return { eyebrow: 'Everything here', name: d ? d.name : `${sim.objects.length} ${sim.objects.length === 1 ? 'part' : 'parts'}`, status: u >= 1 ? 'Something is overloaded' : u > 0.8 ? 'Close to its limit' : 'Within capacity', tone: tone(u), used: clamp(u, 0, 1), rows };
   }
+  // (past its limit is past its limit: by how many times, in the instant something tears, is a number nobody can use)
+  const share = (u: number, d = 0) => (u > 1 ? 'over 100%' : fmt(u * 100, d) + '%');
   function inspect(): Snapshot['inspector'] {
     const o = sim.held || hovered || selected;
     if (!o) return overall();
     const u = o.maxUtil, mat = o.mat, mpa = (v: number, d = 1) => fmt(v / 1e6, d) + ' MPa', kn = (v: number) => fmt(v / 1000, 2) + ' kN';
     const rows: Row[] = [{ label: 'Material', value: mat.name }];
     if (isChunk(o)) {
-      rows.push({ label: 'Size', value: o.dims.map((v) => Math.round(v * 1000)).join(' × ') + ' mm' }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' }, { label: 'Broken off', value: o.from.label }); if (o.cuts.length) rows.push({ label: 'Used', value: fmt(u * 100, 0) + '%' });
+      rows.push({ label: 'Size', value: o.dims.map((v) => Math.round(v * 1000)).join(' × ') + ' mm' }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' }, { label: 'Broken off', value: o.from.label }); if (o.cuts.length) rows.push({ label: 'Used', value: share(u) });
     } else if (!isMember(o)) {
       const d = o.dims.map((v) => Math.round(v * 1000));
       rows.push({ label: 'Size', value: o.shape === 'cyl' ? `Ø${d[0]} × ${d[1]} mm` : `${d[0]} × ${d[1]} × ${d[2]} mm` }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' },
         { label: 'Force passing through', value: kn(o.load) }, { label: 'Bearing pressure', value: o.sigma < 1e5 ? fmt(o.sigma / 1000, 1) + ' kPa' : mpa(o.sigma, 3) });
-      if (o.checked) rows.push({ label: mat.comp ? 'Compressive strength' : upper(mat.limit), value: mpa(mat.comp ?? mat.strength, 0) }, { label: 'Used', value: fmt(u * 100, 2) + '%' });
+      if (o.checked) rows.push({ label: mat.comp ? 'Compressive strength' : upper(mat.limit), value: mpa(mat.comp ?? mat.strength, 0) }, { label: 'Used', value: share(u, 2) });
     }
     else {
       const resized = o.scale[0] !== 1 || o.scale[1] !== 1;
@@ -1163,9 +1165,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       else if (o.mode === 'shear') rows.push({ label: 'Peak shear stress', value: mpa(o.sigma) }, { label: 'Shear strength', value: mpa(o.cap) });
       else if (o.mode === 'compression') rows.push({ label: 'Peak compressive stress', value: mpa(o.sigma) }, { label: mat.comp ? 'Compressive strength' : upper(mat.limit), value: mpa(o.cap, 0) });
       else rows.push({ label: 'Peak bending stress', value: mpa(o.sigma) }, { label: upper(mat.limit), value: mpa(o.cap, 0) });
-      rows.push({ label: 'Used', value: fmt(u * 100, 0) + '%' });
+      rows.push({ label: 'Used', value: share(u) });
       if (o.tension > 0.02 * mat.strength) rows.push({ label: 'Peak tension', value: `${mpa(o.tension)} · ${faceOf(o)}` });
-      if (o.mode !== 'buckling' && o.axial < -0.05 * o.Pcr) rows.push({ label: 'Buckling load used', value: fmt(-o.axial / o.Pcr * 100, 0) + '%' });
+      if (o.mode !== 'buckling' && o.axial < -0.05 * o.Pcr) rows.push({ label: 'Buckling load used', value: share(-o.axial / o.Pcr) });
       rows.push({ label: 'Deflection', value: fmt(o.defl * 1000, 1) + ' mm' + (o.defl > 0.001 ? ` · L/${Math.round(o.L / o.defl)}` : '') });
       if (o.set > 0.0005) rows.push({ label: 'Permanent bend', value: fmt(o.set * 1000, 1) + ' mm' });
       rows.push({ label: 'Contact forces', value: kn(o.load) });
@@ -1174,7 +1176,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (mine.length) {
       const w = mine.reduce((a, l) => (l.util > a.util ? l : a));
       rows.push({ label: 'Fixed to', value: mine.length === 1 ? (w.a === o ? (w.b ? w.b.label : 'the platform') : w.a.label) : `${mine.length} parts` },
-        { label: 'Hardest-working fixing', value: `${w.count} ${w.fixing.name} · ${fmt(w.util * 100, 0)}%` });
+        { label: 'Hardest-working fixing', value: `${w.count} ${w.fixing.name} · ${share(w.util)}` });
     }
     return { eyebrow: o === sim.held ? 'Carrying' : o === hovered ? 'Under the cursor' : 'Selected part', name: o.label + (isMember(o) ? ` · ${fmt(o.L, 2)} m` : ''),
       status: statusOf(o), tone: isMember(o) && o.set > 0.002 ? 'bad' : tone(u), used: clamp(u, 0, 1), rows };
@@ -1205,7 +1207,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         place(el, sim.memberPoint(o, o.tensionK, o.tensionAt[0], o.tensionAt[1]));
       } else {
         el.className = 'lab-pin tone-' + tone(o.maxUtil);
-        b.textContent = Math.round(o.maxUtil * 100) + '%'; s.textContent = fmt(o.sigma / 1e6, 1) + ' MPa';
+        b.textContent = share(o.maxUtil); s.textContent = fmt(o.sigma / 1e6, 1) + ' MPa';
         place(el, sim.memberPoint(o, o.maxK));
       }
     });
@@ -1424,17 +1426,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let owed = 0, paid: (() => void) | null = null; const drawnOnce = (n: number) => (manual ? Promise.resolve() : new Promise<void>((r) => { paid?.(); owed = n; paid = r; }));
   function frame(now: number) {
     if (!alive) return; if (paid && owed-- <= 0) { const f = paid; paid = null; f(); }
-    const gap = now - last; let dt = Math.max(0, Math.min(gap / 1000, 0.1)); last = now;       // (the first frame may carry a time from before the lab was there)
+    const gap = now - last; last = now; if (!manual) live(gap, now);
+    raf = requestAnimationFrame(frame);
+  }
+  function live(gap: number, now: number) {
+    let dt = Math.max(0, Math.min(gap / 1000, 0.1));       // (the first frame may carry a time from before the lab was there)
     // The physics gets 22 ms of a frame. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
     // catch up: all of it, weather and dust included, goes on smoothly in slower motion. And when a single step takes longer than that, it is spread over as many pictures as it needs.
-    if (!manual) {
-      pace(gap - sums, now); if (!sim.midway) { const w = toll / 60, was = slow; slow = slow ? w > 15 : w > 26; if (slow && !was) { spread = clamp(w / 16, 2, 12); taken4 = 0; } }
-      try {
-        if (slow) { advance(Math.max(1 / 60, sim.pace) / spread, undefined, clamp(34 - (gap - sums), 9, 22)); }
-        else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
-      } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
-    }
-    raf = requestAnimationFrame(frame);
+    pace(gap - sums, now); if (!sim.midway) { const w = toll / 60, was = slow; slow = slow ? w > 15 : w > 26; if (slow && !was) { spread = clamp(w / 16, 2, 12); taken4 = 0; } }
+    try {
+      if (slow) { advance(Math.max(1 / 60, sim.pace) / spread, undefined, clamp(34 - (gap - sums), 9, 22)); }
+      else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
+    } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
   }
   const under: Vec3 = [0, 0, 0]; let spread = 3, taken4 = 0, spent = 0;      // how many pictures one step has been taking, how many this one has taken so far, and how much time
   // One frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion). ms: the physics may take no longer than that of
@@ -1488,7 +1491,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { packed, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { packed, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {

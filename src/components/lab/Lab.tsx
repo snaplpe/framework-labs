@@ -423,7 +423,7 @@ export default function Lab() {
               {list.length ? (
                 <ol>
                   {list.map((w, i) => (
-                    <li key={i}><em>{i + 1}</em><div><b>{w.label}</b><small>{'mpa' in w ? `${w.mpa} MPa · ${w.where}` : w.where}</small></div><strong className={`tone-${w.tone}`}>{w.pct}%</strong></li>
+                    <li key={i}><em>{i + 1}</em><div><b>{w.label}</b><small>{'mpa' in w ? `${w.mpa} MPa · ${w.where}` : w.where}</small></div><strong className={`tone-${w.tone}`}>{w.pct > 100 ? 'over 100%' : `${w.pct}%`}</strong></li>
                   ))}
                 </ol>
               ) : (
