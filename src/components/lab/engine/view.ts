@@ -1441,7 +1441,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     { const g = sim.groundAt(); if (!slow) { under[0] = g[0]; under[1] = g[1]; under[2] = g[2]; } else for (let k = 0, f = 1 / Math.max(1, (1 - (news ? 0 : blend)) * spread); k < 3; k++) under[k] += (g[k] - under[k]) * f; }
     { const g = under; debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     if (news && hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
-    effects.update(sim.hazard ? hazard : null, sim, fx); if (stage!.on) { const a = effects.air(); stage!.rained(a?.wet ?? 0, a?.rain ?? 0); } torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
+    effects.update(sim.hazard ? hazard : null, sim, fx); if (stage!.on) { const a = effects.air(); stage!.rained(a?.wet ?? 0, a?.rain ?? 0); } torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight(), slow ? 1 / Math.max(1, (1 - (news ? 0 : blend)) * spread) : 1);
     const g = under;
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
     platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
