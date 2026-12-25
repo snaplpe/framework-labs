@@ -6,7 +6,7 @@ import ThemeToggle from '@/components/theme/ThemeToggle';
 import { CATALOGUE, KINDS, MATERIALS, SOLIDS, isSolidKind, type Material, type PartKind, type Section, type SolidSpec } from './engine/parts';
 import { TEXTURES } from './engine/textures';
 import type { Aim, Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode, Whereabouts } from './engine/view';
-import { PREBUILT, type PrebuiltKind } from './engine/prebuilt';
+import BuildPanel from './BuildPanel';
 import { HAZARDS, type HazardKind } from './engine/hazards';
 import PaintPanel from './PaintPanel';
 import PlacePanel from './PlacePanel';
@@ -111,7 +111,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], hazard: null };
+const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], drawn: null, hazard: null };
 
 const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
@@ -311,20 +311,7 @@ export default function Lab() {
             <p className="lab-pal-foot">Drag a part onto the platform. The gear changes its size first. Select a part and press Attach to fix it to what it touches. Drop a part back here to remove it.</p>
           </>
         ) : (
-          <>
-            <div className="lab-pal-list">
-              {(Object.keys(PREBUILT) as PrebuiltKind[]).map((k) => (
-                <div key={k} className="lab-card">
-                  <div className="lab-part lab-prebuilt" data-prebuilt={k} role="button" tabIndex={0} title={`${PREBUILT[k].label}. Drag it into the scene.`}
-                    onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); engine.current?.place(k, e); } }}>
-                    <svg viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M5 22 22 9l17 13M9 20v15h26V20M18 35v-9h8v9" /></svg>
-                    <span><b>{PREBUILT[k].label}</b><small>{PREBUILT[k].note}</small></span>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <p className="lab-pal-foot">Drag a building into the scene. It is made only of catalogue parts, fixed together the way Attach fixes them, so it carries as one piece and comes apart under enough force. Detach a part to take it out.</p>
-          </>
+          <BuildPanel engine={engine.current} busy={!!snap.hazard?.running} last={snap.drawn} />
         )}
       </aside>
       <div className="lab-split" role="separator" aria-orientation="vertical" aria-label="Resize the parts panel" tabIndex={0} title="Drag to resize. Double-click to reset."

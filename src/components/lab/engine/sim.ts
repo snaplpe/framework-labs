@@ -93,6 +93,7 @@ interface Shape { cell?: number; make(): RAPIER.ColliderDesc; feel: Vec3; p: Vec
 interface Feel { c: Vec3; q: Quat; h: Vec3; exact: boolean; v?: Vec3[] }
 interface Common extends Carried {
   lot?: number;         // which ready-made building it came with, until somebody moves it by itself
+  stem?: number;        // which one it broke off from
   coats?: Coats; ck?: string;    // what it is painted with, surface by surface, and that as one word (only for the eye)
   id: number; label: string; mat: Material; body: Body; mass: number;
   half: Vec3; off: Vec3;  // bounding box: half sizes, and its centre measured from the body's origin (the centroid)
@@ -130,7 +131,7 @@ export interface Block extends Common {
 // which side of the section was being stretched, and how suddenly it went (0 slowly, 1 with a bang).
 export interface Break { seed: number; at: number; pull: [number, number]; bang: number }
 // What a broken piece came from: its surface, its grain and its strength are still those of the whole.
-export interface Whole { id: number; kind: PartKind; label: string; mat: Material; bases: Solid[]; rho: number; L: number; uo: number; fullL: number; scale: number[]; dims: Vec3; wall: Masonry | null; tiled: [number, number] | null; kit?: KitBody | null; coats?: Coats; ck?: string }
+export interface Whole { id: number; kind: PartKind; label: string; mat: Material; bases: Solid[]; rho: number; L: number; uo: number; fullL: number; scale: number[]; dims: Vec3; wall: Masonry | null; tiled: [number, number] | null; kit?: KitBody | null; coats?: Coats; ck?: string; stem?: number }
 // A piece of something that broke: one or more cells still holding together, in the frame of the whole it came from (`home`: where its middle was there).
 export interface Chunk extends Common {
   kind: PartKind; from: Whole; cells: Cell[]; bonds: Bond[]; home: Vec3; dims: Vec3;
@@ -569,7 +570,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   let rubble = 0;                          // how many there are
   // A part as one solid, for cutting up. Null for what does not come apart in lumps: metal, tubes and trays, and made-up things like a fridge.
   function wholeOf(o: Part): Whole | null {
-    if (isChunk(o)) return o.from; if (!isMember(o) && o.kit) return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases: [], rho: 1, L: 0, uo: 0, fullL: 0, scale: [...o.scale], dims: [...o.dims], wall: null, tiled: null, kit: o.kit, coats: o.coats, ck: o.ck }; if (!ruleOf.has(o.mat)) return null;
+    if (isChunk(o)) return o.from; if (!isMember(o) && o.kit) return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases: [], rho: 1, L: 0, uo: 0, fullL: 0, scale: [...o.scale], dims: [...o.dims], wall: null, tiled: null, kit: o.kit, coats: o.coats, ck: o.ck, stem: o.lot ?? o.stem }; if (!ruleOf.has(o.mat)) return null;
     let bases: Solid[], L = 0, uo = 0, fullL = 0;
     if (isMember(o)) {
       const h = o.sec.hull; let A = 0; for (let i = 0; i < h.length; i++) { const a = h[i], b = h[(i + 1) % h.length]; A += (a[0] * b[1] - a[1] * b[0]) / 2; } L = o.L; uo = o.uo; fullL = o.fullL;
@@ -577,7 +578,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (!bases.length) return null;
     } else { if (!o.checked) return null; bases = [o.shape === 'cyl' ? post(o.dims[0] / 2, o.dims[1]) : box(o.half)]; }
     let V = 0; const tiled = TILED[o.kind] ?? null; for (const b of tiled ? tiling((o as Member).sec.outer, -L / 2, L / 2, tiled[0], tiled[1]) : bases.map((b) => cellOf(b))) V += b.vol;
-    return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases, rho: o.mass / V, L, uo, fullL, scale: [...o.scale], dims: [2 * o.half[0], 2 * o.half[1], 2 * o.half[2]], wall: WALLS[o.kind] ?? null, tiled, coats: o.coats, ck: o.ck };
+    return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases, rho: o.mass / V, L, uo, fullL, scale: [...o.scale], dims: [2 * o.half[0], 2 * o.half[1], 2 * o.half[2]], wall: WALLS[o.kind] ?? null, tiled, coats: o.coats, ck: o.ck, stem: o.lot ?? o.stem };
   }
   // The contact solver only looks at the first four corners of a face. On one with more a piece would teeter: all but four corners, spread as wide as they go, are
   // set back by a hair, so that it rests on those four.
@@ -597,7 +598,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const q of cells) { const d = sub(q.c, c), d2 = dot(d, d); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) J[3 * i + j] += rho(q) * (q.I[3 * i + j] + q.vol * ((i === j ? d2 : 0) - d[i] * d[j])); }
     const half: Vec3 = [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2], most = Math.max(half[0], half[1], half[2]), ways = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]).filter((_, i) => half[i] > 0.4 * most);
     const o: Chunk = { ...common(), id: nextId++, kind: from.kind, label: from.label, mat, mass, half, off: [(hi[0] + lo[0]) / 2 - c[0], (hi[1] + lo[1]) / 2 - c[1], (hi[2] + lo[2]) / 2 - c[2]], from, cells, bonds, home: c, dims: [2 * half[0], 2 * half[1], 2 * half[2]], cuts: mass > CRUMB && !from.kit ? sections(cells, bonds, ways, 4) : [], crumb: mass < CRUMB && cells.every((q) => q.zone === cells[0].zone), worst: null };
-    o.J = J; o.friction = mat.friction; o.bounce = 0.04; if (car) { o.car = car; o.friction = 0.45; carShapes(o, car, c); garage.set(car, o); }
+    o.J = J; o.friction = mat.friction; o.bounce = 0.04; o.stem = from.stem; if (car) { o.car = car; o.friction = 0.45; carShapes(o, car, c); garage.set(car, o); }
     if (!car) for (const q of cells) {
       const n = q.s.v.length, pts = new Float32Array(3 * n), a: Vec3 = [Infinity, Infinity, Infinity], b: Vec3 = [-Infinity, -Infinity, -Infinity], v = q.s.v.map((p): Vec3 => sub(warp ? add(p, warp(p)) : p, c)); for (const p of v) for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], p[k]); b[k] = Math.max(b[k], p[k]); }
       const h: Vec3 = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2], f = Math.max(0.94, 1 - 0.0005 / Math.min(h[0], h[1], h[2])), m = sub(q.c, c);        // a hair smaller than it is, so that pieces lying side by side in a crack are not wedged
@@ -774,7 +775,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const p = patch(obb(a, f), obb(b, g), reach); if (!p) continue; if (f.exact && g.exact) { list.push(p); continue; }
       // where a piece is not a box: which way the two real shapes face each other, and the outline their faces share
       let near: RAPIER.ShapeContact | null = null; for (const s of a.shapes) for (const t of b.shapes) { const c = s.c && t.c ? s.c.contactCollider(t.c, reach) : null; if (c && (!near || c.distance < near.distance)) near = c; }
-      if (near) { const q = facePatch(corners(a, f), corners(b, g), [near.normal1.x, near.normal1.y, near.normal1.z], reach); if (q) list.push(q); }
+      // (two that touch to the last digit have no direction between them as far as the engine can tell: then the one that the boxes round them give)
+      if (near) { const m = near.normal1, q = facePatch(corners(a, f), corners(b, g), Math.hypot(m.x, m.y, m.z) > 0.5 ? [m.x, m.y, m.z] : p.n, reach); if (q) list.push(q); }
     }
     if (!list.length) return null;
     // several pieces touching: the biggest patch says which way it faces, and together they say how far it reaches
@@ -1438,7 +1440,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     remove(obj);
     for (let i = 0; i + 1 < cuts.length; i++) {
       const x0 = cuts[i], x1 = cuts[i + 1], cx = (x0 + x1) / 2, a = at(obj.a, cx), b = at(obj.b, cx), P = add(t, qrot(q, [cx + at(obj.u, cx), at(obj.v, cx), at(obj.w, cx)])), r = qmul(q, turnAt(a, b));
-      const p = addMember(obj.kind, P, r, x1 - x0, null, obj.uo + x0 + L / 2, obj.scale, obj.fullL); p.coats = obj.coats; p.ck = obj.ck; p.ends = [i ? cracks[i] : obj.ends[0], i + 2 < cuts.length ? cracks[i + 1] : obj.ends[1]];
+      const p = addMember(obj.kind, P, r, x1 - x0, null, obj.uo + x0 + L / 2, obj.scale, obj.fullL); p.coats = obj.coats; p.ck = obj.ck; p.stem = obj.lot ?? obj.stem; p.ends = [i ? cracks[i] : obj.ends[0], i + 2 < cuts.length ? cracks[i + 1] : obj.ends[1]];
       // the bend it had there, in its own stations; and the place of its axis that puts every section where it was
       if (obj.defl > 0.001) {
         for (let k = 0; k <= NS; k++) { const x = cx + p.xs[k]; p.kz[k] = at(obj.kz, x); p.ky[k] = at(obj.ky, x); p.kvz[k] = at(obj.kvz, x); p.kvy[k] = at(obj.kvy, x); p.kpz[k] = at(obj.kpz, x); p.kpy[k] = at(obj.kpy, x); }
