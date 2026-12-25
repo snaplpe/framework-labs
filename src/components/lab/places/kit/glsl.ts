@@ -49,7 +49,7 @@ export const LIT = `
   float cloudShade(vec3 p) { return mix(1.0, texture(uCloud, (p.xz - uSun.xz / max(uSun.y, 0.12) * p.y) * uCloudP.x + uCloudP.yz).r, uCloudP.w); }
   float hillShade(vec3 p) { return texture(uHills, p.xz * uHillsP.x + 0.5).r; }
   // how much of the sun gets to p; n is the surface there (its shadow is looked up a little off it)
-  float sunShade(vec3 p, vec3 n) { float k = max(dot(n, uSun), 0.0), off = 0.02 + 0.05 * (1.0 - k), in1; float s = nearShade(p + n * off, in1); if (in1 < 1.0) s = mix(midShade(p + n * off * 5.0), s, in1); else s = min(s, 1.0); return s * cloudShade(p) * hillShade(p); }
+  float sunShade(vec3 p, vec3 n) { float k = max(dot(n, uSun), 0.0), off = 0.02 + 0.05 * (1.0 - k), in1; float s = mix(1.0, nearShade(p + n * off, in1), in1); if (s > 0.0) s = min(s, midShade(p + n * off * 5.0)); return s * cloudShade(p) * hillShade(p); }
   // the wind at a place: a steady part and gusts that travel over the land; round a tornado it goes in circles
   vec3 windAt(vec2 p) {
     float g = 0.5 + 0.5 * sin(dot(p, uWind.xy) * 0.09 - uTime * (0.5 + 0.10 * uWind.z) + 1.7 * sin(p.x * 0.031 + 0.4) + 1.3 * sin(p.y * 0.043)); g *= 0.65 + 0.35 * sin(dot(p, vec2(-uWind.y, uWind.x)) * 0.17 + uTime * 0.7 + p.x * 0.05);

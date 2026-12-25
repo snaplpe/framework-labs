@@ -15,6 +15,8 @@ export async function heights(url: string, i: HeightInfo): Promise<Float32Array>
   const b = await grab(url), n = i.n, N = n * n, o = new Float32Array(N), k = (i.hi - i.lo) / 65535; let first = 0;
   for (let y = 0, q = 0; y < n; y++) { let v = 0; for (let x = 0; x < n; x++, q++) { const d = b[q] | (b[q + N] << 8); if (x === 0) { first = (first + d) & 0xffff; v = first; } else v = (v + d) & 0xffff; o[q] = i.lo + v * k; } } return o;
 }
+/** What stands where: for every kind of thing a list of x, z, which way it is turned, how big it is. */
+export async function things(url: string, ix: Record<string, [number, number]>): Promise<Record<string, Float32Array>> { const b = await grab(url), f = new Float32Array(b.buffer.slice(0, b.length - (b.length % 4))), o: Record<string, Float32Array> = {}; for (const k of Object.keys(ix)) o[k] = f.subarray(4 * ix[k][0], 4 * (ix[k][0] + ix[k][1])); return o; }
 /** A stack of pictures for the graphics card, filled as they arrive. */
 export function stack(THREE: T3, renderer: THREE_NS.WebGLRenderer, urls: string[], size: number, srgb: boolean): { texture: THREE_NS.Texture; ready: Promise<void>; dispose(): void } {
   const gl = renderer.getContext() as WebGL2RenderingContext, id = gl.createTexture()!, t = new THREE.DataArrayTexture(null as never, size, size, urls.length), levels = Math.floor(Math.log2(size)) + 1, p = renderer.properties.get(t) as { __webglTexture: WebGLTexture; __webglInit: boolean }; p.__webglTexture = id; p.__webglInit = true; let dead = false;

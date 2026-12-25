@@ -2,6 +2,8 @@
 import type { Ground, Place, PlaceKind } from './stage';
 import { createLand, type LandInfo } from './kit/land';
 import { createGrass } from './kit/grass';
+import { createNursery, createPlants } from './kit/plants';
+import { things } from './kit/land';
 
 const kind: PlaceKind = {
   air: { lat: 47, north: -33, tilt: 19, moon: 12.4, haze: 1.1, cover: 0.26, base: 1.25, top: 2.7, lumps: 14, wisps: 0.55, ground: [0.075, 0.095, 0.032], wind: [0.85, 0.45, 3.6], mist: [0, -50, 30] },
@@ -12,13 +14,16 @@ const kind: PlaceKind = {
       // under the grass it is dim, and there is more earth to be seen than from afar
       paint: `{ float n1 = 1.0 - smoothstep(16.0, 70.0, dist); g.col *= mix(vec3(1.0), vec3(0.62, 0.60, 0.55), n1 * w[0]); open *= 1.0 - 0.35 * n1 * w[0]; }` });
     const map = await new THREE.TextureLoader().loadAsync(`${dir}/grass.webp`); map.colorSpace = THREE.NoColorSpace;
-    const grass = createGrass(THREE, { air, land, trace, map, size: 256, outside: [0.95, 0.62, 0.3], max, kind: { tall: [0.05, 0.78], wide: 0.0062, lean: 0.62, root: [0.030, 0.048, 0.010], tip: [0.170, 0.225, 0.052], dry: [0.42, 0.33, 0.15], dead: 0.05, thick: 1, tufts: 0.8 } }); near.add(grass.group);
-    await land.ready;
+    const grass = createGrass(THREE, { air, land, trace, map, size: 256, outside: [0.95, 0.62, 0.3], max, kind: { tall: [0.05, 0.78], wide: 0.0062, lean: 0.62, root: [0.048, 0.068, 0.016], tip: [0.225, 0.285, 0.070], dry: [0.50, 0.41, 0.20], dead: 0.05, thick: 1, tufts: 0.8 } }); near.add(grass.group);
+    const nursery = createNursery(THREE, g.base, max), plants = createPlants(THREE, renderer, { air, land, max }), at = await things(`${dir}/things.bin.gz`, info.things), oaks = await Promise.all(['oak', 'oak2'].map((n) => nursery.species(n)));
+    plants.add(oaks, at.oak); plants.add(oaks, at.wood); plants.add(oaks, at.farwood, { far: true }); near.add(plants.group); g.back.add(plants.back);
+    await land.ready; await new Promise((r) => { const f = () => (oaks.every((s) => Object.values(s.tex).every((t) => t.image)) ? r(0) : setTimeout(f, 30)); f(); }); plants.settle();
+    (window as unknown as { __plants?: unknown }).__plants = plants;
     return {
-      land, casts: false, knobs: [{ id: 'wind', label: 'Wind', min: 0, max: 14, step: 0.5, value: 3.6, show: (v) => `${v} m/s` }],
+      land, casts: true, knobs: [{ id: 'wind', label: 'Wind', min: 0, max: 14, step: 0.5, value: 3.6, show: (v) => `${v} m/s` }],
       turn(id, v) { if (id === 'wind') air.set({ wind: [air.state.wind[0], air.state.wind[1], v] }); },
-      update(_dt, _eye) { const w = air.uniforms.uWind.value as { z: number }; w.z += (air.state.wind[2] - w.z) * 0.02; grass.update(g.camera); },
-      detail(m) { max = m; grass.detail(m); }, dispose() { grass.dispose(); land.dispose(); map.dispose(); },
+      update(_dt, _eye) { const w = air.uniforms.uWind.value as { z: number }; w.z += (air.state.wind[2] - w.z) * 0.02; grass.update(g.camera); plants.update(g.camera); },
+      detail(m) { max = m; grass.detail(m); }, dispose() { plants.dispose(); nursery.dispose(); grass.dispose(); land.dispose(); map.dispose(); },
     };
   },
 };

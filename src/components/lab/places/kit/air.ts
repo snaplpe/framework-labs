@@ -262,7 +262,7 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
   // until there is a picture to take it from: a sky that is bright above and dim below
   function guess() { const a = v3(0.13, 0.19, 0.30).multiplyScalar(Math.max(0.004, sunV.y + 0.12)), g = v3(...state.ground).multiplyScalar(0.35 * Math.max(0, key.y) * keyCol.g); const s = U.uSh.value; s.forEach((v) => v.set(0, 0, 0)); s[0].copy(a).add(g).multiplyScalar(1); s[1].copy(a).sub(g).multiplyScalar(0.7); }
   function see() {                                           // how far the eye opens
-    const e = lum([keyCol.r, keyCol.g, keyCol.b]) * (0.35 + 0.65 * Math.max(0, key.y)) * mixf(1, 0.55, state.cover * state.cover) + lum(U.uSh.value[0].toArray()) + 0.6 * lum(U.uSh.value[1].toArray()), E = Math.max(e, 1e-4), hi = 1.12, lo = 0.10; exposure = 0.80 * (E > lo ? Math.pow(hi / E, 0.80) : Math.pow(hi / lo, 0.80) * Math.pow(lo / E, 0.52)); exposure = Math.min(exposure, 34);
+    const e = lum([keyCol.r, keyCol.g, keyCol.b]) * (0.35 + 0.65 * Math.max(0, key.y)) * mixf(1, 0.55, state.cover * state.cover) + lum(U.uSh.value[0].toArray()) + 0.6 * lum(U.uSh.value[1].toArray()), E = Math.max(e, 1e-4), hi = 1.12, lo = 0.10; exposure = 1.0 * (E > lo ? Math.pow(hi / E, 0.80) : Math.pow(hi / lo, 0.80) * Math.pow(lo / E, 0.52)); exposure = Math.min(exposure, 34);
     const amb = U.uSh.value[0]; U.uMistCol.value.setRGB(amb.x * 0.95, amb.y * 0.95, amb.z * 0.97); U.uMistSun.value.setRGB(keyCol.r * 0.07, keyCol.g * 0.07, keyCol.b * 0.07);
   }
 
