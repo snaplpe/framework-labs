@@ -5,9 +5,10 @@ import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
 import { CATALOGUE, KINDS, MATERIALS, SOLIDS, isSolidKind, type Material, type PartKind, type Section, type SolidSpec } from './engine/parts';
 import { TEXTURES } from './engine/textures';
-import type { Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
+import type { Aim, Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode } from './engine/view';
 import { PREBUILT, type PrebuiltKind } from './engine/prebuilt';
 import { HAZARDS, type HazardKind } from './engine/hazards';
+import PaintPanel from './PaintPanel';
 import './lab.css';
 
 // The parts list is built from the catalogue in engine/parts.ts: a new part there shows up here with no further work.
@@ -143,6 +144,7 @@ export default function Lab() {
         canvas, pins: pinLayer, palette: () => paletteRef.current, detail: wanted,
         onDetail: (d) => { if (!cancelled) setDetail(d); },
         onState: (s) => { if (!cancelled) setSnap(s); },
+        onAim: (a) => { if (!cancelled) setAim(a); },
         onToast: (text, tone) => {
           if (cancelled) return;
           const id = ++toastId.current;
@@ -162,25 +164,30 @@ export default function Lab() {
 
   const chooseView = (m: ViewMode) => { setView(m); engine.current?.setView(m); };
   const chooseDetail = (d: Detail) => { setDetail(d); save('lab-detail', d); engine.current?.setDetail(d); };
-  const togglePins = () => { const on = !pins; setPins(on); engine.current?.setPins(on); };
+  const togglePins = () => setPins((on) => !on);
   // the Simulate panel
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
+  const [painting, setPainting] = useState(false);                       // the brush is out
+  const [aim, setAim] = useState<Aim | null>(null);
+  const togglePaint = useCallback(() => setPainting((on) => { if (!on) { setSimOpen(false); setView('material'); engine.current?.setView('material'); } return !on; }), []);
   const [hzKind, setHzKind] = useState<HazardKind>('earthquake');
   const [hzLevel, setHzLevel] = useState<Record<string, number>>({});
   const [hzDir, setHzDir] = useState(0);
+  useEffect(() => { engine.current?.setPins(pins && !painting); }, [pins, painting, phase]);       // (the weak points would only be in the way of the brush)
   const hz = HAZARDS[hzKind], level = Math.min(hzLevel[hzKind] ?? 1, hz.levels.length - 1);
   const [frozen, setFrozen] = useState(false);
   const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target;
-      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key.toLowerCase() === 'z') toggleFreeze();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && painting) { e.preventDefault(); engine.current?.unpaint(); return; }
+      if ((t instanceof HTMLInputElement && t.type !== 'range') || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.toLowerCase() === 'z') toggleFreeze(); else if (e.key.toLowerCase() === 'p') togglePaint(); else if (e.key === 'Escape') setPainting(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleFreeze]);
+  }, [toggleFreeze, togglePaint, painting]);
   const grab = useCallback((kind: PartKind, e: ReactPointerEvent<HTMLElement>, size: Custom | undefined) => {
     if (e.button !== 0 || !engine.current) return;
     e.preventDefault();
@@ -313,7 +320,7 @@ export default function Lab() {
             <Link href="/" className="lab-home">← Start page</Link>
             <ThemeToggle />
           </div>
-          <div className="lab-tools lab-panel">
+          {!painting && <div className="lab-tools lab-panel">
             <div className="lab-tabs" role="group" aria-label="What to show">
               {VIEWS.map((v) => <button key={v.id} type="button" aria-pressed={view === v.id} title={v.hint} onClick={() => chooseView(v.id)}>{v.label}</button>)}
             </div>
@@ -323,9 +330,13 @@ export default function Lab() {
                 {DETAILS.map((d) => <button key={d.id} type="button" aria-pressed={detail === d.id} title={d.hint} onClick={() => chooseDetail(d.id)}>{d.label}</button>)}
               </div>
             </div>
-            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => setSimOpen((o) => !o)} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
+            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => { setPainting(false); setSimOpen((o) => !o); }} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
               {snap.hazard?.running ? `${snap.hazard.title} running` : 'Simulate a disaster'}
+            </button>
+            <button type="button" className="lab-simulate lab-paintbtn" aria-pressed={painting} onClick={togglePaint} title="Paint, stain, limewash or weather anything in the scene (P)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3.500 20.500c3 0 6-.8 6.800-3.500.6-2-1.300-3.900-3.300-3.200-2.400.9-1.500 4-3.500 6.700zM9.500 13.500l8.700-9.300a2 2 0 0 1 2.800 2.800l-9.300 8.700" /></svg>
+              Paint and finishes
             </button>
             <div className="lab-tool-row">
               <button type="button" className="lab-tool" aria-pressed={pins} onClick={togglePins} disabled={view === 'tension'} title="Pin the three most loaded points in the scene"><i />Weak points</button>
@@ -339,9 +350,10 @@ export default function Lab() {
               ) : <button type="button" className="lab-tool" onClick={() => setConfirmRestart(true)} title="Throw everything away and start again with the scene the lab opens with">Restart project</button>}
               <button type="button" className="lab-tool lab-tool-wide" onClick={() => engine.current?.clear()}>Clear all</button>
             </div>
-          </div>
+          </div>}
 
-          {simOpen && (
+          {painting && <PaintPanel engine={engine.current} aim={aim} close={() => setPainting(false)} />}
+          {simOpen && !painting && (
             <section className="lab-sim lab-panel" aria-label="Simulate a disaster">
               {snap.hazard?.running ? (
                 <>
@@ -386,7 +398,7 @@ export default function Lab() {
             </section>
           )}
 
-          {!simOpen && <section className="lab-inspect lab-panel">
+          {!simOpen && !painting && <section className="lab-inspect lab-panel">
             <p className="lab-eyebrow">{insp ? insp.eyebrow : 'Selected part'}</p>
             <h2>{insp ? insp.name : 'Nothing placed'}</h2>
             <span className={`lab-status tone-${insp ? insp.tone : 'ok'}`}>{insp ? insp.status : 'Drag a part onto the platform'}</span>
@@ -394,7 +406,7 @@ export default function Lab() {
             <dl>{insp?.rows.map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
           </section>}
 
-          {(view === 'tension' || pins) && !simOpen && (
+          {(view === 'tension' || pins) && !simOpen && !painting && (
             <section className="lab-weak lab-panel">
               <p className="lab-eyebrow">{view === 'tension' ? 'Highest tension · share of strength' : 'Weak points · highest first'}</p>
               {list.length ? (
@@ -409,7 +421,7 @@ export default function Lab() {
             </section>
           )}
 
-          <section className="lab-legend lab-panel">
+          {!painting && <section className="lab-legend lab-panel">
             {view === 'tension' ? (
               <>
                 <p className="lab-eyebrow">Fibre stress vs material strength</p>
@@ -425,14 +437,14 @@ export default function Lab() {
                 <p className="lab-note">{view === 'util' ? <><span className="lab-arrow" />Arrows are contact forces, sized by load.</> : 'Switch to Stress or Tension to see the forces inside each part.'}</p>
               </>
             )}
-          </section>
+          </section>}
         </div>
 
         <div className="lab-toasts" role="status" aria-live="polite">
           {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
         </div>
 
-        <div className="lab-partbar lab-panel" role="group" aria-label="Rotate the selected part">
+        {!painting && <div className="lab-partbar lab-panel" role="group" aria-label="Rotate the selected part">
           <span>{snap.selected ?? 'Click a part to select it'}</span>
           {TURNS.map((t) => (
             <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
@@ -440,7 +452,7 @@ export default function Lab() {
           <button type="button" className="is-attach" title="Fix it to every part it is touching (or, touching none, to the platform), the way it would be fixed on site" disabled={!snap.selected} onClick={() => engine.current?.attach()}>Attach <kbd>L</kbd></button>
           <button type="button" title="Undo its fixings" disabled={!snap.fixed} onClick={() => engine.current?.detach()}>Detach{snap.fixed ? ` (${snap.fixed})` : ''} <kbd>U</kbd></button>
           <button type="button" className="is-remove" title="Remove this part" disabled={!snap.selected} onClick={() => engine.current?.removeSelected()}>Remove <kbd>Del</kbd></button>
-        </div>
+        </div>}
 
         {phase !== 'ready' && (
           <div className="lab-loading" role="status">

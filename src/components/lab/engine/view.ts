@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { createKitView, type KitGeo } from './kitview';
+import { createKitView, mapOf, type KitGeo } from './kitview';
 import type { Car, Dent } from './cars';
 import { LOOKS, PIECES } from './pieces';
 import { createMeadow } from './meadow';
@@ -24,6 +24,10 @@ import { bitOf, BITS, createDebris } from './debris';
 import { createTorrent } from './torrent';
 import { createSkyLight } from './sky';
 import { FORMS } from './forms';
+import { BONDS, laid } from './laid';
+import { qrot } from './math';
+import { createSwatches } from './swatch';
+import { coatKey, coatsKey, coatShader, createCoats, grainOf, stuffOf, type Coat, type Coats, type Stuff, type Treat } from './coat';
 import { createPost } from './post';
 import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
@@ -32,6 +36,12 @@ import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
 
+/** What the brush is over: which part, which of its surfaces, what that is made of (its map) and what is on it now. */
+export interface Aim { part: string; surface: string; stuff: Stuff; map: string; coat: Coat | null; painted?: number }      // painted: a number that goes up with every click that paints
+/** How far one stroke goes: that piece, everything of its kind in the same plane, or everything in the building made of the same thing. */
+export type Reach = 'piece' | 'side' | 'all';
+/** A surface of a part that can be painted by itself. */
+export interface Surface { id: string; label: string; stuff: Stuff; share: number }
 export type ViewMode = 'material' | 'util' | 'tension';
 export type Tone = 'ok' | 'warn' | 'bad';
 export interface Row { label: string; value: string }
@@ -52,6 +62,7 @@ export interface LabOptions {
   onState: (s: Snapshot) => void;
   onToast: (text: string, tone: Tone) => void;
   detail?: Detail;                       // what the visitor chose; without it the lab starts with Max, or with Low on a phone or a computer without a graphics card
+  onAim?: (a: Aim | null) => void;        // with the brush out: what it is over
   onDetail?: (d: Detail) => void;        // it has gone over to the light version by itself
 }
 // Low and Max are the same lab: the same parts, forces and breaks. They differ in the models, the textures, the light and how many crumbs and drops there are.
@@ -70,6 +81,10 @@ export interface Lab {
   detach(): void;
   setView(mode: ViewMode): void;
   setPins(on: boolean): void;
+  // The brush: with it out, a click paints what it is over (null puts it away). `coats` says what goes on wood, on metal and so on; null there takes the finish off again.
+  brush(b: { coats: Partial<Record<Stuff, Coat | null>>; reach: Reach } | null, again?: Stuff): void;      // again: what was painted last, if it is of this stuff, changes along
+  unpaint(): boolean;                    // take back the last stroke
+  swatch(map: string, stuff: Stuff, coat: Coat | null): Promise<string>;   // a picture of a finish on that surface
   detail: Detail;
   setDetail(d: Detail): void;
   reset(): void;                         // back to how the scene stood before the last simulation
@@ -128,6 +143,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let quality: Detail = opts.detail ?? (weak ? 'low' : 'max');
   const loader = new THREE.TextureLoader();
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const coats = createCoats(THREE, aniso);
   const texCache = new Map<string, { t: THREE.Texture; ready: boolean; wait: (() => void)[]; name: string; map: string }>();
   const mapUrl = (name: string, map: string) => `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${map}.webp`;
   function tex(name: string, map: 'color' | 'normal' | 'orm', mirror: boolean, use: (t: THREE.Texture) => void) {
@@ -137,7 +153,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       const made = { name, map, ready: false, wait: [] as (() => void)[], t: loader.load(mapUrl(name, map), () => { made.ready = true; made.wait.splice(0).forEach((f) => f()); }) };
       if (map === 'color') made.t.colorSpace = THREE.SRGBColorSpace;
       made.t.anisotropy = aniso;
-      made.t.wrapS = /^(cfrp|checker|hessian|wovenpp)$/.test(name) ? THREE.RepeatWrapping : THREE.MirroredRepeatWrapping;     // a part made longer than its map mirrors it instead of showing a seam
+      made.t.wrapS = /^(cfrp|checker|hessian|wovenpp|brickwork|blockwork|render)$/.test(name) ? THREE.RepeatWrapping : THREE.MirroredRepeatWrapping;     // a part made longer than its map mirrors it instead of showing a seam
       made.t.wrapT = mirror ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
       texCache.set(key, (e = made));
     }
@@ -146,15 +162,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // red = ambient occlusion, green = roughness, blue = metalness
   const matCache = new Map<string, THREE.MeshStandardMaterial>();
-  function pbr(name: string, o: { relief?: number; shine?: number; mirror?: boolean; ghost?: boolean; tint?: number; own?: string } = {}): THREE.MeshStandardMaterial {
-    if (name[0] === '#') return plain(parseInt(name.slice(1), 16), !!o.ghost, false, o.own);
-    const key = `${name}|${o.relief ?? 1}|${o.shine ?? 1}|${o.mirror ? 1 : 0}|${o.ghost ? 1 : 0}|${o.tint ?? ''}|${o.own ?? ''}`;
+  function pbr(name: string, o: { relief?: number; shine?: number; mirror?: boolean; ghost?: boolean; tint?: number; own?: string; coat?: Coat } = {}): THREE.MeshStandardMaterial {
+    const flat = name[0] === '#' ? parseInt(name.slice(1), 16) : -1; if (flat >= 0 && !o.coat) return plain(flat, !!o.ghost, false, o.own); if (flat >= 0) name = 'satin';      // (paint needs something to lie on)
+    const grain = quality === 'max' ? grainOf(name) : null, key = `${name}|${o.relief ?? 1}|${o.shine ?? 1}|${o.mirror ? 1 : 0}|${o.ghost ? 1 : 0}|${o.tint ?? flat}|${o.own ?? ''}|${grain ?? ''}|${coatKey(o.coat)}`;
     let m = matCache.get(key);
     if (m) return m;
-    const relief = o.relief ?? 1, metal = /steel|galv|stainless|alumin|iron|rebar|checker|lead/.test(name), tint = o.tint ?? 0xffffff;
-    m = new THREE.MeshStandardMaterial({ color: TEXTURES[name]?.tint ?? 0x999999, roughness: metal ? 0.45 : 0.8, metalness: metal ? 0.9 : 0, envMapIntensity: o.shine ?? 1,
+    const relief = o.relief ?? 1, metal = /steel|galv|stainless|alumin|iron|rebar|checker|lead/.test(name), bare = flat >= 0 ? flat : o.tint ?? 0xffffff, tint = o.coat ? 0xffffff : bare;
+    m = new THREE.MeshStandardMaterial({ color: o.coat?.c ?? TEXTURES[name]?.tint ?? 0x999999, roughness: metal ? 0.45 : 0.8, metalness: metal ? 0.9 : 0, envMapIntensity: o.shine ?? 1,
       transparent: !!o.ghost, opacity: o.ghost ? 0.5 : 1, shadowSide: THREE.DoubleSide });
-    const mat = m, mirror = !!o.mirror;
+    const mat = m, mirror = !!o.mirror, t: Treat = { coat: o.coat?.k, grain, joints: /^brick(s|work)?$/.test(name) }, size = flat >= 0 ? { w: 1, h: 1 } : TEXTURES[name] ?? { w: 1, h: 1 };
+    if (t.coat || t.grain) { mat.onBeforeCompile = (sh) => { coats.uniforms(sh as never, t, size, new THREE.Color(bare), o.coat); coatShader(sh as never, t); light.give(sh as never); }; mat.customProgramCacheKey = () => `pbr|${t.coat ?? ''}|${t.grain ?? ''}|${t.joints ? 1 : 0}`; }
     tex(name, 'color', mirror, (t) => { mat.map = t; mat.color.set(tint); mat.needsUpdate = true; });
     tex(name, 'normal', mirror, (t) => { mat.normalMap = t; mat.normalScale.set(relief, relief); mat.needsUpdate = true; });
     tex(name, 'orm', mirror, (t) => { mat.roughnessMap = mat.metalnessMap = mat.aoMap = t; mat.roughness = mat.metalness = 1; mat.needsUpdate = true; });
@@ -167,11 +184,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: metal ? 1 : 0, roughness: metal ? 0.45 : 0.42, transparent: ghost, opacity: ghost ? 0.5 : 1 })));
     return m;
   };
-  const glassMat = (ghost: boolean, edge: boolean, color: number, own = '') => {
-    const key = `glass|${ghost ? 1 : 0}|${edge ? 1 : 0}|${color}|${own}`;
+  // film: a tint on the pane; its gloss says how clear it is, its wear how dark
+  const glassMat = (ghost: boolean, edge: boolean, color: number, own = '', film?: Coat) => {
+    if (film) color = film.c; const key = `glass|${ghost ? 1 : 0}|${edge ? 1 : 0}|${color}|${own}|${coatKey(film)}`;
     let m = matCache.get(key);
-    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: 0, roughness: 0.03, envMapIntensity: 2.2,
-      transparent: true, opacity: (edge ? 0.85 : 0.42) * (ghost ? 0.6 : 1), depthWrite: edge })));
+    if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color, metalness: 0, roughness: film ? 0.02 + 0.6 * (1 - film.g) : 0.03, envMapIntensity: 2.2,
+      transparent: true, opacity: (edge ? 0.85 : film ? 0.2 + 0.72 * film.w : 0.42) * (ghost ? 0.6 : 1), depthWrite: edge })));
     return m;
   };
   const stressMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.05 }), stressShard = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.05 });
@@ -261,21 +279,21 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // ---------- part meshes ----------
   // Loads: a box with eased edges or a cylinder, each face carrying its map at true scale (or stretched to fit, for maps drawn for one face).
   const solidGeo = new Map<string, THREE.BufferGeometry>();
-  const kits = createKitView(THREE, { aniso, ready: (name) => arrived(name), light: light.give });
+  const kits = createKitView(THREE, { aniso, ready: (name) => arrived(name), light: light.give, coats });
   // Until a model has arrived the bodies the physics knows stand in for it.
   const plainKit = (ghost: boolean) => plain(0xb9bcc0, ghost, false, 'kit');
   function standIn(kind: string, dims: Vec3): THREE.BufferGeometry {
     const key = `stand|${kind}|${dims.join('|')}`; let g = solidGeo.get(key); if (g) return g; const S = PIECES[kind], k = dims.map((d, i) => d / S.dims[i]), pos: number[] = []; for (const p of S.pieces) for (const [v, f] of p.h) for (const q of f) for (let i = 1; i + 1 < q.length; i++) for (const a of [q[0], q[i], q[i + 1]]) pos.push(v[3 * a] * k[0], v[3 * a + 1] * k[1], v[3 * a + 2] * k[2]);
     g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); solidGeo.set(key, g); return g;
   }
-  function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false): { geo: THREE.BufferGeometry; mats: THREE.Material[]; kit?: KitGeo } {
-    if (PIECES[kind] || LOOKS[kind]) { const g = kits.geometry(kind, dims); if (g) return { geo: g.geo, mats: kits.materials(g.mats, ghost), kit: g }; if (PIECES[kind]) return { geo: standIn(kind, dims), mats: [plainKit(ghost)] }; }      // (until its model is here a plain load is drawn as its box)
+  function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false, worn?: Coats, ck = ''): { geo: THREE.BufferGeometry; mats: THREE.Material[]; kit?: KitGeo } {
+    if (PIECES[kind] || LOOKS[kind]) { const g = kits.geometry(kind, dims, undefined, worn, ck); if (g) return { geo: g.geo, mats: kits.materials(g.mats, ghost), kit: g }; if (PIECES[kind]) return { geo: standIn(kind, dims), mats: [plainKit(ghost)] }; }      // (until its model is here a plain load is drawn as its box)
     const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
     const names = K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
     const bare = (n: string) => n.replace(/[!^]/g, '');
-    const mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, ghost }));
-    const key = `${kind}|${dims.join('|')}|${broken ? 1 : 0}`;
-    let geo = solidGeo.get(key);
+    const mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, ghost, coat: worn?.face }));
+    const bonded = quality === 'max' && !broken && K.shape !== 'cyl' && !!BONDS[bare(names[4])], key = `${kind}|${dims.join('|')}|${broken ? 1 : 0}|${bonded ? 1 : 0}`;
+    let geo = solidGeo.get(key); if (!geo && bonded) solidGeo.set(key, (geo = masonry(dims, names)));
     if (!geo) {
       const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 }, fit = (n: string) => n.endsWith('!'), turned = (n: string) => n.endsWith('^');     // ^: a wall map, drawn with x running up
       if (K.shape === 'cyl') {
@@ -304,24 +322,39 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     return { geo, mats };
   }
 
+  // A wall in Max: its four sides laid brick by brick (or block by block) in front of their mortar, its top and foot flat.
+  function masonry(dims: Vec3, names: string[]): THREE.BufferGeometry {
+    const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[][] = [[], [], [], [], [], []], [X, Y, Z] = dims, size = (n: string) => TEXTURES[n.replace(/[!^]/g, '')] ?? { w: 1, h: 1 };
+    const quad = (m: number, c: number[][], n: number[][], t: number[][]) => { const i = pos.length / 3; c.forEach((p, k) => { pos.push(...p); nor.push(...n[k]); uv.push(...t[k]); }); idx[m].push(i, i + 1, i + 2, i, i + 2, i + 3); };
+    for (const m of [0, 1, 4, 5]) {
+      const b = BONDS[names[m].replace(/[!^]/g, '')], t = size(names[m]), W = m < 2 ? Z : X, D = (m < 2 ? X : Z) / 2, s = m % 2 ? -1 : 1, turn = (m < 2 ? -1 : 1) * s;       // (seen from in front, along the wall runs +x at the front and -x at the back)
+      const at = (a: number, v: number, h: number) => (m < 2 ? [s * (D - b.d + h), v - Y / 2, a - W / 2] : [a - W / 2, v - Y / 2, s * (D - b.d + h)]), dir = (a: number, v: number, h: number) => (m < 2 ? [s * h, v, a] : [a, v, s * h]), order = turn > 0 ? [0, 1, 2, 3] : [0, 3, 2, 1];
+      const face = (c: number[][], n: number[][]) => quad(m, order.map((i) => at(c[i][0], c[i][1], c[i][2])), order.map((i) => dir(n[i][0], n[i][1], n[i][2])), order.map((i) => [c[i][1] / t.w, c[i][0] / t.h]));
+      face([[b.d, 0, 0], [W - b.d, 0, 0], [W - b.d, Y, 0], [b.d, Y, 0]], [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]]); laid(b, 0, W, 0, Y, m > 3 ? 'eased' : 'open', face);
+    }
+    for (const s of [1, -1]) { const t = size(names[2]), e = 0.0013, x = X / 2 - e, z = Z / 2 - e, c = [[-x, z], [x, z], [x, -z], [-x, -z]]; quad(s > 0 ? 2 : 3, (s > 0 ? c : c.slice().reverse()).map(([a, b]) => [a, s * Y / 2, b]), c.map(() => [0, s, 0]), (s > 0 ? c : c.slice().reverse()).map(([a, b]) => [(a + X / 2) / t.w, (b + Z / 2) / t.h])); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx.flat()); let n = 0; idx.forEach((l, m) => { if (l.length) g.addGroup(n, l.length, m); n += l.length; }); return g;
+  }
+
   // How each kind of member is skinned: which material each surface gets and how the maps (laid out in metres) land on it.
   // Material slots: 0 the long surfaces, 1 the cut ends, 2 the narrow edges of a sheet, 3 the underside of a sheet.
   type UV = [number, number];
   type Edge = { m: number; uv(p: number[], run: number, x: number): UV };
   interface Look { name: string; mats: THREE.Material[]; ghost: THREE.Material[]; shards: THREE.Material[]; edge(a: number[], b: number[], perimeter: number): Edge; cap: { m: number; uv(p: number[]): UV } }
-  const looks = new Map<MemberKind, Look>();
+  const looks = new Map<string, Look>();
   const railhead = (ghost: boolean, own: string) => { const key = `railhead|${ghost ? 1 : 0}|${own}`; let m = matCache.get(key); if (!m) matCache.set(key, (m = new THREE.MeshStandardMaterial({ color: 0xc3c7cc, metalness: 1, roughness: 0.2, envMapIntensity: 1.25, transparent: ghost, opacity: ghost ? 0.5 : 1, shadowSide: THREE.DoubleSide }))); return m; };
-  function lookOf(kind: MemberKind): Look {
-    let look = looks.get(kind);
+  function lookOf(kind: MemberKind, worn?: Coats, ck = ''): Look {
+    let look = looks.get(`${kind}|${ck}`);
     if (look) return look;
     const sk = KINDS[kind].skin, around = sk.panel || sk.paper ? 'true' : sk.around ?? 'mirror', mirror = around === 'mirror';
     const size = (n: string) => TEXTURES[n] ?? { w: 1, h: 1 };
     const make = (ghost: boolean, own = ''): THREE.Material[] => {
-      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3, own), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86, own); return [pane, rim, rim, pane, rim]; }
-      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint, own });
-      const cap = typeof sk.cap === 'number' ? plain(sk.cap, ghost, true, own) : pbr(sk.cap, { relief: sk.relief, ghost, own });
-      const edge = sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint, own }) : face;
-      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost, own }) : face, kind === 'rail' ? railhead(ghost, own) : kind === 'scaffold_board' ? pbr('galv', { ghost, own, shine: 1.2 }) : face];
+      if (sk.glass) { const pane = glassMat(ghost, false, sk.tint ?? 0x9fd2c3, own, worn?.glass), rim = glassMat(ghost, true, typeof sk.cap === 'number' ? sk.cap : 0x4f9c86, own); return [pane, rim, rim, pane, rim]; }
+      const on = worn?.face, whole = !sk.panel?.back, end = on && (on.k === 'stain' || on.k === 'oil') ? { ...on, c: new THREE.Color(on.c).multiplyScalar(0.55).getHex() } : on;        // (end grain drinks more)
+      const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint, own, coat: on });
+      const cap = typeof sk.cap === 'number' ? (on && whole ? pbr(`#${sk.cap.toString(16).padStart(6, '0')}`, { ghost, own, coat: on }) : plain(sk.cap, ghost, true, own)) : pbr(sk.cap, { relief: sk.relief, ghost, own, coat: whole ? end : undefined });
+      const edge = kind === 'plinth' ? pbr('mortar', { ghost, own }) : sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint, own, coat: whole || sk.panel.edge === sk.face ? on : undefined }) : face;
+      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost, own, coat: worn?.back }) : face, kind === 'rail' ? railhead(ghost, own) : kind === 'scaffold_board' ? pbr('galv', { ghost, own, shine: 1.2 }) : kind === 'plinth' ? pbr('precast', { ghost, own, relief: 1.2, coat: worn?.trim }) : kind === 'ridge_clay' ? pbr('mortar', { ghost, own }) : face];
     };
     const f = size(sk.face), c = typeof sk.cap === 'string' ? size(sk.cap) : { w: 1, h: 1 }, at = sk.capAt ?? [0, 0], v0 = sk.v0 ?? 0;
     let edge: Look['edge'];
@@ -332,12 +365,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       edge = (a, b) => Math.abs(b[1] - a[1]) > 0.1 || (kind === 'wall_clad' && a[0] > 0.02 && b[0] > 0.02)      // the gaps between the boards belong to the cladding
         ? (a[0] < 0 && sk.panel!.back ? { m: 3, uv: (p, _r, x) => [x / bk.w, p[1] / bk.h + 0.5] } : { m: 0, uv: (p, _r, x) => [x / f.w, p[1] / f.h + 0.5] })
         : { m: 2, uv: (p, _r, x) => [x / e.w, p[0] / e.h + 0.5] };
+    } else if (kind === 'plinth') {                          // brick in front, a stone capping over it, mortar behind
+      const foot = Math.min(...KINDS.plinth.section.outer.map((p) => p[0])), face = Math.max(...KINDS.plinth.section.outer.filter((p) => p[0] < foot + 0.01).map((p) => p[1]));
+      edge = (a, b) => (a[1] > face - 0.008 && b[1] > face - 0.008 && a[1] < face + 0.004 && b[1] < face + 0.004 && Math.abs(a[0] - b[0]) > 0.1 ? { m: 0, uv: (p, _r, x) => [(p[0] - foot) / f.w, x / f.h] } : Math.max(a[0], b[0]) > foot + 0.226 || (Math.min(a[0], b[0]) > foot + 0.22 && a[1] > 0) ? { m: 4, uv: (_p, run, x) => [x / TEXTURES.precast.w, run / TEXTURES.precast.h] } : { m: 2, uv: (_p, run, x) => [x / TEXTURES.mortar.w, run / TEXTURES.mortar.h] });
     } else if (around === 'true') edge = () => ({ m: 0, uv: (_p, run, x) => [x / f.w, (run + v0) / f.h] });
     else if (around === 'fit') edge = (_a, _b, P) => ({ m: 0, uv: (_p, run, x) => [x / f.w, run / P] });
     else if (kind === 'rail') { const top = Math.max(...KINDS.rail.section.outer.map((p) => p[0])); edge = (a, b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: a[0] > top - 0.0042 && b[0] > top - 0.0042 ? 4 : 0, uv: (_p, run, x) => [x / f.w, run * k] }; }; }     // where the wheels run it is worn bright
     else edge = (_a, _b, P) => { const k = 2 * Math.max(1, Math.round(P / (2 * f.h))) / P; return { m: 0, uv: (_p, run, x) => [x / f.w, run * k] }; };   // whole mirror periods round the profile: no seam anywhere
-    look = { name: sk.face, mats: make(false), ghost: make(true), shards: make(false, 'shard'), edge, cap: { m: 1, uv: (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
-    looks.set(kind, look);
+    look = { name: sk.face, mats: make(false), ghost: make(true), shards: make(false, 'shard'), edge, cap: { m: 1, uv: kind === 'plinth' ? (p) => [(p[0] + 0.1414) / f.w, (p[1] + 0.03) / f.h] : (p) => [(p[1] - at[0]) / c.w + 0.5, (p[0] - at[1]) / c.h + 0.5] } };
+    looks.set(`${kind}|${ck}`, look);
     return look;
   }
 
@@ -365,18 +401,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   interface Outfit extends Dress { mats: THREE.Material[]; way: Way }
   const outfits = new Map<string, Outfit>();
   function outfitOf(w: Whole): Outfit {
-    const key = `${w.kind}|${w.dims.map((d) => d.toFixed(4)).join('|')}|${w.uo.toFixed(4)}|${w.scale.join('|')}`; let f = outfits.get(key); if (f) return f;
+    const key = `${w.kind}|${w.dims.map((d) => d.toFixed(4)).join('|')}|${w.uo.toFixed(4)}|${w.scale.join('|')}|${w.ck ?? ''}`; let f = outfits.get(key); if (f) return f;
     const mk = matKey.get(w.mat) ?? '', way = (RULES[mk]?.way ?? 'grain') as Way, own = 'shard'; let mats: THREE.Material[], skin: Dress['skin'];
     if (isSolidKind(w.kind)) {
       const K = SOLIDS[w.kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number }, names = K.shape === 'cyl' ? [sk.top, sk.top, sk.side ?? sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top], bare = (n: string) => n.replace(/[!^]/g, ''), dims = w.dims;
-      mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, own })); const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 };
+      mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, own, coat: w.coats?.face })); const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 };
       skin = K.shape === 'cyl' ? (tag, p) => { const r = dims[0] / 2; if (tag < 2) { const t = size(names[0]); return { m: 0, uv: [p[0] / t.w, p[2] / t.h] }; } const n = names[2], t = size(n), a = Math.atan2(p[0], p[2]) / (2 * Math.PI) + 0.5, l = Math.hypot(p[0], p[2]) || 1; return { m: 2, uv: n.endsWith('!') ? [a, p[1] / dims[1] + 0.5] : [a * 2 * Math.PI * r / t.w, (p[1] + dims[1] / 2) / t.h], n: [p[0] / l, 0, p[2] / l] }; }
         : (face, p) => { const a = face < 2 ? p[2] : p[0], b = face === 2 || face === 3 ? p[2] : p[1], da = face < 2 ? dims[2] : dims[0], db = face === 2 || face === 3 ? dims[2] : dims[1], n = names[face], t = size(n); return { m: face, uv: n.endsWith('!') ? [a / da + 0.5, b / db + 0.5] : n.endsWith('^') ? [(b + db / 2) / t.w, (a + da / 2) / t.h] : [(a + da / 2) / t.w + face * 0.37, (b + db / 2) / t.h + face * 0.23] }; };
     } else {
-      const kind = w.kind as MemberKind, style = lookOf(kind), sec = scaleSection(MEMBERS[kind].section, w.scale[0], w.scale[1]), [sy, sz] = w.scale, hull = sec.hull, outer = sec.outer; mats = style.shards;
-      const runs = [0]; for (let j = 0; j < outer.length; j++) { const a = outer[j], b = outer[(j + 1) % outer.length]; runs.push(runs[j] + Math.hypot((b[0] - a[0]) / sy, (b[1] - a[1]) / sz)); } const P = runs[outer.length];
+      const kind = w.kind as MemberKind, style = lookOf(kind, w.coats, w.ck), sec = scaleSection(MEMBERS[kind].section, w.scale[0], w.scale[1]), [sy, sz] = w.scale, hull = sec.hull, outer = sec.outer; mats = style.shards;
+      const runs = [0]; for (let j = 0; j < outer.length; j++) { const a = outer[j], b = outer[(j + 1) % outer.length]; runs.push(runs[j] + Math.hypot((b[0] - a[0]) / sy, (b[1] - a[1]) / sz)); } const P = runs[outer.length], lay = trueLay(kind, sz);
       skin = (tag, p) => {
-        const x = w.uo + p[0] + w.L / 2, raw = [p[1] / sy, p[2] / sz]; if (tag < 2) return { m: style.cap.m, uv: style.cap.uv(raw) };
+        const x = w.uo + p[0] + w.L / 2, raw = [p[1] / sy, lay(p[2])]; if (tag < 2) return { m: style.cap.m, uv: style.cap.uv(raw) };
         const i = Math.min(hull.length - 1, tag - 2), a = hull[i], b = hull[(i + 1) % hull.length], ua = [a[0] / sy, a[1] / sz], ub = [b[0] / sy, b[1] / sz], e = style.edge(ua, ub, P); let run = 0, best = Infinity;
         for (let j = 0; j < outer.length; j++) { const c = outer[j], d = outer[(j + 1) % outer.length], ex = d[0] - c[0], ey = d[1] - c[1], l2 = ex * ex + ey * ey || 1, t = Math.max(0, Math.min(1, ((p[1] - c[0]) * ex + (p[2] - c[1]) * ey) / l2)), q = Math.hypot(p[1] - c[0] - t * ex, p[2] - c[1] - t * ey); if (q < best - 1e-7) { best = q; run = runs[j] + t * (runs[j + 1] - runs[j]); } }
         return { m: e.m, uv: e.uv(raw, run, x) };
@@ -456,9 +492,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // A member is its cross-section swept along its length; each station's ring of vertices is moved every frame to show the bend.
+  // Sheets and panels are cut to width: whatever is drawn on them keeps its size, starting from one edge. (A profile is drawn out: its map goes with it.)
+  const trueLay = (kind: MemberKind, sz: number) => { const sk = KINDS[kind].skin, hz = MEMBERS[kind].section.box[3]; return sk.panel && kind !== 'wall_clad' ? (z: number) => z + hz * sz - hz : (z: number) => z / sz; };
   function buildMember(o: Member, every = quality === 'max' ? 1 : 2) {
     const style = lookOf(o.kind), form = every === 1 && !(o.kind === 'rebar' && sim.objects.filter((q) => q.kind === 'rebar').length > 12) ? FORMS[o.kind] : undefined, loops = [form?.outline ? form.outline(o.sec.outer as [number, number][], o.scale) : o.sec.outer, ...o.sec.holes], vf: number[] = [];
-    const [sy, sz] = o.scale, raw = (p: number[]) => [p[0] / sy, p[1] / sz];        // maps are laid on the profile as designed, then stretch with it
+    const [sy, sz] = o.scale, lay = trueLay(o.kind, sz), raw = (p: number[]) => [p[0] / sy, lay(p[1])];        // maps are laid on the profile as designed, then stretch with it; sheets carry theirs at its own scale
     const pos: number[] = [], nor: number[] = [], uv: number[] = [], vk: number[] = [], bx: number[] = [], by: number[] = [], bz: number[] = [];
     const idx: number[][] = [[], [], [], [], []];
     const push = (k: number, y: number, z: number, nx: number, ny: number, nz: number, t: UV, x = 0, f = 0) => { vf.push(f); pos.push(o.xs[k] + x, y, z); nor.push(nx, ny, nz); uv.push(t[0], t[1]); vk.push(k); bx.push(x); by.push(y); bz.push(z); return pos.length / 3 - 1; };
@@ -507,6 +545,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       }
     }
     if (form?.bands) banded(loops[0]);
+    if (form?.bed && o.fullL > 1.2) for (const s of [-1, 1]) for (let i = 1; i < form.bed.length; i++) {
+      const [z0, y0] = form.bed[i - 1], [z1, y1] = form.bed[i], l = Math.hypot(z1 - z0, y1 - y0), ny = (z1 - z0) / l, nz = s * (y0 - y1) / l, M = TEXTURES.mortar; let prev = -1;
+      for (let k = from; k <= to; k += every) { const X = o.uo + o.xs[k] + o.L / 2, a = push(k, y0 * sy, s * z0 * sz, 0, ny, nz, [X / M.w, y0 / M.h]); push(k, y1 * sy, s * z1 * sz, 0, ny, nz, [X / M.w, y1 / M.h]); if (prev >= 0) idx[4].push(...(s > 0 ? [prev, prev + 1, a, prev + 1, a + 1, a] : [prev, a, prev + 1, prev + 1, a, a + 1])); prev = a; }
+    }
+    if (form?.bond) {                                        // brick by brick: up a panel, or along a wall
+      const a = X0 + o.xs[from], b = X0 + o.xs[to], put = (X: number, y: number, z: number, n: number[], t: UV) => { const x = X - X0, s = (x - o.xs[0]) / dx, k = Math.min(NS - 1, Math.max(0, Math.floor(s))), f = s - k; push(k, y, z, n[0], n[1], n[2], t, f * dx, f); }, close = (m: number, i0: number) => idx[m].push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
+      if (form.along) { const y0 = Math.min(...loops[0].map((p) => p[0])), z0 = Math.max(...loops[0].filter((p) => p[0] < y0 + 0.01).map((p) => p[1])), t = TEXTURES[form.bond]; laid(BONDS[form.bond], a, b, 0, form.along * sy, 'square', (c, n) => { const i0 = pos.length / 3; c.forEach(([u, v, h], i) => put(u, y0 + v, z0 + h, n[i], [v / sy / t.w, u / t.h])); close(0, i0); }); }
+      else { const y0 = Math.max(...loops[0].map((p) => p[0])), hz = o.sec.box[3], st = style.edge(raw([y0, -hz]), raw([y0, hz]), 1); laid(BONDS[form.bond], 0, 2 * hz, a, b, 'square', (c, n) => { const i0 = pos.length / 3; c.forEach(([u, v, h], i) => put(v, y0 + h, u - hz, [n[i][1], n[i][2], n[i][0]], st.uv(raw([y0, u - hz]), 0, v))); close(st.m, i0); }); }
+    }
     for (const pts of loops) {
       const E = pts.length, own = pts === loops[0] && !!(form?.out || form?.lift); if (own) shaped(pts);
       const en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz); return [dz / l, -dy / l]; });   // outward normal of each edge
@@ -611,6 +658,22 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (mode === (v.shade ?? '')) return; v.shade = mode; const c = mode === '' ? WHITE : viewMode === 'util' ? ramp(o.maxUtil) : viewMode === 'tension' ? diverge(-o.maxUtil) : tmpC.setScalar(1 - 0.93 * Math.min(1, o.fire!.char / 0.004)); for (const s of v.slots!) s.pool.mesh.setColorAt(s.at, c);
   }
   const views = new Map<number, PartView>();
+  // ---------- painting ----------
+  // The surfaces of a part that can be given a finish of their own: both sides of a wall, or everything a model is made of.
+  const called = (id: string) => { const w = id.replace(/_[a-z]$/, '').split('_'), s = (w.length === 2 && /^(grey|oat|sand|navy|green|mustard|white|blue|black|red|cream|rust|sky|wine|raw|dark|light|wet|smoked|frost|mill|yellow|orange|silver|brown|pale)$/.test(w[1]) ? w.reverse() : w).join(' ').replace(/^char\b/, 'dark').replace(/^dark$/, 'dark metal'); return s[0].toUpperCase() + s.slice(1); };
+  const NAMES: Record<Stuff, string> = { wood: 'Wood', metal: 'Metal', masonry: 'Stone', tile: 'Clay', cloth: 'Fabric', plastic: 'Plastic', glass: 'Glass' };
+  function surfacesOf(kind: PartKind): Surface[] {
+    if (PIECES[kind] || LOOKS[kind]) { const l = kits.skins(kind).filter((s) => s.share > 0.004), many = new Map<Stuff, number>(); return l.map(({ id, stuff, share }) => { const n = (many.get(stuff) ?? 0) + 1; many.set(stuff, n); const one = l.filter((q) => q.stuff === stuff).length === 1; return { id, stuff, share, label: one ? NAMES[stuff] : called(id) }; }); }
+    if (isSolidKind(kind)) { const sk = SOLIDS[kind].skin as { top: string; side?: string }; return [{ id: 'face', label: 'Surface', stuff: stuffOf((sk.side ?? sk.top).replace(/[!^]/g, '')), share: 1 }]; }
+    const sk = KINDS[kind].skin; if (sk.glass) return [{ id: 'glass', label: 'Glass', stuff: 'glass', share: 1 }]; if (kind === 'plinth') return [{ id: 'face', label: 'Bricks', stuff: 'masonry', share: 0.8 }, { id: 'trim', label: 'Stone cap', stuff: 'masonry', share: 0.2 }];
+    if (kind === 'gable') return [{ id: 'face', label: 'Render', stuff: 'masonry', share: 1 }];
+    return sk.panel?.back && sk.panel.back !== sk.face ? [{ id: 'face', label: kind === 'roof_panel' ? 'Top' : 'Outside', stuff: stuffOf(sk.face), share: 0.5 }, { id: 'back', label: kind === 'roof_panel' ? 'Underside' : 'Inside', stuff: stuffOf(sk.panel.back), share: 0.5 }] : [{ id: 'face', label: 'Surface', stuff: stuffOf(sk.face), share: 1 }];
+  }
+  function paintPart(o: Part, id: string, c: Coat | null) {
+    const was = isChunk(o) ? o.from : o, all: Coats = { ...was.coats }; if (c) all[id] = c; else if (id === '*') for (const k of Object.keys(all)) delete all[k]; else delete all[id]; const ck = coatsKey(all) || undefined, now = ck ? all : undefined;
+    if (isChunk(o)) { const f = { ...o.from, coats: now, ck }; for (const q of sim.objects) if (isChunk(q) && q.from === was) { q.from = f; const v = views.get(q.id); if (v) lose(v, q.id); } return; }
+    o.coats = now; o.ck = ck; const v = views.get(o.id); if (v?.burnt) { v.burnt.forEach((m) => m.dispose()); v.burnt = undefined; }
+  }
   // The shadow of a detailed model is thrown by its light version: the same outline for a tenth of the work, all in one go.
   const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.DoubleSide });
   // The sun shines through glass: the panes of a model leave no shadow.
@@ -625,17 +688,42 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // a model has come in, or a better version of it: what was drawn without it is drawn again
   function arrived(name: string) { views.forEach((v, id) => { if (v.home && isChunk(v.o) && v.o.from.kind === name) lose(v, id); }); }
   let viewMode: ViewMode = 'material', pinsOn = true;
+  // The brush. What it is over is found on the picture itself, not on the simpler bodies of the physics: between two slats of a bench it is over whatever shows there.
+  let brush: { coats: Partial<Record<Stuff, Coat | null>>; reach: Reach } | null = null, over: { o: Part; s: Surface } | null = null, press: { x: number; y: number } | null = null, looked = 0;
+  let coated: { list: [Part, string][]; stuff: Stuff } | null = null, clicks = 0; const strokes: { o: Part; coats?: Coats }[][] = [], swatches = createSwatches(THREE, renderer, { scene, exposure: () => renderer.toneMappingExposure, material: (map, coat) => pbr(map, { coat: coat ?? undefined }), loading: () => Array.from(texCache.values()).some((e) => !e.ready) });
+  const wearsNow = (o: Part) => (isChunk(o) ? o.from.coats : o.coats), mapFor = (kind: PartKind, id: string) => { if (PIECES[kind] || LOOKS[kind]) return mapOf(id); if (isSolidKind(kind)) { const sk = SOLIDS[kind].skin as { top: string; side?: string }, n = (sk.side ?? sk.top).replace(/[!^]/g, ''); return n[0] === '#' ? 'satin' : n; } if (kind === 'gable') return 'render'; const sk = KINDS[kind].skin, n = id === 'back' ? sk.panel?.back ?? sk.face : id === 'trim' ? 'precast' : sk.face; return n[0] === '#' ? 'satin' : n; };
+  function surfaceAt(e: { clientX: number; clientY: number }): { o: Part; s: Surface } | null {
+    const [from, dir] = screenRay(e), hit = sim.raycast(from, dir), all: THREE.Object3D[] = [], of = new Map<THREE.Object3D, Part>(); views.forEach((v) => { if (!v.slots && !v.o.car) { all.push(v.mesh); of.set(v.mesh, v.o); } });
+    const q = rc.intersectObjects(all, false)[0], near = hit?.obj ? Math.hypot(hit.point[0] - from[0], hit.point[1] - from[1], hit.point[2] - from[2]) : Infinity;
+    if (!q || (hit?.obj && isChunk(hit.obj) && views.get(hit.obj.id)?.slots && near < q.distance - 0.02)) { const o = hit?.obj; if (!o || !isChunk(o) || o.from.kit) return null; const s = surfacesOf(o.kind)[0]; return s ? { o, s } : null; }
+    const o = of.get(q.object)!, list = surfacesOf(o.kind); let id = 'face';
+    if (PIECES[o.kind] || LOOKS[o.kind]) { const runs = isChunk(o) ? null : kits.geometry(o.kind, (o as Block).dims, undefined, o.coats, o.ck)?.runs, at = 3 * (q.faceIndex ?? 0); id = runs?.find((r) => at >= r.start && at < r.start + r.count)?.fin ?? list[0]?.id ?? ''; }
+    else if (isMember(o)) { const m = q.face?.materialIndex ?? 0; id = KINDS[o.kind].skin.glass ? 'glass' : m === 3 && list.some((x) => x.id === 'back') ? 'back' : m === 4 && list.some((x) => x.id === 'trim') ? 'trim' : 'face'; }
+    const s = list.find((x) => x.id === id); return s ? { o, s } : null;
+  }
+  // which way the flat of a part faces, and how far out that is
+  const flatOf = (o: Part): [Vec3, number] => { const h = o.half, k = h[0] <= h[1] && h[0] <= h[2] ? 0 : h[1] <= h[2] ? 1 : 2, n = qrot(o.wr, [k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0]); return [n, n[0] * o.wp[0] + n[1] * o.wp[1] + n[2] * o.wp[2]]; };
+  function reached(o: Part, s: Surface, reach: Reach): [Part, string][] {
+    if (reach === 'piece' || isChunk(o)) return [[o, s.id]]; const same = (q: Part) => !isChunk(q) && (o.lot !== undefined ? q.lot === o.lot : q.lot === undefined);
+    const map = mapFor(o.kind, s.id), kit = !!(PIECES[o.kind] || LOOKS[o.kind]), [n, d] = flatOf(o), level = (q: Part) => { if (q === o) return true; const [m, e] = flatOf(q), c = m[0] * n[0] + m[1] * n[1] + m[2] * n[2]; return Math.abs(c) > 0.995 && Math.abs(e * Math.sign(c) - d) < 0.04; };
+    return sim.objects.filter((q) => q === o || (same(q) && (reach === 'all' || (level(q) && (!kit || q.kind === o.kind))))).flatMap((q) => surfacesOf(q.kind).filter((x) => (kit ? x.id === s.id : x.stuff === s.stuff && mapFor(q.kind, x.id) === map && !(PIECES[q.kind] || LOOKS[q.kind]))).map((x): [Part, string] => [q, x.id]));
+  }
+  function stroke(o: Part, s: Surface) {
+    if (!brush) return; const c = brush.coats[s.stuff]; if (c === undefined) return; const list = reached(o, s, brush.reach), had = new Map<Part, Coats | undefined>(); for (const [q] of list) if (!had.has(q)) had.set(q, wearsNow(q)); strokes.push(Array.from(had, ([q, coats]) => ({ o: q, coats }))); if (strokes.length > 60) strokes.shift(); for (const [q, id] of list) paintPart(q, id, c); coated = c ? { list, stuff: s.stuff } : null; clicks++;
+  }
+  function repaint(o: Part, coats?: Coats) { const was = isChunk(o) ? o.from : o; for (const k of Object.keys(was.coats ?? {})) if (!coats?.[k]) paintPart(o, k, null); for (const k of Object.keys(coats ?? {})) paintPart(o, k, coats![k]); }
+  const aimOf = (a: typeof over): Aim | null => (a ? { part: a.o.label, surface: a.s.label, stuff: a.s.stuff, map: mapFor(a.o.kind, a.s.id), coat: wearsNow(a.o)?.[a.s.id] ?? null } : null);
   let selected: Part | null = null, hovered: Part | null = null;
   function makeView(o: Part): PartView {
     let v: PartView;
     if (isMember(o)) {
       const m = buildMember(o);
-      v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind).mats) };
+      v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind, o.coats, o.ck).mats) };
       v.mesh.frustumCulled = false;
     } else if (isChunk(o) && o.from.kit) {
       const g = kits.pieces(o), low = g && kits.quality === 'max' ? kits.pieces(o, 'low') : null; v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(g?.geo ?? new THREE.BoxGeometry(...o.dims).translate(...o.home), g ? (o.car || o.dent ? kits.livery(o.car ?? o.dent!, g.mats) : kits.materials(g.mats)) : [plainKit(false)]), home: o.home, own: g?.own ?? true }; v.mats = v.mesh.material as THREE.Material[]; if (low) casts(v, low.geo, low.own, low.mats); else if (g) sunThrough(v.mesh, g.mats);
     } else if (isChunk(o)) { const v2: PartView = { o, stress: stressMat, mesh: NOTHING, slots: buildChunk(o, false) }; if (!isHollow(o.from)) rough.push(v2); return v2; }
-    else { const l = solidLook(o.kind, o.dims, false); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
+    else { const l = solidLook(o.kind, o.dims, false, false, o.coats, o.ck); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
     v.mesh.castShadow = !v.caster; v.mesh.receiveShadow = true; const rig = isMember(o) ? null : o.car ?? o.dent; if (rig) { kits.hire(rig); v.rig = rig; v.mesh.customDepthMaterial = kits.depth(rig); v.mesh.frustumCulled = false; if (v.caster) { v.caster.customDepthMaterial = kits.depth(rig); v.caster.frustumCulled = false; } }
     scene.add(v.mesh);
     return v;
@@ -648,9 +736,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
       v.mesh.position.set(o.wp[0], o.wp[1], o.wp[2]); v.mesh.quaternion.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
       let mats: THREE.Material | THREE.Material[];
-      if (isMember(o)) mats = o.ghost ? lookOf(o.kind).ghost : lookOf(o.kind).mats; else if (isChunk(o)) mats = v.mats!;
+      if (isMember(o)) mats = lookOf(o.kind, o.coats, o.ck)[o.ghost ? 'ghost' : 'mats']; else if (isChunk(o)) mats = v.mats!;
       else {
-        const l = solidLook(o.kind, o.dims, o.ghost, o.broken); mats = l.mats; if (v.mesh.geometry !== l.geo) { v.mesh.geometry = l.geo; v.burnt?.forEach((m) => m.dispose()); v.burnt = undefined; }
+        const l = solidLook(o.kind, o.dims, o.ghost, o.broken, o.coats, o.ck); mats = l.mats; if (v.mesh.geometry !== l.geo) { v.mesh.geometry = l.geo; v.burnt?.forEach((m) => m.dispose()); v.burnt = undefined; }
         if (l.kit?.q === 'max') { const low = kits.geometry(o.kind, o.dims, 'low'); if (low) { casts(v, low.geo, false, low.mats); if (v.rig && v.caster) { v.caster.customDepthMaterial = kits.depth(v.rig); v.caster.frustumCulled = false; } } }
         else if (l.kit && !v.lets) { v.lets = true; sunThrough(v.mesh, l.kit.mats); }
         if (v.rig && l.kit) mats = kits.livery(v.rig, l.kit.mats);
@@ -786,7 +874,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   const onWheel = (e: WheelEvent) => { if (!dragging) return; e.preventDefault(); e.stopImmediatePropagation(); turn('yaw', e.deltaY > 0 ? -15 : 15); };
   const onDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0) return; if (brush) { press = { x: e.clientX, y: e.clientY }; return; }      // (with the brush out a drag still turns the view: only a click paints)
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
     e.stopImmediatePropagation();
@@ -812,7 +900,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     if (pending) return;
     if (dragging) { steer(e); const over = overPalette(e); if (!over) leftPanel = true; paletteState(over && leftPanel); return; }
-    if (e.target !== canvas) { hovered = null; return; }
+    if (e.target !== canvas) { hovered = null; if (brush && over) { over = null; opts.onAim?.(null); } return; }
+    if (brush) {
+      canvas.style.cursor = BRUSH; if (e.buttons || performance.now() - looked < 60) return; looked = performance.now(); const a = surfaceAt(e); hovered = a?.o ?? null; if (a?.o !== over?.o || a?.s.id !== over?.s.id) { over = a; opts.onAim?.(aimOf(a)); } return;
+    }
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     hovered = hit ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : '';
   };
@@ -822,7 +913,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     dragging = false; controls.enabled = true; canvas.style.cursor = ''; paletteState(false);
     if (sim.held && e && overPalette(e)) sim.remove(sim.held); else sim.release();
   };
-  const onUp = (e: PointerEvent) => endDrag(e), onCancel = () => endDrag(null);
+  const onUp = (e: PointerEvent) => { if (brush && press) { const p = press; press = null; if (e.target === canvas && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 6) { const a = surfaceAt(e); if (a) { stroke(a.o, a.s); over = a; opts.onAim?.({ ...aimOf(a)!, painted: clicks }); } } return; } endDrag(e); }, onCancel = () => { press = null; endDrag(null); };
+  const BRUSH = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M4 24c4 0 7-1 8-4 .8-2.4-1.800-4.600-4-3.600C5.500 17.500 6 21 4 24z" fill="#2f6fed" stroke="#fff" stroke-width="1.400"/><path d="M10.500 16.500 21.500 4.500a2.200 2.200 0 0 1 3.200 3L13 18.800z" fill="#20242a" stroke="#fff" stroke-width="1.400"/></svg>')}") 4 24, crosshair`;
   const onKey = (e: KeyboardEvent) => {
     const t = e.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -869,7 +961,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (isSolidKind(p.kind)) made.push(sim.addBlock(p.pos, p.quat, p.kind, p.scale));
       else made.push(sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L ?? KINDS[p.kind as MemberKind].L, null, 0, p.scale ? [p.scale[1], p.scale[2]] : undefined));
     }
-    sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); lots++; made.forEach((o) => { o.lot = lots; });
+    sim.assemble(made.filter((_, i) => !list[i].loose), undefined, made.filter((_, i) => list[i].founded)); lots++; made.forEach((o, i) => { o.lot = lots; const c = list[i].coats; if (c) { o.coats = c; o.ck = coatsKey(c); } });
     return made;
   }
   // a prebuilt assembly dragged out of the panel: built where the cursor is and carried like a single part
@@ -1025,7 +1117,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function setDetail(d: Detail) {
     if (d === quality) return; quality = d; settle();
     // everything is drawn afresh from the other models, and the maps are changed under the materials that use them
-    views.forEach((v, id) => { if (!v.slots) lose(v, id); }); kits.shed();
+    views.forEach((v, id) => { if (!v.slots) lose(v, id); }); kits.shed(); looks.clear(); outfits.clear();
     texCache.forEach((e) => { if (TEXTURES[e.name]?.max) loader.load(mapUrl(e.name, e.map), (n) => { if (!alive || quality !== d) return; e.t.dispose(); e.t.image = n.image; e.t.needsUpdate = true; }); });
   }
   // Max on a machine that cannot keep up with it goes over to Low by itself, once, unless the visitor has said which one it is to be. What counts is the time the drawing takes: the physics is the same in both.
@@ -1092,11 +1184,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // The scene as it stood when a simulation was started, so that Reset can put it back: every part, where it was and what
   // state it was in, and every fixing.
-  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; lot?: number; broken?: boolean; piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null] }[]; links: { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number }[] }
+  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; lot?: number; coats?: Coats; ck?: string; broken?: boolean; piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null] }[]; links: { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number }[] }
   let saved: Saved | null = null;
   function save(): Saved {
     const index = new Map<Part, number>();
-    const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot };
+    const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot, coats: o.coats, ck: o.ck };
       return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken }; });
     const links = sim.links.map((l) => { const q = l.a.body.rotation(); qa.set(q.x, q.y, q.z, q.w); const n = new THREE.Vector3(...l.na).applyQuaternion(qa), t = new THREE.Vector3(...l.ta).applyQuaternion(qa);
       return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: [n.x, n.y, n.z] as Vec3, t: [t.x, t.y, t.z] as Vec3, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap }; });
@@ -1109,7 +1201,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       if (p.piece) { const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat); c.k = { ...p.k }; return c as Part; }
       if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b as Part; }
       const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; if (p.ends) m.ends = p.ends; return m as Part;
-    }); made.forEach((o, i) => { o.lot = s.parts[i].lot; });
+    }); made.forEach((o, i) => { const p = s.parts[i]; o.lot = p.lot; o.coats = p.coats; o.ck = p.ck; });
     for (const l of s.links) { const k = sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len, l.t, l.wide); k.Tcap = l.T; k.Vcap = l.V; }
   }
   function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
@@ -1178,13 +1270,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     if (post) post();
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
-    if (effects.plain()) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air());
+    if (effects.plain()) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air()); swatches.work();
     renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { kinds: KINDS, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1194,6 +1286,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
+    brush: (b, again) => { const was = !!brush; brush = b; if (b && again && coated?.stuff === again) for (const [o, id] of coated.list) if (sim.objects.includes(o)) paintPart(o, id, b.coats[again] ?? null); if (!b) { coated = null; over = null; press = null; canvas.style.cursor = ''; if (was) opts.onAim?.(null); } },
+    unpaint: () => { coated = null; const s = strokes.pop(); if (!s) return false; for (const { o, coats } of s) if (sim.objects.includes(o)) repaint(o, coats); return true; },
+    swatch: (map, stuff, coat) => swatches.ask(map, stuff, coat),
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
@@ -1207,7 +1302,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };

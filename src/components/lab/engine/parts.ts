@@ -1,7 +1,7 @@
 // The 3D Lab's catalogue: every material, cross-section and part, as plain data.
 //
 // Nothing here runs: sim.ts reads it for the physics, view.ts for the drawing and
-// Lab.tsx for the parts list. The file imports nothing, so it also loads headless
+// Lab.tsx for the parts list. The file imports nothing but types, so it also loads headless
 // under Node for the tests (tools/lab/tests).
 //
 // Adding a part:
@@ -11,6 +11,7 @@
 // Stress, tension points, deflection, buckling, yielding, fracture, carrying and
 // rotation all come from the shared engine code.
 
+import type { Coats } from './coat.ts';
 export interface Material {
   name: string;
   E: number;            // Young's modulus, Pa
@@ -618,6 +619,18 @@ export const SECTIONS: Record<string, Section> = {
     pieces: [["box",-0.0581262,-1.05888e-17,0.00475,0.132],["poly",[[-0.062126,-0.134],[-0.054126,-0.126],[0.095874,-0.258],[0.087874,-0.266]]],["poly",[[-0.062126,0.134],[-0.054126,0.126],[0.095874,0.258],[0.087874,0.266]]],["box",0.0918738,-0.2785,0.00475,0.0165],["box",0.0918738,0.2785,0.00475,0.0165]],
     outer: [[0.074874,-0.29675],[0.096624,-0.29675],[0.096624,-0.259853],[-0.053376,-0.127853],[-0.053376,0.127853],[0.096624,0.259853],[0.096624,0.29675],[0.074874,0.29675],[0.074874,0.28725],[0.087124,0.28725],[0.087124,0.264147],[-0.062876,0.132147],[-0.062876,-0.132147],[0.087124,-0.264147],[0.087124,-0.28725],[0.074874,-0.28725]],
     holes: [] },
+  // 28 x 220 planed board for eaves and verges
+  barge: { A: 0.006151, Izz: 2.47379e-05, Iyy: 4.00865e-07, Iyz: 0, Imin: 4.00865e-07, Sz: 0.00022489, Sy: 2.86332e-05, Zz: 0.000337817, Zy: 4.30006e-05, Avy: 0.00410667, Avz: 0.00410667, hy: 0.11, hz: 0.014, box: [0.0,0.0,0.11,0.014], bd: [0.0,1.0],
+    hull: [[-0.11,-0.011],[-0.109598,-0.0125],[-0.1085,-0.013598],[-0.107,-0.014],[0.107,-0.014],[0.1085,-0.013598],[0.109598,-0.0125],[0.11,-0.011],[0.11,0.011],[0.109598,0.0125],[0.1085,0.013598],[0.107,0.014],[-0.107,0.014],[-0.1085,0.013598],[-0.109598,0.0125],[-0.11,0.011]],
+    pieces: [],
+    outer: [[0.107,-0.014],[0.1085,-0.013598],[0.109598,-0.0125],[0.11,-0.011],[0.11,0.011],[0.109598,0.0125],[0.1085,0.013598],[0.107,0.014],[-0.107,0.014],[-0.1085,0.013598],[-0.109598,0.0125],[-0.11,0.011],[-0.11,-0.011],[-0.109598,-0.0125],[-0.1085,-0.013598],[-0.107,-0.014]],
+    holes: [] },
+  // brick skirting, three courses under a sloping stone capping
+  plinth: { A: 0.013119, Izz: 8.49834e-05, Iyy: 2.65087e-06, Iyz: 9.83346e-07, Imin: 2.63913e-06, Sz: 0.000591497, Sy: 7.32594e-05, Zz: 0.000918671, Zy: 0.000159579, Avy: 0.008, Avz: 0.008, hy: 0.143675, hz: 0.0361848, box: [0.00117513,0.00618477,0.1425,0.03], bd: [0.011941,-0.999929],
+    hull: [[-0.141325,-0.023815],[0.143675,-0.023815],[0.116675,0.036185],[0.090675,0.036185],[-0.141325,0.022185]],
+    pieces: [["poly",[[0.143675,-0.023815],[0.116675,0.036185],[0.090675,0.036185],[0.083675,0.030185],[0.083675,0.022185],[-0.141325,0.022185],[-0.141325,-0.023815]]]],
+    outer: [[0.143675,-0.023815],[0.116675,0.036185],[0.090675,0.036185],[0.083675,0.030185],[0.083675,0.022185],[-0.141325,0.022185],[-0.141325,-0.023815]],
+    holes: [] },
   // half-battered kerb 125 x 255
   kerb: { A: 0.0302685, Izz: 0.00015871, Iyy: 3.65368e-05, Iyz: 7.62591e-06, Imin: 3.60626e-05, Sz: 0.00120185, Sy: 0.000559057, Zz: 0.00188898, Zy: 0.000907169, Avy: 0.02, Avz: 0.02, hy: 0.132056, hz: 0.0653543, box: [0.00455555,-0.00285427,0.1275,0.0625], bd: [0.0620575,-0.998073],
     hull: [[-0.122944,-0.065354],[0.002056,-0.065354],[0.120056,-0.043854],[0.128056,-0.036854],[0.132056,-0.024854],[0.132056,0.059646],[-0.122944,0.059646]],
@@ -641,7 +654,7 @@ export interface Skin {
   glass?: boolean;                        // see-through: `tint` is the colour of the pane
 }
 
-export interface MemberSpec { label: string; size: string; material: MaterialKey; L: number; section: Section; skin: Skin; clips?: number; fix?: FixingKey }   // clips: spacing of the brackets a run of it is fixed on, m; fix: what it is always fixed with, when that is not decided by what it is made of
+export interface MemberSpec { label: string; size: string; material: MaterialKey; L: number; section: Section; skin: Skin; clips?: number; fix?: FixingKey; coats?: Coats }   // coats: what it comes painted with; clips: spacing of the brackets a run of it is fixed on, m; fix: what it is always fixed with, when that is not decided by what it is made of
 
 const BARE_STEEL = 0xb4bac2, BARE_ALU = 0xd4d8dd, CUT_ZINC = 0xc3c8cc;
 const S = SECTIONS;
@@ -738,9 +751,9 @@ export const MEMBERS = {
   xps:           { label: 'Insulation board (XPS)',   size: '50 mm',   material: 'xps',       L: 2.4, section: S.xps,           skin: { face: 'foam', panel: { edge: 'foam' }, cap: 'foam', tint: 0x9cc7e6 } },
 
   // ---- building: wall and roof panels are cross-laminated timber with the finish on the outside face and bare timber inside
-  wall_render: { label: 'Wall panel, white render',  size: '140 mm', material: 'clt_render', L: 2.4, section: S.wall, skin: { face: 'render', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
-  wall_clad:   { label: 'Wall panel, timber-clad',   size: '140 mm', material: 'clt_clad', L: 2.4, section: S.wall, skin: { face: 'cladding', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
-  wall_brick:  { label: 'Wall panel, brick-faced',   size: '140 mm', material: 'clt_brick', L: 2.4, section: S.wall, skin: { face: 'brickwork', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  wall_render: { label: 'Wall panel, white render',  size: '140 mm', material: 'clt_render', L: 2.4, section: S.wall, skin: { face: 'render', panel: { edge: 'render', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  wall_clad:   { label: 'Wall panel, timber-clad',   size: '140 mm', material: 'clt_clad', L: 2.4, section: S.wall, skin: { face: 'cladding', panel: { edge: 'cladding', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
+  wall_brick:  { label: 'Wall panel, brick-faced',   size: '140 mm', material: 'clt_brick', L: 2.4, section: S.wall, skin: { face: 'brickwork', panel: { edge: 'brickwork', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
   roof_panel:  { label: 'Flat roof panel',           size: '160 mm', material: 'clt', L: 4.8, section: S.roof_panel, skin: { face: 'membrane', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.2 } },
   roof_tiles:  { label: 'Tiled roof panel',          size: '160 mm', material: 'clt_tiles', L: 3.0, section: S.roof_tiles, skin: { face: 'rooftile', panel: { edge: 'clt_edge', back: 'clt' }, cap: 'clt_end', relief: 1.3 } },
   gable:       { label: 'Gable-end wall panel',      size: '4.8 m wide, 1.2 m high', material: 'clt_render', L: 0.14, section: S.gable, skin: { face: 'clt_edge', cap: 'render' } },
@@ -748,6 +761,8 @@ export const MEMBERS = {
   ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: 'precast', cap: 0x474b53, tint: 0x565b64 }, clips: 0.45, fix: 'tile' },
   pantiles:    { label: 'Clay pantiles',             size: '1.2 m wide, six rolls', material: 'clay', L: 1.02, section: S.pantiles, skin: { face: 'claytile', around: 'true', cap: 0x8f4329, relief: 1.2 } },
   ridge_clay:  { label: 'Clay ridge tile',           size: '220 across', material: 'clay', L: 0.45, section: S.ridge, skin: { face: 'terracotta', cap: 0x8f4329, tint: 0xffd9cc }, clips: 0.45, fix: 'tile' },
+  barge:       { label: 'Fascia and bargeboard',     size: '28 × 220', material: 'timber', L: 3.0, section: S.barge, skin: { face: 'timber', around: 'true', v0: 0.22, cap: 'endgrain', capAt: [0.02, 0.05], relief: 1.3 }, clips: 0.4, coats: { face: { k: 'paint', c: 0x2c2e31, g: 0.36, w: 0.05 } } },
+  plinth:      { label: 'Brick plinth',              size: 'three courses, stone cap', material: 'brick', L: 2.4, section: S.plinth, skin: { face: 'brickwork', around: 'true', cap: 'brickwork', relief: 1.2 }, clips: 0.45, fix: 'tie' },
   gutter:      { label: 'Gutter',                    size: '112 half-round', material: 'pvc', L: 3.0, section: S.gutter, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9, fix: 'bracket' },
   fascia:      { label: 'Roof-edge fascia',          size: '220 deep', material: 'alu6063', L: 3.0, section: S.fascia, skin: { face: '#2c3035', cap: 0x2c3035 } },
   downpipe:    { label: 'Rainwater downpipe',        size: 'Ø68',    material: 'pvc', L: 2.4, section: S.downpipe, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9, fix: 'bracket' },
@@ -835,6 +850,13 @@ export const SOLIDS = {
   glass_rail: { label: 'Glass balustrade', shape: 'box', dims: [1.500, 1.053, 0.070], density: 320.2, made: 'Toughened glass, stainless posts', material: 'alu6063', model: 'kit', style: 'glass_rail', skin: { top: '#b7bcc2' } },
   fence: { label: 'Fence panel', shape: 'box', dims: [1.810, 1.540, 0.090], density: 120.8, made: 'Cedar slats between two posts', material: 'timber', model: 'kit', style: 'fence', skin: { top: '#b08a5a' } },
   gate: { label: 'Garden gate', shape: 'box', dims: [1.010, 1.229, 0.076], density: 229, made: 'Cedar boards, ledged and braced, iron furniture', material: 'timber', model: 'kit', style: 'gate', skin: { top: '#b08a5a' } },
+  porch_deck: { label: 'Porch floor', shape: 'box', dims: [2.400, 0.200, 1.920], density: 136.7, made: 'Cedar boards screwed to treated joists, on concrete pads', material: 'timber', model: 'kit', style: 'porch_deck', skin: { top: '#b98a66' } },
+  porch_rail: { label: 'Porch railing', shape: 'box', dims: [1.800, 0.920, 0.092], density: 130.9, made: 'Cedar rails, black steel balusters', material: 'timber', model: 'kit', style: 'porch_rail', skin: { top: '#b98a66' } },
+  porch_post: { label: 'Porch post with lantern', shape: 'box', dims: [0.114, 1.100, 0.114], density: 374.2, made: 'Cedar, black steel cap, warm light', material: 'timber', model: 'kit', style: 'porch_post', skin: { top: '#b98a66' } },
+  porch_step: { label: 'Porch step', shape: 'box', dims: [1.800, 0.100, 0.360], density: 236.1, made: 'Cedar boards on treated bearers', material: 'timber', model: 'kit', style: 'porch_step', skin: { top: '#b98a66' } },
+  doormat: { label: 'Doormat', shape: 'box', dims: [0.800, 0.022, 0.480], density: 378.8, made: 'Coir on rubber', friction: 0.8, model: 'kit', style: 'doormat', skin: { top: '#a57f50' } },
+  swan_neck: { label: 'Swan neck', shape: 'box', dims: [0.079, 0.600, 0.583], density: 34.38, made: 'PVC bends from a gutter to its downpipe', material: 'pvc', model: 'kit', style: 'swan_neck', skin: { top: '#26282b' } },
+  gable_apex: { label: 'Gable apex', shape: 'box', dims: [0.620, 0.460, 0.050], density: 119.2, made: 'Planed boards, painted', material: 'timber', model: 'kit', style: 'gable_apex', skin: { top: '#2c2e31' } },
   planter: { label: 'Planter with shrubs', shape: 'box', dims: [0.830, 0.942, 0.456], density: 226.6, made: 'Steel trough, soil, box and lavender', model: 'kit', style: 'planter', skin: { top: '#3f6b3a' } },
   potted_tree: { label: 'Potted bay tree', shape: 'box', dims: [0.541, 1.634, 0.551], density: 61.39, made: 'Clipped bay in a terracotta pot', model: 'kit', style: 'potted_tree', skin: { top: '#3f6b3a' } },
   hedge: { label: 'Hedge', shape: 'box', dims: [1.589, 0.995, 0.599], density: 77.61, made: 'Clipped box, planted', model: 'kit', style: 'hedge', skin: { top: '#23402a' } },
@@ -925,8 +947,9 @@ const FIXINGS = {
   // Things a building must not lean on. A window sits in its opening on packers and foam, held by thin frame fixings, so that the wall can move
   // without loading the glass; a gutter or a pipe hangs in clips it can slide in.
   frame:   { name: 'frame fixings and foam', one: 'frame fixing', tension: 1400, shear: 1100, spacing: 0.45, max: 8, kn: 2.5e5, ks: 1.5e5, give: 0.016 },
-  bracket: { name: 'clip-on brackets', one: 'bracket', tension: 450, shear: 350, spacing: 0.9, max: 6, kn: 1.2e5, ks: 0.8e5, give: 0.012 },
+  bracket: { name: 'clip-on brackets', one: 'bracket', tension: 450, shear: 350, spacing: 0.9, max: 6, kn: 5e5, ks: 3e5, give: 0.012 },
   hook:    { name: 'roof hooks', one: 'roof hook', tension: 1800, shear: 1800, spacing: 0.6, max: 6, kn: 8e5, ks: 6e5, give: 0.012 },
+  tie:     { name: 'stainless wall ties', one: 'wall tie', tension: 1900, shear: 1100, spacing: 0.45, max: 10, kn: 1.5e6, ks: 1.5e5, give: 0.02 },      // what holds a skin of brick to a house: it cannot come away, but the two can settle each in its own way
   flash:   { name: 'strips of lead flashing', one: 'strip of flashing', tension: 700, shear: 700, spacing: 0.3, max: 6, kn: 2e4, ks: 1.2e4, give: 0.08 },      // where a chimney goes through a roof: it keeps the rain out and lets the two move
   strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;
@@ -955,11 +978,12 @@ export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: 
 // The parts panel: tabs, and within a tab the parts grouped by what they are for.
 export const CATALOGUE: { tab: string; note: string; groups: { name: string; kinds: PartKind[] }[] }[] = [
   { tab: 'Building', note: 'what a house is made of', groups: [
-    { name: 'Walls', kinds: ['wall_render', 'wall_clad', 'wall_brick', 'gable', 'partition', 'brick_wall', 'block_wall'] },
+    { name: 'Walls', kinds: ['wall_render', 'wall_clad', 'wall_brick', 'gable', 'plinth', 'partition', 'brick_wall', 'block_wall'] },
     { name: 'Windows and doors', kinds: ['window', 'door', 'slider', 'garage'] },
-    { name: 'Roof', kinds: ['pantiles', 'ridge_clay', 'roof_tiles', 'ridge', 'gutter', 'downpipe', 'roof_panel', 'fascia', 'solar'] },
+    { name: 'Roof', kinds: ['pantiles', 'ridge_clay', 'roof_tiles', 'ridge', 'gutter', 'swan_neck', 'downpipe', 'roof_panel', 'fascia', 'barge', 'gable_apex', 'solar'] },
     { name: 'Floor', kinds: ['floor_slab'] },
     { name: 'Roof fittings', kinds: ['chimney', 'skylight', 'roof_vent', 'dish'] },
+    { name: 'Porch', kinds: ['porch_deck', 'porch_rail', 'porch_post', 'porch_step', 'doormat'] },
     { name: 'Outside the house', kinds: ['canopy', 'steps', 'glass_rail', 'wall_light', 'mailbox', 'heat_pump', 'ac_unit', 'water_butt', 'lamp_post'] },
     { name: 'Garden', kinds: ['fence', 'gate', 'planter', 'potted_tree', 'hedge', 'bench', 'patio_table', 'patio_chair', 'parasol', 'bbq', 'bin', 'bicycle'] },
     { name: 'Living room', kinds: ['sofa', 'armchair', 'coffee_table', 'tv', 'bookshelf', 'floor_lamp', 'fireplace', 'radiator'] },

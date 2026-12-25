@@ -7,6 +7,7 @@ import numpy as np
 import lib as L
 from lib import box, cyl, lathe, tube, smooth, curve, plate, poly_round, sweep, cushion, merge, grid, noise, V, rad, seg, ball, csg, loft, oval, shade, boxmap, Mesh, fix
 from kit import kit
+import bricks
 from parts import pad, bolt
 
 # ---------- helpers ----------
@@ -75,14 +76,8 @@ def blockwork(K):
     b.add(vary(m, 5).move(0, h[1], 0), 'block_face')
 
 # ---------- brick and stone ----------
-def one_brick(seed, div=(30, 10, 15), frog=True):
-    s = V(0.215, 0.065, 0.1025); m = box(s, 0.0022, 1, div if L.Q else (1, 1, 1))
-    if L.Q: m = worn(m, s / 2, 0.0035 if frog else 0.0016, 0.004, 70, seed, 0.0009 if frog else 0.0004)
-    if frog and L.Q:
-        f = loft([oval(0.071, 0.024, 0.0205, 48, 6), oval(0.083, 0.034, 0.0345, 48, 6)]); m = csg(m, f, angle=30)
-    return m
 @kit('brick', (0.215, 0.065, 0.1025), look=True)
-def brick(K): b = K.p('brick', 'brick', 2.87); m = one_brick(5, (54, 17, 26)); b.add(vary(m, 2).move(0, 0.0325, 0), 'brick_face')
+def brick(K): b = K.p('brick', 'brick', 2.87); b.add(bricks.brick((0.215, 0.065, 0.1025), 41, 3, frog=bricks.stamped('FRAMEWORK') if L.Q else None, gap=0.0016 if L.Q else 0.05).move(0, 0.0325, 0), 'brick')
 @kit('granite', (0.5, 0.5, 0.5), look=True)
 def granite(K):
     """Split from the bed: sawn above and below, rough at the sides, with the half-round marks of the drill holes it was split along."""
@@ -278,14 +273,14 @@ def slab_stack(K):
 @kit('brick_pack', (0.9, 0.78, 0.65), carry=90000, label='Pack of bricks', made='Facing bricks, banded')
 def brick_pack(K):
     """288 bricks on their beds, headers and stretchers as the setting machine leaves them; they come away in handfuls of six."""
-    r = np.random.default_rng(9); bl, bh, bw = 0.215, 0.065, 0.1025; gx, gz = 0.9 / 4, 0.65 / 6; kinds = [one_brick(i, (7, 2, 4), False) if L.Q else box((bl, bh, bw), 0) for i in range(5 if L.Q else 1)]; G = {}
+    r = np.random.default_rng(9); bl, bh, bw = 0.215, 0.065, 0.1025; gx, gz = 0.9 / 4, 0.65 / 6; kinds = [bricks.brick((bl, bh, bw), 90 + i, 1, gap=0.08) for i in range(24)]; G = {}
     for ix in range(4):
         for iz in range(2):
             for iy in range(6): G[ix, iy, iz] = K.p(f'b_{ix}{iy}{iz}', 'brick', 6 * 2.87)
     for ix in range(4):
         for jz in range(6):
             for jy in range(12):
-                k = int(r.integers(len(kinds))); m = kinds[k]; m = m.rot('y', 180) if r.random() < 0.5 else m; m = m.tex(1, 0, (r.uniform(0, 0.43), r.uniform(0, 0.215))).rot('y', r.uniform(-0.5, 0.5)); d = r.uniform(-0.0025, 0.0025, 2); fin = ('brick_face', 'brick_dark', 'brick_light')[int(r.choice(3, p=(0.62, 0.22, 0.16)))]; G[ix, jy // 2, jz // 3].add(m.move((ix - 1.5) * gx + d[0], (jy + 0.5) * bh, (jz - 2.5) * gz + d[1] * 0.6), fin)
+                k = int(r.integers(len(kinds))); m = kinds[k]; m = m.rot('y', 180) if r.random() < 0.5 else m; m = m.rot('y', r.uniform(-0.7, 0.7)); d = r.uniform(-0.0025, 0.0025, 2); fin = ('brick_face', 'brick_dark', 'brick_light')[int(r.choice(3, p=(0.62, 0.22, 0.16)))]; G[ix, jy // 2, jz // 3].add(m.move((ix - 1.5) * gx + d[0], (jy + 0.5) * bh, (jz - 2.5) * gz + d[1] * 0.6), fin)
     for (x, y, z), p in G.items():
         for d in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
             q = G.get((x + d[0], y + d[1], z + d[2]))

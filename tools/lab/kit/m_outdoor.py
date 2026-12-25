@@ -5,23 +5,23 @@ import lib as L
 from lib import *
 from parts import *
 from kit import kit
+import bricks
 
 # ---------- on the roof and the walls ----------
 def brickwork(K, y, courses, under, seed=4, S=0.552):
-    """A square stack, laid brick by brick; each course is four lengths of two or three bricks that will come away together."""
-    r = np.random.default_rng(seed); c = 0.075; b = 0.1025; fins = ['brick', 'brick2', 'brick3', 'brick']; lead = under[0] if under else None
-    def run(name, w, x, y, z, turn, n0):                                       # a length of wall one brick thick: whole bricks with a half at one end or the other
-        p = K.p(name, 'brick', w * b * 0.065 * 1900 * 1.08); at = -w / 2; k = 0; m = []
-        while at < w / 2 - 0.01:
-            l = min(0.215 if (k or n0) else 0.1025, w / 2 - at); q = box((l, 0.065, b), 0.004, 2).move(at + l / 2, 0, 0); q.p += r.normal(0, 0.0008, 3); p.add(q.tex(1, 0, (r.random(), r.random())).rot('y', turn).move(x, y, z), fins[r.integers(4)], False); at += l + 0.010; k += 1
-        p.add(box((w - 0.002, c - 0.0004, b - 0.012), 0, 0).rot('y', turn).move(x, y - 0.0, z), 'mortar', False); p.bulk = [box((w, c, b), 0, 0).rot('y', turn).move(x, y, z)]; return p
+    """A square stack, laid brick by brick: two stretchers to a side, each side starting against the end of the last, the next course the other way round. A side of a course comes away together."""
+    r = np.random.default_rng(seed); c = 0.075; b = 0.1025; j = 0.010; fins = ['brick', 'brick2', 'brick3', 'brick']; lead = under[0] if under else None; n = [seed * 1000]
+    def side(name, s, y, k, odd):
+        w = s - b - j; p = K.p(name, 'brick', w * b * 0.065 * 1900 * 1.08); at = -s / 2; turn = 90 * k; l = (w - j) / 2; hand = -1 if odd else 1
+        for q in range(2):
+            n[0] += 1; x = at + l / 2 + q * (l + j); m = bricks.brick((l, 0.065, b), n[0], (2, 0, 2, 2, 1, 1), gap=0.07); m.p += r.normal(0, 0.0011, 3) * (1, 0.6, 1); m = m.rot('y', r.normal(0, 0.35)).rot('x', r.normal(0, 0.5)); m = m.move(hand * x, 0, s / 2 - b / 2).rot('y', turn).move(0, y, 0); p.add(m, fins[r.integers(4)], False)
+        e = 0.0055; core = box((w + j - e, c + 0.0004, b - 2 * e), 0, 0); p.add(core.tex(1, 0, (r.random(), r.random())).move(hand * (at + e + (w + j - e) / 2), 0, s / 2 - b / 2).rot('y', turn).move(0, y, 0), 'mortar', False); p.bulk = [box((w, c, b), 0, 0).move(hand * (at + w / 2), 0, s / 2 - b / 2).rot('y', turn).move(0, y, 0)]; return p
     def course(i, s, y, under):
-        t = i % 2; d = s / 2 - b / 2; long_, short = s, s - 2 * b - 0.02; A = [run(f'c{i}_{k}', long_, *((0, y, sg * d, 0) if not t else (sg * d, y, 0, 90)), k % 2) for k, sg in enumerate((-1, 1))]; B = [run(f'c{i}_{k + 2}', short, *((sg * d, y, 0, 90) if not t else (0, y, sg * d, 0)), 1) for k, sg in enumerate((-1, 1))]
+        A = [side(f'c{i}_{k}', s, y, k, i % 2) for k in range(4)]
+        for k in range(4): K.join(A[k], A[(k + 1) % 4], 1500, 2300, reach=0.014)
         for a in A:
-            for q in B: K.join(a, q, 900, 1300, reach=0.013)
-        for a in A + B:
-            for u in under: K.join(u, a, 3800 if (a in A) else 2600, 6500, n=(0, 1, 0), reach=0.012) if touches(u, a) else None
-        return A + B
+            for u in under: K.join(u, a, 3400, 6500, n=(0, 1, 0), reach=0.012) if touches(u, a) else None
+        return A
     def touches(u, a): p, q = u.bulk[0], a.bulk[0]; return all(min(p.hi()[k], q.hi()[k]) - max(p.lo()[k], q.lo()[k]) > 0.05 for k in (0, 2)) or u is lead
     under = under or []
     for i, s in enumerate(courses): under = course(i, s, y + c / 2, under); y += c
@@ -30,10 +30,10 @@ def brickwork(K, y, courses, under, seed=4, S=0.552):
 @kit('stack', (0.552, 1.2, 0.552), carry=120000, solid=1, label='Chimney brickwork', made='Laid brick by brick')
 def stack(K): brickwork(K, 0.0, [0.552] * 16, None, 11)
 
-@kit('chimney', (0.64, 1.505, 0.64), carry=90000, solid=1, label='Chimney stack', made='Laid brick by brick, two clay pots')
+@kit('chimney', (0.64, 1.505, 0.64), carry=90000, solid=(0.572, 1.505, 0.572), label='Chimney stack', made='Laid brick by brick, two clay pots')
 def chimney(K):
     S = 0.552; lead = K.p('flashing', 'steel', 6)
-    lead.add(merge(*[box((0.60, 0.002, 0.046), 0.0008, 1).rot('x', 40).move(0, 0.036, S / 2 + 0.024).rot('y', a) for a in (0, 90, 180, 270)]), 'grey_metal', False); lead.add(merge(*[box((S + 0.006, 0.12, 0.002), 0, 0).move(0, 0.08, S / 2 + 0.002).rot('y', a) for a in (0, 90, 180, 270)]), 'grey_metal', False); lead.bulk = [box((0.64, 0.02, 0.64), 0, 0).move(0, 0.010, 0)]; lead.add(box((0.60, 0.018, 0.60), 0, 0).move(0, 0.010, 0), 'mortar', False)
+    lead.add(merge(*[box((0.566, 0.002, 0.030), 0.0008, 1).rot('x', 68).move(0, 0.024, S / 2 + 0.0065).rot('y', a) for a in (0, 90, 180, 270)]), 'grey_metal', False); lead.add(merge(*[box((S + 0.006, 0.12, 0.002), 0, 0).move(0, 0.08, S / 2 + 0.002).rot('y', a) for a in (0, 90, 180, 270)]), 'grey_metal', False); lead.bulk = [box((0.572, 0.02, 0.572), 0, 0).move(0, 0.010, 0)]; lead.add(box((0.560, 0.018, 0.560), 0, 0).move(0, 0.010, 0), 'mortar', False)
     under, y = brickwork(K, 0.02, [S] * 13 + [0.592, 0.632], [lead])
     cap = K.p('capping', 'precast', 26); cap.add(loft([oval(0.30, 0.30, y, 40, 14), oval(0.302, 0.302, y + 0.02, 40, 14), oval(0.24, 0.24, y + 0.075, 40, 6), oval(0.20, 0.20, y + 0.085, 40, 5)]), 'screed'); [K.join(u, cap, 1800, 4200, n=(0, 1, 0), reach=0.012) for u in under]
     for j, x in enumerate((-0.125, 0.125)): p = K.p(f'pot_{j}', 'clay', 8.5); h = 1.505 - y - 0.045; p.add(lathe([(0.105, 0), (0.108, 0.01), (0.092, 0.05), (0.084, 0.20), (0.086, h - 0.075), (0.104, h - 0.065), (0.106, h - 0.050), (0.092, h - 0.040), (0.094, h - 0.012), (0.098, h - 0.006), (0.096, h), (0.080, h), (0.074, h - 0.04), (0.072, 0.02)], 52, 40).move(x, y + 0.045, 0), 'terracotta', cyl(0.106, h, n=16, bevel=0).move(x, y + 0.045 + h / 2, 0)); K.join(cap, p, 700, 1100, n=(0, 1, 0), reach=0.05)
