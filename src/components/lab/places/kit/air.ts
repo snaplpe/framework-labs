@@ -198,13 +198,13 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
   const target = (w: number, h: number, type: THREE_NS.TextureDataType = HF, wrap = false) => { const t = new THREE.WebGLRenderTarget(w, h, { type, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false }); t.texture.wrapS = THREE.RepeatWrapping; t.texture.wrapT = wrap ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; return t; };
   const table = (d: Float32Array, w: number, h: number) => { const a = new Uint16Array(d.length); for (let i = 0; i < d.length; i++) a[i] = THREE.DataUtils.toHalfFloat(d[i]); const t = new THREE.DataTexture(a, w, h, THREE.RGBAFormat, HF); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
   const white = (() => { const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); t.needsUpdate = true; return t; })(), black = (() => { const t = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); t.needsUpdate = true; return t; })();
-  const shut = (() => { const t = new THREE.DepthTexture(1, 1); t.compareFunction = THREE.LessEqualCompare; return t; })();
+  const shut = (() => { const t = new THREE.DepthTexture(1, 1); t.compareFunction = THREE.LessEqualCompare; t.needsUpdate = true; return t; })();
   let tab = tables(spec.haze), hazeWas = spec.haze; const tT = table(tab.T, TW, TH), tM = table(tab.M, MS, MS), skyRT = target(320, 160);
   const loader = new THREE.TextureLoader(), pic = (f: string, u: { value: unknown }) => loader.load(`${o.base}/${f}`, (t) => { t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; u.value = t; });
 
   const U = {
     uSun: { value: v3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uSh: { value: Array.from({ length: 9 }, () => v3()) }, uEye: { value: v3() }, uTime: { value: 0 }, uWind: { value: v4(1, 0, 2, 0.5) }, uTwist: { value: v4() },
-    uNear: { value: white as THREE_NS.Texture }, uNearM: { value: new THREE.Matrix4() }, uNearP: { value: v4(1, 1, 0.0008, 0) }, uMid: { value: shut as THREE_NS.Texture }, uMidM: { value: new THREE.Matrix4() }, uMidP: { value: v4(1, 1, 0.002, 0) }, uCloud: { value: white as THREE_NS.Texture }, uCloudP: { value: v4(1 / 25600, 0.5, 0.5, 1) },
+    uNear: { value: white as THREE_NS.Texture }, uNearM: { value: new THREE.Matrix4() }, uNearP: { value: v4(1, 1, 0.0008, 0) }, uMid: { value: shut as THREE_NS.Texture }, uMidM: { value: new THREE.Matrix4() }, uMidP: { value: v4(1, 1, 0.002, 0) }, uCloud: { value: white as THREE_NS.Texture }, uCloudP: { value: v4(1 / 25600, 0.5, 0.5, 1) }, uHills: { value: white as THREE_NS.Texture }, uHillsP: { value: v4() }, uRound: { value: null as THREE_NS.Texture | null },
     tThrough: { value: tT }, tMany: { value: tM }, tSky: { value: skyRT.texture }, uHaze: { value: spec.haze }, uMist: { value: v4() }, uMistCol: { value: new THREE.Color() }, uMistSun: { value: new THREE.Color() },
   };
   const W = {                                               // what only the sky itself needs
@@ -286,7 +286,7 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
       askAt -= dt; if (!asking && askAt <= 0) { askAt = 0.3; asking = true; const q = (v: number) => Math.floor((((v % 1) + 1) % 1) * 512) % 512; renderer.readRenderTargetPixelsAsync(shadeRT, q(U.uCloudP.value.y - 8 / 25600), q(U.uCloudP.value.z), 1, 1, pxShade).then(() => { asking = false; const v = mixf(1, pxShade[0] / 255, U.uCloudP.value.w); shaded += (v - shaded) * 0.4; }, () => { asking = false; askAt = 9; }); free2(); }
       return changed;
     },
-    light(cube) { if (!cube) return; cubeMat.uniforms.tCube.value = cube.texture; pass(cubeMat, small); if (!lit) { renderer.readRenderTargetPixels(small, 0, 0, 48, 8, got); harmonics(got); } else if (!reading) { reading = true; renderer.readRenderTargetPixelsAsync(small, 0, 0, 48, 8, got).then(() => { reading = false; harmonics(got); }, () => { reading = false; }); free2(); } },
+    light(cube) { if (!cube) return; U.uRound.value = cube.texture; cubeMat.uniforms.tCube.value = cube.texture; pass(cubeMat, small); if (!lit) { renderer.readRenderTargetPixels(small, 0, 0, 48, 8, got); harmonics(got); } else if (!reading) { reading = true; renderer.readRenderTargetPixelsAsync(small, 0, 0, 48, 8, got).then(() => { reading = false; harmonics(got); }, () => { reading = false; }); free2(); } },
     finish() { if (dirty) { dirty = false; settle(); } fresh = 0; begin(); piece(1e6); blend = 1; W.uMix.value = 1; W.tOld.value = W.tNew.value; W.uOldAt.value.copy(W.uNewAt.value); },
     storm(k, col) { W.uStorm.value = k; W.uStormCol.value.copy(col); },
     detail(m) { if (m === max) return; max = m; strips(); drawQuick(); },

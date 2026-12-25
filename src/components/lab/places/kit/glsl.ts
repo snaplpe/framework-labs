@@ -19,11 +19,13 @@ export const LIT = `
   uniform vec3 uSun, uSunCol, uSh[9], uEye; uniform float uTime; uniform vec4 uWind, uTwist;
   uniform highp sampler2D uNear; uniform mat4 uNearM; uniform vec4 uNearP;
   uniform highp sampler2DShadow uMid; uniform mat4 uMidM; uniform vec4 uMidP;
-  uniform sampler2D uCloud; uniform vec4 uCloudP;
+  uniform sampler2D uCloud, uHills; uniform vec4 uCloudP, uHillsP; uniform samplerCube uRound;
   vec3 skyIrr(vec3 n) {
     return max(vec3(0.0), uSh[0] + uSh[1] * n.y + uSh[2] * n.z + uSh[3] * n.x + uSh[4] * (n.x * n.y) + uSh[5] * (n.y * n.z) + uSh[6] * (3.0 * n.z * n.z - 1.0) + uSh[7] * (n.x * n.z) + uSh[8] * (n.x * n.x - n.y * n.y));
   }
-  float unRGBA(vec4 v) { return dot(v, vec4(1.0, 1.0 / 256.0, 1.0 / 65536.0, 1.0 / 16777216.0) * (255.0 / 256.0)); }
+  // everything round about as a shiny thing mirrors it, the blurrier the rougher the thing is (the sun is left out)
+  vec3 mirrored(vec3 r, float rough) { return textureLod(uRound, r, rough * 7.0).rgb; }
+  float unRGBA(vec4 v) { return dot(v, vec4(255.0 / 256.0, 255.0 / 65536.0, 255.0 / 16777216.0, 1.0 / 16777216.0)); }
   // the near picture: nine looks, each between four points
   float nearShade(vec3 p, out float inside) {
     vec4 q = uNearM * vec4(p, 1.0); vec3 c = q.xyz / q.w; vec2 e = min(c.xy, 1.0 - c.xy); inside = uNearP.w * smoothstep(0.0, 0.03, min(e.x, e.y)) * step(c.z, 1.0) * step(0.0, c.z); if (inside <= 0.0) return 1.0;
@@ -45,8 +47,9 @@ export const LIT = `
     return mix(1.0, s, in1);
   }
   float cloudShade(vec3 p) { return mix(1.0, texture(uCloud, (p.xz - uSun.xz / max(uSun.y, 0.12) * p.y) * uCloudP.x + uCloudP.yz).r, uCloudP.w); }
+  float hillShade(vec3 p) { return texture(uHills, p.xz * uHillsP.x + 0.5).r; }
   // how much of the sun gets to p; n is the surface there (its shadow is looked up a little off it)
-  float sunShade(vec3 p, vec3 n) { float k = max(dot(n, uSun), 0.0), off = 0.02 + 0.05 * (1.0 - k), in1; float s = nearShade(p + n * off, in1); if (in1 < 1.0) s = mix(midShade(p + n * off * 5.0), s, in1); else s = min(s, 1.0); return s * cloudShade(p); }
+  float sunShade(vec3 p, vec3 n) { float k = max(dot(n, uSun), 0.0), off = 0.02 + 0.05 * (1.0 - k), in1; float s = nearShade(p + n * off, in1); if (in1 < 1.0) s = mix(midShade(p + n * off * 5.0), s, in1); else s = min(s, 1.0); return s * cloudShade(p) * hillShade(p); }
   // the wind at a place: a steady part and gusts that travel over the land; round a tornado it goes in circles
   vec3 windAt(vec2 p) {
     float g = 0.5 + 0.5 * sin(dot(p, uWind.xy) * 0.09 - uTime * (0.5 + 0.10 * uWind.z) + 1.7 * sin(p.x * 0.031 + 0.4) + 1.3 * sin(p.y * 0.043)); g *= 0.65 + 0.35 * sin(dot(p, vec2(-uWind.y, uWind.x)) * 0.17 + uTime * 0.7 + p.x * 0.05);
