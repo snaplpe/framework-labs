@@ -142,9 +142,9 @@ i32 EXPORT(step)(S *s, i32 again) {
     copy(s->kp, s->p, 6 * m); copy(s->kslip, s->slip, m); copy(s->kpress, s->press, m);
     for (i32 k = 0; k < N; k++) { s->q0[k] = s->q[k] + dt * s->v[k] + dt * dt * (0.5 - s->BETA) * s->acc[k]; s->v0[k] = s->v[k] + dt * (1 - s->GAMMA) * s->acc[k]; }
   }
-  i32 it = 0, poor = 0; f64 left = look(s); if (!again) s->first = left;
-  for (; it < 12; it++) {
-    i32 giving = 0, other = !s->moving; for (i32 e = 0; e < m; e++) { u8 k = s->soft[e]; if (k == 1 || k == 3) giving = 1; if (k != s->inK[e]) other = 1; }
+  i32 it = 0, poor = 0, most = s->n > 200 ? 6 : s->n > 100 ? 9 : 12; f64 left = look(s); if (!again) s->first = left;      // (a big one that is coming apart all over: what is still missing then is made up for in the next step)
+  for (; it < most; it++) {
+    i32 giving = 0, few = 0; for (i32 e = 0; e < m; e++) { u8 k = s->soft[e]; if (k == 1 || k == 3) giving = 1; if (k != s->inK[e]) few++; } i32 other = !s->moving || few > m / 100;
     if (it && (small(s, giving ? 1e-3 : 2e-4) || (giving && left < 1e-3 * s->first))) break;
     i32 fresh = 0; if (other || poor) { factor(s, s->cm, s->ck); fresh = 1; }
     solve(s, s->res, s->dq); for (i32 k = 0; k < N; k++) s->q[k] += s->dq[k]; f64 now = look(s);

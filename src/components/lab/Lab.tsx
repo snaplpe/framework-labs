@@ -5,6 +5,7 @@ import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
 import { CATALOGUE, KINDS, MATERIALS, SOLIDS, isSolidKind, type Material, type PartKind, type Section, type SolidSpec } from './engine/parts';
 import { TEXTURES } from './engine/textures';
+import { PLACES } from './places/index';
 import type { Aim, Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode, Whereabouts } from './engine/view';
 import BuildPanel from './BuildPanel';
 import { HAZARDS, type HazardKind } from './engine/hazards';
@@ -141,6 +142,7 @@ export default function Lab() {
   const [detail, setDetail] = useState<Detail>('max');                   // which models and light: the physics is the same in both
   const [library, setLibrary] = useState<'Custom' | 'Prebuilt' | 'Location'>('Custom');
   const [where, setWhere] = useState<Whereabouts>({ id: null, busy: null, hour: 12, knobs: [], acts: [] });      // where the lab stands
+  const [trip, setTrip] = useState<string | null>(null); useEffect(() => { if (where.busy) setTrip(where.busy); }, [where.busy]);      // (where to: it stays on the curtain while that fades)
   const [group, setGroup] = useState('All');
   const [query, setQuery] = useState('');
   const [dock, setDock] = useState<number | null>(null);                 // width of the parts panel in px; null = a quarter of the window
@@ -320,7 +322,7 @@ export default function Lab() {
 
       <div className="lab-stage">
         <canvas ref={canvasRef} className="lab-view" aria-label="3D platform. Drag parts onto it; drag empty space to orbit." />
-        <div className="lab-travel" data-on={where.busy ? true : undefined} aria-hidden />
+        <div className="lab-travel" data-on={where.busy ? true : undefined} role="status">{trip && <p><b>{trip === 'lab' ? 'Back to the lab' : PLACES.find((p) => p.id === trip)?.name}</b><i /></p>}</div>
         <div ref={pinsRef} className="lab-pins" aria-hidden />
       <div className="lab-side">
           <div className="lab-top">
@@ -340,7 +342,7 @@ export default function Lab() {
                 {DETAILS.map((d) => <button key={d.id} type="button" aria-pressed={detail === d.id} title={d.hint} onClick={() => chooseDetail(d.id)}>{d.label}</button>)}
               </div>
             </div>
-            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => { setPainting(false); setSimOpen((o) => !o); }} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
+            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => { setPainting(false); if (!simOpen) engine.current?.expect(); setSimOpen((o) => !o); }} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
               {snap.hazard?.running ? `${snap.hazard.title} running` : 'Simulate a disaster'}
             </button>
@@ -423,7 +425,7 @@ export default function Lab() {
               {list.length ? (
                 <ol>
                   {list.map((w, i) => (
-                    <li key={i}><em>{i + 1}</em><div><b>{w.label}</b><small>{'mpa' in w ? `${w.mpa} MPa · ${w.where}` : w.where}</small></div><strong className={`tone-${w.tone}`}>{w.pct}%</strong></li>
+                    <li key={i}><em>{i + 1}</em><div><b>{w.label}</b><small>{'mpa' in w ? `${w.mpa} MPa · ${w.where}` : w.where}</small></div><strong className={`tone-${w.tone}`}>{w.pct > 100 ? 'over 100%' : `${w.pct}%`}</strong></li>
                   ))}
                 </ol>
               ) : (

@@ -35,10 +35,12 @@ import { createPost } from './post';
 import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
+import { createTwins } from './twins';
+import { createWarmer } from './warm';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { findSpot, planOf, setDown } from './plot';
 import { createCalm, createDisplacer } from './calm';
-import { createLamps } from './lamps';
+import { createLamps, tubes } from './lamps';
 import { createRig } from './rig';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
@@ -95,6 +97,7 @@ export interface Lab {
   fetchAhead(): void;                    // get what they are made of on its way
   setFrozen(on: boolean): void;          // freeze: nothing falls or moves until it is switched off
   simulate(kind: HazardKind, level: number, heading: number): void;   // start a disaster; it acts on everything in the scene
+  expect(): void;                        // one is about to be chosen: what a fire is drawn with takes the graphics card a while to get ready
   stopSimulation(): void;
   attach(): void;                        // fix the selected part to whatever it is touching
   detach(): void;
@@ -499,6 +502,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   interface PartView {
     o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
+    twin?: boolean; off?: boolean;                                   // drawn together with others that look the same (twins.ts); not there yet, while a building goes up
+    now?: Float64Array; was?: Float64Array; to?: Float64Array | null;      // where it is drawn; and in slow motion, between where and where (place and turn, see `poses`)
     at?: Float64Array; bent?: Float32Array; shown?: ViewMode;        // where it was, how it was bent and in which colours when it was last drawn
     geo?: THREE.BufferGeometry; vk?: Uint8Array; vf?: Float32Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
   }
@@ -706,7 +711,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   const NOTHING = new THREE.Mesh(), MX = new THREE.Matrix4(), PS = new THREE.Vector3(), QT = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), WHITE = new THREE.Color(1, 1, 1);
   function syncChunk(o: Chunk, v: PartView) {
-    if (!v.laid || !o.cl.asleep) { MX.compose(PS.set(o.wp[0], o.wp[1], o.wp[2]), QT.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w), ONE); for (const s of v.slots!) s.pool.mesh.setMatrixAt(s.at, MX); v.laid = o.cl.asleep; }
+    if (!v.laid || !o.cl.asleep || v.to) { lay(o, v); v.laid = o.cl.asleep && !v.to; }
     // its shade: how hard it is working when that is being shown, or how charred it is
     const mode = viewMode === 'util' ? `u${Math.round(o.maxUtil * 40)}` : viewMode === 'tension' ? `t${Math.round(o.maxUtil * 40)}` : o.fire && o.fire.char > 0.0004 ? `c${Math.round(Math.min(1, o.fire.char / 0.004) * 12)}` : '';
     if (mode === (v.shade ?? '')) return; v.shade = mode; const c = mode === '' ? WHITE : viewMode === 'util' ? ramp(o.maxUtil) : viewMode === 'tension' ? diverge(-o.maxUtil) : tmpC.setScalar(1 - 0.93 * Math.min(1, o.fire!.char / 0.004)); for (const s of v.slots!) s.pool.mesh.setColorAt(s.at, c);
@@ -784,15 +789,35 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     scene.add(v.mesh);
     return v;
   }
+  // When a step of the physics takes several pictures (`slow`), every part is drawn on its way from where it was drawn last to where that step has brought it: `blend` says how far along.
+  let slow = false, blend = 1;
+  function poses(o: Part, v: PartView) {
+    const n = v.now, w = o.wp, q = o.wr; if (!slow) { const t = n ?? (v.now = new Float64Array(7)); t[0] = w[0]; t[1] = w[1]; t[2] = w[2]; t[3] = q.x; t[4] = q.y; t[5] = q.z; t[6] = q.w; v.to = null; return; }
+    if (!n) { const u = o.body.linvel(); v.now = new Float64Array([w[0] - u.x / 60, w[1] - u.y / 60, w[2] - u.z / 60, q.x, q.y, q.z, q.w]); }      // (a piece that has just come off began where its whole was)
+    const a = v.was ??= new Float64Array(7), b = v.to ??= new Float64Array(7); a.set(v.now!); const k = a[3] * q.x + a[4] * q.y + a[5] * q.z + a[6] * q.w < 0 ? -1 : 1; b[0] = w[0]; b[1] = w[1]; b[2] = w[2]; b[3] = k * q.x; b[4] = k * q.y; b[5] = k * q.z; b[6] = k * q.w;
+    let far = 0; for (let i = 0; i < 7; i++) far += Math.abs(a[i] - b[i]); if (far < 1e-5) v.to = null;
+  }
+  // puts what is drawn of a part where `now` says
+  function lay(o: Part, v: PartView) {
+    const n = v.now!; if (v.slots && !v.home) { MX.compose(PS.set(n[0], n[1], n[2]), QT.set(n[3], n[4], n[5], n[6]), ONE); for (const s of v.slots) s.pool.mesh.setMatrixAt(s.at, MX); return; }
+    v.mesh.position.set(n[0], n[1], n[2]); v.mesh.quaternion.set(n[3], n[4], n[5], n[6]).normalize(); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
+    const t = rising?.from.get(o.id), k = t === undefined ? 1 : clamp((rising!.t - t) / DOWN, 0, 1); v.off = k <= 0; v.mesh.visible = !v.off && !v.twin; if (k < 1) v.mesh.position.y += LIFT * Math.pow(1 - k, 3);
+  }
+  function glideViews(by: number) {
+    blend = Math.min(1, blend + by); views.forEach((v) => {
+      const a = v.was, b = v.to, n = v.now; if (!a || !b || !n) return; let l = 0; for (let i = 0; i < 7; i++) n[i] = a[i] + (b[i] - a[i]) * blend; for (let i = 3; i < 7; i++) l += n[i] * n[i]; l = 1 / Math.sqrt(l || 1); for (let i = 3; i < 7; i++) n[i] *= l; lay(v.o, v);
+    });
+  }
+  const warmer = createWarmer(THREE, renderer, scene, camera, () => lamps.lights), twins = createTwins(THREE, scene, (list) => warmer.warm(list, {})), alike: PartView[] = [];
   function syncViews() {
-    const seen = new Set<number>();
+    const seen = new Set<number>(); alike.length = 0; if (slow) blend = 0;
     for (const o of sim.objects) {
       let v = views.get(o.id);
       if (!v) views.set(o.id, (v = makeView(o)));
+      poses(o, v);
       { const p = v.at ??= new Float64Array(7).fill(9e9), t = o.wp, q = o.wr; if (Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) + Math.abs(t[2] - p[2]) + Math.abs(q.x - p[3]) + Math.abs(q.y - p[4]) + Math.abs(q.z - p[5]) + Math.abs(q.w - p[6]) > 2e-4) { p[0] = t[0]; p[1] = t[1]; p[2] = t[2]; p[3] = q.x; p[4] = q.y; p[5] = q.z; p[6] = q.w; shaken = 2; } }
       seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
-      v.mesh.position.set(o.wp[0], o.wp[1], o.wp[2]); v.mesh.quaternion.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
-      { const t = rising?.from.get(o.id), k = t === undefined ? 1 : clamp((rising!.t - t) / DOWN, 0, 1); v.mesh.visible = k > 0; if (k < 1) v.mesh.position.y += LIFT * Math.pow(1 - k, 3); }
+      lay(o, v);
       let mats: THREE.Material | THREE.Material[];
       if (isMember(o)) mats = lookOf(o.kind, o.coats, o.ck)[o.ghost ? 'ghost' : 'mats']; else if (isChunk(o)) mats = v.mats!;
       else {
@@ -812,10 +837,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         v.mesh.material = v.burntOne ? v.burnt[0] : v.burnt;
       }
       const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if ((v.caster ?? v.mesh).castShadow !== cast) shaken = 2; if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
+      if (!isMember(o) && !isChunk(o)) { if (viewMode === 'material' && !v.rig && !o.ghost && !v.burnt && Array.isArray(v.mesh.material)) alike.push(v); else if (v.twin) { v.twin = false; v.mesh.visible = !v.off; } }
       if (isMember(o)) updateMember(o, v);
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
       else if (viewMode === 'tension') diverge(-o.maxUtil, v.stress.color);      // a block is only ever squeezed
     }
+    twins.sort(alike); for (const v of alike) v.mesh.visible = !v.off && !v.twin;
     kits.tick(sim.time); refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.material : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
     views.forEach((v, id) => {
       if (seen.has(id)) return;
@@ -1067,7 +1094,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!roomFor(list, old(), clear).spot) return 'full'; await sendFor(list); if (!alive || sim.hazard) return 'off';            // (off: a disaster was started before it was here)
     const was = old(), { plan, spot } = roomFor(list, was, clear); if (!spot) return 'full';                          // (somebody may have put something there in the meantime)
     if (clear) { sim.clear(); debris.clear(); effects.clear(); saved = null; hazard = null; drawn = null; } else if (was.length) wipe(was);
-    const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; selected = hovered = null; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return 'up';
+    const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; measure(); selected = hovered = null; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return 'up';
   }
   // The light models of everything the architect uses (2 MB), as soon as anybody looks at the panel.
   let ahead = false; const fetchAhead = () => { if (ahead) return; ahead = true; for (const k of Object.keys(STYLES) as Style[]) for (const n of [1, 2]) for (const p of design(k, n).parts) kits.fetch(p.kind); };
@@ -1083,10 +1110,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     return { ...drawing, full: true };
   }
   // A new building is put together before one's eyes: every part comes down into its place, the lowest first. (It stands from the first moment as far as the physics goes.)
-  let rising: { from: Map<number, number>; t: number; end: number } | null = null; const DOWN = 0.6, LIFT = 1.7;
+  let rising: { from: Map<number, number>; t: number; end: number; hold: number } | null = null; const DOWN = 0.6, LIFT = 1.7;      // hold: for how much longer it may wait for its shaders, s
   function raise(parts: Part[]) {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; const low = (o: Part) => { const g = sim.worldHalfHeight(o); return o.wp[1] - g; }, order = parts.map((o) => [low(o), o.id] as const).sort((a, b) => a[0] - b[0]), all = clamp(0.9 + parts.length * 0.006, 1.2, 2.6), from = new Map<number, number>();
-    order.forEach(([, id], i) => from.set(id, all * Math.pow(i / order.length, 0.85))); rising = { from, t: 0, end: all + DOWN };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; const low = (o: Part) => { const g = sim.worldHalfHeight(o); return o.wp[1] - g; }, order = parts.map((o) => [low(o), o.id] as const).sort((a, b) => a[0] - b[0]), all = clamp(0.9 + parts.length * 0.006, 1.2, 4.2), from = new Map<number, number>();
+    order.forEach(([, id], i) => from.set(id, all * Math.pow(i / order.length, 0.85))); const mine = rising = { from, t: 0, end: all + DOWN, hold: 5 };
+    syncViews(); void warmer.warm(parts.flatMap((o) => views.get(o.id)?.mesh ?? []), {}).then(() => { mine.hold = 0; });
   }
 
   // ---------- readouts ----------
@@ -1115,21 +1143,23 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!sim.objects.length) return null; let mass = 0, whole = 0, bits = 0, top = 0, hard: Part | null = null; for (const o of sim.objects) { mass += o.mass; if (isChunk(o) || (isMember(o) && o.piece)) bits++; else whole++; if (!isChunk(o) && o.maxUtil > top) { top = o.maxUtil; hard = o; } }
     let work = 0, wl: (typeof sim.links)[number] | null = null, down = 0; for (const l of sim.links) { if (!l.b) down++; if (l.util > work) { work = l.util; wl = l; } } const u = Math.max(top, work), d = drawn && lotOf(drawn.lot).length ? drawn.drawing : null;
     const rows: Row[] = [{ label: 'Parts', value: bits ? `${whole} whole, ${bits} broken pieces` : String(whole) }, { label: 'Weight', value: mass < 1000 ? fmt(mass, 0) + ' kg' : fmt(mass / 1000, mass < 1e4 ? 1 : 0) + ' tonnes' }, { label: 'Fixings', value: sim.links.length ? `${sim.links.length}, ${down} of them to the ground` : 'None yet' }];
-    if (hard) rows.push({ label: 'Hardest-working part', value: `${hard.label} · ${fmt(top * 100, 0)}%` }); if (wl) rows.push({ label: 'Hardest-working fixing', value: `${wl.fixing.name} · ${fmt(work * 100, 0)}%` });
+    if (hard) rows.push({ label: 'Hardest-working part', value: `${hard.label} · ${share(top)}` }); if (wl) rows.push({ label: 'Hardest-working fixing', value: `${wl.fixing.name} · ${share(work)}` });
     return { eyebrow: 'Everything here', name: d ? d.name : `${sim.objects.length} ${sim.objects.length === 1 ? 'part' : 'parts'}`, status: u >= 1 ? 'Something is overloaded' : u > 0.8 ? 'Close to its limit' : 'Within capacity', tone: tone(u), used: clamp(u, 0, 1), rows };
   }
+  // (past its limit is past its limit: by how many times, in the instant something tears, is a number nobody can use)
+  const share = (u: number, d = 0) => (u > 1 ? 'over 100%' : fmt(u * 100, d) + '%');
   function inspect(): Snapshot['inspector'] {
     const o = sim.held || hovered || selected;
     if (!o) return overall();
     const u = o.maxUtil, mat = o.mat, mpa = (v: number, d = 1) => fmt(v / 1e6, d) + ' MPa', kn = (v: number) => fmt(v / 1000, 2) + ' kN';
     const rows: Row[] = [{ label: 'Material', value: mat.name }];
     if (isChunk(o)) {
-      rows.push({ label: 'Size', value: o.dims.map((v) => Math.round(v * 1000)).join(' × ') + ' mm' }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' }, { label: 'Broken off', value: o.from.label }); if (o.cuts.length) rows.push({ label: 'Used', value: fmt(u * 100, 0) + '%' });
+      rows.push({ label: 'Size', value: o.dims.map((v) => Math.round(v * 1000)).join(' × ') + ' mm' }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' }, { label: 'Broken off', value: o.from.label }); if (o.cuts.length) rows.push({ label: 'Used', value: share(u) });
     } else if (!isMember(o)) {
       const d = o.dims.map((v) => Math.round(v * 1000));
       rows.push({ label: 'Size', value: o.shape === 'cyl' ? `Ø${d[0]} × ${d[1]} mm` : `${d[0]} × ${d[1]} × ${d[2]} mm` }, { label: 'Mass', value: fmt(o.mass, o.mass < 20 ? 1 : 0) + ' kg' },
         { label: 'Force passing through', value: kn(o.load) }, { label: 'Bearing pressure', value: o.sigma < 1e5 ? fmt(o.sigma / 1000, 1) + ' kPa' : mpa(o.sigma, 3) });
-      if (o.checked) rows.push({ label: mat.comp ? 'Compressive strength' : upper(mat.limit), value: mpa(mat.comp ?? mat.strength, 0) }, { label: 'Used', value: fmt(u * 100, 2) + '%' });
+      if (o.checked) rows.push({ label: mat.comp ? 'Compressive strength' : upper(mat.limit), value: mpa(mat.comp ?? mat.strength, 0) }, { label: 'Used', value: share(u, 2) });
     }
     else {
       const resized = o.scale[0] !== 1 || o.scale[1] !== 1;
@@ -1138,9 +1168,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       else if (o.mode === 'shear') rows.push({ label: 'Peak shear stress', value: mpa(o.sigma) }, { label: 'Shear strength', value: mpa(o.cap) });
       else if (o.mode === 'compression') rows.push({ label: 'Peak compressive stress', value: mpa(o.sigma) }, { label: mat.comp ? 'Compressive strength' : upper(mat.limit), value: mpa(o.cap, 0) });
       else rows.push({ label: 'Peak bending stress', value: mpa(o.sigma) }, { label: upper(mat.limit), value: mpa(o.cap, 0) });
-      rows.push({ label: 'Used', value: fmt(u * 100, 0) + '%' });
+      rows.push({ label: 'Used', value: share(u) });
       if (o.tension > 0.02 * mat.strength) rows.push({ label: 'Peak tension', value: `${mpa(o.tension)} · ${faceOf(o)}` });
-      if (o.mode !== 'buckling' && o.axial < -0.05 * o.Pcr) rows.push({ label: 'Buckling load used', value: fmt(-o.axial / o.Pcr * 100, 0) + '%' });
+      if (o.mode !== 'buckling' && o.axial < -0.05 * o.Pcr) rows.push({ label: 'Buckling load used', value: share(-o.axial / o.Pcr) });
       rows.push({ label: 'Deflection', value: fmt(o.defl * 1000, 1) + ' mm' + (o.defl > 0.001 ? ` · L/${Math.round(o.L / o.defl)}` : '') });
       if (o.set > 0.0005) rows.push({ label: 'Permanent bend', value: fmt(o.set * 1000, 1) + ' mm' });
       rows.push({ label: 'Contact forces', value: kn(o.load) });
@@ -1149,7 +1179,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (mine.length) {
       const w = mine.reduce((a, l) => (l.util > a.util ? l : a));
       rows.push({ label: 'Fixed to', value: mine.length === 1 ? (w.a === o ? (w.b ? w.b.label : 'the platform') : w.a.label) : `${mine.length} parts` },
-        { label: 'Hardest-working fixing', value: `${w.count} ${w.fixing.name} · ${fmt(w.util * 100, 0)}%` });
+        { label: 'Hardest-working fixing', value: `${w.count} ${w.fixing.name} · ${share(w.util)}` });
     }
     return { eyebrow: o === sim.held ? 'Carrying' : o === hovered ? 'Under the cursor' : 'Selected part', name: o.label + (isMember(o) ? ` · ${fmt(o.L, 2)} m` : ''),
       status: statusOf(o), tone: isMember(o) && o.set > 0.002 ? 'bad' : tone(u), used: clamp(u, 0, 1), rows };
@@ -1180,7 +1210,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         place(el, sim.memberPoint(o, o.tensionK, o.tensionAt[0], o.tensionAt[1]));
       } else {
         el.className = 'lab-pin tone-' + tone(o.maxUtil);
-        b.textContent = Math.round(o.maxUtil * 100) + '%'; s.textContent = fmt(o.sigma / 1e6, 1) + ' MPa';
+        b.textContent = share(o.maxUtil); s.textContent = fmt(o.sigma / 1e6, 1) + ' MPa';
         place(el, sim.memberPoint(o, o.maxK));
       }
     });
@@ -1275,9 +1305,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     } return Float32Array.from(out);
   }
   function stirred() { let s = sim.objects.length; for (const o of sim.objects) { if (o.ghost || Math.max(o.half[0], o.half[1], o.half[2]) < 0.2) continue; s = (s * 31 + o.id * 7 + Math.round(o.wp[0] * 14) * 3 + Math.round(o.wp[1] * 14) * 5 + Math.round(o.wp[2] * 14) * 11) % 2147483647; } return s; }
-  let used = 1;                                              // how far the eye has opened to the dark of a room
+  let used = 1; const NONE = new Float32Array(0);            // how far the eye has opened to the dark of a room
   function seeRooms(dt: number) {
-    const at = sun.target.position; light.work(stirred(), shades, [sun.position.x - at.x, sun.position.y - at.y, sun.position.z - at.z], performance.now() / 1000, quality === 'max');
+    const at = sun.target.position; light.work(stirred() + (light.lamps > 0 ? 0.5 : 0), shades, [sun.position.x - at.x, sun.position.y - at.y, sun.position.z - at.z], performance.now() / 1000, quality === 'max', () => (light.lamps > 0 ? tubes(sim) : NONE));
     const e = camera.matrixWorld.elements, [v, here] = light.meter([camera.position.x, camera.position.y, camera.position.z], [-e[8], -e[9], -e[10]], [e[4], e[5], e[6]], 0.72 * Math.tan(camera.fov * Math.PI / 360)); used += (Math.min(quality === 'max' ? 6 : 8, Math.pow(v, -0.3 - (quality === 'max' ? 0.56 : 0.78) * Math.min(1, Math.max(0, (0.95 - here) / 0.3)))) - used) * Math.min(1, dt * 2.6);
   }
 
@@ -1320,15 +1350,24 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [], acts: stage!.place?.acts ?? [], sea: stage!.kind?.sea, touch: touching });
   // Out in the open the physics gets the lie of the land, and water finds its level by it: where the land falls away a flood lies lower, and over the sea it comes in on top of the sea.
   const dry = -1e6, lieOf = (x: number, z: number) => stage!.place?.land.height(x, z) ?? 0, rest = (x: number, z: number) => { const h = (lieOf(x, z) * 2 + lieOf(x + 5, z) + lieOf(x - 5, z) + lieOf(x, z + 5) + lieOf(x, z - 5)) / 6; return Math.max(Math.min(h, 0), stage!.place!.water?.(x, z, true) ?? dry); }, calm = createCalm(sim, createDisplacer({ MATERIALS, SOLIDS } as never));
+  // How high what stands here reaches, in steps of a storey and a half: shadows are read from further up then, and one can go further back to see all of it.
+  const cover = { top: 16, near: 1 }; let tall = 0;
+  function measure() {
+    let h = 0; for (const o of sim.objects) if (!isChunk(o) && !o.held && o.wp[1] > 9 && (o.links.length || o.cl.anchored)) h = Math.max(h, sim.worldHalfHeight(o) + o.wp[1] - (stage!.on ? lieOf(o.wp[0], o.wp[2]) : 0)); h = h > 11 ? Math.min(66, Math.ceil(h / 6) * 6) : 0;
+    if (h !== tall) { tall = h; stage!.tall = h; shaken = 3; } if (!rig.walking) controls.maxDistance = Math.max(stage!.kind?.view ? 110 : 40, tall * 2.7);
+    if (stage!.on) return; const c = sun.shadow.camera, over = Math.max(0, tall - 9), top = cover.top + over * 0.58, near = cover.near - over; if (c.top !== top || c.near !== near) { c.top = top; c.near = near; c.updateProjectionMatrix(); shaken = 3; }
+  }
   let marked = 1; const lamps = createLamps(THREE, scene, kits, () => quality === 'max');
+  let dusk: { on: boolean; ok: boolean } | null = null;      // with the lamps on everything takes other shaders than without: those are made first
+  const lampsReady = (on: boolean) => { if (!dusk || dusk.on !== on) { const d: { on: boolean; ok: boolean } = { on, ok: false }; dusk = d; void warmer.warm(null, { lamps: on }).then(() => { d.ok = true; }); } return dusk.ok; };
   // the lamps of what has been built come on as it gets dark; in the lab they always glow
-  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred); if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
+  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred, lampsReady); light.lamps = Math.PI * night; if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
     const k = a ? 0.8 / stage!.exposure : 1; if (k !== marked) { marked = k; (frameBox.material as THREE.LineBasicMaterial).color.set(0x2563eb).multiplyScalar(k); (arrows.material as THREE.MeshBasicMaterial).color.set(0xb5179e).multiplyScalar(k); } }
   function settleIn() { const h = stage!.place ? lieOf : null; sim.setLand(h); debris.setLand(h); }
   async function go(id: string | null): Promise<boolean> {
     if (id === stage!.id && !stage!.busy) return true; tell(id ?? 'lab');
     try {
-      if (!await stage!.go(id)) return false; touching = false; controls.mouseButtons.RIGHT = THREE.MOUSE.PAN; settleIn(); const v = stage!.kind?.view; controls.maxDistance = v ? 110 : 40; if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3;
+      if (!await stage!.go(id)) return false; touching = false; controls.mouseButtons.RIGHT = THREE.MOUSE.PAN; settleIn(); const v = stage!.kind?.view; measure(); if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3;
       if (id) await drawnOnce(10); if (stage!.id !== id) return false; tell(); return true;      // (the first few pictures of a place take the graphics card seconds, while it gets its shaders ready: the curtain stays down for those)
     } catch (e) { console.error('3D Lab: that place did not open.', e); opts.onToast('That place could not be loaded. Check the connection and try again.', 'bad'); tell(); return false; }
   }
@@ -1392,27 +1431,36 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let owed = 0, paid: (() => void) | null = null; const drawnOnce = (n: number) => (manual ? Promise.resolve() : new Promise<void>((r) => { paid?.(); owed = n; paid = r; }));
   function frame(now: number) {
     if (!alive) return; if (paid && owed-- <= 0) { const f = paid; paid = null; f(); }
-    const gap = now - last; let dt = Math.max(0, Math.min(gap / 1000, 0.1)); last = now;       // (the first frame may carry a time from before the lab was there)
-    // The physics gets 22 ms of a frame. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
-    // catch up: all of it, weather and dust included, goes on smoothly in slightly slower motion.
-    if (!manual) { pace(gap - sums, now); if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); try { advance(dt); } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
-     if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
+    const gap = now - last; last = now; if (!manual) live(gap, now);
     raf = requestAnimationFrame(frame);
   }
-  // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
-  function advance(dt: number, fx = dt) {
-    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place; if (here?.water && dt > 0) { const f = sim.hazard && hazard ? hazard.flow : null; calm(dt, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); } if (dt > 0) sim.step(dt); sums = performance.now() - t0;
-    { const g = sim.groundAt(); debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
-    if (hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
-    effects.update(sim.hazard ? hazard : null, sim, fx); if (stage!.on) { const a = effects.air(); stage!.rained(a?.wet ?? 0, a?.rain ?? 0); } torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight());
-    const g = sim.groundAt();
+  function live(gap: number, now: number) {
+    let dt = Math.max(0, Math.min(gap / 1000, 0.1));       // (the first frame may carry a time from before the lab was there)
+    // The physics gets 22 ms of a frame. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
+    // catch up: all of it, weather and dust included, goes on smoothly in slower motion. And when a single step takes longer than that, it is spread over as many pictures as it needs.
+    pace(gap - sums, now); if (!sim.midway) { const w = toll / 60, was = slow; slow = slow ? w > 15 : w > 26; if (slow && !was) { spread = clamp(w / 16, 2, 12); taken4 = 0; } }
+    try {
+      if (slow) { advance(Math.max(1 / 60, sim.pace) / spread, undefined, clamp(34 - (gap - sums), 9, 22)); }
+      else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
+    } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
+  }
+  const under: Vec3 = [0, 0, 0]; let spread = 3, taken4 = 0, spent = 0;      // how many pictures one step has been taking, how many this one has taken so far, and how much time
+  // One frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion). ms: the physics may take no longer than that of
+  // this picture, and goes on with the same step of a sixtieth of a second in the next; dt is then how much of it this picture stands for.
+  function advance(dt: number, fx = dt, ms = 0) {
+    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place, whole = ms ? Math.max(1 / 60, sim.pace) : dt; let news = true; sim.coarse = slow; if (!ms) { sim.finish(); slow = false; } if (here?.water && dt > 0 && !(ms && sim.midway)) { const f = sim.hazard && hazard ? hazard.flow : null; calm(whole, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); }
+    if (ms) { news = sim.slice(whole, ms); taken4++; spent += performance.now() - t0; if (news) { spread += (taken4 - spread) * 0.3; toll += (spent / whole - toll) * 0.2; taken4 = spent = 0; } } else if (dt > 0) sim.step(dt); sums = performance.now() - t0;
+    // (the ground glides along with everything else)
+    { const g = sim.groundAt(); if (!slow) { under[0] = g[0]; under[1] = g[1]; under[2] = g[2]; } else for (let k = 0, f = 1 / Math.max(1, (1 - (news ? 0 : blend)) * spread); k < 3; k++) under[k] += (g[k] - under[k]) * f; }
+    { const g = under; debris.step(dt, sim, sim.hazard && hazard ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
+    if (news && hazard && hazard.done && sim.hazard) { sim.hazard = null; hazard.stop(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
+    effects.update(sim.hazard ? hazard : null, sim, fx); if (stage!.on) { const a = effects.air(); stage!.rained(a?.wet ?? 0, a?.rain ?? 0); } torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight(), slow ? 1 / Math.max(1, (1 - (news ? 0 : blend)) * spread) : 1);
+    const g = under;
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
     platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
-    handleEvents();
-    if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
-    syncViews();
-    updateArrows();
-    updateStuds();
+    if (news) handleEvents();
+    if (rising && rising.hold > 0) rising.hold -= fx; else if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
+    if (news) { syncViews(); updateArrows(); updateStuds(); } if (slow) glideViews(1 / spread);
     const h = sim.held && sim.held.ghost ? sim.held : null;
     const f = h || (hovered && sim.objects.includes(hovered) ? hovered : selected && sim.objects.includes(selected) ? selected : null);
     frameBox.visible = !!f && !(h && !landing);
@@ -1426,9 +1474,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
     if (!manual && !steering && !rig.active && !rig.moving) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
     gliding(fx); rig.update(fx);
-    const weak = rising ? [] : weakest(), tens = rising ? [] : tensest();
-    updatePins(weak, tens);
-    if (tick++ % 6 === 0) {
+    const weak = rising ? [] : weakest(), tens = rising ? [] : tensest(); if (news || !slow) updatePins(weak, tens);
+    if (tick % 30 === 0) measure(); if (tick++ % 6 === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
         walking: rig.walking, count: sim.objects.length, drawn: drawn && lotOf(drawn.lot).length ? drawn.drawing : null, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
@@ -1442,20 +1489,20 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (stage!.on) { stage!.point(hand.on && !hand.busy() ? hand.at : null, hand.down, fx); stage!.update(fx, shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held); } evening(shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held);
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
-    { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if (shaken > 0 || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
-    const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
+    { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if ((shaken > 0 && !(slow && tick & 1)) || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
+    warmer.step(slow ? 2 : 6); twins.move(); const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
     renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { packed, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { packed, warmer, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
     spawn, turn,
     removeSelected: () => removePart(selected),
-    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) wipe(lotOf(drawn.lot)); drawn = null; }, simulate, stopSimulation,
+    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) wipe(lotOf(drawn.lot)); drawn = null; }, simulate, stopSimulation, expect: () => { if (!stage!.on && !warmer.busy) void warmer.warm(null, { direct: true }); },
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
@@ -1479,7 +1526,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
       THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
-      delete (window as unknown as { __lab?: unknown }).__lab;
+      warmer.dispose(); twins.dispose(); delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
 }

@@ -319,8 +319,15 @@
 .lab-place-acts button:hover { border-color: var(--blue); color: var(--blue); }
 .lab-place-acts button:active { transform: translateY(1px); }
 .lab-place-set ul { margin: 2px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--quiet); font-size: 11.5px; line-height: 1.4; }
-.lab-travel { position: absolute; inset: 0; background: var(--stage); opacity: 0; pointer-events: none; transition: opacity 0.7s ease; }
+.lab-travel { position: absolute; inset: 0; display: grid; place-items: center; background: var(--stage); opacity: 0; pointer-events: none; transition: opacity 0.7s ease; }
 .lab-travel[data-on] { opacity: 1; transition: opacity 0.25s ease; }
+.lab-travel[data-on] + .lab-pins { visibility: hidden; }
+.lab-travel p { display: grid; gap: 14px; justify-items: center; margin: 0; }
+.lab-travel b { font-weight: 600; font-size: 17px; letter-spacing: -0.01em; }
+.lab-travel i { position: relative; width: 132px; height: 2px; border-radius: 1px; background: var(--line); overflow: hidden; }
+.lab-travel i::after { content: ''; position: absolute; inset: 0; width: 40%; border-radius: 1px; background: var(--blue); transform: translateX(-100%); }
+.lab-travel[data-on] i::after { animation: lab-under-way 1.3s ease-in-out infinite; }
+@keyframes lab-under-way { to { transform: translateX(250%); } }
 @media (prefers-reduced-motion: reduce) { .lab-place img, .lab-travel { transition: none; } }
 
 /* ---- Prebuilt: ready-made buildings, and new ones ---- */

@@ -28,7 +28,7 @@ export default function BuildPanel({ engine, busy, last }: { engine: Engine | nu
           <div key={k} className="lab-card lab-ready">
             <div className="lab-part lab-prebuilt" data-prebuilt={k} role="button" tabIndex={0} title={`${PREBUILT[k].label}. Drag it into the scene.`}
               onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); engine?.place(k, e); } }} onKeyDown={(e) => { if (e.key === 'Enter' && !off) ready(k); }}>
-              <svg viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M5 22 22 9l17 13M9 20v15h26V20M18 35v-9h8v9" /></svg>
+              <svg viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d={PREBUILT[k].icon} /></svg>
               <span><b>{PREBUILT[k].label}</b><small>{PREBUILT[k].note}</small></span>
             </div>
             <button type="button" className="lab-ready-add" disabled={off} onClick={() => ready(k)}>Add</button>

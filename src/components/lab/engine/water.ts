@@ -61,7 +61,9 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
   let bars = [new Map<number, Bar[]>(), new Map<number, Bar[]>()], beds: number[] = [], stamp = '', count = 0, under: number[] = []; const wx = new Float32Array(N).fill(-1e3), wy = new Float32Array(N).fill(-1e3), lev = new Float32Array(N).fill(-9), old = new Float32Array(N).fill(-9), tmp = new Float32Array(N), inside = new Uint8Array(N); let walls: [Float32Array, number][] = [];
   // (a door or a window that is still whole fills its opening from edge to edge, however slender the pieces of its frame are)
   const whole = (o: Part) => !isMember(o) && !('cells' in o && o.cells) && 'kit' in o && !!o.kit && OPENS.test(o.kind);
-  const boxes = (o: Part) => { const g = still(o.wp[0], o.wp[2]); return (whole(o) ? [{ c: [0, 0, 0] as Vec3, q: { x: 0, y: 0, z: 0, w: 1 }, h: o.half as Vec3 }] : o.feel).map((f) => { const c = qrot(o.wr, f.c), ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((a, i) => { const e = qrot(o.wr, qrot(f.q, a as Vec3)); return [e[0] * f.h[i], e[1] * f.h[i], e[2] * f.h[i]] as Vec3; }), y = Math.abs(ax[0][1]) + Math.abs(ax[1][1]) + Math.abs(ax[2][1]); return { c: [o.wp[0] + c[0], o.wp[1] + c[1] - g, o.wp[2] + c[2]] as Vec3, ax, lo: o.wp[1] + c[1] - y - g, hi: o.wp[1] + c[1] + y - g, g }; }); };
+  // (nor does anybody miss, among hundreds of pieces adrift, how each corner of every one of them lies in the water: there a loose one is the box round it)
+  let many = false; const adrift = (o: Part) => many && !o.cl.anchored && o.feel.length > 2;
+  const boxes = (o: Part) => { const g = still(o.wp[0], o.wp[2]); return (whole(o) ? [{ c: [0, 0, 0] as Vec3, q: { x: 0, y: 0, z: 0, w: 1 }, h: o.half as Vec3 }] : adrift(o) ? [{ c: o.off as Vec3, q: { x: 0, y: 0, z: 0, w: 1 }, h: o.half as Vec3 }] : o.feel).map((f) => { const c = qrot(o.wr, f.c), ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((a, i) => { const e = qrot(o.wr, qrot(f.q, a as Vec3)); return [e[0] * f.h[i], e[1] * f.h[i], e[2] * f.h[i]] as Vec3; }), y = Math.abs(ax[0][1]) + Math.abs(ax[1][1]) + Math.abs(ax[2][1]); return { c: [o.wp[0] + c[0], o.wp[1] + c[1] - g, o.wp[2] + c[2]] as Vec3, ax, lo: o.wp[1] + c[1] - y - g, hi: o.wp[1] + c[1] + y - g, g }; }); };
   // the outline of a box seen from above, along the grid
   function outline(b: ReturnType<typeof boxes>[number]): [number, number][] {
     const pts: [number, number][] = []; for (let k = 0; k < 8; k++) { const x = b.c[0] + (k & 1 ? 1 : -1) * b.ax[0][0] + (k & 2 ? 1 : -1) * b.ax[1][0] + (k & 4 ? 1 : -1) * b.ax[2][0], z = b.c[2] + (k & 1 ? 1 : -1) * b.ax[0][2] + (k & 2 ? 1 : -1) * b.ax[1][2] + (k & 4 ? 1 : -1) * b.ax[2][2]; pts.push([sOf(x, z), tOf(x, z)]); }
@@ -110,7 +112,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
     const m = a < 0 ? k - 1 : k + 1, q = b < 0 ? k - nx : k + nx; if ((a < 0 ? i > 0 : i < nx - 1) && lev[m] > DRY && wx[a < 0 ? k : m] < Math.max(L, lev[m])) out += Math.abs(a) * (lev[m] - L); if ((b < 0 ? j > 0 : j < ny - 1) && lev[q] > DRY && wy[b < 0 ? k : q] < Math.max(L, lev[q])) out += Math.abs(b) * (lev[q] - L); return out;
   }
   // ---- forces
-  const give = (o: Part, p: Vec3, f: Vec3) => { const S = Math.hypot(f[0], f[1], f[2]); if (S < 0.05) return; const c: Contact = { p, f, F: S, other: -3 }; o.ext.push(c); o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true); };
+  const give = (o: Part, p: Vec3, f: Vec3) => { const S = Math.hypot(f[0], f[1], f[2]); if (S < 0.05) return; const c: Contact = { p, f, F: S, other: -3 }; o.ext.push(c); if (!o.cl.anchored) o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true); };
   function press() {
     out.push = 0; out.hits.length = 0; let high = 0; const alive = new Set(sim.objects);
     for (const a of [0, 1] as const) bars[a].forEach((l, k) => {
@@ -124,7 +126,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
     }); out.high += (high - out.high) * 0.1;
   }
   function carry(dt: number) {
-    svk.fill(0); svx.fill(0); svy.fill(0); out.afloat = 0; levels();
+    svk.fill(0); svx.fill(0); svy.fill(0); out.afloat = 0; levels(); many = sim.objects.length > 350;
     for (const o of sim.objects) {
       if (o.held || o.ghost) continue; const still = o.cl.anchored, bs = boxes(o); let lo = Infinity, hi = -Infinity; for (const b of bs) { lo = Math.min(lo, b.lo); hi = Math.max(hi, b.hi); }
       const st = sOf(o.wp[0], o.wp[2]), tt = tOf(o.wp[0], o.wp[2]); if (st < -3 || st > nx * dx + 3 || tt < -3 || tt > ny * dx + 3) continue; let deep = 0; const R = Math.hypot(o.half[0], o.half[1], o.half[2]);
@@ -132,7 +134,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
       const vol = w.volume(o), total = bs.reduce((s, b) => s + 8 * Math.hypot(...b.ax[0]) * Math.hypot(...b.ax[1]) * Math.hypot(...b.ax[2]), 0), solid = stands(o), v0 = o.body.linvel(), w0 = o.body.angvel(); let lift = 0, under = 0;
       for (const b of bs) {
         // the box in pieces no longer than about half a metre, each in its own water (two across at least, or it would float at any angle and not turn flat)
-        const L = b.ax.map((a) => Math.hypot(...a)), least = o.mass > 4 || Math.max(...L) > 0.4 ? 2 : 1, n = L.map((l) => clamp(Math.round(l / 0.35), l > 0.02 ? least : 1, 6)); while (n[0] * n[1] * n[2] > 16) { const k = n.indexOf(Math.max(...n)); n[k]--; } const cells = n[0] * n[1] * n[2], V1 = 8 * L[0] * L[1] * L[2] / cells / total * vol, half = b.ax.map((a, i) => [a[0] / n[i], a[1] / n[i], a[2] / n[i]] as Vec3), hy = Math.abs(half[0][1]) + Math.abs(half[1][1]) + Math.abs(half[2][1]);
+        const L = b.ax.map((a) => Math.hypot(...a)), least = o.mass > 4 || Math.max(...L) > 0.4 ? 2 : 1, n = L.map((l) => clamp(Math.round(l / 0.35), l > 0.02 ? least : 1, 6)); while (n[0] * n[1] * n[2] > (many ? 6 : 16)) { const k = n.indexOf(Math.max(...n)); n[k]--; } const cells = n[0] * n[1] * n[2], V1 = 8 * L[0] * L[1] * L[2] / cells / total * vol, half = b.ax.map((a, i) => [a[0] / n[i], a[1] / n[i], a[2] / n[i]] as Vec3), hy = Math.abs(half[0][1]) + Math.abs(half[1][1]) + Math.abs(half[2][1]);
         for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++) {
           const e = [2 * i + 1 - n[0], 2 * j + 1 - n[1], 2 * k + 1 - n[2]], p: Vec3 = [0, 1, 2].map((q) => b.c[q] + e[0] * half[0][q] + e[1] * half[1][q] + e[2] * half[2][q]) as Vec3, s = sOf(p[0], p[2]), t = tOf(p[0], p[2]); if (s < 0 || t < 0 || s > nx * dx || t > ny * dx) continue;
           const lvl = floor + level(s, t), wetted = clamp((lvl - (p[1] - hy)) / (2 * hy), 0, 1); if (wetted <= 0 || lvl - floor < 0.004) continue; const y = p[1] - hy + wetted * hy, up2 = rho * G * V1 * wetted; lift += up2; under += wetted / cells; const f: Vec3 = [0, up2, 0];

@@ -163,6 +163,10 @@ const SKY = `
   varying vec3 vDir; ${NOISE} ${LIT} ${HAZE} ${STRIP} uniform sampler2D tOld, tNew, tNight, tMoon; uniform highp sampler3D tBlock; uniform vec4 uC; uniform vec3 uDrift, uMoonDir, uMoonE, uSunDir, uSunE, uOldAt, uNewAt; uniform mat3 uStars; uniform sampler2D tAurora; uniform float uAurora, uMix, uDisc, uWisps, uNight, uStorm; uniform vec3 uStormCol;
   // the clouds drift: what was drawn a little while ago is found again where the wind has taken it
   vec3 blown(vec3 d, vec3 was) { float y = max(d.y, 0.015), s = shellAt(y); vec3 p = d * s, q = p + vec3(uDrift.x - was.x, 0.0, uDrift.z - was.z); return normalize(vec3(q.x, p.y, q.z)); }
+  // (the coarse strip, there for the first moments after the sun has moved, is smoothed over: its dots would show as steps along the edges of the clouds)
+  vec4 onStrip(sampler2D t, vec3 d) {
+    vec2 u = stripUv(d), s = vec2(textureSize(t, 0)); if (s.x > 2000.0) return textureLod(t, u, 0.0); vec2 p = u * s - 0.5, f = fract(p), b = floor(p), w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, g0 = w0 + w1, g1 = 1.0 - g0, a = (b - 0.5 + w1 / g0) / s, c = (b + 1.5 + w3 / g1) / s;
+    return (textureLod(t, a, 0.0) * g0.x + textureLod(t, vec2(c.x, a.y), 0.0) * g1.x) * g0.y + (textureLod(t, vec2(a.x, c.y), 0.0) * g0.x + textureLod(t, c, 0.0) * g1.x) * g1.y; }
   void main() {
     vec3 d = normalize(vDir); vec3 L = clearSky(d);
     // stars and the Milky Way, dimmed by the air low down
@@ -178,7 +182,7 @@ const SKY = `
       if (uWisps > 0.0) {
         vec2 q = d.xz / (d.y + 0.09) * 0.62 + uDrift.xz * 0.04 + 3.0, w = q + 0.34 * (texture(tBlock, vec3(q * 0.17, 0.31)).gb - 0.71); float streak = 0.0, am = 1.0; vec2 v = vec2(w.x * 0.10 + w.y * 0.035, w.y * 0.62 - w.x * 0.11); for (int i = 0; i < 4; i++) { streak += am * (texture(tBlock, vec3(v, 0.17 + 0.21 * float(i))).r - 0.86); v = v * vec2(2.3, 2.05) + 0.37; am *= 0.75; }
         float where = smoothstep(0.62, 0.86, texture(tBlock, vec3(q * 0.045 + 0.31, 0.77)).g), f = smoothstep(-0.02, 0.24, streak + 0.10 * where - 0.03) * where * uWisps * smoothstep(0.03, 0.28, d.y), mu = max(dot(d, uSun), 0.0); L = L * (1.0 - 0.45 * f) + f * (uSunCol * (0.30 + 0.5 * pow(mu, 8.0) + 1.3 * pow(mu, 80.0)) * (1.0 - 0.55 * step(0.001, uNight)) + skyIrr(vec3(0.0, 1.0, 0.0)) * 0.25); gone *= 1.0 - f * 0.6; }
-      vec4 a = textureLod(tOld, stripUv(blown(d, uOldAt)), 0.0), b = textureLod(tNew, stripUv(blown(d, uNewAt)), 0.0), c = mix(a, b, uMix); L = L * c.a + c.rgb; gone *= c.a; }
+      vec4 a = onStrip(tOld, blown(d, uOldAt)), b = onStrip(tNew, blown(d, uNewAt)), c = mix(a, b, uMix); L = L * c.a + c.rgb; gone *= c.a; }
     if (uDisc > 1.5) { gl_FragColor = vec4(vec3(gone), 1.0); return; }
     if (uStorm > 0.0) L = mix(L, uStormCol, uStorm);
     vec4 m = mistOn(uEye, d, d.y < -0.001 ? min(2e4, -uEye.y / d.y) : 2e4); L = L * m.a + m.rgb;
@@ -258,7 +262,8 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
   const shadeRT = target(512, 512, THREE.UnsignedByteType, true);
 
   // the strips: a quick one, drawn in one go while the sun moves, and two fine ones that take turns being drawn piece by piece
-  let max = o.max, quick = target(1024, 160), fine: THREE_NS.WebGLRenderTarget[] = [], cur = 0, job: { rt: THREE_NS.WebGLRenderTarget; k: number; n: number; at: THREE_NS.Vector3 } | null = null, since = 0, blend = 1, blendFor = 1, fresh = 0;
+  let max = o.max, quick = target(1024, 160), fine: THREE_NS.WebGLRenderTarget[] = [], cur = 0, job: { rt: THREE_NS.WebGLRenderTarget; k: number; n: number; at: THREE_NS.Vector3 } | null = null, since = 0, blend = 1, blendFor = 1, fresh = 0, hurry = false;      // hurry: there is only the coarse one as yet
+ 
   const TX = 256, TY = 64, sizeFine = () => (max ? [7168, 896] : [3584, 448]) as [number, number];
   function strips() { fine.forEach((t) => t.dispose()); const [w, h] = sizeFine(); fine = [target(w, h), target(w, h)]; job = null; } strips();
   let lights: THREE_NS.WebGLRenderTarget | null = null; const auroraMat = mat(AURORA, { uT: U.uTime, uSteps: { value: 30 }, uNew: { value: 1 }, uTurn: { value: 0 } }); auroraMat.transparent = true; let kept = false, turnNo = 0;
@@ -314,7 +319,7 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
       U.uTime.value += dt; const w = state.wind, sp = w[2], l = Math.hypot(w[0], w[1]) || 1; if (!blown1) { const q = U.uWind.value as THREE_NS.Vector4; q.x = w[0] / l; q.y = w[1] / l; q.z += (sp - q.z) * Math.min(1, dt * 0.8); } drift.x -= w[0] / l * (3 + sp * 1.1) * dt * 1e-3; drift.z -= w[1] / l * (3 + sp * 1.1) * dt * 1e-3; U.uEye.value.copy(eye); W.uDrift.value.copy(drift);
       U.uCloudP.value.y = 0.5 + (drift.x) / 25.6; U.uCloudP.value.z = 0.5 + (drift.z) / 25.6;
       let changed = false; if (dirty) { dirty = false; settle(); drawQuick(); if (was.distanceTo(sunV) > 0.004) leap = restless = true; changed = was.distanceTo(sunV) > 0.004 || moved; if (changed) was.copy(sunV); moved = false; }
-      if (fresh > 0) fresh = Math.max(1e-3, fresh - dt); since += dt; if (!job && (fresh > 0 ? fresh <= 0.002 : since > 14 && blend >= 1)) begin(); if (job) piece(max ? 2 : 1);
+      if (fresh > 0) fresh = Math.max(1e-3, fresh - dt); since += dt; if (!job && (fresh > 0 ? fresh <= 0.002 : since > 14 && blend >= 1)) { hurry = fresh > 0; begin(); } if (job) piece((max ? 2 : 1) * (hurry ? 3 : 1));
       { const k = (state.aurora ?? 0) * smooth(-0.045, -0.16, sunV.y); W.uAurora.value = k * 0.85 / exposure; if (k > 0.003) { const [w, h] = max ? [2048, 384] : [1280, 256]; if (!lights || lights.width !== w) { lights?.dispose(); lights = target(w, h); W.tAurora.value = lights.texture; kept = false; } auroraMat.uniforms.uSteps.value = max ? 44 : 26; for (let i = kept ? 1 : 12; i > 0; i--) { auroraMat.uniforms.uNew.value = kept ? 0.1 : 1 / (13 - i); auroraMat.uniforms.uTurn.value = turnNo++; pass(auroraMat, lights); } kept = true; } else kept = false; }
       if (blend < 1) { blend = Math.min(1, blend + dt / blendFor); W.uMix.value = blend * blend * (3 - 2 * blend); }
       askAt -= dt; if (!asking && askAt <= 0) { askAt = 0.3; asking = true; const q = (v: number) => Math.floor((((v % 1) + 1) % 1) * 512) % 512; renderer.readRenderTargetPixelsAsync(shadeRT, q(U.uCloudP.value.y - 8 / 25600), q(U.uCloudP.value.z), 1, 1, pxShade).then(() => { asking = false; const v = mixf(1, pxShade[0] / 255, U.uCloudP.value.w); shaded += (v - shaded) * 0.4; }, () => { asking = false; askAt = 9; }); free2(); }

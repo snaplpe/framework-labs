@@ -678,9 +678,9 @@ export const MEMBERS = {
   channel:      { label: 'Steel channel',         size: 'UPE 160',        material: 's355',      L: 3.0, section: S.channel,      skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   tee:          { label: 'Steel tee',             size: 'T 80 × 80 × 9',  material: 's355',      L: 3.0, section: S.tee,          skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   gfrp_i:       { label: 'Glass-fibre I-beam',    size: '200 × 100 × 10', material: 'gfrp',      L: 3.0, section: S.gfrp_i,       skin: { face: 'gfrp', cap: 'gfrp' } },
-  glulam:       { label: 'Glulam beam',           size: '90 × 315',       material: 'glulam',    L: 3.0, section: S.glulam,       skin: { face: 'glulam', around: 'true', cap: 'glulam_end', relief: 1.2 } },
+  glulam:       { label: 'Glulam beam',           size: '90 × 315',       material: 'glulam',    L: 3.0, section: S.glulam, fix: 'heavy',       skin: { face: 'glulam', around: 'true', cap: 'glulam_end', relief: 1.2 } },
   lvl:          { label: 'LVL beam',              size: '45 × 300',       material: 'lvl',       L: 3.0, section: S.lvl,          skin: { face: 'lvl', around: 'true', cap: 'lvl_end', relief: 1.2 } },
-  oak_beam:     { label: 'Oak beam',              size: '150 × 150',      material: 'oak',       L: 3.0, section: S.oak_beam,     skin: { face: 'oak', cap: 'oak_end', relief: 1.3 } },
+  oak_beam:     { label: 'Oak beam',              size: '150 × 150',      material: 'oak',       L: 3.0, section: S.oak_beam, fix: 'heavy',     skin: { face: 'oak', cap: 'oak_end', relief: 1.3 } },
   t_beam:       { label: 'Precast floor beam',    size: 'T 150 deep',     material: 'rc',        L: 3.0, section: S.t_beam,       skin: { face: 'precast', cap: 'precast' } },
   stone_lintel: { label: 'Sandstone lintel',      size: '150 × 200',      material: 'sandstone', L: 1.8, section: S.stone_lintel, skin: { face: 'sandstone', cap: 'sandstone' } },
   rc_lintel:    { label: 'Concrete lintel',       size: '100 × 140',      material: 'rc',        L: 2.4, section: S.rc_lintel,    skin: { face: 'precast', cap: 'precast' } },
@@ -690,8 +690,8 @@ export const MEMBERS = {
   shs:         { label: 'Square hollow post',    size: '100 × 100 × 5',  material: 's355',     L: 3.0, section: S.shs,         skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   iron_column: { label: 'Cast-iron column',      size: 'Ø150 × 20',      material: 'castiron', L: 3.0, section: S.iron_column, skin: { face: 'castiron', cap: 0x8e9196, relief: 1.4 } },
   rc_column:   { label: 'Concrete column',       size: '250 × 250',      material: 'rc',       L: 3.0, section: S.rc_column,   skin: { face: 'precast', cap: 'precast' } },
-  post:        { label: 'Timber post',           size: '100 × 100',      material: 'timber',   L: 3.0, section: S.post,        skin: { face: 'timber', around: 'true', v0: 0.36, cap: 'endgrain', relief: 1.3 } },
-  pole:        { label: 'Round timber pole',     size: 'Ø150',           material: 'timber',   L: 3.0, section: S.pole,        skin: { face: 'pole', around: 'fit', cap: 'endgrain', relief: 1.3 } },
+  post:        { label: 'Timber post',           size: '100 × 100',      material: 'timber',   L: 3.0, section: S.post, fix: 'heavy',        skin: { face: 'timber', around: 'true', v0: 0.36, cap: 'endgrain', relief: 1.3 } },
+  pole:        { label: 'Round timber pole',     size: 'Ø150',           material: 'timber',   L: 3.0, section: S.pole, fix: 'heavy',        skin: { face: 'pole', around: 'fit', cap: 'endgrain', relief: 1.3 } },
   bamboo:      { label: 'Bamboo culm',           size: 'Ø100 × 10',      material: 'bamboo',   L: 3.0, section: S.bamboo,      skin: { face: 'bamboo', around: 'fit', cap: 'bamboo_end', relief: 1.4 } },
 
   // ---- tubes and pipes
@@ -724,12 +724,12 @@ export const MEMBERS = {
   decking:        { label: 'Timber deck board',    size: '28 × 145', material: 'timber', L: 3.0, section: S.decking,        skin: { face: 'timber', around: 'true', v0: 0.05, cap: 'endgrain', capAt: [0.03, -0.10], relief: 1.3 } },
   floorboard:     { label: 'T&G floorboard',       size: '21 × 137', material: 'timber', L: 3.0, section: S.floorboard,     skin: { face: 'timber', around: 'true', v0: 0.40, cap: 'endgrain', capAt: [-0.04, -0.11], relief: 1.3 } },
   arris_rail:     { label: 'Arris rail',           size: '75 × 75 triangular', material: 'timber', L: 3.0, section: S.arris_rail, skin: { face: 'timber', around: 'true', v0: 0.2, cap: 'endgrain', capAt: [0.02, -0.05], relief: 1.3 } },
-  sleeper:        { label: 'Oak sleeper',          size: '150 × 250', material: 'oak',   L: 2.6, section: S.sleeper,        skin: { face: 'oak', cap: 'oak_end', relief: 1.3 } },
+  sleeper:        { label: 'Oak sleeper',          size: '150 × 250', material: 'oak',   L: 2.6, section: S.sleeper, fix: 'heavy',        skin: { face: 'oak', cap: 'oak_end', relief: 1.3 } },
 
   // ---- slabs and panels
   clt:        { label: 'CLT panel',             size: '100 mm',       material: 'clt',     L: 3.0, section: S.clt,        skin: { face: 'clt', panel: { edge: 'clt_edge' }, cap: 'clt_end', relief: 1.2 } },
   osb:        { label: 'OSB board',             size: '18 mm',        material: 'osb',     L: 2.4, section: S.osb,        skin: { face: 'osb', panel: { edge: 'osb_edge' }, cap: 'osb_edge', relief: 1.4 } },
-  hollowcore: { label: 'Hollowcore floor plank', size: '200 deep',    material: 'rc',      L: 3.0, section: S.hollowcore, skin: { face: 'precast', cap: 'precast' } },
+  hollowcore: { label: 'Hollowcore floor plank', size: '200 deep',    material: 'rc',      L: 3.0, section: S.hollowcore, skin: { face: 'precast', cap: 'precast' }, fix: 'stud' },
   flag:       { label: 'Paving flag',           size: '50 thick', material: 'precast', L: 0.9, section: S.flag,     skin: { face: 'concrete', cap: 'concrete' } },
   glass:      { label: 'Toughened glass pane',  size: '12 mm',        material: 'glass',   L: 2.0, section: S.glass,      skin: { face: '', cap: 0x4f9c86, glass: true, tint: 0x9fd2c3 } },
   deck_board: { label: 'Composite deck board',  size: '25 × 140 hollow', material: 'wpc',  L: 3.0, section: S.deck_board, skin: { face: 'wpc', cap: 'wpc' } },
@@ -766,7 +766,7 @@ export const MEMBERS = {
   gable_clad:  { label: 'Gable end, timber-clad',    size: '4.8 m wide, 1.2 m high', material: 'clt_clad', L: 0.14, section: S.gable, skin: { face: 'clt_edge', cap: 'cladding' } },
   gable_brick: { label: 'Gable end, brick-faced',    size: '4.8 m wide, 1.2 m high', material: 'clt_brick', L: 0.14, section: S.gable, skin: { face: 'clt_edge', cap: 'brickwork' } },
   gable_glass: { label: 'Glass gable',              size: '4.8 m wide, 1.2 m high', material: 'glass', L: 0.006, section: S.gable, skin: { face: '', cap: 0x4f9c86, glass: true } },
-  core_wall:   { label: 'Concrete wall',             size: '200 mm', material: 'rc', L: 3.0, section: S.core_wall, skin: { face: 'precast', panel: { edge: 'precast', back: 'precast' }, cap: 'precast' } },
+  core_wall:   { label: 'Concrete wall',             size: '200 mm', material: 'rc', L: 3.0, section: S.core_wall, skin: { face: 'precast', panel: { edge: 'precast', back: 'precast' }, cap: 'precast' }, fix: 'cast' },
   partition:   { label: 'Partition wall panel',      size: '100 mm', material: 'studwall', L: 2.4, section: S.partition, skin: { face: '#f3f2ee', panel: { edge: 'drywall' }, cap: 'drywall_core' } },
   ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: 'precast', cap: 0x474b53, tint: 0x565b64 }, clips: 0.45, fix: 'cap' },
   pantiles:    { label: 'Clay pantiles',             size: '1.2 m wide, six rolls', material: 'clay', L: 1.02, section: S.pantiles, skin: { face: 'claytile', around: 'true', cap: 0x8f4329, relief: 1.2 } },
@@ -803,6 +803,7 @@ export interface SolidSpec {
   breaks?: number;                 // the force through such a unit that breaks it, N
   cast?: boolean;                  // a slab that is cast where it lies: fixed to the ground, it has footings in it
   fix?: FixingKey;                 // what it is always fixed with, when that is not decided by what it is made of
+  head?: FixingKey;                // and along its upper edge, when that is something else
   hit?: number[][];                // what other things bump into, when it is not simply its box: boxes [cx, cy, cz, sx, sy, sz] as fractions of it
   skin: { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
 }
@@ -833,7 +834,7 @@ export const SOLIDS = {
   water_tank:   { label: 'Water tank (IBC), full', shape: 'box', dims: [1.2, 1.16, 1.0],      density: 761, made: '1000 litre tank of water in a steel cage', round: 0.02, skin: { top: '#e3e8e8', side: 'ibc!', end: 'ibc!' } },
   timber_pack:  { label: 'Pack of timber',         shape: 'box', dims: [2.4, 0.75, 1.2],      density: 450, made: 'Banded pack of softwood', material: 'timber', model: 'kit', style: 'timber_pack', friction: 0.5, skin: { top: '#dcbf8e' } },
   ply_pack:     { label: 'Stack of plywood',       shape: 'box', dims: [2.4, 0.3, 1.2],       density: 679.6, made: 'Sixteen sheets of 18 mm birch plywood, banded', material: 'plywood', model: 'kit', style: 'ply_pack', friction: 0.5, skin: { top: '#dfc596' } },
-  floor_slab:   { cast: true, label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
+  floor_slab:   { cast: true, fix: 'base', label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
   window:       { fix: 'frame', label: 'Window',                 shape: 'box', dims: [1.2, 1.2, 0.12],      density: 213.1, material: 'alu6063', model: 'window', skin: { top: '#2c3035' } },
   door:         { fix: 'frame', label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 247.9, material: 'alu6063', model: 'door', skin: { top: '#2c3035' } },
   slider:       { fix: 'frame', label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 204.2, material: 'alu6063', model: 'slider', skin: { top: '#2c3035' } },
@@ -856,10 +857,10 @@ export const SOLIDS = {
   cupola: { label: 'Roof turret', shape: 'box', dims: [0.950, 2.400, 0.950], density: 33.89, made: 'Louvred turret with a copper roof and a weathervane: for a ridge of 40 degrees', material: 'timber', model: 'kit', style: 'cupola', skin: { top: '#c4794f' } },
   picket_fence: { label: 'Picket fence', shape: 'box', dims: [1.800, 0.950, 0.070], density: 139.2, made: 'Painted pine', material: 'timber', model: 'kit', style: 'picket_fence', skin: { top: '#eeece4' } },
   steel_rail: { label: 'Steel railing', shape: 'box', dims: [1.500, 1.050, 0.060], density: 214.8, made: 'Black steel, upright bars', material: 's355', model: 'kit', style: 'steel_rail', skin: { top: '#2b2d30' } },
-  curtain_bay: { fix: 'hang', label: 'Curtain wall bay', shape: 'box', dims: [3.000, 3.600, 0.240], density: 86.79, made: 'Aluminium, double glazed, one storey high', material: 'alu6063', model: 'kit', style: 'curtain_bay', skin: { top: '#4a4037' } },
-  brick_bay: { fix: 'hang', label: 'Brick bay with a window', shape: 'box', dims: [3.000, 3.600, 0.340], density: 990.6, made: 'Brick-faced precast panel, deep aluminium window', material: 'rc', model: 'kit', style: 'brick_bay', skin: { top: '#8e4a3a' } },
-  lobby_doors: { fix: 'hang', label: 'Lobby entrance', shape: 'box', dims: [3.000, 3.600, 0.300], density: 128.9, made: 'Sliding glass doors in a steel portal', material: 's355', model: 'kit', style: 'lobby_doors', skin: { top: '#4a4037' } },
-  strip_light: { label: 'Ceiling light', shape: 'box', dims: [1.500, 0.075, 0.260], density: 119.7, made: 'Steel tray, frosted diffuser', material: 'alu6063', model: 'kit', style: 'strip_light', skin: { top: '#f1f1ee' } },
+  curtain_bay: { fix: 'mullion', head: 'stack', label: 'Curtain wall bay', shape: 'box', dims: [3.000, 3.600, 0.240], density: 86.79, made: 'Aluminium, double glazed, one storey high', material: 'alu6063', model: 'kit', style: 'curtain_bay', skin: { top: '#4a4037' } },
+  brick_bay: { fix: 'tieback', label: 'Brick bay with a window', shape: 'box', dims: [3.000, 3.600, 0.340], density: 990.6, made: 'Brick-faced precast panel, deep aluminium window', material: 'rc', model: 'kit', style: 'brick_bay', skin: { top: '#8e4a3a' } },
+  lobby_doors: { fix: 'mullion', head: 'stack', label: 'Lobby entrance', shape: 'box', dims: [3.000, 3.600, 0.300], density: 128.9, made: 'Sliding glass doors in a steel portal', material: 's355', model: 'kit', style: 'lobby_doors', skin: { top: '#4a4037' } },
+  strip_light: { fix: 'bracket', label: 'Ceiling light', shape: 'box', dims: [1.500, 0.075, 0.260], density: 119.7, made: 'Steel tray, frosted diffuser', material: 'alu6063', model: 'kit', style: 'strip_light', skin: { top: '#f1f1ee' } },
   desk_bench: { label: 'Office desks for four', shape: 'box', dims: [3.196, 1.210, 2.050], density: 25.86, made: 'White tops on steel legs, screens, chairs', material: 'timber', model: 'kit', style: 'desk_bench', skin: { top: '#f1f1ee' } },
   chiller: { label: 'Rooftop cooling unit', shape: 'box', dims: [3.189, 1.965, 1.791], density: 68.16, made: 'Galvanised casing, two fans, copper pipes', material: 'steel', model: 'kit', style: 'chiller', skin: { top: '#c9ced1' } },
   louvre_screen: { label: 'Louvred screen', shape: 'box', dims: [3.000, 2.200, 0.160], density: 58.71, made: 'Anodised aluminium', material: 'alu6063', model: 'kit', style: 'louvre_screen', skin: { top: '#4a4037' } },
@@ -875,7 +876,7 @@ export const SOLIDS = {
   mailbox: { label: 'Letterbox on a post', shape: 'box', dims: [0.320, 1.105, 0.220], density: 128.8, made: 'Powder-coated steel', material: 'alu6063', model: 'kit', style: 'mailbox', skin: { top: '#2c3035' } },
   canopy: { label: 'Glass door canopy', shape: 'box', dims: [1.600, 0.107, 0.900], density: 343.3, made: 'Laminated glass on stainless arms', material: 'alu6063', model: 'kit', style: 'canopy', skin: { top: '#b7bcc2' } },
   steps: { label: 'Concrete steps', shape: 'box', dims: [1.200, 0.456, 0.900], density: 1546, made: 'Three precast treads', material: 'precast', model: 'kit', style: 'steps', skin: { top: '#a9aaa6' } },
-  glass_rail: { label: 'Glass balustrade', shape: 'box', dims: [1.500, 1.053, 0.070], density: 320.2, made: 'Toughened glass, stainless posts', material: 'alu6063', model: 'kit', style: 'glass_rail', skin: { top: '#b7bcc2' } },
+  glass_rail: { fix: 'clamp', label: 'Glass balustrade', shape: 'box', dims: [1.500, 1.053, 0.070], density: 320.2, made: 'Toughened glass, stainless posts', material: 'alu6063', model: 'kit', style: 'glass_rail', skin: { top: '#b7bcc2' } },
   fence: { label: 'Fence panel', shape: 'box', dims: [1.810, 1.540, 0.090], density: 120.8, made: 'Cedar slats between two posts', material: 'timber', model: 'kit', style: 'fence', skin: { top: '#b08a5a' } },
   gate: { label: 'Garden gate', shape: 'box', dims: [1.010, 1.229, 0.076], density: 229, made: 'Cedar boards, ledged and braced, iron furniture', material: 'timber', model: 'kit', style: 'gate', skin: { top: '#b08a5a' } },
   porch_deck: { label: 'Porch floor', shape: 'box', dims: [2.400, 0.200, 1.920], density: 136.7, made: 'Cedar boards screwed to treated joists, on concrete pads', material: 'timber', model: 'kit', style: 'porch_deck', skin: { top: '#b98a66' } },
@@ -956,7 +957,7 @@ export function scaleSection(s: Section, sy: number, sz: number): Section {
 // Strengths are per fastener (typical working values); how many go in depends on how long the two parts touch.
 // Stiffness and how far each can be dragged before it lets go are per fastener too: slip moduli for screws and nails after Eurocode 5
 // (Kser = rho^1.5 d / 23 across, about twice that along), catalogue displacements for anchors and bolts.
-export interface Fixing { name: string; one: string; tension: number; shear: number; spacing: number; max: number; kn: number; ks: number; give: number }
+export interface Fixing { name: string; one: string; tension: number; shear: number; spacing: number; max: number; kn: number; ks: number; give: number; last?: boolean }      // last: put in when the rest is up and has settled under its own weight, so that nothing of that ends up in it
 const FIXINGS = {
   foam:    { name: 'dabs of foam adhesive', one: 'dab of adhesive', tension: 150, shear: 150, spacing: 0.3, max: 12, kn: 1e5, ks: 0.6e5, give: 0.004 },
   board:   { name: 'drywall screws', one: 'drywall screw', tension: 250, shear: 400, spacing: 0.2, max: 16, kn: 0.6e6, ks: 0.5e6, give: 0.01 },
@@ -965,6 +966,8 @@ const FIXINGS = {
   gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16, kn: 3e6, ks: 2e6, give: 0.012 },
   sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8, kn: 6e6, ks: 4e6, give: 0.006 },
   wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.3, max: 16, kn: 5.7e6, ks: 2.5e6, give: 0.02 },
+  // Posts and beams of a timber frame are bolted together, with a toothed ring in every joint and wide washers (Eurocode 5, 8 and 9: M12 with 62 mm connectors, in 140 mm timber).
+  heavy:   { name: 'bolts with toothed rings (M12)', one: 'bolt with a toothed ring', tension: 13000, shear: 16000, spacing: 0.2, max: 8, kn: 1.2e7, ks: 1.4e7, give: 0.015 },
   // Cross-laminated timber is put together with long screws, and stood on heavy brackets nailed to it (characteristic strengths of 8 mm screws and
   // of angle brackets as tested on CLT walls: Gavric, Fragiacomo and Ceccotti 2015). Both stretch a long way before they let go.
   clt:     { name: 'long timber screws (8 × 200)', one: 'long screw', tension: 5400, shear: 3300, spacing: 0.3, max: 16, kn: 9e6, ks: 3.6e6, give: 0.03 },
@@ -975,12 +978,26 @@ const FIXINGS = {
   metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6, kn: 1.5e8, ks: 0.8e8, give: 0.012 },
   // Things a building must not lean on. A window sits in its opening on packers and foam, held by thin frame fixings, so that the wall can move
   // without loading the glass; a gutter or a pipe hangs in clips it can slide in.
-  frame:   { name: 'frame fixings and foam', one: 'frame fixing', tension: 1400, shear: 1100, spacing: 0.45, max: 8, kn: 2.5e5, ks: 1.5e5, give: 0.016 },
+  frame:   { name: 'frame fixings and foam', one: 'frame fixing', tension: 1400, shear: 1100, spacing: 0.45, max: 8, kn: 2.5e5, ks: 1.5e5, give: 0.016, last: true },
   bracket: { name: 'clip-on brackets', one: 'bracket', tension: 450, shear: 350, spacing: 0.9, max: 6, kn: 5e5, ks: 3e5, give: 0.012 },
   hook:    { name: 'roof hooks', one: 'roof hook', tension: 1800, shear: 1800, spacing: 0.6, max: 6, kn: 8e5, ks: 6e5, give: 0.012 },
   tie:     { name: 'stainless wall ties', one: 'wall tie', tension: 1900, shear: 1100, spacing: 0.45, max: 10, kn: 1.5e6, ks: 1.5e5, give: 0.02 },      // what holds a skin of brick to a house: it cannot come away, but the two can settle each in its own way
   flash:   { name: 'strips of lead flashing', one: 'strip of flashing', tension: 700, shear: 700, spacing: 0.3, max: 6, kn: 2e4, ks: 1.2e4, give: 0.08 },      // where a chimney goes through a roof: it keeps the rain out and lets the two move
-  hang:    { name: 'façade brackets', one: 'façade bracket', tension: 16000, shear: 34000, spacing: 1.2, max: 8, kn: 3e7, ks: 2.4e7, give: 0.02 },      // cast into the edge of a floor, to hang a façade on
+  hang:    { name: 'façade brackets', one: 'façade bracket', tension: 16000, shear: 34000, spacing: 1.2, max: 8, kn: 3e7, ks: 2.4e7, give: 0.02, last: true },      // cast into the edge of a floor, to hang a façade on
+  // Heavy panels of brick and concrete stand on one another down to the ground. The floors only keep them from falling over: a bolt in an upright slot, so that a frame that gives under its load does not
+  // end up hanging on its own cladding.
+  tieback: { name: 'slotted tie-back brackets', one: 'tie-back bracket', tension: 22000, shear: 4000, spacing: 0.75, max: 8, kn: 4e7, ks: 1.5e6, give: 0.04, last: true },
+  // What tall buildings are held together with. Studs welded to the steel and grouted into the concrete: floor planks on their beams, columns on a floor (resistance after Eurocode 4, less for the narrow
+  // joints between planks). Bars running from one pour of concrete into the next: a lift shaft, and the floors tied into it. Between two units of a curtain wall there is only a pair of interlocking
+  // mullions with gaskets: it keeps the wind out and lets every floor move by itself.
+  stud:    { name: 'grouted shear studs (Ø19)', one: 'shear stud', tension: 36000, shear: 62000, spacing: 0.3, max: 12, kn: 4e8, ks: 1.2e8, give: 0.01 },
+  base:    { name: 'holding-down bolts (M20)', one: 'holding-down bolt', tension: 60000, shear: 45000, spacing: 0.15, max: 8, kn: 1.7e8, ks: 0.9e8, give: 0.012 },      // cast into a floor slab, for a steel column to stand on
+  cast:    { name: 'steel bars, cast in', one: 'pair of bars', tension: 90000, shear: 70000, spacing: 0.25, max: 24, kn: 6e8, ks: 4e8, give: 0.02 },
+  clamp:   { name: 'anchors in a clamping channel', one: 'channel anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 2e7, ks: 1.2e7, give: 0.012, last: true },      // a glass balustrade
+  // The upper edge of a unit: against the edge of the next floor, or in a channel under it. The wind cannot push it in or pull it out, but the floor may go up and down past it.
+  stack:   { name: 'sliding head restraints', one: 'head restraint', tension: 12000, shear: 1200, spacing: 0.75, max: 8, kn: 2e7, ks: 1e6, give: 0.05, last: true },
+  channel: { name: 'clips in a head channel', one: 'clip', tension: 500, shear: 6000, spacing: 0.75, max: 8, kn: 1e5, ks: 5e6, give: 0.05, last: true },
+  mullion: { name: 'interlocking mullions', one: 'length of mullion', tension: 500, shear: 350, spacing: 0.6, max: 8, kn: 4e5, ks: 1.2e5, give: 0.03, last: true },
   strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;
 export type FixingKey = keyof typeof FIXINGS;
@@ -997,6 +1014,14 @@ const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIAL
 export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey, cast = false): Fixing {
   if (cast && !b) return FIXINGS.footing;
   const tiles = (m: Material | null, r?: FixingKey) => r === 'tile' || r === 'cap' || (!!m && classOf.get(m) === 'tile'), stone = (m: Material | null) => !!m && classOf.get(m) === 'mineral'; if ((tiles(a, ra) && stone(b)) || (tiles(b, rb) && stone(a))) return FIXINGS.flash;
+  const hard = (r?: FixingKey) => r === 'stud' || r === 'cast' || r === 'base', one = (m: Material) => a === m || b === m;
+  if (ra === 'mullion' && rb === 'mullion') return FIXINGS.mullion; if (ra === 'mullion') ra = 'hang'; if (rb === 'mullion') rb = 'hang';
+  if (ra === 'tieback' || rb === 'tieback') { const o = ra === 'tieback' ? rb : ra; if (!b || o === 'tieback' || o === 'base') return FIXINGS.mineral; }      // (on one another, and on what is under the lowest: set in resin)
+  if (hard(ra) || hard(rb)) {      // (these only between reinforced concrete and itself, and concrete and structural steel; to anything else such a part is fixed the way that thing is fixed)
+    if ((!ra || hard(ra)) && (!rb || hard(rb))) { if (a === MATERIALS.rc && b === MATERIALS.rc && (ra === 'cast' || rb === 'cast')) return FIXINGS.cast; if (one(MATERIALS.s355) && one(MATERIALS.rc)) return ra === 'base' || rb === 'base' ? FIXINGS.base : FIXINGS.stud; }
+    if (hard(ra)) ra = undefined; if (hard(rb)) rb = undefined;
+  }
+  if (ra === 'heavy' && rb === 'heavy') return FIXINGS.heavy; if (ra === 'heavy') ra = undefined; if (rb === 'heavy') rb = undefined;      // (heavy timber to anything thinner: screws, as ever)
   if (ra || rb) { const x = FIXINGS[(ra ?? rb)!], y = FIXINGS[(rb ?? ra)!]; return x.tension <= y.tension ? x : y; }
   const ca = classOf.get(a), cb = b ? classOf.get(b) : 'mineral';
   if (!ca || !cb) return FIXINGS.strap;

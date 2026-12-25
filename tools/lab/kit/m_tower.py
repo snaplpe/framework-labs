@@ -9,7 +9,7 @@ from kit import kit
 BZ = 'bronze_metal'
 def frame_bar(a, b, w, d, z=0.0, r=0.002): a, b = np.array(a, float), np.array(b, float); e = b - a; l = abs(e).max(); up = abs(e[1]) > abs(e[0]); c = (a + b) / 2; return box((w, l, d) if up else (l, w, d), r, 2, along=1 if up else 0).move(c[0], c[1], z)
 
-@kit('curtain_bay', (3.0, 3.6, 0.24), base=(0, 0, 0), carry=30000, label='Curtain wall bay', made='Aluminium, double glazed, one storey high', rigid=[[[-1.50, -1.40], [-.06, .06], [1.40, 1.50]], [[-1.80, -1.08], [1.70, 1.80]], [[-.12, .12]]])
+@kit('curtain_bay', (3.0, 3.6, 0.24), base=(0, 0, 0), carry=30000, solid=(2.994, 3.596, 0.15, 0, -0.002, -0.03), grips=(-1.466, 0, 1.466), label='Curtain wall bay', made='Aluminium, double glazed, one storey high', rigid=[[[-1.50, -1.40], [-.06, .06], [1.40, 1.50]], [[-1.80, -1.08], [1.70, 1.80]], [[-.12, .12]]])
 def curtain_bay(K):
     # hung in front of the edge of a floor: the lower 0.62 m is opaque and hides the slab, the rest is window
     W, H = 3.0, 3.6; z0 = -0.03; m = 0.062; d = 0.15; ys = 0.62; F = {}

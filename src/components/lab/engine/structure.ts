@@ -37,6 +37,7 @@ export interface Joint {
   grip: number;                   // friction between the two where they are pressed together
   give: number;                   // how far it can be dragged before it lets go, m
   left: number;                   // what is left of its strength, 0..1 (fire, wear)
+  last?: boolean;                 // put in when all the others were there and had settled: none of that is in it
   foot: boolean;                  // not a fixing: something standing on the ground. It presses and grips, and lifts off freely
   // ---- state, carried from step to step
   p: Float64Array;                // permanent set, in its own axes: 3 of movement, 3 of turn
@@ -355,14 +356,14 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     const move = () => { for (let k = 0; k < q.length; k++) { acc[k] = (q[k] - q0[k]) / (BETA * dt * dt); v[k] = v0[k] + GAMMA * dt * acc[k]; } };
     // Newton's method: move by what the present stiffness says is missing, look at what is left, and again. Where that overshoots (a
     // fixing has just begun to give, a foot has come down) only part of the way is taken. Working the stiffness out afresh is most of the
-    // work, so it is kept, from step to step too, for as long as it does its job: until something has begun or ceased to give, or it leaves more than a fifth over.
+    // work, so it is kept, from step to step too, for as long as it does its job: until more than one fixing in a hundred has begun or ceased to give, or it leaves more than a fifth over.
     const missing = () => { let x = 0; for (let i = 0; i < n; i++) { const k = 6 * i, o = nodes[i], J = (o.I[0] + o.I[4] + o.I[8]) / 3; x += (res[k] * res[k] + res[k + 1] * res[k + 1] + res[k + 2] * res[k + 2]) / o.m + (res[k + 3] * res[k + 3] + res[k + 4] * res[k + 4] + res[k + 5] * res[k + 5]) / J; } return x; };
     const look = () => { move(); forces(true, true); residual(f, true); return missing(); }, by = (w: number) => { for (let k = 0; k < q.length; k++) q[k] += w * dq[k]; };
-    let it = 0, poor = false, left = look(); if (!again) begun = left;
-    for (; it < 12; it++) {
-      let giving = false, other = !moving; for (let e = 0; e < m; e++) { if (soft[e] === 1 || soft[e] === 3) giving = true; if (soft[e] !== inK[e]) other = true; }
+    let it = 0, poor = false, left = look(); if (!again) begun = left; const most = n > 200 ? 6 : n > 100 ? 9 : 12;      // (a big one that is coming apart all over: what is still missing then is made up for in the next step)
+    for (; it < most; it++) {
+      let giving = false, few = 0; for (let e = 0; e < m; e++) { if (soft[e] === 1 || soft[e] === 3) giving = true; if (soft[e] !== inK[e]) few++; }
       if (it && (small(f, giving ? 1e-3 : 2e-4) || (giving && left < 1e-3 * begun))) break;         // (coming apart, it is near enough when a thirtieth of what was missing is left)
-      const fresh = other || poor; if (fresh) factor(cm, ck);
+      const fresh = !moving || few > m / 100 || poor; if (fresh) factor(cm, ck);
       solve(res, dq); by(1); let now = look();
       if (!fresh && now > 0.25 * left) { by(-1); look(); factor(cm, ck); solve(res, dq); by(1); now = look(); }
       let part = 1, best = now, at = 1;
@@ -399,6 +400,8 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     nodes.forEach((o, i) => o.q.set(q1[i])); joints.forEach((j, e) => { j.p.set(p1[e]); j.press = 0; }); still(); const g = new Float64Array(f.length), N = 120; for (let k = 1; k <= N; k++) { const w = Math.min(1, k / (0.6 * N)); for (let i = 0; i < f.length; i++) g[i] = f[i] * w; by(g); still(); }
     if (!sound()) { nodes.forEach((o, i) => o.q.set(q1[i])); joints.forEach((j, e) => { j.p.set(p1[e]); j.press = 0; j.util = 0; j.F = [0, 0, 0]; j.Mo = [0, 0, 0]; }); still(); }      // (then it simply starts from where it was built)
   }
+  // As it is built: first the frame and the floors, which settle under their own weight; then the windows and the façade, set into that as it stands.
+  const late = joints.flatMap((j, e) => (j.last ? [e] : [])), built = (once: () => void) => { once(); if (late.length) for (let k = 0; k < 2; k++) { for (const e of late) { ease(e); joints[e].press = 0; } once(); } };
   // ---------- the same in C: everything it needs in one block of its memory ----------
   const k = FAST.on ? kernel() : null; if (k) {
     const I32 = ['order', 'colPtr', 'rows', 'updPtr', 'up', 'ia', 'ib', 'pa', 'pb', 'off'], U8 = ['soft', 'inK', 'foot'], F64 = ['Ga', 'Gb', 'D', 'Dt', 'cap', 'Lo', 'Dg', 'Lt', 'mass', 'I', 'q', 'v', 'acc', 'res', 'dq', 'q0', 'v0', 'f', 'y', 'loc', 'set', 'drag', 'p', 'slip', 'press', 'T', 'V', 'grip', 'give', 'left', 'len', 'wide', 'util', 'tension', 'shear', 'moment', 'pull', 'push', 'kp', 'kslip', 'kpress'];
@@ -426,11 +429,11 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     const beginC = (f: Float64Array) => { enter(f); gone = k.step(P, 0); speeds(); }, againC = (f: Float64Array) => { see(); F.f.set(f); gone = k.step(P, 1); speeds(); }, finishC = () => { see(); leave(); return !!gone; }, stepC = (f: Float64Array) => { beginC(f); return finishC(); }; let live = true; const drop = () => { if (live) { live = false; back(P, room); } };
     return {
       nodes, joints, get dt() { return dt; }, ease, stats, drop, begin: beginC, again: againC, finish: finishC,
-      settle(f) { rest(f, (g) => { enter(g); k.settle(P); see(); leave(); for (const o of nodes) { o.v.fill(0); o.a.fill(0); } }, stepC); },
+      settle(f) { built(() => rest(f, (g) => { enter(g); k.settle(P); see(); leave(); for (const o of nodes) { o.v.fill(0); o.a.fill(0); } }, stepC)); },
       step: stepC,
       retime(d) { if (d === dt) return; dt = d; pace(); see(); timing(); H[3] = 0; B.fill(255); },
       gives(i) { see(); k.gives(P, i, P + got36); see(); return new Float64Array(k.memory.buffer, P + got36, 36).slice(); },
     };
   }
-  return { nodes, joints, get dt() { return dt; }, settle: (f: Float64Array) => rest(f, settle, step), ease, step, begin, again, finish, drop() { /* nothing to give back */ }, retime(d) { if (d === dt) return; dt = d; pace(); inK.fill(255); moving = false; }, gives, stats };
+  return { nodes, joints, get dt() { return dt; }, settle: (f: Float64Array) => built(() => rest(f, settle, step)), ease, step, begin, again, finish, drop() { /* nothing to give back */ }, retime(d) { if (d === dt) return; dt = d; pace(); inK.fill(255); moving = false; }, gives, stats };
 }
