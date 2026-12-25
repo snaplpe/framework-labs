@@ -761,8 +761,8 @@ export const MEMBERS = {
   ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: 'precast', cap: 0x474b53, tint: 0x565b64 }, clips: 0.45, fix: 'tile' },
   pantiles:    { label: 'Clay pantiles',             size: '1.2 m wide, six rolls', material: 'clay', L: 1.02, section: S.pantiles, skin: { face: 'claytile', around: 'true', cap: 0x8f4329, relief: 1.2 } },
   ridge_clay:  { label: 'Clay ridge tile',           size: '220 across', material: 'clay', L: 0.45, section: S.ridge, skin: { face: 'terracotta', cap: 0x8f4329, tint: 0xffd9cc }, clips: 0.45, fix: 'tile' },
-  barge:       { label: 'Fascia and bargeboard',     size: '28 × 220', material: 'timber', L: 3.0, section: S.barge, skin: { face: 'timber', around: 'true', v0: 0.22, cap: 'endgrain', capAt: [0.02, 0.05], relief: 1.3 }, coats: { face: { k: 'paint', c: 0x2c2e31, g: 0.36, w: 0.05 } } },
-  plinth:      { label: 'Brick plinth',              size: 'three courses, stone cap', material: 'brick', L: 2.4, section: S.plinth, skin: { face: 'brickwork', around: 'true', cap: 'brickwork', relief: 1.2 } },
+  barge:       { label: 'Fascia and bargeboard',     size: '28 × 220', material: 'timber', L: 3.0, section: S.barge, skin: { face: 'timber', around: 'true', v0: 0.22, cap: 'endgrain', capAt: [0.02, 0.05], relief: 1.3 }, clips: 0.4, coats: { face: { k: 'paint', c: 0x2c2e31, g: 0.36, w: 0.05 } } },
+  plinth:      { label: 'Brick plinth',              size: 'three courses, stone cap', material: 'brick', L: 2.4, section: S.plinth, skin: { face: 'brickwork', around: 'true', cap: 'brickwork', relief: 1.2 }, clips: 0.45, fix: 'tie' },
   gutter:      { label: 'Gutter',                    size: '112 half-round', material: 'pvc', L: 3.0, section: S.gutter, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9, fix: 'bracket' },
   fascia:      { label: 'Roof-edge fascia',          size: '220 deep', material: 'alu6063', L: 3.0, section: S.fascia, skin: { face: '#2c3035', cap: 0x2c3035 } },
   downpipe:    { label: 'Rainwater downpipe',        size: 'Ø68',    material: 'pvc', L: 2.4, section: S.downpipe, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9, fix: 'bracket' },
@@ -947,8 +947,9 @@ const FIXINGS = {
   // Things a building must not lean on. A window sits in its opening on packers and foam, held by thin frame fixings, so that the wall can move
   // without loading the glass; a gutter or a pipe hangs in clips it can slide in.
   frame:   { name: 'frame fixings and foam', one: 'frame fixing', tension: 1400, shear: 1100, spacing: 0.45, max: 8, kn: 2.5e5, ks: 1.5e5, give: 0.016 },
-  bracket: { name: 'clip-on brackets', one: 'bracket', tension: 450, shear: 350, spacing: 0.9, max: 6, kn: 1.2e5, ks: 0.8e5, give: 0.012 },
+  bracket: { name: 'clip-on brackets', one: 'bracket', tension: 450, shear: 350, spacing: 0.9, max: 6, kn: 5e5, ks: 3e5, give: 0.012 },
   hook:    { name: 'roof hooks', one: 'roof hook', tension: 1800, shear: 1800, spacing: 0.6, max: 6, kn: 8e5, ks: 6e5, give: 0.012 },
+  tie:     { name: 'stainless wall ties', one: 'wall tie', tension: 1900, shear: 1100, spacing: 0.45, max: 10, kn: 1.5e6, ks: 1.5e5, give: 0.02 },      // what holds a skin of brick to a house: it cannot come away, but the two can settle each in its own way
   flash:   { name: 'strips of lead flashing', one: 'strip of flashing', tension: 700, shear: 700, spacing: 0.3, max: 6, kn: 2e4, ks: 1.2e4, give: 0.08 },      // where a chimney goes through a roof: it keeps the rain out and lets the two move
   strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;

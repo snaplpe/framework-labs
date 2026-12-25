@@ -54,44 +54,38 @@ If the work is interrupted: read this file, look at the unticked boxes, carry on
 - **Cars:** fronts that fold (soft bodies), wheels on springs, new models.
 - **Dust and smoke:** lit puffs from a Blender smoke simulation, coloured by what broke; never brown dots.
 
-## Stopping point (24 Dec, 3:35 am; start again at 6:32 am, without asking)
+## Done, and where it is
 
-Done tonight, all on `lab-redo`: broken pieces with their real insides, crumbs, dice and splinters; real recorded earthquakes; the water solver with its
-surface, foam and spray; the new wind (`wind.ts`). Damage to the ready-made house, as it stands now (walls left of 26, roof panels of 4, tile patches of 32):
+Live since 24 December, 3:39 pm.
 
-| | walls | roof | tiles |
-|---|---|---|---|
-| Earthquakes: El Centro, Kobe, Rinaldi | 26 | 4 | 32 |
-| Tarzana 1.8 g | 23 | 4 | 0 |
-| Takatori x 2.5 | 0 | 0 | 0 |
-| Wind: gale, category 1 | 26 | 4 | 32 |
-| category 3 / category 5 | 24 / 25 | 4 | 4 / 0 |
-| Tornado EF1 / EF2 / EF3 / EF5 | 26 / 24 / 12 / 0 | 4 / 4 / 1 / 0 | 0 |
-| Flood 1.2 m / river 2 m / flash flood | 26 / 0 / 0 | 4 / 0 / 0 | 32 / 0 / 0 |
+- **Physics** (`sim.ts`, `structure.ts`, `fracture.ts`): Rapier for what moves, a structural solver for what holds together. What is worth knowing:
+  - A wheel or a foot pushes no harder than what lies under it can push back (`backing()`), or a loose panel is shot off by a car's springs.
+  - Rubble that is wedged and only trembles goes to sleep after five seconds.
+  - Fixings in burning timber weaken as EN 1995-1-2 6.2.2.1 has it (`charred()`); without that a burning house stood far too long.
+  - A building carries everything that belongs to it when it is picked up (`company()`, `lot`).
+  - A fixing over a wide patch is spread over four corners (legs on a floor); brickwork is bedded all the way round its flue.
+  - A skin of brick is held by wall ties (`FIXINGS.tie`): stiff across, soft along, so that house and brick can settle each in its own way.
+- **Light in rooms** (`sky.ts`, `skywork.ts`, `sky.worker.ts`): how much sky every place sees, solved in a grid in a worker, one bounce. The eye adapts (`seeRooms`).
+- **Shapes** (`forms.ts`, `laid.ts`): what a structural part has, in Max, that a plain length of its section does not show. Walls of brick are laid brick by brick.
+- **Models** (`tools/lab/kit`): named pieces with weights and joints, in Max and Low. `python3 build.py [--phys] names; node pack.mjs`.
 
-Next, in this order:
+## Finishes (`coat.ts`, `paints.ts`, `swatch.ts`, `PaintPanel.tsx`)
 
-1. Look at the new wind and tornado in the page (`/home/claude/labtest/brk.cjs` with a `hazard` job); then the tornado as a lit volume of cloud and dust, better rain, the storm's sky.
-2. Dust: soft lit puffs in the colour of what broke, instead of the old brown dots in `effects.ts` (`dust`, `haze`). A smoke simulation in Blender on the user's PC for the puffs.
-3. Speed. Worst case now about 45 to 75 ms a frame on the slow test machine (two cores): put the water solver in a worker or use SIMD in `fluxes`, `factor` and
-   `solveMember` as WebAssembly, fewer full passes over resting rubble.
-4. Remove what the new water and wind replaced in `effects.ts` (old water mesh, `run.water`), mud texture, wet walls, boulders that look like rock.
-5. Cars with fronts that fold; the two mystery ones brought up to the same standard; fire code with broken pieces (`cat.SOLIDS[o.kind]` near the top of the fire section).
-6. `physics.test.mjs` sections 26 to 37 for the new disasters, breaking checks, `PLAIN=1` run. Then merge the finished physics to `main`.
-7. Models (stage 4), Max and Low; then the switch, lighting and speed; then the final checks.
+A finish works on the surface that is there; none is a flat colour. One shader for structural parts and models, 23 finishes by what they go on: wood, metal, masonry, clay, cloth, plastic, glass.
+It reads the grain out of the map under it (how light a place is against what is round it), how open it is (the ambient-occlusion channel) and where the edges are, and two maps of its own
+(`plaster.py`): what a brush, roller or spray gun leaves, and how unevenly a coat lies and wears. On a part the colour, gloss and wear are uniforms; on a model they travel with the points, and
+the model is dressed again from its packed file (`wearing()`), so any surface of any model can be painted by itself.
 
-## Progress
+- A part keeps its finishes in `coats` (and as one word in `ck`, which is part of every cache key). Broken pieces inherit them, saving and restoring carries them.
+- The brush finds its surface on the picture, not on the simpler bodies of the physics (`surfaceAt`). One stroke goes over the piece, everything of the same stuff in the same plane, or everything like it in the building.
+- The colour cards are photographs of the finish on that very surface, one made per frame (`swatch.ts`).
 
-- [x] Folder on the PC, progress page, branch
-- [x] Live fix: parts can be dropped anywhere on the big slab
-- [x] 1. Engine core: Rapier 0.21, clusters, structural solver, resting piles that cost nothing (`physics.test.mjs 1-25` passes)
-- [x] 2. Breaking: shards, bonds, glass that goes to dice, splinters, mortar, bars, crumbs (`fracture.ts`, `shards.ts`, `batch.ts`, `debris.ts`, textures from `tools/lab/forge`). Left: furniture in pieces (with the models), chimney as brickwork, fire code with broken pieces
-- [ ] 3. Impacts and cars
-- [x] 4. Flood / tsunami / landslide solver (`water.ts`, `torrent.ts`, checked with `swe.mjs`). Left: speed, mud look, tests
-- [x] 5. Wind, storm, tornado: physics (`wind.ts`). Left: how they look, tests
-- [x] 6. Earthquake (recorded ground motions). Left: tests, dust
-- [ ] 7. Mystery ones brought up to the same standard
-- [ ] 8. Disaster visuals
-- [ ] 9. Models and textures (Max), light versions (Low)
-- [ ] 10. Low / Max switch, lighting, speed
-- [ ] 11. Final checks, live
+## Bricks and plaster (`brickworks.py`, `plaster.py`, `kit/bricks.py`)
+
+Every brick on a map is made for itself: creases, sand, kiln flashes, chipped arrises, and mortar with its own sand. Maps: `bricks` (single faces, for models built brick by brick), `brickwork`, `blockwork`, `mortar`.
+The render is some six hundred strokes of a float, each flattening what lies under it. In numbers, not baked in Blender: a brick wall 2.4 m high at 0.4 mm a point is made in lengths, joined inside a joint.
+
+## Tests
+
+`node tests/physics.test.mjs [sections]`, `tests/kits.test.mjs`, `tests/structure.test.mjs`, `tests/frame.test.mjs`. In `scratch/`: `fit.mjs` (does anything in the house stand inside anything else, is everything fixed, what works hardest at rest),
+`beat.mjs [old]` (what each disaster does to the house, now and on `main`), `detach.mjs` (every wall panel taken loose in turn), `carry.mjs`, `drop5.mjs`, `flier.mjs`.

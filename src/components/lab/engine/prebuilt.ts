@@ -139,7 +139,7 @@ export function modern(at: [number, number, number]): Placed[] {
   for (let i = 0; i < 4; i++) parts.push({ kind: 'ridge_clay', L: (W + 0.5) / 4 - 0.004, pos: p(-(W + 0.5) / 2 + (W + 0.5) / 4 * (i + 0.5), top + rise + R / c + 0.0335, 0), quat: basis(X, up) });
   for (const x of [-1, 1]) thing('gable_apex', [0.62, 0.46, 0.05], x * ((W + 0.5) / 2 + 0.0295 + 0.0255), top + rise + 0.222 - 0.46, 0, [x, 0, 0]);
   // from the gutter behind the house down to the ground
-  for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) { thing('swan_neck', [0.079, 0.6, 0.583], x, 1.625, -D / 2 - 0.036 - 0.252, [0, 0, -1]); parts.push({ kind: 'downpipe', L: 1.33, pos: p(x, 0.294 + 0.665, -D / 2 - 0.036), quat: basis(up, [0, 0, -1]) }); }
+  for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) { thing('swan_neck', [0.079, 0.6, 0.583], x, 1.662, -D / 2 - 0.036 - 0.252, [0, 0, -1]); parts.push({ kind: 'downpipe', L: 1.366, pos: p(x, 0.294 + 0.683, -D / 2 - 0.036), quat: basis(up, [0, 0, -1]) }); }
   // brick from the ground to just over the floor, under a sloping cap, on the three sides without a porch (the chimney stands in one of them)
   const Z = [0, 0, 1], skirt = (along: number[], L: number, x: number, z: number) => parts.push({ founded: true, kind: 'plinth', L: L - 0.002, pos: p(x, 0.1424, z), quat: basis(along, up) }), px = W / 2 + 0.0253, pz = D / 2 + 0.0253, chim = [stackZ - 0.279, stackZ + 0.279];
   skirt(Z, chim[0] + D / 2, -px, (chim[0] - D / 2) / 2); skirt(Z, D / 2 - chim[1], -px, (chim[1] + D / 2) / 2); for (const s of [-1, 1]) skirt([0, 0, -1], D / 2, px, s * D / 4);
