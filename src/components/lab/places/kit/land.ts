@@ -111,7 +111,7 @@ export async function createLand(THREE: T3, renderer: THREE_NS.WebGLRenderer, o:
       void main() {
         vec3 p = vP; float dist = distance(p, uEye), k = nearLand(p.xz), wet = 0.0, gloss = 0.0, w[${n}]; vec4 m = mix(texture(tMix1, p.xz * uHigh.y + 0.5), texture(tMix0, p.xz * uHigh.x + 0.5), k), ln = leanAt(p.xz); m.w = 1.0 - m.w; vec3 N = ln.xyz, L = vec3(0.0), sunK = vec3(1.0), skyK = vec3(1.0); float open = ln.w, rest = 1.0;
         ${info.layers.map((_, i) => (i ? `w[${i}] = m.${'xyzw'[i - 1]}; rest -= w[${i}];` : '')).join(' ')} w[0] = max(rest, 0.0);
-        Ground g = mixGround(p.xz, w, smoothstep(6.0, 60.0, dist)); vec3 tn = texture(tTint, p.xz * uHigh.y + 0.5).rgb * 2.0; g.col *= tn; vec3 T = normalize(vec3(N.y, -N.x, 0.0)), B = cross(N, T); vec3 soil = g.col;
+        Ground g = mixGround(p.xz, w, smoothstep(6.0, 60.0, dist)); vec3 tn = texture(tTint, p.xz * uHigh.y + 0.5).rgb * 2.0; g.col *= mix(vec3(dot(tn, vec3(0.3333))), tn, w[0]); vec3 T = normalize(vec3(N.y, -N.x, 0.0)), B = cross(N, T); vec3 soil = g.col;
         N = normalize(T * g.n.x - B * g.n.y + N * g.n.z); open *= 0.55 + 0.45 * smoothstep(0.0, 0.55, g.h);
         ${o.paint ?? ''}
         float nl = max(dot(N, uSun), 0.0), sh = nl > 0.0 ? sunShade(p, ln.xyz) : 0.0; vec3 V = normalize(uEye - p); L += g.col * (uSunCol * sunK * nl * sh + skyIrr(N) * skyK * open);

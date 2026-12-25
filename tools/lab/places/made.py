@@ -88,7 +88,38 @@ def starfish():
     b=Bag(); n=seg(80,40); m=seg(12,6); a=np.linspace(0,2*np.pi,n+1); arm=0.34+0.66*np.clip(np.cos(2.5*((a+np.pi/5)%(2*np.pi/5)-np.pi/5)),0,1)**2.2; rows=[]
     for q in np.linspace(0,1,m+1): rr=0.075*arm*q; h=0.017*(1-q**2.2)**0.7*(0.55+0.45*(1-arm*q*0.8)); P=np.stack([rr*np.cos(a),h+0.0009*np.sin(a*45)*np.sin(q*22)*(1-q),rr*np.sin(a)],1); rows.append(P)
     b.add('star',up(grid(np.array(rows)))); return b
+# ---------- the hill
+def rock(r,size,seed,flat=1.0):                               # a quarried or gathered stone: a squarish lump with its corners gone
+    n=26 if L.Q else 10; d=PR.unit(r.normal(0,1,(n,3))); p=np.sign(d)*np.abs(d)**0.62; p=p/np.abs(p).max(1,keepdims=True)*(1-0.22*r.random((n,1))); p=p/np.linalg.norm(p,axis=1,keepdims=True)**0.35; p*=np.array(size)/2*np.array([1,flat,1]); return hull(p,34 if L.Q else 50)
+def drywall(seed):
+    def f():
+        b=Bag(); r=np.random.default_rng(seed); W=2.0; H=1.02
+        for face in (-1,1):
+            y=0.0
+            while y<H-0.10:
+                h=r.uniform(0.12,0.20)*(1.15-0.4*y/H); x=-W/2-r.uniform(0,0.12); t=0.27*(1-0.28*y/H)
+                while x<W/2+0.02:
+                    w=r.uniform(0.16,0.40); s=rock(r,(w*1.06,h*1.10,r.uniform(0.24,0.32)),0).rot('y',r.normal(0,5)).rot('x',r.normal(0,4)).move(x+w/2,y+h/2,face*(t-0.13+r.normal(0,0.012))); b.add('fieldstone' if r.random()<0.6 else 'fieldstone2',s.tex(1,0,tuple(r.random(2)*2))); x+=w*0.97
+                y+=h*0.95
+        b.add('slate',box((W-0.1,H-0.12,0.24),0.01,1).move(0,H/2-0.03,0)); x=-W/2
+        while x<W/2: w=r.uniform(0.09,0.17); b.add('fieldstone' if r.random()<0.5 else 'fieldstone2',rock(r,(w,r.uniform(0.24,0.33),r.uniform(0.38,0.46)),0).rot('z',r.normal(0,7)).move(x+w/2,H+0.08,r.normal(0,0.015)).tex(1,0,tuple(r.random(2)*2))); x+=w*0.95
+        return b
+    return f
+def railfence():                                              # one bay, 2.7 m, with the post at its near end
+    b=Bag(); r=np.random.default_rng(3); b.add('post',box((0.13,1.42,0.11),0.010,2).move(0,0.56,0))
+    for y,dz in ((0.36,0.075),(0.70,0.075),(1.04,0.075)):
+        n=seg(14,3); x=np.linspace(-0.09,2.79,n+1); P=np.stack([x,y+0.012*np.sin(x*1.7+y*9)+r.normal(0,0.002,n+1),np.full(n+1,dz)+0.006*np.sin(x*2.3+y*5)],1); pr=[(-0.022,-0.052),(0.022,-0.046),(0.026,0.040),(0.0,0.056),(-0.024,0.044)]; b.add('post',sweep(pr,P,angle=50)); b.add('iron',*[cyl(0.006,0.012,n=8,along='z').move(q,y+0.01,dz+0.030) for q in (-0.02,0.03)])
+    return b
+def fieldgate():
+    b=Bag(); W,H=3.1,1.18; b.add('post',*[box((0.19,1.72,0.19),0.012,3).move(s*(W/2+0.16),0.72,0) for s in (-1,1)]); g=[]
+    g+=[box((0.075,H+0.10,0.075),0.006,2).move(-W/2+0.06,H/2+0.20,0),box((0.065,H,0.065),0.006,2).move(W/2-0.06,H/2+0.16,0)]; g+=[box((W-0.10,0.082,0.026),0.004,2).move(0,0.20+k*(H-0.08)/4,0.0) for k in range(5)]; g+=[box((0.075,1.62,0.022),0.004,2).rot('z',s*52).move(s*W/4-0.02,H/2+0.14,0.024) for s in (-1,1)]+[box((0.075,H,0.022),0.004,2).move(0,H/2+0.16,0.024)]; b.add('post',merge(g)); b.add('iron',*[box((0.46,0.045,0.007),0.002,1).move(-W/2+0.20,y,0.018) for y in (0.26,1.26)],tube(smooth([(W/2-0.02,1.02,0.03),(W/2+0.10,1.02,0.03),(W/2+0.10,1.02,-0.03)],0.02),0.008,8)); return b
+def oldbench():
+    b=Bag(); r=np.random.default_rng(8); W=1.75
+    b.add('teak_grey',*[box((W,0.026,0.092),0.005,2).move(0,0.445,0.02+0.108*k).tex(1,0,(r.random(),r.random())) for k in range(4)],*[box((W,0.10,0.024),0.005,2).rot('x',-12).move(0,0.62+0.155*k,-0.085-0.033*k).tex(1,0,(r.random(),r.random())) for k in range(3)])
+    for s in (-1,1): x=s*(W/2-0.16); b.add('teak_grey',box((0.062,0.445,0.062),0.006,2).move(x,0.215,0.33),box((0.062,0.98,0.062),0.006,2).rot('x',-9).move(x,0.48,-0.055),box((0.050,0.070,0.44),0.005,2).move(x,0.395,0.15),box((0.070,0.030,0.50),0.008,3).move(x,0.665,0.12),box((0.055,0.24,0.055),0.005,2).move(x,0.55,0.33))
+    b.add('teak_grey',box((W-0.38,0.055,0.03),0.005,2).move(0,0.17,0.15)); return b
+FIN['fieldstone']=S('granite_broken',0xa39d90,1.1,0.25); FIN['fieldstone2']=S('sandstone_broken',0xb0a288,1.1,0.25)
 FIN['star']=S('leather',0xe0632a,1.1,0.4)
-ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish)
+ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench)
 if __name__=='__main__':
     for n in sys.argv[1:] or list(ALL): put(n,ALL[n])

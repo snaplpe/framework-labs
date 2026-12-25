@@ -20,7 +20,7 @@ export interface Place {
   point?(p: V3 | null, v: [number, number], down: boolean): void;      // where on the ground the pointer is, and how fast it goes
   detail?(max: boolean): void; dispose(): void;
 }
-export interface PlaceKind { air: AirSpec; hour: number; soft: [number, number, number]; marks?: [number, number]; view: { turn: number; up: number; fill: number }; build(g: Ground): Promise<Place> }      // soft: how deep the ground gives, how fast marks fill in again (m/s), how fast grass stands up again; marks: the middle of the stretch of ground that keeps marks; view: from where the house is first seen, and how much of the picture it takes
+export interface PlaceKind { air: AirSpec; hour: number; soft: [number, number, number]; marks?: [number, number]; open?: number; view: { turn: number; up: number; fill: number }; build(g: Ground): Promise<Place> }      // soft: how deep the ground gives, how fast marks fill in again (m/s), how fast grass stands up again; open: how far the eye opens here against elsewhere (dark ground wants more light than pale sand); marks: the middle of the stretch of ground that keeps marks; view: from where the house is first seen, and how much of the picture it takes
 export interface Vista { back: THREE_NS.Scene; eye(camera: THREE_NS.PerspectiveCamera): THREE_NS.PerspectiveCamera; veil: THREE_NS.ShaderMaterial; lens: { color: THREE_NS.Texture | null; depth: THREE_NS.Texture | null; resolve: (() => void) | null } }      // lens: the picture as far as it has got, for water to look through
 export interface StageEnv { THREE: T3; scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; renderer: THREE_NS.WebGLRenderer; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; hide: THREE_NS.Object3D[]; base: string; load(id: string): Promise<PlaceKind>; max: boolean; dome?: THREE_NS.Object3D }      // dome: the sky of a storm, which has to be behind the hills
 export interface Stage {
@@ -65,7 +65,7 @@ export function createStage(env: StageEnv): Stage {
       float zAt(vec2 u) { float d = texture2D(tDepth, u).r; return clip.x * clip.y / (clip.y - d * (clip.y - clip.x)); }
       void main() { vec4 s = texture2D(tMain, vUv); float raw = texture2D(tDepth, vUv).r; vec3 c = s.rgb; if (raw < 0.999999) { float z = zAt(vUv);
         if (ao > 0.0 && z < 90.0) { float a = 0.0, w = 0.0; vec2 b = (floor(vUv / hp - 0.5) + 0.5) * hp; for (int i = 0; i < 4; i++) { vec2 q = b + hp * vec2(mod(float(i), 2.0), floor(float(i) / 2.0)), t = texture2D(tAo, q).rg; float k = 1.0 / (0.02 + abs(t.g - z) / max(z, 0.1)); a += t.r * k; w += k; } a /= w; float lit = dot(c, vec3(0.3, 0.6, 0.1)) / max(1e-4, dot(uSunCol, vec3(0.3, 0.6, 0.1))); c *= mix(1.0, a, ao * (1.0 - 0.45 * smoothstep(0.35, 0.9, lit))); }
-        vec3 rv = vec3((vUv * 2.0 - 1.0) * proj, -1.0) * z; c = hazed(c, uEye, uEye + mat3(toWorld) * rv); } gl_FragColor = vec4(c, max(s.a, 0.0)); }`; veil.needsUpdate = true;
+        vec3 rv = vec3((vUv * 2.0 - 1.0) * proj, -1.0) * z; c = hazed(c, uEye, uEye + mat3(toWorld) * rv); } gl_FragColor = vec4(c, 1.0); }`; veil.needsUpdate = true;
   }
   const ray = new THREE.Raycaster(); let handAt: V3 = [0, 0, 0], hadHand = false;
   const vista: Vista = { back, veil, lens: { color: null, depth: null, resolve: null }, eye(c) { eye2.copy(c, false); eye2.layers.enableAll(); eye2.near = 60; eye2.far = 90000; eye2.updateProjectionMatrix(); eye2.position.copy(c.position); eye2.quaternion.copy(c.quaternion); eye2.updateMatrixWorld(true); return eye2; } };
@@ -83,7 +83,7 @@ export function createStage(env: StageEnv): Stage {
     } catch (e) { if (turn === asked) { busy = false; if (!place) was = null; } throw e; }
   }
   function show() {                                          // the light of this moment, on the lab's own lamps
-    const a = air!, p = place!; key.copy(a.key); aimSun(); const over = p.land.sunny() * a.shaded, m = Math.max(a.keyCol.r, a.keyCol.g, a.keyCol.b, 1e-6); sun.color.setRGB(a.keyCol.r / m, a.keyCol.g / m, a.keyCol.b / m); light.sun = m * Math.PI * over; light.hemi = 0; light.env = 1; exposure = a.exposure; const U = a.uniforms; U.uNear.value = sun.shadow.map?.texture ?? white; U.uNearM.value = sun.shadow.matrix; (U.uNearP.value as THREE_NS.Vector4).set(1 / sun.shadow.mapSize.x, 1 / sun.shadow.mapSize.y, 0.0005, sun.shadow.map ? 1 : 0);
+    const a = air!, p = place!; key.copy(a.key); aimSun(); const over = p.land.sunny() * a.shaded, m = Math.max(a.keyCol.r, a.keyCol.g, a.keyCol.b, 1e-6); sun.color.setRGB(a.keyCol.r / m, a.keyCol.g / m, a.keyCol.b / m); light.sun = m * Math.PI * over; light.hemi = 0; light.env = 1; exposure = a.exposure * (kind!.open ?? 1); const U = a.uniforms; U.uNear.value = sun.shadow.map?.texture ?? white; U.uNearM.value = sun.shadow.matrix; (U.uNearP.value as THREE_NS.Vector4).set(1 / sun.shadow.mapSize.x, 1 / sun.shadow.mapSize.y, 0.0005, sun.shadow.map ? 1 : 0);
   }
   return {
     get id() { return id; }, get on() { return !!place; }, get busy() { return busy; }, get vista() { return place ? vista : null; }, get place() { return place; }, get kind() { return kind; }, get air() { return air; }, light, get exposure() { return exposure; }, go,
