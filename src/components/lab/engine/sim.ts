@@ -997,7 +997,26 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   // the point forces on the member being worked on: where along it, the force in its own axes, and the body it comes from (-9: none)
   const NP = 768, X = new Float64Array(NP), Px = new Float64Array(NP), Py = new Float64Array(NP), Pz = new Float64Array(NP), Ps = new Int32Array(NP), Wx = new Float64Array(NS + 1), Wy = new Float64Array(NS + 1), Wz = new Float64Array(NS + 1);
-  let np = 0; const pt = (x: number, a: number, b: number, c: number, s: number) => { if (np < NP) { X[np] = x; Px[np] = a; Py[np] = b; Pz[np] = c; Ps[np++] = s; } };
+  let np = 0; const pt = (x: number, a: number, b: number, c: number, s: number, sy = 0, sz = 0) => { if (np < NP) { X[np] = x; Px[np] = a; Py[np] = b; Pz[np] = c; SPy[np] = sy; SPz[np] = sz; Ps[np++] = s; } };
+  // What a member rests on and hangs from, when there is more than two of it. The assembly is worked out with every part stiff in itself, which shares a load out over all the fixings of a
+  // long rail in a straight line, near or far. A slender one bends between them, and the nearest take the most: a beam on springs, each fixing one, loaded with everything there is.
+  // What the fixings carry is set right in place. Two unknowns a station (how far, how steep), a band matrix four wide.
+  const SPy = new Float64Array(NP), SPz = new Float64Array(NP), KB = new Float64Array(8 * (NS + 1)), fB = new Float64Array(2 * (NS + 1));
+  function onSprings(P: Float64Array, S: Float64Array, L: number, EI: number, xs: ArrayLike<number>) {
+    const n = NS + 1, N = 2 * n, h = L / NS; let lo = Infinity, hi = -Infinity, most = 0; for (let i = 0; i < np; i++) if (S[i] > 0) { lo = Math.min(lo, X[i]); hi = Math.max(hi, X[i]); most = Math.max(most, S[i]); }
+    if (!(hi - lo > 0.3 * L) || most * (hi - lo) ** 3 < 20 * EI) return;                        // held in one place, or too stiff to notice
+    KB.fill(0); fB.fill(0); let F = 0, M = 0; const a = EI / (h * h * h), K = (i: number, j: number, v: number) => { KB[4 * i + (i - j)] += v; };      // (row i, column j <= i)
+    for (let e = 0; e < NS; e++) { const i = 2 * e; K(i, i, 12 * a); K(i + 1, i, 6 * h * a); K(i + 1, i + 1, 4 * h * h * a); K(i + 2, i, -12 * a); K(i + 2, i + 1, -6 * h * a); K(i + 2, i + 2, 12 * a); K(i + 3, i, 6 * h * a); K(i + 3, i + 1, 2 * h * h * a); K(i + 3, i + 2, -6 * h * a); K(i + 3, i + 3, 4 * h * h * a); }
+    for (let i = 0; i < np; i++) { const f = (X[i] + L / 2) / h, k = clamp(Math.floor(f), 0, NS - 1), r = clamp(f - k, 0, 1); fB[2 * k] += P[i] * (1 - r); fB[2 * k + 2] += P[i] * r; F += P[i]; M += P[i] * X[i]; const s = S[i]; if (s > 0) { K(2 * k, 2 * k, s * (1 - r) * (1 - r)); K(2 * k + 2, 2 * k, s * r * (1 - r)); K(2 * k + 2, 2 * k + 2, s * r * r); } }
+    let J = 0; for (let k = 0; k < n; k++) J += (k === 0 || k === NS ? h / 2 : h) * xs[k] * xs[k]; for (let k = 0; k < n; k++) fB[2 * k] -= (k === 0 || k === NS ? h / 2 : h) * (F / L + M / J * xs[k]);      // its weight and what it takes to move it
+    for (let j = 0; j < N; j++) {                                                                  // Cholesky
+      let d = KB[4 * j]; for (let k = Math.max(0, j - 3); k < j; k++) d -= KB[4 * j + j - k] ** 2; if (!(d > 0)) return; d = Math.sqrt(d); KB[4 * j] = d;
+      for (let i = j + 1; i <= Math.min(N - 1, j + 3); i++) { let v = KB[4 * i + i - j]; for (let k = Math.max(0, i - 3); k < j; k++) v -= KB[4 * i + i - k] * KB[4 * j + j - k]; KB[4 * i + i - j] = v / d; }
+    }
+    for (let i = 0; i < N; i++) { let v = fB[i]; for (let k = Math.max(0, i - 3); k < i; k++) v -= KB[4 * i + i - k] * fB[k]; fB[i] = v / KB[4 * i]; }
+    for (let i = N - 1; i >= 0; i--) { let v = fB[i]; for (let k = i + 1; k <= Math.min(N - 1, i + 3); k++) v -= KB[4 * k + k - i] * fB[k]; fB[i] = v / KB[4 * i]; }
+    for (let i = 0; i < np; i++) if (S[i] > 0) { const f = (X[i] + L / 2) / h, k = clamp(Math.floor(f), 0, NS - 1), r = clamp(f - k, 0, 1); P[i] -= S[i] * (fB[2 * k] * (1 - r) + fB[2 * k + 2] * r); }
+  }
   // How sharply a hinge can fold before it tears. The outer fibre reaches its elongation at break over a hinge about as long as the
   // section is deep, which is a rotation of about four times that strain (0.8 rad for mild steel, 0.4 for aluminium): a tube or an I-section
   // cracks there. A solid bar or a sheet spreads the bend over several thicknesses and can be folded nearly flat, as in the bend test.
@@ -1013,7 +1032,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (obj.held) { const w = obj.mass * G; pt(obj.grabX, w * ex[1], w * ey[1], w * ez[1], -9); }   // the hand carrying it
     // fixings: each passes a force and a moment into the member where it is fixed. The moment goes in as a pair of forces at the two ends
     // of the length the parts overlap, the way a beam built into a wall levers against the near and far edges of its pocket.
-    let runLo = Infinity, runHi = -Infinity; const thin = obj.half[1] < 0.02; if (thin) { bedded.fill(0); bed.fill(0); }
+    let runLo = Infinity, runHi = -Infinity, springs = 0; const thin = obj.half[1] < 0.02; if (thin) { bedded.fill(0); bed.fill(0); }
     for (const l of obj.links) {
       const sg = l.a === obj ? 1 : -1, P = linkPoint(l), r = sub(P, t), lap = lapAlong(obj, l), d = clamp(lap[1], 0.06, L / 2), x = clamp(lap[0], -L / 2 + d / 2, L / 2 - d / 2), F: Vec3 = [sg * l.Fi[0], sg * l.Fi[1], sg * l.Fi[2]];
       runLo = Math.min(runLo, x - d / 2); runHi = Math.max(runHi, x + d / 2);
@@ -1028,9 +1047,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       // (the force itself is spread over the length they share too: a wall standing on a slab is held all along its foot;
       // and so is the moment, pressing harder towards one end and pulling harder towards the other)
       const a = dot(F, ex), b = dot(F, ey), c = dot(F, ez); load += len(F);
-      if (d > 3 * dx) for (const k of [-0.4, -0.2, 0, 0.2, 0.4]) pt(x + k * d, a * 0.2, b * 0.2 + mz * k / 0.4, c * 0.2 - my * k / 0.4, -9);
-      else { pt(x, a, b, c, -9); pt(x + d / 2, 0, mz, -my, -9); pt(x - d / 2, 0, -mz, my, -9); }
+      const j = l.j, ny = j ? dot(qrot(l.a.wr, l.na), ey) ** 2 : 0, nz = j ? dot(qrot(l.a.wr, l.na), ez) ** 2 : 0, sy = j ? j.kn * ny + j.ks * (1 - ny) : 0, sz = j ? j.kn * nz + j.ks * (1 - nz) : 0; if (j) springs++;
+      if (d > 3 * dx) for (const k of [-0.4, -0.2, 0, 0.2, 0.4]) pt(x + k * d, a * 0.2, b * 0.2 + mz * k / 0.4, c * 0.2 - my * k / 0.4, -9, sy * 0.2, sz * 0.2);
+      else { pt(x, a, b, c, -9, sy, sz); pt(x + d / 2, 0, mz, -my, -9); pt(x - d / 2, 0, -mz, my, -9); }
     }
+    if (springs > 2 && !obj.held && L > 12 * Math.max(obj.half[1], obj.half[2] * 0.5)) { onSprings(Py, SPy, L, mat.E * obj.k.e * sec.Izz, xs); onSprings(Pz, SPz, L, mat.E * obj.k.e * sec.Iyy, xs); }
     // where on the bent member each of them acts: a load that stands to one side of the line of thrust bends it further
     const ft = mat.strength * obj.k.s, fc = (mat.comp ?? mat.strength) * obj.k.s, fv = mat.shear * obj.k.s, Pcr = obj.Pcr * obj.k.e, E = mat.E * obj.k.e;
     const bow = obj.axial < -0.02 * Pcr ? L / 750 : 0;     // nothing is quite straight: a strut starts out a fraction of a per cent off true, towards its weak side

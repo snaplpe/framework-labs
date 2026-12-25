@@ -64,7 +64,8 @@ export class Works {
 
   // ---------- walls ----------
   /** The ground slab, cast in pieces no longer than a lorry. */
-  slab(x0: number, x1: number, z0: number, z1: number, y = 0, h = S) { const n = Math.ceil((x1 - x0) / 5.01), w = (x1 - x0) / n; for (let i = 0; i < n; i++) this.put('floor_slab', [x0 + w * (i + 0.5), y + h / 2, (z0 + z1) / 2], X, UP, { founded: true, scale: [w / 4, h / 0.2, (z1 - z0) / 2.7] }); }
+  /** The slab it all stands on, poured in lengths of five metres at most. joint: a gap left between them, so that each can settle by itself under a heavy building. */
+  slab(x0: number, x1: number, z0: number, z1: number, y = 0, h = S, joint = 0) { const n = Math.ceil((x1 - x0) / 5.01), w = (x1 - x0) / n; for (let i = 0; i < n; i++) this.put('floor_slab', [x0 + w * (i + 0.5), y + h / 2, (z0 + z1) / 2], X, UP, { founded: true, scale: [(w - joint) / 4, h / 0.2, (z1 - z0) / 2.7] }); }
   frame(v: Vol, f: Side): { n: V3; len: number; at(s: number): [number, number] } {
     return f === 'front' ? { n: Z, len: v.x1 - v.x0, at: (s) => [v.x0 + s, v.z1 - T / 2] } : f === 'back' ? { n: BACK, len: v.x1 - v.x0, at: (s) => [v.x0 + s, v.z0 + T / 2] }
       : f === 'left' ? { n: LEFT, len: v.z1 - v.z0 - 2 * T, at: (s) => [v.x0 + T / 2, v.z0 + T + s] } : { n: X, len: v.z1 - v.z0 - 2 * T, at: (s) => [v.x1 - T / 2, v.z0 + T + s] };
@@ -170,10 +171,10 @@ export class Works {
     if (sides.includes('front')) run([x0 - 0.0295, 0, z1], [x1 + 0.0295, 0, z1], Z); if (sides.includes('back')) run([x0 - 0.0295, 0, z0], [x1 + 0.0295, 0, z0], BACK); if (sides.includes('left')) run([x0, 0, z0 + 0.002], [x0, 0, z1 - 0.002], LEFT); if (sides.includes('right')) run([x1, 0, z0 + 0.002], [x1, 0, z1 - 0.002], X);
   }
   /** One storey of a steel frame: columns standing at every crossing of `xs` and `zs`, beams along x over them, floor planks across those. y is the floor it stands on; h from floor to floor. */
-  storey(xs: number[], zs: number[], x0: number, x1: number, z0: number, z1: number, y: number, h: number, o: { steel?: Coat; col?: number; roof?: boolean; skip?(x: number, z: number): boolean; well?: { x0: number; x1: number; z0: number; z1: number } } = {}) {
+  storey(xs: number[], zs: number[], x0: number, x1: number, z0: number, z1: number, y: number, h: number, o: { steel?: Coat; col?: number; roof?: boolean; span?: [number, number]; skip?(x: number, z: number): boolean; well?: { x0: number; x1: number; z0: number; z1: number } } = {}) {
     const paint = o.steel ? { coats: { face: o.steel } } : {}, k = o.col ?? 1, top = y + h - 0.2, beam = 0.2, mid = (a: number, b: number) => (a + b) / 2;
     for (const x of xs) for (const z of zs) if (!o.skip?.(x, z)) this.put('heb200', [x, y + (h - 0.2 - beam) / 2, z], UP, Z, { L: h - 0.2 - beam - 0.002, scale: [1, k, k], ...paint, ...(y < S + 0.01 && y > S - 0.01 ? {} : {}) });
-    for (const z of zs) for (let i = 1; i < xs.length; i++) { const a = i === 1 ? x0 + 0.02 : xs[i - 1], b = i === xs.length - 1 ? x1 - 0.02 : xs[i]; this.put('ipe200', [mid(a, b), top - beam / 2, z], X, UP, { L: b - a - 0.003, scale: [1, 1, k], ...paint }); }
+    for (const z of zs) for (let i = 1; i < xs.length; i++) { const a = i === 1 ? (o.span?.[0] ?? x0) + 0.02 : xs[i - 1], b = i === xs.length - 1 ? (o.span?.[1] ?? x1) - 0.02 : xs[i]; this.put('ipe200', [mid(a, b), top - beam / 2, z], X, UP, { L: b - a - 0.003, scale: [1, 1, k], ...paint }); }
     const n = Math.max(1, Math.round((x1 - x0) / 1.2)), w = (x1 - x0) / n, lay = (a: number, b: number, p: number, q: number) => { if (q - p > 0.1) this.put('hollowcore', [(a + b) / 2, top + 0.1, (p + q) / 2], Z, UP, { L: q - p - 0.002, scale: [1, 1, (b - a - 0.002) / 1.196] }); };
     for (let i = 0; i < n; i++) { const a = x0 + w * i, b = a + w, W = o.well; if (W && a < W.x1 - 0.05 && b > W.x0 + 0.05) { lay(a, b, z0, W.z0); lay(a, b, W.z1, z1); } else lay(a, b, z0, z1); }
   }

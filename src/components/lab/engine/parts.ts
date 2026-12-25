@@ -768,9 +768,9 @@ export const MEMBERS = {
   gable_glass: { label: 'Glass gable',              size: '4.8 m wide, 1.2 m high', material: 'glass', L: 0.006, section: S.gable, skin: { face: '', cap: 0x4f9c86, glass: true } },
   core_wall:   { label: 'Concrete wall',             size: '200 mm', material: 'rc', L: 3.0, section: S.core_wall, skin: { face: 'precast', panel: { edge: 'precast', back: 'precast' }, cap: 'precast' } },
   partition:   { label: 'Partition wall panel',      size: '100 mm', material: 'studwall', L: 2.4, section: S.partition, skin: { face: '#f3f2ee', panel: { edge: 'drywall' }, cap: 'drywall_core' } },
-  ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: 'precast', cap: 0x474b53, tint: 0x565b64 }, clips: 0.45, fix: 'tile' },
+  ridge:       { label: 'Ridge tiles',               size: '220 across', material: 'precast', L: 3.0, section: S.ridge, skin: { face: 'precast', cap: 0x474b53, tint: 0x565b64 }, clips: 0.45, fix: 'cap' },
   pantiles:    { label: 'Clay pantiles',             size: '1.2 m wide, six rolls', material: 'clay', L: 1.02, section: S.pantiles, skin: { face: 'claytile', around: 'true', cap: 0x8f4329, relief: 1.2 } },
-  ridge_clay:  { label: 'Clay ridge tile',           size: '220 across', material: 'clay', L: 0.45, section: S.ridge, skin: { face: 'terracotta', cap: 0x8f4329, tint: 0xffd9cc }, clips: 0.45, fix: 'tile' },
+  ridge_clay:  { label: 'Clay ridge tile',           size: '220 across', material: 'clay', L: 0.45, section: S.ridge, skin: { face: 'terracotta', cap: 0x8f4329, tint: 0xffd9cc }, clips: 0.45, fix: 'cap' },
   barge:       { label: 'Fascia and bargeboard',     size: '28 × 220', material: 'timber', L: 3.0, section: S.barge, skin: { face: 'timber', around: 'true', v0: 0.22, cap: 'endgrain', capAt: [0.02, 0.05], relief: 1.3 }, clips: 0.4, coats: { face: { k: 'paint', c: 0x2c2e31, g: 0.36, w: 0.05 } } },
   plinth:      { label: 'Brick plinth',              size: 'three courses, stone cap', material: 'brick', L: 2.4, section: S.plinth, skin: { face: 'brickwork', around: 'true', cap: 'brickwork', relief: 1.2 }, clips: 0.45, fix: 'tie' },
   gutter:      { label: 'Gutter',                    size: '112 half-round', material: 'pvc', L: 3.0, section: S.gutter, skin: { face: '#26282b', cap: 0x26282b }, clips: 0.9, fix: 'bracket' },
@@ -961,6 +961,7 @@ const FIXINGS = {
   foam:    { name: 'dabs of foam adhesive', one: 'dab of adhesive', tension: 150, shear: 150, spacing: 0.3, max: 12, kn: 1e5, ks: 0.6e5, give: 0.004 },
   board:   { name: 'drywall screws', one: 'drywall screw', tension: 250, shear: 400, spacing: 0.2, max: 16, kn: 0.6e6, ks: 0.5e6, give: 0.01 },
   tile:    { name: 'tile nails and nibs', one: 'tile nail', tension: 110, shear: 95, spacing: 0.2, max: 16, kn: 0.5e6, ks: 0.4e6, give: 0.01 },
+  cap:     { name: 'ridge clips on a soft roll', one: 'ridge clip', tension: 110, shear: 95, spacing: 0.2, max: 16, kn: 5e4, ks: 4e4, give: 0.03 },      // a dry ridge: it holds the caps down and lets the two slopes move
   gauge:   { name: 'self-drilling roofing screws', one: 'roofing screw', tension: 1500, shear: 2000, spacing: 0.2, max: 16, kn: 3e6, ks: 2e6, give: 0.012 },
   sheet:   { name: 'bolted clamp fittings', one: 'clamp fitting', tension: 2000, shear: 2000, spacing: 0.4, max: 8, kn: 6e6, ks: 4e6, give: 0.006 },
   wood:    { name: 'structural screws (6 × 100)', one: 'structural screw', tension: 3000, shear: 1800, spacing: 0.3, max: 16, kn: 5.7e6, ks: 2.5e6, give: 0.02 },
@@ -995,7 +996,7 @@ const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIAL
 // `ra`, `rb`: what the two parts are always fixed with, if they are such parts; of two, the weaker.
 export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey, cast = false): Fixing {
   if (cast && !b) return FIXINGS.footing;
-  const tiles = (m: Material | null, r?: FixingKey) => r === 'tile' || (!!m && classOf.get(m) === 'tile'), stone = (m: Material | null) => !!m && classOf.get(m) === 'mineral'; if ((tiles(a, ra) && stone(b)) || (tiles(b, rb) && stone(a))) return FIXINGS.flash;
+  const tiles = (m: Material | null, r?: FixingKey) => r === 'tile' || r === 'cap' || (!!m && classOf.get(m) === 'tile'), stone = (m: Material | null) => !!m && classOf.get(m) === 'mineral'; if ((tiles(a, ra) && stone(b)) || (tiles(b, rb) && stone(a))) return FIXINGS.flash;
   if (ra || rb) { const x = FIXINGS[(ra ?? rb)!], y = FIXINGS[(rb ?? ra)!]; return x.tension <= y.tension ? x : y; }
   const ca = classOf.get(a), cb = b ? classOf.get(b) : 'mineral';
   if (!ca || !cb) return FIXINGS.strap;

@@ -68,7 +68,8 @@ export function createStage(env: StageEnv): Stage {
   const veil = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: {}, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }' });
   // the air between the eye and what stands near, and the corners that get less light
   function veils() {
-    veil.uniforms = { ...(air!.uniforms as Record<string, THREE_NS.IUniform>), tMain: { value: null }, tDepth: { value: null }, tAo: { value: null }, clip: { value: new THREE.Vector2() }, hp: { value: new THREE.Vector2() }, proj: { value: new THREE.Vector2() }, ao: { value: 0 }, toWorld: { value: new THREE.Matrix4() }, tTop: { value: white }, uTopM: { value: topLight.shadow.matrix }, uLain: { value: new THREE.Vector4() } };
+    // (the same object, filled anew: three.js goes on reading the one it was given with the first place, as long as the program is the same)
+    for (const k of Object.keys(veil.uniforms)) delete veil.uniforms[k]; Object.assign(veil.uniforms, { ...(air!.uniforms as Record<string, THREE_NS.IUniform>), tMain: { value: null }, tDepth: { value: null }, tAo: { value: null }, clip: { value: new THREE.Vector2() }, hp: { value: new THREE.Vector2() }, proj: { value: new THREE.Vector2() }, ao: { value: 0 }, toWorld: { value: new THREE.Matrix4() }, tTop: { value: white }, uTopM: { value: topLight.shadow.matrix }, uLain: { value: new THREE.Vector4() } });
     veil.fragmentShader = `varying vec2 vUv; uniform sampler2D tMain, tDepth, tAo; uniform vec2 clip, hp, proj; uniform float ao; uniform mat4 toWorld, uTopM; uniform sampler2D tTop; uniform vec4 uLain; ${NOISE} ${LIT} ${HAZE}
       float zAt(vec2 u) { float d = texture2D(tDepth, u).r; return clip.x * clip.y / (clip.y - d * (clip.y - clip.x)); }
       vec3 posAt(vec2 u) { return uEye + mat3(toWorld) * (vec3((u * 2.0 - 1.0) * proj, -1.0) * zAt(u)); }

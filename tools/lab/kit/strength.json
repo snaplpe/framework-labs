@@ -35,21 +35,24 @@
   "b_200|b_201": 2
  },
  "dormer": {
-  "right|head": 4,
+  "right|head": 8,
   "leaf_l|pane_l": 1.2,
   "leaf_r|pane_r": 1.5,
   "right|leaf_r": 1.2,
-  "right|cheek_right": 1.8,
+  "right|cheek_right": 4,
   "cheek_left|roof_left": 1.3,
   "right|roof_right": 1.3,
   "cheek_right|roof_right": 4,
   "roof_left|roof_right": 2.2,
   "roof_right|ridge": 2.4,
-  "left|head": 4,
+  "left|head": 8,
   "foot|mullion": 2,
   "head|mullion": 3,
   "left|foot": 2,
-  "right|foot": 2
+  "right|foot": 2,
+  "left|cheek_left": 4,
+  "mullion|leaf_l": 2,
+  "mullion|leaf_r": 2
  },
  "base_unit": {
   "side_l|foot_-11": 1.3,
@@ -114,5 +117,23 @@
  },
  "basin": {
   "bowl|soap": 6
+ },
+ "bed": {
+  "rail_l|leg_-1b": 1.8,
+  "rail_l|mattress": 2.2,
+  "rail_r|mattress": 2.2,
+  "rail_r|leg_1b": 1.8,
+  "rail_l|leg_-1f": 1.8,
+  "rail_r|leg_1f": 1.8
+ },
+ "stack": {
+  "c15_3|c15_0": 2,
+  "c15_1|c15_2": 2,
+  "c0_0|c0_1": 2,
+  "c0_2|c0_3": 2,
+  "c0_1|c0_2": 2,
+  "c15_0|c15_1": 2,
+  "c15_2|c15_3": 2,
+  "c0_3|c0_0": 2
  }
 }
