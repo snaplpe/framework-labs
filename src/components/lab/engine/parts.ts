@@ -855,7 +855,7 @@ export const SOLIDS = {
   porch_post: { label: 'Porch post with lantern', shape: 'box', dims: [0.114, 1.100, 0.114], density: 374.2, made: 'Cedar, black steel cap, warm light', material: 'timber', model: 'kit', style: 'porch_post', skin: { top: '#b98a66' } },
   porch_step: { label: 'Porch step', shape: 'box', dims: [1.800, 0.100, 0.360], density: 236.1, made: 'Cedar boards on treated bearers', material: 'timber', model: 'kit', style: 'porch_step', skin: { top: '#b98a66' } },
   doormat: { label: 'Doormat', shape: 'box', dims: [0.800, 0.022, 0.480], density: 378.8, made: 'Coir on rubber', friction: 0.8, model: 'kit', style: 'doormat', skin: { top: '#a57f50' } },
-  swan_neck: { label: 'Swan neck', shape: 'box', dims: [0.082, 0.600, 0.586], density: 32.95, made: 'PVC bends from a gutter to its downpipe', material: 'pvc', model: 'kit', style: 'swan_neck', skin: { top: '#26282b' } },
+  swan_neck: { label: 'Swan neck', shape: 'box', dims: [0.079, 0.600, 0.583], density: 34.38, made: 'PVC bends from a gutter to its downpipe', material: 'pvc', model: 'kit', style: 'swan_neck', skin: { top: '#26282b' } },
   gable_apex: { label: 'Gable apex', shape: 'box', dims: [0.620, 0.460, 0.050], density: 119.2, made: 'Planed boards, painted', material: 'timber', model: 'kit', style: 'gable_apex', skin: { top: '#2c2e31' } },
   planter: { label: 'Planter with shrubs', shape: 'box', dims: [0.830, 0.942, 0.456], density: 226.6, made: 'Steel trough, soil, box and lavender', model: 'kit', style: 'planter', skin: { top: '#3f6b3a' } },
   potted_tree: { label: 'Potted bay tree', shape: 'box', dims: [0.541, 1.634, 0.551], density: 61.39, made: 'Clipped bay in a terracotta pot', model: 'kit', style: 'potted_tree', skin: { top: '#3f6b3a' } },

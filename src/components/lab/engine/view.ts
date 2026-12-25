@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { createKitView, type KitGeo } from './kitview';
+import { createKitView, mapOf, type KitGeo } from './kitview';
 import type { Car, Dent } from './cars';
 import { LOOKS, PIECES } from './pieces';
 import { createMeadow } from './meadow';
@@ -25,6 +25,8 @@ import { createTorrent } from './torrent';
 import { createSkyLight } from './sky';
 import { FORMS } from './forms';
 import { BONDS, laid } from './laid';
+import { qrot } from './math';
+import { createSwatches } from './swatch';
 import { coatKey, coatsKey, coatShader, createCoats, grainOf, stuffOf, type Coat, type Coats, type Stuff, type Treat } from './coat';
 import { createPost } from './post';
 import { Pool, type Slot } from './batch';
@@ -34,6 +36,10 @@ import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
 
+/** What the brush is over: which part, which of its surfaces, what that is made of (its map) and what is on it now. */
+export interface Aim { part: string; surface: string; stuff: Stuff; map: string; coat: Coat | null; painted?: number }      // painted: a number that goes up with every click that paints
+/** How far one stroke goes: that piece, everything of its kind in the same plane, or everything in the building made of the same thing. */
+export type Reach = 'piece' | 'side' | 'all';
 /** A surface of a part that can be painted by itself. */
 export interface Surface { id: string; label: string; stuff: Stuff; share: number }
 export type ViewMode = 'material' | 'util' | 'tension';
@@ -56,6 +62,7 @@ export interface LabOptions {
   onState: (s: Snapshot) => void;
   onToast: (text: string, tone: Tone) => void;
   detail?: Detail;                       // what the visitor chose; without it the lab starts with Max, or with Low on a phone or a computer without a graphics card
+  onAim?: (a: Aim | null) => void;        // with the brush out: what it is over
   onDetail?: (d: Detail) => void;        // it has gone over to the light version by itself
 }
 // Low and Max are the same lab: the same parts, forces and breaks. They differ in the models, the textures, the light and how many crumbs and drops there are.
@@ -74,6 +81,10 @@ export interface Lab {
   detach(): void;
   setView(mode: ViewMode): void;
   setPins(on: boolean): void;
+  // The brush: with it out, a click paints what it is over (null puts it away). `coats` says what goes on wood, on metal and so on; null there takes the finish off again.
+  brush(b: { coats: Partial<Record<Stuff, Coat | null>>; reach: Reach } | null, again?: Stuff): void;      // again: what was painted last, if it is of this stuff, changes along
+  unpaint(): boolean;                    // take back the last stroke
+  swatch(map: string, stuff: Stuff, coat: Coat | null): Promise<string>;   // a picture of a finish on that surface
   detail: Detail;
   setDetail(d: Detail): void;
   reset(): void;                         // back to how the scene stood before the last simulation
@@ -343,7 +354,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       const face = pbr(sk.face, { relief: sk.relief, shine: sk.shine, mirror, ghost, tint: sk.tint, own, coat: on });
       const cap = typeof sk.cap === 'number' ? (on && whole ? pbr(`#${sk.cap.toString(16).padStart(6, '0')}`, { ghost, own, coat: on }) : plain(sk.cap, ghost, true, own)) : pbr(sk.cap, { relief: sk.relief, ghost, own, coat: whole ? end : undefined });
       const edge = kind === 'plinth' ? pbr('mortar', { ghost, own }) : sk.panel ? pbr(sk.panel.edge, { relief: sk.relief, shine: sk.shine, ghost, tint: sk.tint, own, coat: whole || sk.panel.edge === sk.face ? on : undefined }) : face;
-      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost, own, coat: worn?.back }) : face, kind === 'rail' ? railhead(ghost, own) : kind === 'scaffold_board' ? pbr('galv', { ghost, own, shine: 1.2 }) : kind === 'plinth' ? pbr('precast', { ghost, own, relief: 1.2, coat: worn?.trim }) : face];
+      return [face, cap, edge, sk.panel?.back ? pbr(sk.panel.back, { relief: sk.relief, shine: sk.shine, ghost, own, coat: worn?.back }) : face, kind === 'rail' ? railhead(ghost, own) : kind === 'scaffold_board' ? pbr('galv', { ghost, own, shine: 1.2 }) : kind === 'plinth' ? pbr('precast', { ghost, own, relief: 1.2, coat: worn?.trim }) : kind === 'ridge_clay' ? pbr('mortar', { ghost, own }) : face];
     };
     const f = size(sk.face), c = typeof sk.cap === 'string' ? size(sk.cap) : { w: 1, h: 1 }, at = sk.capAt ?? [0, 0], v0 = sk.v0 ?? 0;
     let edge: Look['edge'];
@@ -534,6 +545,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       }
     }
     if (form?.bands) banded(loops[0]);
+    if (form?.bed && o.fullL > 1.2) for (const s of [-1, 1]) for (let i = 1; i < form.bed.length; i++) {
+      const [z0, y0] = form.bed[i - 1], [z1, y1] = form.bed[i], l = Math.hypot(z1 - z0, y1 - y0), ny = (z1 - z0) / l, nz = s * (y0 - y1) / l, M = TEXTURES.mortar; let prev = -1;
+      for (let k = from; k <= to; k += every) { const X = o.uo + o.xs[k] + o.L / 2, a = push(k, y0 * sy, s * z0 * sz, 0, ny, nz, [X / M.w, y0 / M.h]); push(k, y1 * sy, s * z1 * sz, 0, ny, nz, [X / M.w, y1 / M.h]); if (prev >= 0) idx[4].push(...(s > 0 ? [prev, prev + 1, a, prev + 1, a + 1, a] : [prev, a, prev + 1, prev + 1, a, a + 1])); prev = a; }
+    }
     if (form?.bond) {                                        // brick by brick: up a panel, or along a wall
       const a = X0 + o.xs[from], b = X0 + o.xs[to], put = (X: number, y: number, z: number, n: number[], t: UV) => { const x = X - X0, s = (x - o.xs[0]) / dx, k = Math.min(NS - 1, Math.max(0, Math.floor(s))), f = s - k; push(k, y, z, n[0], n[1], n[2], t, f * dx, f); }, close = (m: number, i0: number) => idx[m].push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
       if (form.along) { const y0 = Math.min(...loops[0].map((p) => p[0])), z0 = Math.max(...loops[0].filter((p) => p[0] < y0 + 0.01).map((p) => p[1])), t = TEXTURES[form.bond]; laid(BONDS[form.bond], a, b, 0, form.along * sy, 'square', (c, n) => { const i0 = pos.length / 3; c.forEach(([u, v, h], i) => put(u, y0 + v, z0 + h, n[i], [v / sy / t.w, u / t.h])); close(0, i0); }); }
@@ -645,11 +660,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const views = new Map<number, PartView>();
   // ---------- painting ----------
   // The surfaces of a part that can be given a finish of their own: both sides of a wall, or everything a model is made of.
+  const called = (id: string) => { const w = id.replace(/_[a-z]$/, '').split('_'), s = (w.length === 2 && /^(grey|oat|sand|navy|green|mustard|white|blue|black|red|cream|rust|sky|wine|raw|dark|light|wet|smoked|frost|mill|yellow|orange|silver|brown|pale)$/.test(w[1]) ? w.reverse() : w).join(' ').replace(/^char\b/, 'dark').replace(/^dark$/, 'dark metal'); return s[0].toUpperCase() + s.slice(1); };
   const NAMES: Record<Stuff, string> = { wood: 'Wood', metal: 'Metal', masonry: 'Stone', tile: 'Clay', cloth: 'Fabric', plastic: 'Plastic', glass: 'Glass' };
   function surfacesOf(kind: PartKind): Surface[] {
-    if (PIECES[kind] || LOOKS[kind]) { const l = kits.skins(kind).filter((s) => s.share > 0.004), many = new Map<Stuff, number>(); return l.map(({ id, stuff, share }) => { const n = (many.get(stuff) ?? 0) + 1; many.set(stuff, n); const one = l.filter((q) => q.stuff === stuff).length === 1; return { id, stuff, share, label: one ? NAMES[stuff] : `${NAMES[stuff]}: ${id.replace(/_/g, ' ')}` }; }); }
+    if (PIECES[kind] || LOOKS[kind]) { const l = kits.skins(kind).filter((s) => s.share > 0.004), many = new Map<Stuff, number>(); return l.map(({ id, stuff, share }) => { const n = (many.get(stuff) ?? 0) + 1; many.set(stuff, n); const one = l.filter((q) => q.stuff === stuff).length === 1; return { id, stuff, share, label: one ? NAMES[stuff] : called(id) }; }); }
     if (isSolidKind(kind)) { const sk = SOLIDS[kind].skin as { top: string; side?: string }; return [{ id: 'face', label: 'Surface', stuff: stuffOf((sk.side ?? sk.top).replace(/[!^]/g, '')), share: 1 }]; }
     const sk = KINDS[kind].skin; if (sk.glass) return [{ id: 'glass', label: 'Glass', stuff: 'glass', share: 1 }]; if (kind === 'plinth') return [{ id: 'face', label: 'Bricks', stuff: 'masonry', share: 0.8 }, { id: 'trim', label: 'Stone cap', stuff: 'masonry', share: 0.2 }];
+    if (kind === 'gable') return [{ id: 'face', label: 'Render', stuff: 'masonry', share: 1 }];
     return sk.panel?.back && sk.panel.back !== sk.face ? [{ id: 'face', label: kind === 'roof_panel' ? 'Top' : 'Outside', stuff: stuffOf(sk.face), share: 0.5 }, { id: 'back', label: kind === 'roof_panel' ? 'Underside' : 'Inside', stuff: stuffOf(sk.panel.back), share: 0.5 }] : [{ id: 'face', label: 'Surface', stuff: stuffOf(sk.face), share: 1 }];
   }
   function paintPart(o: Part, id: string, c: Coat | null) {
@@ -671,6 +688,31 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // a model has come in, or a better version of it: what was drawn without it is drawn again
   function arrived(name: string) { views.forEach((v, id) => { if (v.home && isChunk(v.o) && v.o.from.kind === name) lose(v, id); }); }
   let viewMode: ViewMode = 'material', pinsOn = true;
+  // The brush. What it is over is found on the picture itself, not on the simpler bodies of the physics: between two slats of a bench it is over whatever shows there.
+  let brush: { coats: Partial<Record<Stuff, Coat | null>>; reach: Reach } | null = null, over: { o: Part; s: Surface } | null = null, press: { x: number; y: number } | null = null, looked = 0;
+  let coated: { list: [Part, string][]; stuff: Stuff } | null = null, clicks = 0; const strokes: { o: Part; coats?: Coats }[][] = [], swatches = createSwatches(THREE, renderer, { scene, exposure: () => renderer.toneMappingExposure, material: (map, coat) => pbr(map, { coat: coat ?? undefined }), loading: () => Array.from(texCache.values()).some((e) => !e.ready) });
+  const wearsNow = (o: Part) => (isChunk(o) ? o.from.coats : o.coats), mapFor = (kind: PartKind, id: string) => { if (PIECES[kind] || LOOKS[kind]) return mapOf(id); if (isSolidKind(kind)) { const sk = SOLIDS[kind].skin as { top: string; side?: string }, n = (sk.side ?? sk.top).replace(/[!^]/g, ''); return n[0] === '#' ? 'satin' : n; } if (kind === 'gable') return 'render'; const sk = KINDS[kind].skin, n = id === 'back' ? sk.panel?.back ?? sk.face : id === 'trim' ? 'precast' : sk.face; return n[0] === '#' ? 'satin' : n; };
+  function surfaceAt(e: { clientX: number; clientY: number }): { o: Part; s: Surface } | null {
+    const [from, dir] = screenRay(e), hit = sim.raycast(from, dir), all: THREE.Object3D[] = [], of = new Map<THREE.Object3D, Part>(); views.forEach((v) => { if (!v.slots && !v.o.car) { all.push(v.mesh); of.set(v.mesh, v.o); } });
+    const q = rc.intersectObjects(all, false)[0], near = hit?.obj ? Math.hypot(hit.point[0] - from[0], hit.point[1] - from[1], hit.point[2] - from[2]) : Infinity;
+    if (!q || (hit?.obj && isChunk(hit.obj) && views.get(hit.obj.id)?.slots && near < q.distance - 0.02)) { const o = hit?.obj; if (!o || !isChunk(o) || o.from.kit) return null; const s = surfacesOf(o.kind)[0]; return s ? { o, s } : null; }
+    const o = of.get(q.object)!, list = surfacesOf(o.kind); let id = 'face';
+    if (PIECES[o.kind] || LOOKS[o.kind]) { const runs = isChunk(o) ? null : kits.geometry(o.kind, (o as Block).dims, undefined, o.coats, o.ck)?.runs, at = 3 * (q.faceIndex ?? 0); id = runs?.find((r) => at >= r.start && at < r.start + r.count)?.fin ?? list[0]?.id ?? ''; }
+    else if (isMember(o)) { const m = q.face?.materialIndex ?? 0; id = KINDS[o.kind].skin.glass ? 'glass' : m === 3 && list.some((x) => x.id === 'back') ? 'back' : m === 4 && list.some((x) => x.id === 'trim') ? 'trim' : 'face'; }
+    const s = list.find((x) => x.id === id); return s ? { o, s } : null;
+  }
+  // which way the flat of a part faces, and how far out that is
+  const flatOf = (o: Part): [Vec3, number] => { const h = o.half, k = h[0] <= h[1] && h[0] <= h[2] ? 0 : h[1] <= h[2] ? 1 : 2, n = qrot(o.wr, [k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0]); return [n, n[0] * o.wp[0] + n[1] * o.wp[1] + n[2] * o.wp[2]]; };
+  function reached(o: Part, s: Surface, reach: Reach): [Part, string][] {
+    if (reach === 'piece' || isChunk(o)) return [[o, s.id]]; const same = (q: Part) => !isChunk(q) && (o.lot !== undefined ? q.lot === o.lot : q.lot === undefined);
+    const map = mapFor(o.kind, s.id), kit = !!(PIECES[o.kind] || LOOKS[o.kind]), [n, d] = flatOf(o), level = (q: Part) => { if (q === o) return true; const [m, e] = flatOf(q), c = m[0] * n[0] + m[1] * n[1] + m[2] * n[2]; return Math.abs(c) > 0.995 && Math.abs(e * Math.sign(c) - d) < 0.04; };
+    return sim.objects.filter((q) => q === o || (same(q) && (reach === 'all' || (level(q) && (!kit || q.kind === o.kind))))).flatMap((q) => surfacesOf(q.kind).filter((x) => (kit ? x.id === s.id : x.stuff === s.stuff && mapFor(q.kind, x.id) === map && !(PIECES[q.kind] || LOOKS[q.kind]))).map((x): [Part, string] => [q, x.id]));
+  }
+  function stroke(o: Part, s: Surface) {
+    if (!brush) return; const c = brush.coats[s.stuff]; if (c === undefined) return; const list = reached(o, s, brush.reach), had = new Map<Part, Coats | undefined>(); for (const [q] of list) if (!had.has(q)) had.set(q, wearsNow(q)); strokes.push(Array.from(had, ([q, coats]) => ({ o: q, coats }))); if (strokes.length > 60) strokes.shift(); for (const [q, id] of list) paintPart(q, id, c); coated = c ? { list, stuff: s.stuff } : null; clicks++;
+  }
+  function repaint(o: Part, coats?: Coats) { const was = isChunk(o) ? o.from : o; for (const k of Object.keys(was.coats ?? {})) if (!coats?.[k]) paintPart(o, k, null); for (const k of Object.keys(coats ?? {})) paintPart(o, k, coats![k]); }
+  const aimOf = (a: typeof over): Aim | null => (a ? { part: a.o.label, surface: a.s.label, stuff: a.s.stuff, map: mapFor(a.o.kind, a.s.id), coat: wearsNow(a.o)?.[a.s.id] ?? null } : null);
   let selected: Part | null = null, hovered: Part | null = null;
   function makeView(o: Part): PartView {
     let v: PartView;
@@ -832,7 +874,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   const onWheel = (e: WheelEvent) => { if (!dragging) return; e.preventDefault(); e.stopImmediatePropagation(); turn('yaw', e.deltaY > 0 ? -15 : 15); };
   const onDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0) return; if (brush) { press = { x: e.clientX, y: e.clientY }; return; }      // (with the brush out a drag still turns the view: only a click paints)
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
     e.stopImmediatePropagation();
@@ -858,7 +900,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     if (pending) return;
     if (dragging) { steer(e); const over = overPalette(e); if (!over) leftPanel = true; paletteState(over && leftPanel); return; }
-    if (e.target !== canvas) { hovered = null; return; }
+    if (e.target !== canvas) { hovered = null; if (brush && over) { over = null; opts.onAim?.(null); } return; }
+    if (brush) {
+      canvas.style.cursor = BRUSH; if (e.buttons || performance.now() - looked < 60) return; looked = performance.now(); const a = surfaceAt(e); hovered = a?.o ?? null; if (a?.o !== over?.o || a?.s.id !== over?.s.id) { over = a; opts.onAim?.(aimOf(a)); } return;
+    }
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     hovered = hit ? hit.obj : null; canvas.style.cursor = hovered ? 'grab' : '';
   };
@@ -868,7 +913,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     dragging = false; controls.enabled = true; canvas.style.cursor = ''; paletteState(false);
     if (sim.held && e && overPalette(e)) sim.remove(sim.held); else sim.release();
   };
-  const onUp = (e: PointerEvent) => endDrag(e), onCancel = () => endDrag(null);
+  const onUp = (e: PointerEvent) => { if (brush && press) { const p = press; press = null; if (e.target === canvas && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 6) { const a = surfaceAt(e); if (a) { stroke(a.o, a.s); over = a; opts.onAim?.({ ...aimOf(a)!, painted: clicks }); } } return; } endDrag(e); }, onCancel = () => { press = null; endDrag(null); };
+  const BRUSH = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M4 24c4 0 7-1 8-4 .8-2.4-1.800-4.600-4-3.600C5.500 17.500 6 21 4 24z" fill="#2f6fed" stroke="#fff" stroke-width="1.400"/><path d="M10.500 16.500 21.500 4.500a2.200 2.200 0 0 1 3.200 3L13 18.800z" fill="#20242a" stroke="#fff" stroke-width="1.400"/></svg>')}") 4 24, crosshair`;
   const onKey = (e: KeyboardEvent) => {
     const t = e.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1224,13 +1270,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     if (post) post();
     seeRooms(fx); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
-    if (effects.plain()) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air());
+    if (effects.plain()) { renderer.setRenderTarget(null); renderer.render(scene, camera); } else picture.render(scene, camera, effects.air()); swatches.work();
     renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { kinds: KINDS, surfacesOf, paintPart, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1240,6 +1286,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
+    brush: (b, again) => { const was = !!brush; brush = b; if (b && again && coated?.stuff === again) for (const [o, id] of coated.list) if (sim.objects.includes(o)) paintPart(o, id, b.coats[again] ?? null); if (!b) { coated = null; over = null; press = null; canvas.style.cursor = ''; if (was) opts.onAim?.(null); } },
+    unpaint: () => { coated = null; const s = strokes.pop(); if (!s) return false; for (const { o, coats } of s) if (sim.objects.includes(o)) repaint(o, coats); return true; },
+    swatch: (map, stuff, coat) => swatches.ask(map, stuff, coat),
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
@@ -1253,7 +1302,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); meadow.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };

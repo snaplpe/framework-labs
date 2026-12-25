@@ -264,7 +264,7 @@ if (want(13)) {
 {
   const bad = [];
   for (const [kind, K] of Object.entries(SOLIDS)) {
-    if (K.model === 'car' || K.bounce || ['canopy', 'dish', 'wall_light'].includes(kind)) continue;             // vehicles ride on wheels and ducks bounce: checked further down; what hangs on a wall does not stand
+    if (K.model === 'car' || K.bounce || ['canopy', 'dish', 'wall_light', 'swan_neck'].includes(kind)) continue;             // vehicles ride on wheels and ducks bounce: checked further down; what hangs on a wall does not stand
     const sim = fresh(), b = sim.addBlock([0, K.dims[1] / 2 + 0.003, 0], undefined, kind);
     run(sim, 2.5);
     const vol = K.shape === 'cyl' ? Math.PI * K.dims[0] ** 2 / 4 * K.dims[1] : K.dims[0] * K.dims[1] * K.dims[2], want = vol * K.density;
