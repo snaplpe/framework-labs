@@ -681,7 +681,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const g of group) {
       const h = g.half, o = qrot(g.wr, g.off), t = g.wp;
       const hit = world.castShape({ x: cx + t[0] - t0[0] + o[0], y: 40 + t[1] - t0[1] + o[1], z: cz + t[2] - t0[2] + o[2] }, g.wr, { x: 0, y: -1, z: 0 },
-        new R.Cuboid(h[0], h[1], h[2]), 0, 80, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (c) => { const p = owner.get(c.handle); return !p || !mine.has(p); });
+        new R.Cuboid(h[0], h[1], h[2]), 0, 80, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (c) => { const p = owner.get(c.handle); return !p || (!mine.has(p) && !minor(p)); });
       if (hit && (rest == null || 40 - hit.time_of_impact > rest)) rest = 40 - hit.time_of_impact;
     }
     return rest;
@@ -690,16 +690,24 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   let regrip: Part[] = [];                 // carried parts that were fixed to the ground when they were picked up
   let carry: Part[] = [];                  // the held part and everything travelling with it
   const carried = () => new Set(carry.map((g) => g.cl));
-  function dropCarry() { for (const g of carry) { g.held = false; g.releasing = false; g.lowering = null; } carry = []; sim.held = null; }
+  // A house is not stood on a chair or a brick that happens to lie there: next to a building what is light and loose does not count as ground. It is shoved out from
+  // under it when it is let down.
+  let bulk = 0;                            // what is carried weighs this much, when it is a building
+  const minor = (p: Part) => bulk > 0 && !p.held && !p.cl.anchored && p.cl.m < Math.min(500, 0.01 * bulk);
+  function dropCarry() { bulk = 0; for (const g of carry) { g.held = false; g.releasing = false; g.lowering = null; } carry = []; sim.held = null; }
   // Who comes along when something is picked up. With a building go the things that came with it (the porch, the planters by the door) as long as nobody has moved them,
-  // and whatever stands on its floor. A single beam or slab is still pulled away from under what it carries.
+  // and whatever stands on its floor or lies about on it, down to the bits of a lamp that fell on the porch: left behind they would be under it when it is set down.
+  // A single beam or slab is still pulled away from under what it carries.
   function company(obj: Part, also: Part[]): Part[] {
     const set = new Set([obj, ...also].map((o) => o.cl)); let n = 0; set.forEach((cl) => { n += cl.parts.length; });
     if (n <= 12) { set.forEach((cl) => cl.parts.forEach((o) => { o.lot = undefined; })); return Array.from(set).flatMap((cl) => cl.parts); }
     if (obj.lot) for (const o of objects) if (o.lot === obj.lot) set.add(o.cl);
     const byId = new Map(objects.map((g) => [g.id, g])); for (let more = true; more;) {
       more = false; clusters.forEach((cl) => { if (cl.anchored || set.has(cl)) return; let on = 0, sum = 0; for (const g of cl.parts) for (const c of g.cs) { if (!(c.f[1] > 0)) continue; sum += c.f[1]; const q = byId.get(c.other); if (q && set.has(q.cl)) on += c.f[1]; } if (on > 0.9 * sum && sum > 0) { set.add(cl); more = true; } });
-    } return Array.from(set).flatMap((cl) => cl.parts);
+    }
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; set.forEach((cl) => cl.parts.forEach((o) => { const m = qmat(o.wr); for (let k = 0; k < 3; k++) { const e = Math.abs(m[3 * k]) * o.half[0] + Math.abs(m[3 * k + 1]) * o.half[1] + Math.abs(m[3 * k + 2]) * o.half[2]; lo[k] = Math.min(lo[k], o.wp[k] - e); hi[k] = Math.max(hi[k], o.wp[k] + e); } }));
+    clusters.forEach((cl) => { if (cl.anchored || set.has(cl) || cl.m > 60) return; if (cl.parts.every((o) => o.wp.every((x, k) => x > lo[k] - 0.05 && x < hi[k] + 0.05))) set.add(cl); });
+    return Array.from(set).flatMap((cl) => cl.parts);
   }
   // A carried part is a ghost: it touches nothing and nothing touches it until it is set down.
   function grab(obj: Part, worldPoint: Vec3 | null = null, also: Part[] = []) {
@@ -708,6 +716,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const o of all) for (const l of [...o.links]) if (!l.b) { regrip.push(o); unlink(l); }      // lifting it pulls it off the ground; set down again, it is fixed down again
     flush(); carry = Array.from(new Set(all.map((o) => o.cl))).flatMap((c) => c.parts);          // a ready-made assembly in several pieces travels as one
     carry.sort((a, b) => (a === obj ? -1 : b === obj ? 1 : 0));
+    bulk = 0; if (carry.length > 12) carried().forEach((cl) => { bulk += cl.m; });
     sim.held = obj; obj.releasing = false; obj.lowering = null; obj.relT = 0; obj.target = [...obj.wp]; obj.restY = obj.wp[1];
     for (const g of carry) { g.held = true; g.grabX = g === obj && worldPoint && isMember(g) ? clamp(dot(sub(worldPoint, g.wp), qrot(g.wr, [1, 0, 0])), -g.L / 2, g.L / 2) : 0; wakeMates(g); setGhost(g, true); }
     carried().forEach((cl) => { cl.asleep = false; cl.body.setBodyType(R.RigidBodyType.Dynamic, true); cl.body.lockRotations(true, true); cl.w = [0, 0, 0]; cl.body.setAngvel({ x: 0, y: 0, z: 0 }, true); stir(cl); });
@@ -719,7 +728,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const list = carry.length ? carry : [o];
     new Set(list.map((g) => g.cl)).forEach((cl) => { cl.body.lockRotations(false, true); cl.v = [0, 0, 0]; cl.body.setLinvel({ x: 0, y: 0, z: 0 }, true); if (sim.frozen) cl.body.setBodyType(R.RigidBodyType.Fixed, true); stir(cl); });
     for (const g of list) { g.held = false; g.released = sim.time; if (g.ghost) setGhost(g, false); }
-    o.lowering = null; o.releasing = false; if (sim.held === o) { sim.held = null; carry = []; }
+    o.lowering = null; o.releasing = false; if (sim.held === o) { sim.held = null; carry = []; bulk = 0; }
     for (const g of regrip) if (objects.includes(g)) anchor(g, 0.03);
     regrip = []; flush();
   }
@@ -790,7 +799,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (obj.links.some((l) => !l.b)) return null;
     const p = touching(obj, null, reach); return p ? makeLink(obj, null, p.p, p.n, p.len, p.t, p.wide) : null;
   }
-  function detach(obj: Part) { const mine = [...obj.links]; mine.forEach(unlink); flush(); return mine.length; }
+  // Taken loose, a part keeps what hangs on it and on nothing else: a wall panel comes out with its lamp.
+  function detach(obj: Part) { const hangs = (l: Link) => { const q = mate(l, obj); return !!q && obj.links.length > 1 && q.links.length === 1 && q.mass < 0.25 * obj.mass; }, mine = obj.links.filter((l) => !hangs(l)); mine.forEach(unlink); flush(); return mine.length; }
   function link(a: Part, b: Part | null, P: Vec3, n: Vec3, length: number, t?: Vec3, wide?: number) { return makeLink(a, b, P, n, length, t, wide); }      // (the assembly is worked out when the scene next moves)
 
   // ================= the structural model of an assembly =================
@@ -1325,6 +1335,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const w = wholeOf(o)!, K = o.kit!, rand = rng(o.id * 17 + 3), bonds = K.bonds.map((b) => (b.fast || rand() < 0.3 ? { ...b } : { ...b, k: 0 })), top = add(o.wp, [0, o.half[1] * 0.6, 0]), parts = apart(o, w, K.cells, bonds, null, 0); events.push({ type: 'smash', point: top, dir: [0, -1, 0], speed: 0.5, label: o.label, mat: o.mat, area: 0.02, size: 0.1, hard: 1, first: true, parts }); return parts;
   }
   function crumble(o: Chunk, dir: Vec3, v: number) { events.push({ type: 'crumble', point: [...o.wp], label: o.label, mat: o.mat, cells: o.cells.map((c) => c.s), home: o.home, rot: { ...o.wr }, vel: speedOf(o), spin: spinOf(o), dir, speed: v }); remove(o); }
+  // What a small loose piece bears before it is flattened: a hollow one folds long before its material is crushed.
+  const squash = (o: Chunk) => { const [a, b, c] = o.half, s = clamp(o.mass / (Math.max(1, o.mat.density) * 8 * a * b * c), 0.01, 1); return 3000 + 0.6 * s * s * Math.min(4e8, o.mat.comp ?? o.mat.strength) * 4 * Math.max(a * b, b * c, a * c); };
   const cellArea = (o: Part) => { const [a, b, c] = o.half; return 4 * Math.min(a * b, b * c, a * c) + 1e-4; };
   // A lump or a cracked wall gives way slowly, straight across at a section that is carrying too much.
   function crackAt(o: Block | Chunk, c: Cut): Part[] {
@@ -1734,13 +1746,31 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const mine = new Set(carry);
     for (const o of carry) {
       const h = o.half, c = add(o.wp, qrot(o.wr, o.off)), near: RAPIER.Collider[] = [];
-      world.intersectionsWithShape(xyz(c), o.wr, new R.Cuboid(h[0], h[1], h[2]), (k) => { near.push(k); return true; }, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (k) => { const p = owner.get(k.handle); return !p || !mine.has(p); });
+      world.intersectionsWithShape(xyz(c), o.wr, new R.Cuboid(h[0], h[1], h[2]), (k) => { near.push(k); return true; }, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (k) => { const p = owner.get(k.handle); return !p || (!mine.has(p) && !minor(p)); });
       for (const s of near.length ? o.shapes : []) for (const c2 of near) { const hit = s.c!.contactCollider(c2, 0); if (hit && hit.distance < -0.004) return true; }
     }
     return false;
   }
+  // What is light and lies where the building comes down goes out to the nearest side of it; loose rubble is ground to dust.
+  function clearWay(o: Part) {
+    const drop = o.wp[1] - o.restY + 0.08, there = new Set<Cluster>(), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+    for (const g of carry) {
+      const h = g.half, c = add(g.wp, qrot(g.wr, g.off)), m = qmat(g.wr), e = [0, 1, 2].map((k) => Math.abs(m[3 * k]) * h[0] + Math.abs(m[3 * k + 1]) * h[1] + Math.abs(m[3 * k + 2]) * h[2]);
+      lo[0] = Math.min(lo[0], c[0] - e[0]); hi[0] = Math.max(hi[0], c[0] + e[0]); lo[1] = Math.min(lo[1], c[2] - e[2]); hi[1] = Math.max(hi[1], c[2] + e[2]);
+      for (const s of [0, 0.5, 1]) world.intersectionsWithShape({ x: c[0], y: c[1] - s * drop, z: c[2] }, g.wr, new R.Cuboid(h[0] + 0.01, h[1] + 0.01, h[2] + 0.01), (k) => { const p = owner.get(k.handle); if (p) there.add(p.cl); return true; }, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (k) => { const p = owner.get(k.handle); return !!p && minor(p); });
+    }
+    there.forEach((cl) => {
+      if (cl.parts.every((p) => isChunk(p) && p.mass < 8)) { for (const p of [...cl.parts]) crumble(p as Chunk, [0, 1, 0], 0); return; }
+      const a = [Infinity, Infinity], b = [-Infinity, -Infinity]; for (const p of cl.parts) { const m = qmat(p.wr), h = p.half, c = add(p.wp, qrot(p.wr, p.off)); [0, 2].forEach((k, i) => { const e = Math.abs(m[3 * k]) * h[0] + Math.abs(m[3 * k + 1]) * h[1] + Math.abs(m[3 * k + 2]) * h[2]; a[i] = Math.min(a[i], c[k] - e); b[i] = Math.max(b[i], c[k] + e); }); }
+      const out = [lo[0] - b[0], hi[0] - a[0], lo[1] - b[1], hi[1] - a[1]], own = new Set(cl.parts), ways: Vec3[] = [];       // how far to each side
+      [0, 1, 2, 3].sort((i, j) => Math.abs(out[i]) - Math.abs(out[j])).forEach((i) => { const d = out[i] + Math.sign(out[i]) * 0.12, along = i < 2 ? b[1] - a[1] : b[0] - a[0]; for (let n = 0; n < 9; n++) { const s = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * (along + 0.1); ways.push(i < 2 ? [d, 0.004, s] : [s, 0.004, d]); } });
+      const free = (d: Vec3) => cl.parts.every((p) => { let on = false; const c = add(add(p.wp, qrot(p.wr, p.off)), d); world.intersectionsWithShape(xyz(c), p.wr, new R.Cuboid(p.half[0], p.half[1], p.half[2]), () => { on = true; return false; }, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (k) => { const q = owner.get(k.handle); return !!q && !own.has(q); }); return !on; });
+      const d = ways.find(free) ?? ways[0]; for (const p of cl.parts) { for (const t of Array.from(p.touch)) part(t); } wakeMates(cl.parts[0]);
+      cl.t = add(cl.t, d); cl.v = [0, 0, 0]; cl.w = [0, 0, 0]; cl.body.setTranslation(xyz(cl.t), true); cl.body.setLinvel(xyz(cl.v), true); cl.body.setAngvel(xyz(cl.w), true); place(cl); stir(cl); world.propagateModifiedBodyPositionsToColliders();
+    });
+  }
   // the carried parts turn solid where they are, unless that is inside something: then they are lifted clear first
-  function solid(o: Part) { if (o.relT < 8 && buried()) { o.target[1] += 0.1; o.restY += 0.1; return; } carry.forEach((c) => setGhost(c, false)); o.lowering = sim.time; }
+  function solid(o: Part) { if (bulk) clearWay(o); if (o.relT < 8 && buried()) { o.target[1] += 0.1; o.restY += 0.1; return; } carry.forEach((c) => setGhost(c, false)); o.lowering = sim.time; }
   function holdStep() {
     const o = sim.held; if (!o) return;
     const t = o.wp, g = o.target;
@@ -1830,7 +1860,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     clusters.forEach((cl) => { if (beat % 3 === cl.id % 3) within(cl); });
     // ---- the members and the lumps
-    const crowd = work.length > 160, snap: Member[] = [], smashes: { o: Part; P: Vec3; n: Vec3; r: number; x: number; v: number; m: Meet | null }[] = [], crushed: Block[] = [], fallen: Block[] = [], undone: [Block | Chunk, Set<Bond>][] = [], cracked: [Block | Chunk, Cut][] = [];
+    const crowd = work.length > 160, snap: Member[] = [], smashes: { o: Part; P: Vec3; n: Vec3; r: number; x: number; v: number; m: Meet | null }[] = [], crushed: Block[] = [], fallen: Block[] = [], flat: Chunk[] = [], undone: [Block | Chunk, Set<Bond>][] = [], cracked: [Block | Chunk, Cut][] = [];
     for (const o of work) {
       const age = sim.time - Math.max(o.released, o.born), settled = !o.held && age > 0.15, hit = hitParts.get(o), x = hit && !o.held && age > (isChunk(o) ? 0.04 : 0.15) ? harm(o, hit) : 0;
       if (isMember(o)) {
@@ -1879,6 +1909,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         const u = o.load / (o.kit.spec.carry * o.k.s); o.sigma = 0; o.maxUtil = Math.min(U_MAX, u); o.overT = u >= 1 && settled ? o.overT + DT : 0; if (o.overT > 0.15) { fallen.push(o); continue; }
         if (settled) { const l = strainKit(o, o.kit.cells, o.kit.bonds); if (l) undone.push([o, l]); o.maxUtil = Math.min(U_MAX, Math.max(u, o.kitU ?? 0)); } continue;
       }
+      if (isChunk(o) && o.mass < 8 && !o.held && o.load > squash(o)) { flat.push(o); continue; }
       if (isChunk(o) && o.from.kit) { o.sigma = 0; o.maxUtil = 0; if (age > 0.03 && !o.held && !o.bonds.length && o.cs.length) lonePane(o); if (age > 0.03 && !o.held && o.bonds.length) { const l = strainKit(o, o.cells, o.bonds); if (l) undone.push([o, l]); o.maxUtil = Math.min(U_MAX, o.kitU ?? 0); } continue; }
       if (isChunk(o)) { o.sigma = 0; o.maxUtil = 0; if (o.cuts.length && settled) { const c = strainLump(o, o.cuts, alpha, !!hit); if (c) cracked.push([o, c]); } continue; }
       // bearing area: the face that is flat to the ground as the block lies now
@@ -1897,6 +1928,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       }
     }
     for (const o of snap) if (objects.includes(o)) fracture(o);
+    for (const o of flat) if (objects.includes(o)) crumble(o, [0, 1, 0], 0);
     for (const [o, c] of cracked) if (objects.includes(o)) crackAt(o, c);
     for (const o of crushed) if (objects.includes(o)) crush(o);
     for (const o of fallen) if (objects.includes(o)) collapse(o);
