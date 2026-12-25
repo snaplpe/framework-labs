@@ -277,4 +277,5 @@
 .lab-coat span:last-child { text-align: right; }
 .lab-coat input { width: 100%; accent-color: var(--blue); }
 /* on a phone the brush takes the place of the parts list, so that the scene stays free to tap on */
-@media (max-width: 860px) { .lab-paint { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; width: auto; height: 46%; border-radius: 16px 16px 0 0; border-width: 1px 0 0; } .lab-paint .lab-paint-aim { min-height: 0; } }
+@media (max-width: 860px) { .lab-paint { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; width: auto; height: 46%; border-radius: 16px 16px 0 0; border-width: 1px 0 0; } }
+.lab-paint > * { flex: none; }
