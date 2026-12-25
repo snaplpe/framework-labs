@@ -25,6 +25,7 @@ export const LIT = `
   }
   // everything round about as a shiny thing mirrors it, the blurrier the rougher the thing is (the sun is left out)
   vec3 mirrored(vec3 r, float rough) { return textureLod(uRound, r, rough * 7.0).rgb; }
+  float fres(float c) { c = clamp(1.0 - c, 0.0, 1.0); float d = c * c; return d * d * c; }      // how much more a surface mirrors the flatter one looks along it
   float unRGBA(vec4 v) { return dot(v, vec4(255.0 / 256.0, 255.0 / 65536.0, 255.0 / 16777216.0, 1.0 / 16777216.0)); }
   // the near picture: nine looks, each between four points
   float nearShade(vec3 p, out float inside) {
@@ -57,7 +58,9 @@ export const LIT = `
   }
 `;
 
+// (a colour that is not a number, from a sliver of a triangle at the horizon, would glare over half the picture: such a one is caught here)
 export const OUT = `
+  if (!(gl_FragColor.r >= 0.0 && gl_FragColor.g >= 0.0 && gl_FragColor.b >= 0.0 && gl_FragColor.r + gl_FragColor.g + gl_FragColor.b < 3000.0)) gl_FragColor.rgb = vec3(0.06, 0.08, 0.10);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 `;

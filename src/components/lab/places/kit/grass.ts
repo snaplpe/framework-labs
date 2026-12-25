@@ -19,7 +19,7 @@ export interface Grass { group: THREE_NS.Group; update(camera: THREE_NS.Perspect
 export const BLADE = `
   // where the grass is and how tall: from a map of the place (red: how thick it stands, green: how tall, blue: how withered)
   uniform sampler2D tGrass; uniform vec4 uGrassP; uniform vec4 uPoke; uniform vec2 uPokeV;
-  vec4 grassAt(vec2 p) { vec2 u = p * uGrassP.x + 0.5; vec4 g = texture(tGrass, u); vec2 e = min(u, 1.0 - u); return mix(vec4(uGrassP.y, uGrassP.z, uGrassP.w, 0.0), g, smoothstep(0.0, 0.06, min(e.x, e.y))); }
+  vec4 grassAt(vec2 p) { vec2 u = p * uGrassP.x + 0.5; vec4 g = texture(tGrass, u); g.x = max(0.0, g.x - 0.03) * 1.031; vec2 e = min(u, 1.0 - u); return mix(vec4(uGrassP.y, uGrassP.z, uGrassP.w, 0.0), g, smoothstep(0.0, 0.06, min(e.x, e.y))); }
 `;
 
 export function createGrass(THREE: T3, o: { air: Air; land: Land; trace: Trace | null; map: THREE_NS.Texture; size: number; outside: [number, number, number]; kind: GrassKind; max: boolean; reach?: number; seed?: number }): Grass {
@@ -45,7 +45,7 @@ export function createGrass(THREE: T3, o: { air: Air; land: Land; trace: Trace |
           void main() {
             // the square is turned by quarters, and each blade keeps numbers of its own
             vec4 b = blade; float S = uRing.x, t = along.x; vec2 h0 = b.xy - 0.5 * S; float tq = square.z * 1.5707963; h0 = mat2(cos(tq), sin(tq), -sin(tq), cos(tq)) * h0; vec2 r = square.xy + 0.5 * S + h0; vec4 rn = hash42(floor(square.xy / S + 0.5) * 1.37 + b.zw * 91.7);
-            float dist = distance(vec3(r.x, 0.0, r.y), vec3(uEye.x, 0.0, uEye.z)); vec4 g = grassAt(r); float keep = step(rn.x, g.r * uHow.y);
+            float dist = distance(vec3(r.x, 0.0, r.y), vec3(uEye.x, 0.0, uEye.z)); vec4 g = grassAt(r); float keep = step(rn.x + 0.004, g.r * uHow.y);
             // blades come up as the eye nears and go as it leaves, each at its own distance, while those of the next ring do the opposite
             float w0 = uRing.z - uRing.y, a0 = uRing.y > 0.0 ? smoothstep(uRing.y, uRing.y + 0.18 * w0, dist - 0.10 * w0 * (rn.y - 0.5)) : 1.0, a1 = 1.0 - smoothstep(uRing.z - 0.20 * w0, uRing.z, dist + 0.10 * w0 * (rn.y - 0.5)), show = keep * a0 * a1;
             if (show <= 0.001) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); vP = vN = vC = vA = vec3(0.0); vT = vS = 0.0; return; }

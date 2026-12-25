@@ -59,11 +59,13 @@ def put_far(d,h,cell,err,r0,eyes,colour,lift=0.0,cut=1000,water=None,low=2048,q=
     for f,A,k in (('far_n',N,q+4),('far_c',C**(1/2.2),q)):
         a=A.astype(np.float32); a=cv2.resize(a,(4096,4096),interpolation=cv2.INTER_AREA if S>4096 else cv2.INTER_LINEAR) if S not in (4096,2048) else a; save(f'{d}/{f}.webp',a,k); save(f'{d}/{f}_low.webp',cv2.resize(a,(low,low),interpolation=cv2.INTER_AREA),k-2)
     return dict(size=size,verts=len(u),tris=len(I),lo=round(lo,4),hi=round(hi,4))
-def put_place(name,near,mid,splat0,splat1,tint,layers,far=None,shadeh=None,shade_size=None,scale=None,extra=None):
+def put_place(name,near,mid,splat0,splat1,tint,layers,far=None,shadeh=None,shade_size=None,scale=None,extra=None,colours=None,relief=None):
     """near, mid: (heights, size); splat: (n, n, 3 or 4) shares of layers 1.. ; tint 1 = as scanned"""
     d=f'{PUB}/{name}'; os.makedirs(d,exist_ok=True); info=dict(near=dict(put_heights(f'{d}/near.bin.gz',near[0]),size=near[1]),mid=dict(put_heights(f'{d}/mid.bin.gz',mid[0]),size=mid[1]),layers=layers)
     if scale: info['scale']=scale
-    for f,s in (('near_s',splat0),('mid_s',splat1)): save(f'{d}/{f}.webp',s,92,**({'exact':True} if s.shape[-1]==4 else {}))
+    if colours: G=grounds(); info['gain']=[[1,1,1] if c is None else [round(float(a/b),3) for a,b in zip(c,G[l]['mean'])] for l,c in zip(layers,colours)]      # what colour each layer is to be on average (None: as scanned)
+    if relief: info['relief']=relief
+    for f,s in (('near_s',splat0),('mid_s',splat1)): s=s if s.shape[-1]<4 else np.dstack([s[...,:3],1-s[...,3]]); save(f'{d}/{f}.webp',s,92,**({'exact':True} if s.shape[-1]==4 else {}))
     save(f'{d}/tint.webp',tint*0.5,90)
     if far: info['far']=far
     if shadeh is not None: info['shade']=dict(put_heights(f'{d}/shade.bin.gz',shadeh),size=shade_size)

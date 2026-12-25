@@ -6,7 +6,7 @@ import { HAZE, type Air, type Uniforms } from './air';
 
 type T3 = typeof THREE_NS;
 export interface HeightInfo { n: number; size: number; lo: number; hi: number }
-export interface LandInfo { near: HeightInfo; mid: HeightInfo; far?: { size: number; verts: number; tris: number; lo: number; hi: number }; shade?: HeightInfo; layers: string[]; scale?: number[] }
+export interface LandInfo { near: HeightInfo; mid: HeightInfo; far?: { size: number; verts: number; tris: number; lo: number; hi: number }; shade?: HeightInfo; layers: string[]; scale?: number[]; gain?: number[][]; relief?: number[] }
 type GroundInfo = Record<string, { size: number; rough: number; mean: number[] }>;
 
 const gunzip = async (r: Response) => new Uint8Array(await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
@@ -17,6 +17,8 @@ export async function heights(url: string, i: HeightInfo): Promise<Float32Array>
 }
 /** What stands where: for every kind of thing a list of x, z, which way it is turned, how big it is. */
 export async function things(url: string, ix: Record<string, [number, number]>): Promise<Record<string, Float32Array>> { const b = await grab(url), f = new Float32Array(b.buffer.slice(0, b.length - (b.length % 4))), o: Record<string, Float32Array> = {}; for (const k of Object.keys(ix)) o[k] = f.subarray(4 * ix[k][0], 4 * (ix[k][0] + ix[k][1])); return o; }
+/** A map of the place, seen from above (its first row is the furthest back, as in the maps of heights). */
+export async function chart(THREE: T3, url: string): Promise<THREE_NS.Texture> { const t = await new THREE.TextureLoader().loadAsync(url); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t; }
 /** A stack of pictures for the graphics card, filled as they arrive. */
 export function stack(THREE: T3, renderer: THREE_NS.WebGLRenderer, urls: string[], size: number, srgb: boolean): { texture: THREE_NS.Texture; ready: Promise<void>; dispose(): void } {
   const gl = renderer.getContext() as WebGL2RenderingContext, id = gl.createTexture()!, t = new THREE.DataArrayTexture(null as never, size, size, urls.length), levels = Math.floor(Math.log2(size)) + 1, p = renderer.properties.get(t) as { __webglTexture: WebGLTexture; __webglInit: boolean }; p.__webglTexture = id; p.__webglInit = true; let dead = false;
@@ -47,14 +49,14 @@ const HILLS = `varying vec2 vUv; uniform highp sampler2D tH; uniform vec3 uKey; 
 
 /** The scanned grounds, mixed. `pick` gives how much there is of each; what stands higher shows first where two of them meet. */
 export const LAYERS = (n: number) => `
-  uniform highp sampler2DArray tCol, tNrm; uniform vec4 uLay[${n}];       // uLay: 1 / metres a picture covers, how rough, how deep its relief, how much it is broken up against repeating
+  uniform highp sampler2DArray tCol, tNrm; uniform vec4 uLay[${n}]; uniform vec3 uGain[${n}];       // uGain: how its colour is changed; uLay: 1 / metres a picture covers, how rough, how deep its relief, how much it is broken up against repeating
   struct Ground { vec3 col; vec3 n; float rough; float h; };
   vec4 colAt(float k, vec2 u, vec2 dx, vec2 dy, float j) { float i = floor(j * 8.0), f = fract(j * 8.0); vec2 a = sin(vec2(3.0, 7.0) * i), b = sin(vec2(3.0, 7.0) * (i + 1.0)); vec4 p = textureGrad(tCol, vec3(u + a, k), dx, dy), q = textureGrad(tCol, vec3(u + b, k), dx, dy); return mix(p, q, smoothstep(0.25, 0.75, f - 0.12 * dot(p.rgb - q.rgb, vec3(1.0)))); }
   vec3 nrmAt(float k, vec2 u, vec2 dx, vec2 dy, float j) { float i = floor(j * 8.0), f = fract(j * 8.0); vec2 a = sin(vec2(3.0, 7.0) * i), b = sin(vec2(3.0, 7.0) * (i + 1.0)); return mix(textureGrad(tNrm, vec3(u + a, k), dx, dy).xyz, textureGrad(tNrm, vec3(u + b, k), dx, dy).xyz, smoothstep(0.25, 0.75, f)); }
   Ground mixGround(vec2 p, float w[${n}], float far) {
     Ground g = Ground(vec3(0.0), vec3(0.0), 0.0, 0.0); vec2 dx = dFdx(p), dy = dFdy(p); float j = vnoise(p * 0.21) * 0.7 + 0.3 * vnoise(p * 0.77), sum = 0.0, top = 0.0; float hs[${n}]; vec3 ns[${n}];
     for (int i = 0; i < ${n}; i++) { hs[i] = -1.0; if (w[i] < 0.012) continue; float s = uLay[i].x; ns[i] = nrmAt(float(i), p * s, dx * s, dy * s, j * uLay[i].w); hs[i] = w[i] + (ns[i].z - 0.5) * 0.7 * min(1.0, w[i] * 4.0); top = max(top, hs[i]); }
-    for (int i = 0; i < ${n}; i++) { if (hs[i] < 0.0) continue; float k = max(0.0, hs[i] - top + 0.22) * smoothstep(0.012, 0.06, w[i]); if (k <= 0.0) continue; float s = uLay[i].x; vec3 c = colAt(float(i), p * s, dx * s, dy * s, j * uLay[i].w).rgb; if (far > 0.0) c = mix(c, colAt(float(i), p * s * 0.137, dx * s * 0.137, dy * s * 0.137, j).rgb, 0.45 * far); vec2 q = (ns[i].xy * 2.0 - 1.0) * uLay[i].z; g.col += c * k; g.n += vec3(q, 1.0) * k; g.rough += uLay[i].y * k; g.h += ns[i].z * k; sum += k; }
+    for (int i = 0; i < ${n}; i++) { if (hs[i] < 0.0) continue; float k = max(0.0, hs[i] - top + 0.22) * smoothstep(0.012, 0.06, w[i]); if (k <= 0.0) continue; float s = uLay[i].x; vec3 c = colAt(float(i), p * s, dx * s, dy * s, j * uLay[i].w).rgb; if (far > 0.0) c = mix(c, colAt(float(i), p * s * 0.137, dx * s * 0.137, dy * s * 0.137, j).rgb, 0.45 * far); vec2 q = (ns[i].xy * 2.0 - 1.0) * uLay[i].z; g.col += c * uGain[i] * k; g.n += vec3(q, 1.0) * k; g.rough += uLay[i].y * k; g.h += ns[i].z * k; sum += k; }
     sum = max(sum, 1e-4); g.col /= sum; g.n = normalize(g.n); g.rough /= sum; g.h /= sum; return g;
   }`;
 
@@ -69,7 +71,7 @@ export interface Land {
 export interface LandOptions {
   info: LandInfo; dir: string; grounds: string; max: boolean; air: Air;
   uniforms?: Uniforms; defines?: Record<string, string>;
-  /** GLSL. `head`: declarations; `lift`: moves the near ground (vec3 p); `paint`: changes the surface once it is mixed (Ground g, vec3 p, vec3 N, float wet, float gloss, float open); `finish`: adds to the light that comes off it (vec3 L). */
+  /** GLSL. `head`: declarations; `lift`: moves the near ground (vec3 p); `paint`: changes the surface once it is mixed (Ground g, vec3 p, vec3 N, float wet, float gloss, float open; sunK, skyK: how much of either light gets there); `finish`: adds to the light that comes off it (vec3 L). */
   head?: string; lift?: string; paint?: string; finish?: string; farHead?: string; farPaint?: string; vary?: string;
   reach: number;                                            // how far the near ground goes; the far one begins there
   tint?: boolean; span?: [number, number][];                // rings of the near mesh: how far out, how far apart
@@ -83,7 +85,7 @@ export async function createLand(THREE: T3, renderer: THREE_NS.WebGLRenderer, o:
   const pass = (m: THREE_NS.ShaderMaterial, to: THREE_NS.WebGLRenderTarget) => { const was = renderer.getRenderTarget(); quad.material = m; renderer.setRenderTarget(to); renderer.render(stage, cam); renderer.setRenderTarget(was); };
   const lean = (t: THREE_NS.Texture, i: HeightInfo) => { const rt = new THREE.WebGLRenderTarget(i.n, i.n, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: 4 }), m = new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader: LEAN, uniforms: { tH: { value: t }, cell: { value: i.size / i.n } } }); pass(m, rt); m.dispose(); return rt; };
   const l0 = lean(t0, info.near), l1 = lean(t1, info.mid);
-  const pic = (f: string, srgb = false, aniso = 4) => { const t = loader.load(`${dir}/${f}`); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = aniso; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; };
+  const pic = (f: string, srgb = false, aniso = 4) => { const t = loader.load(`${dir}/${f}`); t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = aniso; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; };
   const s0 = pic('near_s.webp'), s1 = pic('mid_s.webp'), tint = o.tint === false ? null : pic('tint.webp', false), n = info.layers.length, size = o.max ? 2048 : 1024, url = (k: string) => (l: string) => `${o.grounds}/${o.max ? 'max/' : ''}${l}_${k}.webp`;
   const col = stack(THREE, renderer, info.layers.map(url('c')), size, true), nrm = stack(THREE, renderer, info.layers.map(url('n')), size, false);
   const uniforms: Uniforms = { tHigh0: { value: t0 }, tHigh1: { value: t1 }, tLean0: { value: l0.texture }, tLean1: { value: l1.texture }, uHigh: { value: new THREE.Vector4(1 / info.near.size, 1 / info.mid.size, info.near.size / info.near.n, info.mid.size / info.mid.n) } };
@@ -100,20 +102,20 @@ export async function createLand(THREE: T3, renderer: THREE_NS.WebGLRenderer, o:
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1)); geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
   const hills = th ? new THREE.WebGLRenderTarget(info.shade!.n, info.shade!.n, { depthBuffer: false }) : null, hillMat = th ? new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader: HILLS, uniforms: { tH: { value: th }, uKey: air.uniforms.uSun, uP: { value: new THREE.Vector4(info.shade!.size / info.shade!.n, 0, 1, 0) } } }) : null, white = (() => { const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); t.needsUpdate = true; return t; })();
   (air.uniforms.uHills ??= { value: white }).value = hills?.texture ?? white; (air.uniforms.uHillsP ??= { value: new THREE.Vector4() }).value = new THREE.Vector4(info.shade ? 1 / info.shade.size : 0, 0, 0, 0);
-  const lay = info.layers.map((l, i) => { const g = G[l] ?? { size: 2, rough: 0.9 }; return new THREE.Vector4(1 / (g.size * (info.scale?.[i] ?? 1)), g.rough, 1, 1); });
+  const lay = info.layers.map((l, i) => { const g = G[l] ?? { size: 2, rough: 0.9 }; return new THREE.Vector4(1 / (g.size * (info.scale?.[i] ?? 1)), g.rough, info.relief?.[i] ?? 1, 1); }), gain = info.layers.map((_, i) => new THREE.Vector3(...((info.gain?.[i] ?? [1, 1, 1]) as [number, number, number])));
   const mat = new THREE.ShaderMaterial({
-    defines: { ...(o.max ? { SOFT: '' } : {}), ...o.defines }, uniforms: { ...air.uniforms, ...uniforms, ...o.uniforms, tCol: { value: col.texture }, tNrm: { value: nrm.texture }, uLay: { value: lay }, tMix0: { value: s0 }, tMix1: { value: s1 }, tTint: { value: tint ?? white } } as never,
-    vertexShader: `${NOISE} ${LAND} uniform vec3 uEye; uniform float uTime; varying vec3 vP; ${o.vary ?? ''} ${o.head ?? ''} void main() { vec3 p = vec3(position.x, 0.0, position.z); p.y = groundY(p.xz); ${o.lift ?? ''} if (position.y < 0.0) p.y -= 0.02 + 0.02 * max(abs(p.x), abs(p.z)); vP = p; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+    defines: { ...(o.max ? { SOFT: '' } : {}), ...o.defines }, uniforms: { ...air.uniforms, ...uniforms, ...o.uniforms, tCol: { value: col.texture }, tNrm: { value: nrm.texture }, uLay: { value: lay }, uGain: { value: gain }, tMix0: { value: s0 }, tMix1: { value: s1 }, tTint: { value: tint ?? white } } as never,
+    vertexShader: `${NOISE} ${LAND} uniform vec3 uEye; uniform float uTime; centroid varying vec3 vP; ${o.vary ?? ''} ${o.head ?? ''} void main() { vec3 p = vec3(position.x, 0.0, position.z); p.y = groundY(p.xz); ${o.lift ?? ''} vP = p; if (position.y < 0.0) p.y -= 0.02 + 0.02 * max(abs(p.x), abs(p.z)); gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
     fragmentShader: `#include <packing>
-      ${NOISE} ${LIT} ${LAND} ${LAYERS(n)} uniform sampler2D tMix0, tMix1, tTint; varying vec3 vP; ${o.vary ?? ''} ${o.head ?? ''}
+      ${NOISE} ${LIT} ${LAND} ${LAYERS(n)} uniform sampler2D tMix0, tMix1, tTint; centroid varying vec3 vP; ${o.vary ?? ''} ${o.head ?? ''}
       void main() {
-        vec3 p = vP; float dist = distance(p, uEye), k = nearLand(p.xz), wet = 0.0, gloss = 0.0, w[${n}]; vec4 m = mix(texture(tMix1, p.xz * uHigh.y + 0.5), texture(tMix0, p.xz * uHigh.x + 0.5), k), ln = leanAt(p.xz); vec3 N = ln.xyz, L = vec3(0.0); float open = ln.w, rest = 1.0;
+        vec3 p = vP; float dist = distance(p, uEye), k = nearLand(p.xz), wet = 0.0, gloss = 0.0, w[${n}]; vec4 m = mix(texture(tMix1, p.xz * uHigh.y + 0.5), texture(tMix0, p.xz * uHigh.x + 0.5), k), ln = leanAt(p.xz); m.w = 1.0 - m.w; vec3 N = ln.xyz, L = vec3(0.0), sunK = vec3(1.0), skyK = vec3(1.0); float open = ln.w, rest = 1.0;
         ${info.layers.map((_, i) => (i ? `w[${i}] = m.${'xyzw'[i - 1]}; rest -= w[${i}];` : '')).join(' ')} w[0] = max(rest, 0.0);
         Ground g = mixGround(p.xz, w, smoothstep(6.0, 60.0, dist)); vec3 tn = texture(tTint, p.xz * uHigh.y + 0.5).rgb * 2.0; g.col *= tn; vec3 T = normalize(vec3(N.y, -N.x, 0.0)), B = cross(N, T); vec3 soil = g.col;
         N = normalize(T * g.n.x - B * g.n.y + N * g.n.z); open *= 0.55 + 0.45 * smoothstep(0.0, 0.55, g.h);
         ${o.paint ?? ''}
-        float nl = max(dot(N, uSun), 0.0), sh = nl > 0.0 ? sunShade(p, ln.xyz) : 0.0; vec3 V = normalize(uEye - p); L += g.col * (uSunCol * nl * sh + skyIrr(N) * open);
-        if (gloss > 0.0) { float r = mix(g.rough, 0.12, wet), a = r * r, F = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 5.0); vec3 H = normalize(V + uSun); float nh = max(dot(N, H), 0.0), d = nh * nh * (a * a - 1.0) + 1.0; L = L * (1.0 - F * gloss) + gloss * (F * mirrored(reflect(-V, N), r) * open + uSunCol * nl * sh * min(a * a / (d * d) * 0.08, 30.0)); }
+        float nl = max(dot(N, uSun), 0.0), sh = nl > 0.0 ? sunShade(p, ln.xyz) : 0.0; vec3 V = normalize(uEye - p); L += g.col * (uSunCol * sunK * nl * sh + skyIrr(N) * skyK * open);
+        if (gloss > 0.0) { float r = mix(g.rough, 0.12, wet), a = r * r, F = 0.03 + 0.97 * fres(dot(N, V)); vec3 H = normalize(V + uSun); float nh = max(dot(N, H), 0.0), d = nh * nh * (a * a - 1.0) + 1.0; L = L * (1.0 - F * gloss) + gloss * (F * mirrored(reflect(-V, N), r) * open + uSunCol * nl * sh * min(a * a / (d * d) * 0.08, 30.0)); }
         ${o.finish ?? ''}
         gl_FragColor = vec4(L, 1.0); ${OUT} }`,
   });
@@ -125,9 +127,9 @@ export async function createLand(THREE: T3, renderer: THREE_NS.WebGLRenderer, o:
     const f = info.far, V = f.verts, q = new Uint16Array(fb.buffer, 0, V * 3), ix = new Uint32Array(fb.slice(V * 6 + (V * 6 % 4), V * 6 + (V * 6 % 4) + f.tris * 12).buffer), P = new Float32Array(V * 3); for (let i = 0; i < V; i++) { P[3 * i] = (q[3 * i] / 65535 - 0.5) * f.size; P[3 * i + 1] = f.lo + q[3 * i + 1] / 65535 * (f.hi - f.lo); P[3 * i + 2] = (q[3 * i + 2] / 65535 - 0.5) * f.size; }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setIndex(new THREE.BufferAttribute(ix, 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6); fc = pic(o.max ? 'far_c.webp' : 'far_c_low.webp', true, 8); fn = pic(o.max ? 'far_n.webp' : 'far_n_low.webp', false, 8);
     far = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { ...air.uniforms, ...o.uniforms, tFarC: { value: fc }, tFarN: { value: fn }, uFar: { value: 1 / f.size }, uCut: { value: o.reach } } as never,
-      vertexShader: `varying vec3 vP; void main() { vP = position; vec3 q = position; float d = length(q.xz - cameraPosition.xz); q.y -= d * d / 1.70e7; gl_Position = projectionMatrix * viewMatrix * vec4(q, 1.0); }`,
+      vertexShader: `centroid varying vec3 vP; void main() { vP = position; vec3 q = position; float d = length(q.xz - cameraPosition.xz); q.y -= d * d / 1.70e7; gl_Position = projectionMatrix * viewMatrix * vec4(q, 1.0); }`,
       fragmentShader: `#include <packing>
-        ${NOISE} ${LIT} ${HAZE} varying vec3 vP; uniform sampler2D tFarC, tFarN; uniform float uFar, uCut; ${o.farHead ?? ''}
+        ${NOISE} ${LIT} ${HAZE} centroid varying vec3 vP; uniform sampler2D tFarC, tFarN; uniform float uFar, uCut; ${o.farHead ?? ''}
         void main() { vec3 p = vP; if (max(abs(p.x), abs(p.z)) < uCut) discard; vec2 u = p.xz * uFar + 0.5; vec3 c = texture(tFarC, u).rgb, m = texture(tFarN, u).rgb, N = vec3(m.x * 2.0 - 1.0, 0.0, m.y * 2.0 - 1.0), L = vec3(0.0); N.xz *= abs(N.xz); N.y = sqrt(max(0.02, 1.0 - dot(N.xz, N.xz))); float open = m.z, dist = distance(p, uEye); ${o.farPaint ?? ''}
           float nl = max(dot(N, uSun), 0.0); L += c * (uSunCol * nl * hillShade(p) * cloudShade(p) + skyIrr(N) * open); gl_FragColor = vec4(hazed(L, uEye, p), 1.0); ${OUT} }` }));
     far.frustumCulled = false; far.renderOrder = 10; far.layers.enable(4);

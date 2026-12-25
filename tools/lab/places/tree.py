@@ -9,16 +9,18 @@ A='/home/claude/assets'; OUT=os.path.join(os.path.dirname(os.path.abspath(__file
 unit=lambda v: v/np.maximum(np.linalg.norm(v,axis=-1,keepdims=True),1e-9)
 
 # ---------- leaves and twigs ----------
-def sprites(name,want=None,sat=1.0,gain=1.0,tint=(1,1,1),least=1200):
-    """every leaf of a scanned sheet, cut out and stood upright (stalk down): list of (rgba float, normal float)"""
+def sprites(name,want=None,sat=1.0,gain=1.0,tint=(1,1,1),least=1200,turn=0,keep=None):
+    """every leaf of a scanned sheet, cut out and stood upright (stalk down): list of (rgba float, normal float). turn: quarter turns to the left that stand it up (sheets whose leaves lie: 1 when the stalk is left); keep: a test on its (height, width)"""
     f=lambda k: cv2.imread(f'{A}/leaf/{name}_2K-JPG_{k}.jpg',cv2.IMREAD_COLOR); C=f('Color')[...,::-1].astype(np.float32)/255; O=f('Opacity')[...,0].astype(np.float32)/255; N=f('NormalGL')[...,::-1].astype(np.float32)/127.5-1
     m=(O>0.5).astype(np.uint8); m=cv2.morphologyEx(m,cv2.MORPH_OPEN,np.ones((3,3),np.uint8)); k,lab,st,ce=cv2.connectedComponentsWithStats(m,8); out=[]
     g=C.mean(-1,keepdims=True); C=np.clip((g+(C-g)*sat)*gain*np.array(tint,np.float32),0,1)
     for i in range(1,k):
         x,y,w,h,a=st[i]
         if a<least: continue
-        p=4; x0,y0,x1,y1=max(0,x-p),max(0,y-p),min(m.shape[1],x+w+p),min(m.shape[0],y+h+p); on=(lab[y0:y1,x0:x1]==i).astype(np.float32); al=O[y0:y1,x0:x1]*cv2.dilate(on,np.ones((3,3))); c=C[y0:y1,x0:x1].copy(); n=N[y0:y1,x0:x1].copy()
-        c=fill(c,al>0.6); out.append((np.dstack([c,al]),n))
+        p=4; x0,y0,x1,y1=max(0,x-p),max(0,y-p),min(m.shape[1],x+w+p),min(m.shape[0],y+h+p); on=(lab[y0:y1,x0:x1]==i).astype(np.float32); al=np.clip((cv2.GaussianBlur(O[y0:y1,x0:x1]*cv2.dilate(on,np.ones((3,3))),(0,0),1.2)-0.55)/0.40,0,1); c=C[y0:y1,x0:x1].copy(); n=N[y0:y1,x0:x1].copy()
+        c=fill(c,cv2.erode((al>0.9).astype(np.uint8),np.ones((3,3)))>0); c=np.dstack([c,al])
+        for _ in range(turn%4): c=np.rot90(c).copy(); n=np.rot90(n).copy(); n=np.dstack([-n[...,1],n[...,0],n[...,2]])
+        if keep is None or keep(c.shape[0],c.shape[1]): out.append((c,n))
     return [out[i] for i in want] if want is not None else out
 def fill(c,on):                                               # carry the colour of a leaf out over its edge, or the background shows as a rim
     on=on.astype(np.float32); acc=c*on[...,None]; w=on.copy(); a2,w2=acc.copy(),w.copy()
@@ -35,23 +37,23 @@ class Sheet:
 def spin(im,ang,sc,size,at,interp=cv2.INTER_AREA):            # a sprite turned about the foot of its stalk (bottom middle) and set down at `at`
     h,w=im.shape[:2]; c,s=np.cos(ang)*sc,np.sin(ang)*sc; M=np.array([[c,-s,at[0]-c*w/2+s*h],[s,c,at[1]-s*w/2-c*h]],np.float32); return cv2.warpAffine(im,M,(size[0],size[1]),flags=cv2.INTER_LINEAR if sc>0.6 else cv2.INTER_AREA,borderMode=cv2.BORDER_CONSTANT,borderValue=0)
 def small(im,k): return cv2.resize(im,(max(1,int(im.shape[1]*k)),max(1,int(im.shape[0]*k))),interpolation=cv2.INTER_AREA)
-def twig(sheet,leaves,rng,px,length,n,leaf,angle,spread,stalk=(0.23,0.17,0.10),pairs=False,thru=0.8,width=None,curl=0.35,shoots=6,sangle=0.75,slen=0.62,bare=0.10,stem=0.0045,dark=0.62,pitch=0.38):
+def twig(sheet,leaves,rng,px,length,n,leaf,angle,spread,stalk=(0.23,0.17,0.10),pairs=False,thru=0.8,width=None,curl=0.35,shoots=6,sangle=0.75,slen=0.62,bare=0.10,stem=0.0045,dark=0.62,pitch=0.38,along=None,ends=True,taper=0.0,wave=1.0):
     """A spray: a stem with side shoots, and leaves along all of them, the furthest laid first, into one picture. px: pixels per metre; leaf: (shortest, longest) in metres; n: leaves on the main stem.
     Returns its rectangle, its size, and every leaf by itself (for the finest trees)"""
     W=width or length*1.12; w,h=int(W*px),int((length*1.06+leaf[1]*1.05)*px); C=np.zeros((h,w,4),np.float32); N=np.zeros((h,w,3),np.float32); N[...,2]=1; Th=np.zeros((h,w),np.float32); L=[]; foot=np.array([w/2,h-1.0]); axes=[]
     def axis(p0,a,l,b,m,r): t=np.linspace(0,1,24); an=a+b*t; d=np.stack([np.sin(an),-np.cos(an)],1)*(l*px/23); axes.append((np.vstack([p0,p0+np.cumsum(d[:-1],0)]),a,b,m,r))
-    axis(foot,rng.uniform(-0.05,0.05),length,rng.uniform(-0.16,0.16),n,stem)
+    axis(foot,rng.uniform(-0.05,0.05)*wave,length,rng.uniform(-0.16,0.16)*wave,n,stem)
     for k in range(shoots):
         t=bare+(0.86-bare)*(k+0.35+0.3*rng.random())/shoots; sd=1 if k%2 else -1; P,a0,b0=axes[0][:3]; i=t*23; j=int(i); p=P[j]+(P[min(23,j+1)]-P[j])*(i-j); l=length*slen*(1-0.62*t)*rng.uniform(0.85,1.15); axis(p,a0+b0*t+sd*(sangle+rng.normal(0,0.10))*(1-0.25*t),l,-sd*rng.uniform(0.05,0.45),max(2,int(n*l/length+0.5)),stem*0.62)
-    lay=np.zeros((h,w),np.float32); [cv2.polylines(lay,[np.round(P*16).astype(np.int32)],False,1.0,max(1,int(r*px)),cv2.LINE_AA,4) for P,_,_,_,r in axes]; C[...,:3]=np.array(stalk,np.float32); C[...,3]=lay; Th+=lay*0.05; order=[]
+    lay=np.zeros((h,w),np.float32); [cv2.polylines(lay,[np.round(P*16).astype(np.int32)],False,1.0,max(1,int(r*px)),cv2.LINE_AA,4) for P,_,_,_,r in axes]; C[...,:3]=np.array(stalk,np.float32)*lay[...,None]; C[...,3]=lay; Th+=lay*0.05; order=[]
     for ax,(P,a0,b0,m,r) in enumerate(axes):
         for i in range(m):
             t=(bare if ax==0 else 0.12)+(0.95-(bare if ax==0 else 0.12))*(i+rng.uniform(0.2,0.8))/m
             for sd in ((-1,1) if pairs else ((1 if i%2 else -1),)): order.append((ax,t,sd,rng.random()))
-        order.append((ax,1.0,0,rng.uniform(0.4,1)))
+        if ends: order.append((ax,1.0,0,rng.uniform(0.4,1)))
     order.sort(key=lambda o:o[3]); m=len(order)
     for q0,(ax,t,sd,_) in enumerate(order):
-        P,a0,b0=axes[ax][:3]; j=min(22,int(t*23)); p=P[j]+(P[j+1]-P[j])*(t*23-j); i=int(rng.integers(len(leaves))); c,nm=leaves[i]; size=rng.uniform(*leaf); a=a0+b0*t+(sd*(angle+rng.normal(0,spread))*(1-0.35*t) if sd else rng.normal(0,0.18)); fore=1-pitch*rng.random()**1.4; q=size*px/c.shape[0]
+        P,a0,b0=axes[ax][:3]; j=min(22,int(t*23)); p=P[j]+(P[j+1]-P[j])*(t*23-j); i=int(rng.integers(len(leaves))); c,nm=leaves[i]; k0,k1=along(t) if along else (1,1); size=rng.uniform(*leaf)*k0; a=a0+b0*t+(sd*(angle+rng.normal(0,spread))*(k1 if along else 1-0.35*t) if sd else rng.normal(0,0.18)); fore=1-pitch*rng.random()**1.4; q=size*px/c.shape[0]
         k=min(1.0,q*1.5); src=small(c,k) if k<1 else c; sn=small(nm,k) if k<1 else nm; q=size*px/src.shape[0]; wide=cv2.resize(src,(max(2,int(src.shape[1]*fore)),src.shape[0]),interpolation=cv2.INTER_AREA); wn=cv2.resize(sn,(wide.shape[1],wide.shape[0]),interpolation=cv2.INTER_AREA)
         R=int(size*px*1.25)+3; X,Y=int(p[0])-R,int(p[1])-R; pp=(p[0]-X,p[1]-Y); pm=np.dstack([wide[...,:3]*wide[...,3:],wide[...,3]]); a1=spin(pm,a,q,(2*R,2*R),pp); nn=spin(wn*wide[...,3:],a,q,(2*R,2*R),pp); x0,y0,x1,y1=max(0,X),max(0,Y),min(w,X+2*R),min(h,Y+2*R)
         if x1<=x0 or y1<=y0: continue
@@ -156,13 +158,15 @@ def sky_at(grid,k=0.2):
             o+=np.exp(-k*od)
         return max(0.12,o/len(D))
     return f
-def write(name,sheet,twigs,T,sky,meshes,height,bark,extra=None,crown=None):
+def write(name,sheet,twigs,T,sky,meshes,height,bark,extra=None,crown=None,T2=None,sky2=None):
     """twigs: 10 bytes of place and turn each would do; kept as 16-bit numbers. meshes: finest first"""
+    n1=len(T)
+    if T2 is not None: extra={**(extra or {}),'sparse':[n1,len(T2)]}; T=np.vstack([T,T2]); sky=np.concatenate([sky,sky2])
     lo=T[:,:3].min(0); hi=T[:,:3].max(0); b=b''; q=lambda v,a,c: np.clip(np.round((v-a)/np.maximum(c-a,1e-6)*65535),0,65535).astype('<u2'); v=T[:,3:6]; f=T[:,6:9]
-    sz=T[:,9]; s1=float(sz.max()); a=np.column_stack([q(T[:,:3],lo,hi),q(sz,0,s1),np.round((v*0.5+0.5)*65535).astype('<u2'),np.round((f*0.5+0.5)*65535).astype('<u2'),(T[:,10].astype(int)*256+np.round(T[:,11]*255).astype(int)).astype('<u2'),np.round(np.clip(sky,0,1)*65535).astype('<u2')]).astype('<u2'); order=np.random.default_rng(3).permutation(len(a)); b+=a[order].tobytes(); info=dict(name=name,height=round(float(height),3),bark=bark,twigs=dict(n=len(a),lo=[round(float(x),4) for x in lo],hi=[round(float(x),4) for x in hi],size=round(s1,4)),kinds=[dict(rect=[round(float(k)/sheet.S,5) for k in t['rect']],size=[round(k,4) for k in t['size']],leaves=[[int(l[0])]+[round(x,3) for x in l[1:]] for l in t['leaves']]) for t in twigs],meshes=[])
+    sz=T[:,9]; s1=float(sz.max()); a=np.column_stack([q(T[:,:3],lo,hi),q(sz,0,s1),np.round((v*0.5+0.5)*65535).astype('<u2'),np.round((f*0.5+0.5)*65535).astype('<u2'),(T[:,10].astype(int)*256+np.round(T[:,11]*255).astype(int)).astype('<u2'),np.round(np.clip(sky,0,1)*65535).astype('<u2')]).astype('<u2'); order=np.random.default_rng(3).permutation(len(a)) if T2 is None else np.arange(len(a)); b+=a[order].tobytes(); info=dict(name=name,height=round(float(height),3),bark=bark,twigs=dict(n=len(a),lo=[round(float(x),4) for x in lo],hi=[round(float(x),4) for x in hi],size=round(s1,4)),kinds=[dict(rect=[round(float(q)/sheet.S,5) for q in t['rect']],size=[round(q,4) for q in t['size']],leaves=[] if T2 is not None and k>=int(T2[:,10].max())-1 else [[int(l[0])]+[round(x,3) for x in l[1:]] for l in t['leaves']]) for k,t in enumerate(twigs)],meshes=[])
     c=crown or [float((lo[1]+hi[1])/2),float(max(hi[0]-lo[0],hi[2]-lo[2])/2),float((hi[1]-lo[1])/2)]; info['crown']=[round(x,3) for x in c]
-    for V,N,UV,X,F in meshes:
-        l,h=V.min(0),V.max(0); um=UV.max(0); m=dict(verts=len(V),tris=len(F),lo=[round(float(x),4) for x in l],hi=[round(float(x),4) for x in h],uv=[round(float(x),4) for x in um]); vb=np.column_stack([q(V,l,h),np.round(UV/np.maximum(um,1e-6)*65535).astype('<u2'),np.zeros(len(V),'<u2')]).astype('<u2').tobytes()+np.column_stack([np.round(N*127).astype('i1'),np.zeros(len(V),'i1')]).astype('i1').tobytes()+np.round(np.clip(X,0,1)*255).astype('u1').tobytes(); b+=vb+F.astype('<u4').tobytes(); info['meshes'].append(m)
+    for V,N,UV,X,F,*W in meshes:
+        l,h=V.min(0),V.max(0); um=UV.max(0); m=dict(verts=len(V),tris=len(F),lo=[round(float(x),4) for x in l],hi=[round(float(x),4) for x in h],uv=[round(float(x),4) for x in um]); vb=np.column_stack([q(V,l,h),np.round(UV/np.maximum(um,1e-6)*65535).astype('<u2'),np.zeros(len(V),'<u2')]).astype('<u2').tobytes()+np.column_stack([np.round(N*127).astype('i1'),np.round(W[0]*127).astype('i1') if W else np.zeros(len(V),'i1')]).astype('i1').tobytes()+np.round(np.clip(X,0,1)*255).astype('u1').tobytes(); b+=vb+F.astype('<u4').tobytes(); info['meshes'].append(m)
     if extra: info.update(extra)
     open(f'{OUT}/{name}.bin.gz','wb').write(gzip.compress(b,9,mtime=0)); json.dump(info,open(f'{OUT}/{name}.json','w'),separators=(',',':')); print(name,'height',info['height'],'twigs',len(a),'meshes',[(m['verts'],m['tris']) for m in info['meshes']],{f:os.path.getsize(f'{OUT}/{f}')//1024 for f in (f'{name}.bin.gz',f'{name}.json')},flush=True)
 def bark(name,src,size,tint=(1,1,1),gain=1.0,q=84):
