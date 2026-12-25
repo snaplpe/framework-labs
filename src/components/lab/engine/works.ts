@@ -49,7 +49,7 @@ export interface Roof {
 
 export class Works {
   parts: Placed[] = [];
-  private o: V3; private q = 0;
+  private o: V3; private q = 0; private open: { v: Vol; f: Side; h: Hole[] }[] = [];      // (what is open in which wall)
   constructor(at: V3) { this.o = at; }
   /** Work somewhere else for a while: from `o`, turned by so many quarter turns (one: what looked towards us looks right). */
   within(o: V3, q: number, f: () => void) { const was: [V3, number] = [this.o, this.q], t = this.turn(o); this.o = [this.o[0] + t[0], this.o[1] + t[1], this.o[2] + t[2]]; this.q = (this.q + q + 4) % 4; f(); [this.o, this.q] = was; }
@@ -72,7 +72,7 @@ export class Works {
   }
   /** One wall, foot to top, with its openings: whole panels between them, short ones under and over. */
   wall(v: Vol, f: Side, skin: Skin, holes: Hole[] = [], from = 0, to = Infinity) {
-    const w = this.frame(v, f), end = Math.min(to, w.len), groups: { a: number; b: number; l: Hole[] }[] = []; for (const h of holes.slice().sort((p, q) => p.s - q.s)) { const g = groups[groups.length - 1]; if (g && h.s < g.b - 0.001) { g.b = Math.max(g.b, h.s + h.w); g.l.push(h); } else groups.push({ a: h.s, b: h.s + h.w, l: [h] }); }
+    this.open.push({ v, f, h: holes }); const w = this.frame(v, f), end = Math.min(to, w.len), groups: { a: number; b: number; l: Hole[] }[] = []; for (const h of holes.slice().sort((p, q) => p.s - q.s)) { const g = groups[groups.length - 1]; if (g && h.s < g.b - 0.001) { g.b = Math.max(g.b, h.s + h.w); g.l.push(h); } else groups.push({ a: h.s, b: h.s + h.w, l: [h] }); }
     let s = from; for (const { a, b, l } of groups) {                     // (openings over one another, wide or narrow, share a strip of wall)
       this.panels(w, skin, s, a, v.y0, v.y0 + v.H); let y = 0;
       for (const h of l.sort((p, q) => p.y - q.y)) { this.panels(w, skin, a, b, v.y0 + y, v.y0 + h.y, true); y = h.y + h.h + (h.lintel ? 0.15 : 0); this.panels(w, skin, a, h.s, v.y0 + h.y, v.y0 + y); this.panels(w, skin, h.s + h.w, b, v.y0 + h.y, v.y0 + y); if (h.kind) this.unit(w, h, v.y0); if (h.lintel) { const [x, z] = w.at(h.s + h.w / 2); this.put('stone_lintel', [x, v.y0 + y - 0.075, z], cross(UP, w.n), UP, { L: h.w - 0.002, scale: [1, 1, 0.7] }); } }
@@ -87,8 +87,21 @@ export class Works {
   }
   /** What stands in an opening. */
   unit(w: { n: V3; at(s: number): [number, number] }, h: Hole, y0: number) { const d = SOLIDS[h.kind!].dims, [x, z] = w.at(h.s + h.w / 2); this.put(h.kind!, [x, y0 + h.y + h.h / 2, z], cross(UP, w.n), UP, { scale: [h.w / d[0], h.h / d[1], 1], ...(h.coats ? { coats: h.coats } : {}) }); }
-  /** Something fixed to the outside of a wall: its middle at s, its foot at height y. */
-  onWall(v: Vol, f: Side, kind: SolidKind, s: number, y: number, more: Partial<Placed> = {}) { const w = this.frame(v, f), [x, z] = w.at(s), d = SOLIDS[kind].dims, k = more.scale ?? [1, 1, 1]; this.put(kind, [x + w.n[0] * (T / 2 + d[2] * k[2] / 2 + 0.001), y + d[1] * k[1] / 2, z + w.n[2] * (T / 2 + d[2] * k[2] / 2 + 0.001)], cross(UP, w.n), UP, more); }
+  /** Is there nothing but wall from s0 to s1 along it and y0 to y1 up it (y: from the ground)? */
+  bare(v: Vol, f: Side, s0: number, s1: number, y0: number, y1: number) { return s0 > -0.01 && s1 < this.frame(v, f).len + 0.01 && !this.open.some((o) => o.v === v && o.f === f && o.h.some((h) => h.kind !== undefined && h.s < s1 - 0.004 && h.s + h.w > s0 + 0.004 && v.y0 + h.y < y1 && v.y0 + h.y + h.h > y0)); }
+  /** Something fixed to the outside of a wall: its middle at s, its foot at height y. Where there is no wall behind it it is left out. */
+  onWall(v: Vol, f: Side, kind: SolidKind, s: number, y: number, more: Partial<Placed> = {}, sure = false): boolean {
+    const w = this.frame(v, f), [x, z] = w.at(s), d = SOLIDS[kind].dims, k = more.scale ?? [1, 1, 1], half = d[0] * k[0] / 2; if (!sure && !this.bare(v, f, s - half, s + half, y, y + d[1] * k[1])) return false;
+    this.put(kind, [x + w.n[0] * (T / 2 + d[2] * k[2] / 2 + 0.001), y + d[1] * k[1] / 2, z + w.n[2] * (T / 2 + d[2] * k[2] / 2 + 0.001)], cross(UP, w.n), UP, more); return true;
+  }
+  /** A lamp by a door: `off` from the middle of it, on whichever side there is wall for it. */
+  lamp(v: Vol, f: Side, s: number, off: number, y: number, first: -1 | 1 = -1) { return this.onWall(v, f, 'wall_light', s + first * off, y) || this.onWall(v, f, 'wall_light', s - first * off, y); }
+  /** A pair of shutters to every one of these windows, or to none of them: a house has them all along its front or not at all. */
+  shutters(v: Vol, f: Side, windows: Hole[], coats: Coats): boolean {
+    const w = 0.42, gap = 0.015, all = windows.flatMap((h) => [h.s - gap - w / 2, h.s + h.w + gap + w / 2].map((s) => ({ s, h }))); if (!all.length) return false;
+    for (const { s, h } of all) if (!this.bare(v, f, s - w / 2, s + w / 2, v.y0 + h.y, v.y0 + h.y + h.h) || all.some((q) => q.s !== s && q.h !== h && Math.abs(q.s - s) < w + 0.03 && q.h.y < h.y + h.h && q.h.y + q.h.h > h.y)) return false;
+    for (const { s, h } of all) this.onWall(v, f, 'shutter', s, v.y0 + h.y + 0.05, { scale: [1, (h.h - 0.1) / 1.2, 1], coats }, true); return true;
+  }
   /** Boards up the four corners of a boarded house, one on each face. */
   corners(v: Vol, coat: Coat, which: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]], foot = 0.0) {
     const w = 0.145, t = 0.028, L = v.H - foot - 0.036, y = v.y0 + foot + L / 2, more = { L, coats: { face: coat } };
@@ -186,8 +199,11 @@ export class Works {
   path(x: number, z0: number, z1: number, w = 0.9) { const n = Math.max(1, Math.floor((z1 - z0) / 0.64)), g = (z1 - z0) / n; for (let i = 0; i < n; i++) this.put('flag', [x + (i % 2 ? 0.02 : -0.02), 0.0252, z0 + g * (i + 0.5)], X, UP, { L: w, founded: true }); }
 }
 
-/** Openings spread evenly along a wall W long, their edges on whole bricks, the same at both ends. */
+/** Openings spread evenly along a wall W long, their edges on whole bricks and, if the numbers allow it, the same at both ends (a brick more at the far end if they do not: see `whole`). */
 export function spread(W: number, widths: number[], m = M): number[] {
-  const u = Math.round(W / m), w = widths.map((x) => Math.round(x / m)), left = u - w.reduce((a, b) => a + b, 0), n = widths.length; let g = Math.floor(left / (n + 1)); while (g > 0 && (left - g * (n - 1)) % 2) g--; const e = (left - g * (n - 1)) / 2, out: number[] = []; let s = e; for (const x of w) { out.push(s * m); s += x + g; } return out;
+  const u = Math.round(W / m), w = widths.map((x) => Math.round(x / m)), left = u - w.reduce((a, b) => a + b, 0), n = widths.length; let g = Math.floor(left / (n + 1)); if ((left - g * (n - 1)) % 2 && (n - 1) % 2 && g > 0) g--;
+  const out: number[] = []; let s = Math.floor((left - g * (n - 1)) / 2); for (const x of w) { out.push(s * m); s += x + g; } return out;
 }
+/** The length nearest to W, a brick longer if need be, along which these openings can stand symmetrically with whole bricks between them. */
+export function whole(W: number, widths: number[], m = M): number { const u = Math.round(W / m), left = u - widths.reduce((a, x) => a + Math.round(x / m), 0); return ((widths.length - 1) % 2 === 0 && left % 2 ? u + 1 : u) * m; }
 export const rot = neg;

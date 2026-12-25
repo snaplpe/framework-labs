@@ -1054,7 +1054,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function putDown(list: Placed[], old: Part[], clear: boolean): boolean {
     if (clear) { sim.clear(); debris.clear(); effects.clear(); saved = null; old = []; drawn = null; selected = hovered = null; }
     const gone = new Set(old), plan = planOf(list), t = controls.target, spot = findSpot(plan, sim.objects.filter((o) => !gone.has(o)).map(groundOf), SLAB, [camera.position.x, camera.position.z], old.length ? middle(old) : [clamp(t.x, -SLAB[0], SLAB[0]), clamp(t.z, -SLAB[1], SLAB[1])]); if (!spot) return false;
-    if (old.length) wipe(old); const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return true;
+    if (old.length) wipe(old); const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; selected = hovered = null; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return true;
   }
   // Left to choose the number itself it goes on until it has drawn one that there is room for.
   function generate(style: Style | null, how: { seed?: number; swap?: boolean; clear?: boolean } = {}): Drawing {
@@ -1271,12 +1271,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const W = canvas.clientWidth, side = W > 600 ? 316 : 0, v = fitted(sim.objects.filter((o) => o.lot !== undefined || (W - side > 700 && Math.hypot(o.wp[0], o.wp[2]) < 1.6)), turn, rise, fill); if (!v) return;
     rig.walk(false); rig.reset(); controls.target.copy(v.at); camera.position.copy(v.at).addScaledVector(v.from, v.d); rig.update(0);
   }
-  // where to stand, on that side and that high up, to have all of them in the free part of the window
-  function fitted(near: Part[], turn: number, rise: number, fill: number): { at: THREE.Vector3; from: THREE.Vector3; d: number } | null {
+  // where to stand, on that side and that high up, to have all of them in the free part of the window (top: how much sky there is over them, from 1 for none to -1)
+  function fitted(near: Part[], turn: number, rise: number, fill: number, top = fill < 1 ? 0.16 : 0.9): { at: THREE.Vector3; from: THREE.Vector3; d: number } | null {
     const W = canvas.clientWidth, H = canvas.clientHeight; if (W < 50 || H < 50 || !near.length) return null; const side = W > 600 ? 316 : 0, foot = W > 600 ? 104 : 0;
     const pts: THREE.Vector3[] = []; for (const o of near) for (let c = 0; c < 8; c++) pts.push(new THREE.Vector3((c & 1 ? 1 : -1) * o.half[0] + o.off[0], (c & 2 ? 1 : -1) * o.half[1] + o.off[1], (c & 4 ? 1 : -1) * o.half[2] + o.off[2]).applyQuaternion(qa.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w)).add(vb.set(o.wp[0], o.wp[1], o.wp[2])));
     const a = turn * Math.PI / 180, e = rise * Math.PI / 180, from = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), right = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), up = new THREE.Vector3().crossVectors(from, right), at = new THREE.Vector3(-7, 1, 0), k = Math.tan(camera.fov * Math.PI / 360); let d = 24;
-    let x0 = -0.95, x1 = 0.97 - 2 * side / W, y0 = -0.97 + 2 * foot / H, y1 = 0.9; if (fill < 1) { const m = (x0 + x1) / 2, w = (x1 - x0) / 2 * fill; x0 = m - w; x1 = m + w; y0 += 0.14; y1 = 0.16; } for (let i = 0; i < 24; i++) {
+    let x0 = -0.95, x1 = 0.97 - 2 * side / W, y0 = -0.97 + 2 * foot / H, y1 = 0.9; if (fill < 1) { const m = (x0 + x1) / 2, w = (x1 - x0) / 2 * fill; x0 = m - w; x1 = m + w; y0 += 0.14; } y1 = top; for (let i = 0; i < 24; i++) {
       let l = 9, r = -9, b = 9, t = -9; for (const p of pts) { va.copy(p).sub(at); const z = d - va.dot(from), x = va.dot(right) / (z * k * camera.aspect), y = va.dot(up) / (z * k); l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y); }
       d = Math.min(controls.maxDistance - 1, d * Math.pow(Math.max((r - l) / (x1 - x0), (t - b) / (y1 - y0)), 0.7)); at.addScaledVector(right, 0.7 * ((l + r) / 2 - (x0 + x1) / 2) * k * camera.aspect * d).addScaledVector(up, 0.7 * ((b + t) / 2 - (y0 + y1) / 2) * k * d);
     }
@@ -1285,7 +1285,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // The camera goes over to something new by itself, and gives way the moment anybody takes hold of it.
   let glide: { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; k: number } | null = null;
   function glideTo(parts: Part[]) {
-    const t = controls.target, c = camera.position, turn = Math.atan2(c.x - t.x, c.z - t.z) * 180 / Math.PI, v = fitted(parts, turn, 15, 0.94); if (!v) return; if (rig.walking) rig.walk(false);
+    const t = controls.target, c = camera.position, turn = Math.atan2(c.x - t.x, c.z - t.z) * 180 / Math.PI, v = fitted(parts, turn, stage!.on ? 9 : 13, 0.96, stage!.on ? 0.62 : 0.86); if (!v) return; if (rig.walking) rig.walk(false);
     glide = { p0: c.clone(), p1: v.at.clone().addScaledVector(v.from, v.d), t0: t.clone(), t1: v.at.clone(), k: 0 };
   }
   function gliding(dt: number) {
