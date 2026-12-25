@@ -41,4 +41,15 @@ Work goes on branch `lab-places`; `main` is merged only when everything is finis
 3. crevices, then haze by depth, dust and tornado volumes, glare, print
 
 ## State
-(see the end of the file; newest first)
+- 25 Dec, night: air (sky, clouds, stars), land, grass, marks, trees, stage and the Location tab work, in the bench and in the real lab; the hill has land, grass, oaks, woods. Beach begun.
+- Still to do for the hill: hedges, wildflowers, scanned stones, dry-stone wall, butterflies, birds, sheep; grass seen from above is a little dark.
+
+## How to look at things
+- `/home/claude/labtest/bench/run.cjs place.ts script.js "?low"` bundles the places against a stand-in house in a second (no site build). In the script: `await open('hill', hour)`, `stage.settle()`,
+  `await pic(name, cam, target, fov, seconds)`; pictures go to `/home/claude/shots`, `labtest/col.py out cols names…` puts them on one sheet. Leave out `low` for Max (takes about a minute a picture).
+- The real lab: `labtest/serve.sh` (builds, port 3111), then `labtest/places.cjs script.js low|max` with `L.go('hill')`, `L.stage.settle()`, `P(name, cam, target, fov, seconds)`.
+- Scans: `/home/claude/assets` (`ph/…/<model>/1k`, `leaf`, `bark`, `misc`; `index.json` says which mirror a texture is in, `ground.py` fetches it). The disk has room for about 40 GB in all: clear up after big fetches.
+
+## The beach's numbers
+The bay is a circle: centre C, radius R; d = R - |p - C| is how far out to sea (negative: up the beach), t = R * angle is along the shore. The surf is worked out in (d, t), d from -16 to 90 m, repeating every
+102.4 m along the shore. Bed: `bed(d, t)` in kit/sea.ts, the same formula in tools/lab/places/beach.py. Sea level y = -1.6.
