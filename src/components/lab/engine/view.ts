@@ -1067,7 +1067,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!roomFor(list, old(), clear).spot) return 'full'; await sendFor(list); if (!alive || sim.hazard) return 'off';            // (off: a disaster was started before it was here)
     const was = old(), { plan, spot } = roomFor(list, was, clear); if (!spot) return 'full';                          // (somebody may have put something there in the meantime)
     if (clear) { sim.clear(); debris.clear(); effects.clear(); saved = null; hazard = null; drawn = null; } else if (was.length) wipe(was);
-    const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; selected = hovered = null; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return 'up';
+    const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; measure(); selected = hovered = null; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return 'up';
   }
   // The light models of everything the architect uses (2 MB), as soon as anybody looks at the panel.
   let ahead = false; const fetchAhead = () => { if (ahead) return; ahead = true; for (const k of Object.keys(STYLES) as Style[]) for (const n of [1, 2]) for (const p of design(k, n).parts) kits.fetch(p.kind); };
@@ -1085,7 +1085,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // A new building is put together before one's eyes: every part comes down into its place, the lowest first. (It stands from the first moment as far as the physics goes.)
   let rising: { from: Map<number, number>; t: number; end: number } | null = null; const DOWN = 0.6, LIFT = 1.7;
   function raise(parts: Part[]) {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; const low = (o: Part) => { const g = sim.worldHalfHeight(o); return o.wp[1] - g; }, order = parts.map((o) => [low(o), o.id] as const).sort((a, b) => a[0] - b[0]), all = clamp(0.9 + parts.length * 0.006, 1.2, 2.6), from = new Map<number, number>();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; const low = (o: Part) => { const g = sim.worldHalfHeight(o); return o.wp[1] - g; }, order = parts.map((o) => [low(o), o.id] as const).sort((a, b) => a[0] - b[0]), all = clamp(0.9 + parts.length * 0.006, 1.2, 4.2), from = new Map<number, number>();
     order.forEach(([, id], i) => from.set(id, all * Math.pow(i / order.length, 0.85))); rising = { from, t: 0, end: all + DOWN };
   }
 
@@ -1320,6 +1320,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [], acts: stage!.place?.acts ?? [], sea: stage!.kind?.sea, touch: touching });
   // Out in the open the physics gets the lie of the land, and water finds its level by it: where the land falls away a flood lies lower, and over the sea it comes in on top of the sea.
   const dry = -1e6, lieOf = (x: number, z: number) => stage!.place?.land.height(x, z) ?? 0, rest = (x: number, z: number) => { const h = (lieOf(x, z) * 2 + lieOf(x + 5, z) + lieOf(x - 5, z) + lieOf(x, z + 5) + lieOf(x, z - 5)) / 6; return Math.max(Math.min(h, 0), stage!.place!.water?.(x, z, true) ?? dry); }, calm = createCalm(sim, createDisplacer({ MATERIALS, SOLIDS } as never));
+  // How high what stands here reaches, in steps of a storey and a half: shadows are read from further up then, and one can go further back to see all of it.
+  const cover = { top: 16, near: 1 }; let tall = 0;
+  function measure() {
+    let h = 0; for (const o of sim.objects) if (!isChunk(o) && !o.held && o.wp[1] > 9 && (o.links.length || o.cl.anchored)) h = Math.max(h, sim.worldHalfHeight(o) + o.wp[1] - (stage!.on ? lieOf(o.wp[0], o.wp[2]) : 0)); h = h > 11 ? Math.min(66, Math.ceil(h / 6) * 6) : 0;
+    if (h !== tall) { tall = h; stage!.tall = h; shaken = 3; } if (!rig.walking) controls.maxDistance = Math.max(stage!.kind?.view ? 110 : 40, tall * 2.7);
+    if (stage!.on) return; const c = sun.shadow.camera, over = Math.max(0, tall - 9), top = cover.top + over * 0.58, near = cover.near - over; if (c.top !== top || c.near !== near) { c.top = top; c.near = near; c.updateProjectionMatrix(); shaken = 3; }
+  }
   let marked = 1; const lamps = createLamps(THREE, scene, kits, () => quality === 'max');
   // the lamps of what has been built come on as it gets dark; in the lab they always glow
   function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred); if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
@@ -1328,7 +1335,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   async function go(id: string | null): Promise<boolean> {
     if (id === stage!.id && !stage!.busy) return true; tell(id ?? 'lab');
     try {
-      if (!await stage!.go(id)) return false; touching = false; controls.mouseButtons.RIGHT = THREE.MOUSE.PAN; settleIn(); const v = stage!.kind?.view; controls.maxDistance = v ? 110 : 40; if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3;
+      if (!await stage!.go(id)) return false; touching = false; controls.mouseButtons.RIGHT = THREE.MOUSE.PAN; settleIn(); const v = stage!.kind?.view; measure(); if (v) overlook(v.turn, v.up, v.fill); else overlook(); shaken = 3;
       if (id) await drawnOnce(10); if (stage!.id !== id) return false; tell(); return true;      // (the first few pictures of a place take the graphics card seconds, while it gets its shaders ready: the curtain stays down for those)
     } catch (e) { console.error('3D Lab: that place did not open.', e); opts.onToast('That place could not be loaded. Check the connection and try again.', 'bad'); tell(); return false; }
   }
@@ -1428,7 +1435,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     gliding(fx); rig.update(fx);
     const weak = rising ? [] : weakest(), tens = rising ? [] : tensest();
     updatePins(weak, tens);
-    if (tick++ % 6 === 0) {
+    if (tick % 30 === 0) measure(); if (tick++ % 6 === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
         walking: rig.walking, count: sim.objects.length, drawn: drawn && lotOf(drawn.lot).length ? drawn.drawing : null, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),

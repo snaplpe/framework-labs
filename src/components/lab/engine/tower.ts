@@ -18,17 +18,17 @@ export function tower(at: [number, number, number]): Placed[] {
   for (let i = 0; i < N; i++) {
     const p = plan(i), y = Y(i), h = H(i), roof = i === N - 1, step = i === LOW - 1, o = roof || step ? B : 0, xs = i < LOW ? [-5.84, -1.5, 2.84, 5.84] : [-5.84, -1.5, 2.84], zs = i < LOW ? [-4.34, 1.34, 4.34] : [-4.34, 1.34], col = i < 3 ? 1.35 : i < 6 ? 1.2 : 1;
     w.storey(xs, zs, p.x0 - (roof ? B : 0), p.x1 + o, p.z0 - (roof ? B : 0), p.z1 + o, y, h, { steel, col, plank: 2.4, deep: 0.3, span: [p.x0, p.x1] });
-    // the skin: hung on the edge of its floor, or standing on it where the floor goes on outside (the street, the terrace)
+    // the skin: every unit hangs on the edge of its own floor and is held at its head by a channel under the next, which may move up and down; it stands where the floor goes on outside (the street, the terrace)
     for (const f of ['front', 'back', 'left', 'right'] as Side[]) {
-      const along = f === 'front' || f === 'back', a = along ? p.x0 : p.z0, n = Math.round(((along ? p.x1 : p.z1) - a) / 3), hung = i > 0 && !(i === LOW && (f === 'front' || f === 'right')), foot = hung ? y - 0.2 : y, tall = (hung ? h : h - 0.2) - 0.005, face: V3 = f === 'front' ? Z : f === 'back' ? BACK : f === 'left' ? LEFT : X;
+      const along = f === 'front' || f === 'back', a = along ? p.x0 : p.z0, n = Math.round(((along ? p.x1 : p.z1) - a) / 3), hung = i > 0 && !(i === LOW && (f === 'front' || f === 'right')), foot = hung ? y - 0.196 : y, tall = y + h - 0.2035 - foot, face: V3 = f === 'front' ? Z : f === 'back' ? BACK : f === 'left' ? LEFT : X;
       for (let j = 0; j < n; j++) {
         const s = a + 3 * (j + 0.5), door = i === 0 && f === 'front' && j === 2, out = door ? 0.142 : OUT, x = f === 'left' ? p.x0 - out : f === 'right' ? p.x1 + out : s, z = f === 'front' ? p.z1 + out : f === 'back' ? p.z0 - out : s;
-        w.stand(door ? 'lobby_doors' : 'curtain_bay', x, foot, z, face, { coats: metal, scale: [0.9995, tall / 3.6, 1] });
+        w.stand(door ? 'lobby_doors' : 'curtain_bay', x, foot, z, face, { coats: metal, scale: [0.9973, tall / 3.6, 1] });
       }
     }
     // posts at the corners, each fixed to its own floor only
     for (const a of [-1, 1]) for (const b of [-1, 1]) {
-      const hung = i > 0 && !(i === LOW && (a > 0 || b > 0)), foot = hung ? y - 0.2 : y, L = (hung ? 0 : -0.2) + h - 0.010, x = a < 0 ? p.x0 - B / 2 : p.x1 + B / 2, z = b < 0 ? p.z0 - B / 2 : p.z1 + B / 2;
+      const hung = i > 0 && !(i === LOW && (a > 0 || b > 0)), foot = hung ? y - 0.2 : y, L = y + h - 0.21 - foot, x = a < 0 ? p.x0 - B / 2 : p.x1 + B / 2, z = b < 0 ? p.z0 - B / 2 : p.z1 + B / 2;
       w.bar('shs', [x, foot + 0.001, z], [x, foot + L, z], Z, { scale: [1, (B - 0.001) / 0.1, (B - 0.001) / 0.1], coats: { face: bronze } });
     }
     const t = h - 0.202, th = i ? 1 : 1.5, e = 0.101 + 0.1 * th, wall = (x0: number, z0: number, x1: number, z1: number, n: V3) => { const L = Math.hypot(x1 - x0, z1 - z0); w.put('core_wall', [(x0 + x1) / 2, y + t / 2, (z0 + z1) / 2], UP, n, { L: t, scale: [1, th, L / 1.2] }); };      // (thicker at the foot, round the door)

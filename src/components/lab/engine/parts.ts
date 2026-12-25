@@ -803,6 +803,7 @@ export interface SolidSpec {
   breaks?: number;                 // the force through such a unit that breaks it, N
   cast?: boolean;                  // a slab that is cast where it lies: fixed to the ground, it has footings in it
   fix?: FixingKey;                 // what it is always fixed with, when that is not decided by what it is made of
+  head?: FixingKey;                // and along its upper edge, when that is something else
   hit?: number[][];                // what other things bump into, when it is not simply its box: boxes [cx, cy, cz, sx, sy, sz] as fractions of it
   skin: { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
 }
@@ -833,7 +834,7 @@ export const SOLIDS = {
   water_tank:   { label: 'Water tank (IBC), full', shape: 'box', dims: [1.2, 1.16, 1.0],      density: 761, made: '1000 litre tank of water in a steel cage', round: 0.02, skin: { top: '#e3e8e8', side: 'ibc!', end: 'ibc!' } },
   timber_pack:  { label: 'Pack of timber',         shape: 'box', dims: [2.4, 0.75, 1.2],      density: 450, made: 'Banded pack of softwood', material: 'timber', model: 'kit', style: 'timber_pack', friction: 0.5, skin: { top: '#dcbf8e' } },
   ply_pack:     { label: 'Stack of plywood',       shape: 'box', dims: [2.4, 0.3, 1.2],       density: 679.6, made: 'Sixteen sheets of 18 mm birch plywood, banded', material: 'plywood', model: 'kit', style: 'ply_pack', friction: 0.5, skin: { top: '#dfc596' } },
-  floor_slab:   { cast: true, label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
+  floor_slab:   { cast: true, fix: 'base', label: 'Concrete floor slab',    shape: 'box', dims: [4.0, 0.2, 2.7],       density: 2400, material: 'rc', round: 0.01, skin: { top: 'precast' } },
   window:       { fix: 'frame', label: 'Window',                 shape: 'box', dims: [1.2, 1.2, 0.12],      density: 213.1, material: 'alu6063', model: 'window', skin: { top: '#2c3035' } },
   door:         { fix: 'frame', label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 247.9, material: 'alu6063', model: 'door', skin: { top: '#2c3035' } },
   slider:       { fix: 'frame', label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 204.2, material: 'alu6063', model: 'slider', skin: { top: '#2c3035' } },
@@ -856,9 +857,9 @@ export const SOLIDS = {
   cupola: { label: 'Roof turret', shape: 'box', dims: [0.950, 2.400, 0.950], density: 33.89, made: 'Louvred turret with a copper roof and a weathervane: for a ridge of 40 degrees', material: 'timber', model: 'kit', style: 'cupola', skin: { top: '#c4794f' } },
   picket_fence: { label: 'Picket fence', shape: 'box', dims: [1.800, 0.950, 0.070], density: 139.2, made: 'Painted pine', material: 'timber', model: 'kit', style: 'picket_fence', skin: { top: '#eeece4' } },
   steel_rail: { label: 'Steel railing', shape: 'box', dims: [1.500, 1.050, 0.060], density: 214.8, made: 'Black steel, upright bars', material: 's355', model: 'kit', style: 'steel_rail', skin: { top: '#2b2d30' } },
-  curtain_bay: { fix: 'mullion', label: 'Curtain wall bay', shape: 'box', dims: [3.000, 3.600, 0.240], density: 86.79, made: 'Aluminium, double glazed, one storey high', material: 'alu6063', model: 'kit', style: 'curtain_bay', skin: { top: '#4a4037' } },
+  curtain_bay: { fix: 'mullion', head: 'stack', label: 'Curtain wall bay', shape: 'box', dims: [3.000, 3.600, 0.240], density: 86.79, made: 'Aluminium, double glazed, one storey high', material: 'alu6063', model: 'kit', style: 'curtain_bay', skin: { top: '#4a4037' } },
   brick_bay: { fix: 'hang', label: 'Brick bay with a window', shape: 'box', dims: [3.000, 3.600, 0.340], density: 990.6, made: 'Brick-faced precast panel, deep aluminium window', material: 'rc', model: 'kit', style: 'brick_bay', skin: { top: '#8e4a3a' } },
-  lobby_doors: { fix: 'mullion', label: 'Lobby entrance', shape: 'box', dims: [3.000, 3.600, 0.300], density: 128.9, made: 'Sliding glass doors in a steel portal', material: 's355', model: 'kit', style: 'lobby_doors', skin: { top: '#4a4037' } },
+  lobby_doors: { fix: 'mullion', head: 'stack', label: 'Lobby entrance', shape: 'box', dims: [3.000, 3.600, 0.300], density: 128.9, made: 'Sliding glass doors in a steel portal', material: 's355', model: 'kit', style: 'lobby_doors', skin: { top: '#4a4037' } },
   strip_light: { fix: 'bracket', label: 'Ceiling light', shape: 'box', dims: [1.500, 0.075, 0.260], density: 119.7, made: 'Steel tray, frosted diffuser', material: 'alu6063', model: 'kit', style: 'strip_light', skin: { top: '#f1f1ee' } },
   desk_bench: { label: 'Office desks for four', shape: 'box', dims: [3.196, 1.210, 2.050], density: 25.86, made: 'White tops on steel legs, screens, chairs', material: 'timber', model: 'kit', style: 'desk_bench', skin: { top: '#f1f1ee' } },
   chiller: { label: 'Rooftop cooling unit', shape: 'box', dims: [3.189, 1.965, 1.791], density: 68.16, made: 'Galvanised casing, two fans, copper pipes', material: 'steel', model: 'kit', style: 'chiller', skin: { top: '#c9ced1' } },
@@ -985,8 +986,10 @@ const FIXINGS = {
   // joints between planks). Bars running from one pour of concrete into the next: a lift shaft, and the floors tied into it. Between two units of a curtain wall there is only a pair of interlocking
   // mullions with gaskets: it keeps the wind out and lets every floor move by itself.
   stud:    { name: 'grouted shear studs (Ø19)', one: 'shear stud', tension: 36000, shear: 62000, spacing: 0.3, max: 12, kn: 4e8, ks: 1.2e8, give: 0.01 },
+  base:    { name: 'holding-down bolts (M20)', one: 'holding-down bolt', tension: 60000, shear: 45000, spacing: 0.15, max: 8, kn: 4e8, ks: 1.5e8, give: 0.012 },      // cast into a floor slab, for a steel column to stand on
   cast:    { name: 'steel bars, cast in', one: 'pair of bars', tension: 90000, shear: 70000, spacing: 0.25, max: 24, kn: 6e8, ks: 4e8, give: 0.02 },
   clamp:   { name: 'anchors in a clamping channel', one: 'channel anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 2e7, ks: 1.2e7, give: 0.012, last: true },      // a glass balustrade
+  stack:   { name: 'sliding head restraints', one: 'head restraint', tension: 500, shear: 6000, spacing: 0.75, max: 8, kn: 1e5, ks: 5e6, give: 0.05, last: true },      // the upper edge of a unit, in a channel under the next floor: the wind cannot push it in or pull it out, but the floor may go up and down
   mullion: { name: 'interlocking mullions', one: 'length of mullion', tension: 500, shear: 350, spacing: 0.6, max: 8, kn: 4e5, ks: 1.2e5, give: 0.03, last: true },
   strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;
@@ -1004,10 +1007,10 @@ const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIAL
 export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey, cast = false): Fixing {
   if (cast && !b) return FIXINGS.footing;
   const tiles = (m: Material | null, r?: FixingKey) => r === 'tile' || r === 'cap' || (!!m && classOf.get(m) === 'tile'), stone = (m: Material | null) => !!m && classOf.get(m) === 'mineral'; if ((tiles(a, ra) && stone(b)) || (tiles(b, rb) && stone(a))) return FIXINGS.flash;
-  const ka = classOf.get(a), kb = b ? classOf.get(b) : 'mineral', hard = (r?: FixingKey) => r === 'stud' || r === 'cast';
+  const hard = (r?: FixingKey) => r === 'stud' || r === 'cast' || r === 'base', one = (m: Material) => a === m || b === m;
   if (ra === 'mullion' && rb === 'mullion') return FIXINGS.mullion; if (ra === 'mullion') ra = 'hang'; if (rb === 'mullion') rb = 'hang';
-  if (hard(ra) || hard(rb)) {      // (these two only between concrete and concrete, and concrete and steel; to anything else such a part is fixed the way that thing is fixed)
-    if ((!ra || hard(ra)) && (!rb || hard(rb))) { if (ka === 'mineral' && kb === 'mineral' && (ra === 'cast' || rb === 'cast')) return FIXINGS.cast; if ((ka === 'mineral' && kb === 'metal') || (ka === 'metal' && kb === 'mineral')) return FIXINGS.stud; }
+  if (hard(ra) || hard(rb)) {      // (these only between reinforced concrete and itself, and concrete and structural steel; to anything else such a part is fixed the way that thing is fixed)
+    if ((!ra || hard(ra)) && (!rb || hard(rb))) { if (a === MATERIALS.rc && b === MATERIALS.rc && (ra === 'cast' || rb === 'cast')) return FIXINGS.cast; if (one(MATERIALS.s355) && one(MATERIALS.rc)) return ra === 'base' || rb === 'base' ? FIXINGS.base : FIXINGS.stud; }
     if (hard(ra)) ra = undefined; if (hard(rb)) rb = undefined;
   }
   if (ra || rb) { const x = FIXINGS[(ra ?? rb)!], y = FIXINGS[(rb ?? ra)!]; return x.tension <= y.tension ? x : y; }

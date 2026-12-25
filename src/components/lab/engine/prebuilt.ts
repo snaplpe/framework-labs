@@ -2,6 +2,7 @@
 // parts, held together by nothing but weight and friction, so any piece can be picked up, moved or taken away.
 
 import type { Coats } from './coat.ts';
+import { tower } from './tower.ts';
 export interface Placed {
   kind: string;
   loose?: boolean;        // furniture: it stands where it is put, fixed to nothing
@@ -166,6 +167,7 @@ export function modern(at: [number, number, number]): Placed[] {
 
 // What the Prebuilt tab offers.
 export const PREBUILT = {
-  house: { label: 'Modern house', note: '9.6 × 5.4 m · clay tile roof · deck · furnished', build: modern },
-} satisfies Record<string, { label: string; note: string; build(at: [number, number, number]): Placed[] }>;
+  house: { label: 'Modern house', note: '9.6 × 5.4 m · clay tile roof · deck · furnished', icon: 'M5 22 22 9l17 13M9 20v15h26V20M18 35v-9h8v9', build: modern },
+  tower: { label: 'Glass tower', note: 'Ten storeys, 43 m · concrete shaft, steel frame, glass', icon: 'M22 3v6M12 38V15l4-1V9h12v5l4 1v23M8 38h28M16 19h12M16 24h12M16 29h12M20 38v-5h4v5', build: tower },
+} satisfies Record<string, { label: string; note: string; icon: string; build(at: [number, number, number]): Placed[] }>;
 export type PrebuiltKind = keyof typeof PREBUILT;
