@@ -775,8 +775,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const p = patch(obb(a, f), obb(b, g), reach); if (!p) continue; if (f.exact && g.exact) { list.push(p); continue; }
       // where a piece is not a box: which way the two real shapes face each other, and the outline their faces share
       let near: RAPIER.ShapeContact | null = null; for (const s of a.shapes) for (const t of b.shapes) { const c = s.c && t.c ? s.c.contactCollider(t.c, reach) : null; if (c && (!near || c.distance < near.distance)) near = c; }
-      // (two that touch to the last digit have no direction between them as far as the engine can tell: then the one that the boxes round them give)
-      if (near) { const m = near.normal1, q = facePatch(corners(a, f), corners(b, g), Math.hypot(m.x, m.y, m.z) > 0.5 ? [m.x, m.y, m.z] : p.n, reach); if (q) list.push(q); }
+      // (two that touch to the last digit have no direction between them as far as the engine can tell, or one that is mostly chance: then the one that the boxes round them give, if they share more that way)
+      if (near) {
+        const m = near.normal1, A = corners(a, f), B = corners(b, g); let q = Math.hypot(m.x, m.y, m.z) > 0.5 ? facePatch(A, B, [m.x, m.y, m.z], reach) : null;
+        if (!q || Math.abs(near.distance) < 5e-4) { const w = facePatch(A, B, p.n, reach); if (w && (!q || w.len * w.wide > q.len * q.wide)) q = w; } if (q) list.push(q);
+      }
     }
     if (!list.length) return null;
     // several pieces touching: the biggest patch says which way it faces, and together they say how far it reaches
@@ -866,7 +869,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     cl.parts.forEach((o, i) => {
       for (const l of o.links) if (l.a === o) {
         const p = add(o.lp, qrot(o.lq, l.pa)), g = { a: i, b: l.b ? no.get(l.b)! : -1, ra: sub(p, o.lc), rb: l.b ? sub(p, l.b.lc) : [0, 0, 0] as Vec3, n: qrot(o.lq, l.na), t: qrot(o.lq, l.ta) };
-        if (l.j) Object.assign(l.j, g); else { l.j = joint({ ...g, kn: l.count * l.fixing.kn, ks: l.count * l.fixing.ks, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap, grip: GRIP, give: l.fixing.give }); fresh.push(js.length); }
+        if (l.j) Object.assign(l.j, g); else { l.j = joint({ ...g, kn: l.count * l.fixing.kn, ks: l.count * l.fixing.ks, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap, grip: GRIP, give: l.fixing.give, last: l.fixing.last }); fresh.push(js.length); }
         js.push(l.j);
       }
       // An assembly fixed to the ground rides on it, so the physics library sees no contact between the two: whatever part of it merely
@@ -921,6 +924,15 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (fast) { const v = qrot(cl.r, dv), w = qrot(cl.r, dw); cl.v = add(cl.v, v); cl.w = add(cl.w, w); if (late.has(cl)) { cl.dv = add(cl.dv, v); cl.dw = add(cl.dw, w); } cl.body.setLinvel(xyz(cl.v), false); cl.body.setAngvel(xyz(cl.w), false); }
     if (far) { const c = add(cl.t, qrot(cl.r, add(cl.com, dq))), r = qnorm(qmul(cl.r, qturn(dt))); cl.t = sub(c, qrot(r, cl.com)); cl.r = r; cl.body.setTranslation(xyz(cl.t), false); cl.body.setRotation(cl.r, false); }
   }
+  // A new building sinks a little under its own weight, a tall one by an inch at the top. What has been put down on its floors goes with them; it does not drop after them.
+  function sink(cl: Cluster) {
+    const low = (o: Part) => o.wp[1] + qrot(o.wr, o.off)[1] - bounds(o).e[1], tops = cl.parts.flatMap((o) => { const d = qrot(cl.r, [o.el!.q[0], o.el!.q[1], o.el!.q[2]]); if (d[1] > -1e-3) return []; const b = bounds(o); return [{ b, y: b.c[1] + b.e[1], d: d[1] }]; }); if (!tops.length) return;
+    const free = Array.from(clusters).filter((q) => q !== cl && !q.anchored && !q.parts[0].held && len(q.v) < 0.3).map((q) => ({ q, y: Math.min(...q.parts.map(low)) })).sort((a, b) => a.y - b.y);
+    for (const { q, y } of free) {
+      let down = 0; const mine = q.parts.map(bounds); for (const t of tops) if (Math.abs(t.y - y) < 0.012 && mine.some((m) => Math.abs(m.c[0] - t.b.c[0]) < m.e[0] + t.b.e[0] && Math.abs(m.c[2] - t.b.c[2]) < m.e[2] + t.b.e[2])) down = down ? Math.max(down, t.d) : t.d; if (!(down < 0)) continue;      // (what it stands on, and of several the one that sinks least)
+      for (const m of mine) tops.push({ b: m, y: m.c[1] + m.e[1], d: down }); q.t = [q.t[0], q.t[1] + down, q.t[2]]; q.body.setTranslation(xyz(q.t), true); place(q);
+    }
+  }
   // One step of the structure: the loads on every part of the assembly go in, what passes through its fixings and how it has moved come out.
   function strain(cl: Cluster, alpha: number): Link[] {
     const gone: Link[] = []; if (cl.parts.length < 2 && !cl.anchored) return gone;
@@ -932,7 +944,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (same && (cl.calm || (cl.lazy && beat % 4 !== cl.id % 4))) { leant(cl); return gone; }
     const st = cl.st!;
     for (const o of cl.parts) for (const l of o.links) if (l.a === o && l.j) { l.j.T = Math.max(l.Tcap, 1); l.j.V = Math.max(l.Vcap, 1); l.j.left = Math.max(0.02, Math.min(l.a.k.s, l.b ? l.b.k.s : 1) * charred(l)); }      // a fixing is no better than the weaker of the two parts it is in
-    const first = cl.green; if (first) { st.settle(f); cl.green = false; } else { st.begin(f); const tries = new Map<Meet, Try>(); for (let k = 0; k < 7 && outran(cl, tries, k === 6); k++) { f = loadsOn(cl); st.again(f); } st.finish(); }
+    const first = cl.green; if (first) { st.settle(f); cl.green = false; sink(cl); } else { st.begin(f); const tries = new Map<Meet, Try>(); for (let k = 0; k < 7 && outran(cl, tries, k === 6); k++) { f = loadsOn(cl); st.again(f); } st.finish(); }
     cl.f = f;
     // (a fixing can fling a part no faster than this, and nothing else in here can go faster than what pushes it)
     for (const o of cl.parts) {

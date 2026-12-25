@@ -184,12 +184,13 @@ export class Works {
     if (sides.includes('front')) run([x0 - 0.0295, 0, z1], [x1 + 0.0295, 0, z1], Z); if (sides.includes('back')) run([x0 - 0.0295, 0, z0], [x1 + 0.0295, 0, z0], BACK); if (sides.includes('left')) run([x0, 0, z0 + 0.002], [x0, 0, z1 - 0.002], LEFT); if (sides.includes('right')) run([x1, 0, z0 + 0.002], [x1, 0, z1 - 0.002], X);
   }
   /** One storey of a steel frame: columns standing at every crossing of `xs` and `zs`, beams along x over them, floor planks across those. y is the floor it stands on; h from floor to floor. */
-  storey(xs: number[], zs: number[], x0: number, x1: number, z0: number, z1: number, y: number, h: number, o: { steel?: Coat; col?: number; roof?: boolean; span?: [number, number]; skip?(x: number, z: number): boolean; well?: { x0: number; x1: number; z0: number; z1: number } } = {}) {
-    const paint = o.steel ? { coats: { face: o.steel } } : {}, k = o.col ?? 1, top = y + h - 0.2, beam = 0.2, mid = (a: number, b: number) => (a + b) / 2;
+  storey(xs: number[], zs: number[], x0: number, x1: number, z0: number, z1: number, y: number, h: number, o: { steel?: Coat; col?: number; plank?: number; deep?: number; roof?: boolean; span?: [number, number]; skip?(x: number, z: number): boolean; well?: { x0: number; x1: number; z0: number; z1: number } } = {}) {
+    const paint = o.steel ? { coats: { face: o.steel } } : {}, k = o.col ?? 1, top = y + h - 0.2, beam = o.deep ?? 0.2, mid = (a: number, b: number) => (a + b) / 2;
     for (const x of xs) for (const z of zs) if (!o.skip?.(x, z)) this.put('heb200', [x, y + (h - 0.2 - beam) / 2, z], UP, Z, { L: h - 0.2 - beam - 0.002, scale: [1, k, k], ...paint, ...(y < S + 0.01 && y > S - 0.01 ? {} : {}) });
-    for (const z of zs) for (let i = 1; i < xs.length; i++) { const a = i === 1 ? (o.span?.[0] ?? x0) + 0.02 : xs[i - 1], b = i === xs.length - 1 ? (o.span?.[1] ?? x1) - 0.02 : xs[i]; this.put('ipe200', [mid(a, b), top - beam / 2, z], X, UP, { L: b - a - 0.003, scale: [1, 1, k], ...paint }); }
-    const n = Math.max(1, Math.round((x1 - x0) / 1.2)), w = (x1 - x0) / n, lay = (a: number, b: number, p: number, q: number) => { if (q - p > 0.1) this.put('hollowcore', [(a + b) / 2, top + 0.1, (p + q) / 2], Z, UP, { L: q - p - 0.002, scale: [1, 1, (b - a - 0.002) / 1.196] }); };
-    for (let i = 0; i < n; i++) { const a = x0 + w * i, b = a + w, W = o.well; if (W && a < W.x1 - 0.05 && b > W.x0 + 0.05) { lay(a, b, z0, W.z0); lay(a, b, W.z1, z1); } else lay(a, b, z0, z1); }
+    for (const z of zs) for (let i = 1; i < xs.length; i++) { const a = i === 1 ? (o.span?.[0] ?? x0) + 0.02 : xs[i - 1], b = i === xs.length - 1 ? (o.span?.[1] ?? x1) - 0.02 : xs[i]; this.put('ipe200', [mid(a, b), top - beam / 2, z], X, UP, { L: b - a - 0.003, scale: [1, beam / 0.2, k], ...paint }); }
+    const n = Math.max(1, Math.round((x1 - x0) / (o.plank ?? 1.2))), w = (x1 - x0) / n, gap = o.plank ? 0.008 : 0.002, lay = (a: number, b: number, p: number, q: number) => { if (q - p > 0.1) this.put('hollowcore', [(a + b) / 2, top + 0.1, (p + q) / 2], Z, UP, { L: q - p - 0.002, scale: [1, 1, (b - a) / 1.196] }); };
+    for (let i = 0; i < n; i++) { const a = x0 + w * i + (i ? gap / 2 : 0.001), b = x0 + w * (i + 1) - (i < n - 1 ? gap / 2 : 0.001), W = o.well;      // (their outer edges are the edge of the floor)
+      if (W && a < W.x1 - 0.05 && b > W.x0 + 0.05) { lay(a, b, z0, W.z0); lay(a, b, W.z1, z1); } else lay(a, b, z0, z1); }
   }
   /** A brick chimney standing against a gable, from the ground to over the ridge. */
   chimney(x: number, z: number, end: -1 | 1, over: number, brick?: Coat, y0 = 0) {
