@@ -9,6 +9,7 @@ import { PLACES } from './places/index';
 import type { Aim, Custom, Detail, Lab as Engine, Snapshot, Tone, ViewMode, Whereabouts } from './engine/view';
 import BuildPanel from './BuildPanel';
 import { HAZARDS, type HazardKind } from './engine/hazards';
+import MendPanel, { FixBar, Wrench } from './MendPanel';
 import PaintPanel from './PaintPanel';
 import PlacePanel from './PlacePanel';
 import './lab.css';
@@ -112,7 +113,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], drawn: null, hazard: null };
+const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], drawn: null, fix: null, found: 0, hazard: null };
 
 const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
@@ -188,6 +189,8 @@ export default function Lab() {
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [simOpen, setSimOpen] = useState(false), [toolsOpen, setToolsOpen] = useState(false);      // (toolsOpen: on a phone, where there is no room to have them out all the time)
   const [painting, setPainting] = useState(false);                       // the brush is out
+  const [waved, setWaved] = useState(false); const running = !!snap.hazard?.running, fixing = snap.fix !== null; useEffect(() => { if (running) setWaved(false); }, [running]);      // (waved: no thanks to the offer that comes up after a disaster)
+  const openFix = () => { setPainting(false); setToolsOpen(false); if (frozen) toggleFreeze(); if (view !== 'material') chooseView('material'); engine.current?.autofix.open(); };
   const [aim, setAim] = useState<Aim | null>(null);
   useEffect(() => { if (where.sea !== undefined) setHzDir(where.sea); }, [where.id, where.sea]);      // by the sea, waves come from the sea
   const togglePaint = useCallback(() => setPainting((on) => { if (!on) { setSimOpen(false); setView('material'); engine.current?.setView('material'); } return !on; }), []);
@@ -346,6 +349,7 @@ export default function Lab() {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
               {snap.hazard?.running ? `${snap.hazard.title} running` : 'Simulate a disaster'}
             </button>
+            {snap.found > 0 && !running && !fixing && <button type="button" className="lab-simulate lab-paintbtn" onClick={openFix} title="Find out what was too weak in the last disaster, and put it right"><Wrench />Auto fix what gave way</button>}
             <button type="button" className="lab-simulate lab-paintbtn" aria-pressed={painting} onClick={togglePaint} title="Paint, stain, limewash or weather anything in the scene (P)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3.500 20.500c3 0 6-.8 6.800-3.500.6-2-1.300-3.900-3.300-3.200-2.400.9-1.500 4-3.500 6.700zM9.500 13.500l8.700-9.300a2 2 0 0 1 2.800 2.800l-9.300 8.700" /></svg>
               Paint and finishes
@@ -366,7 +370,8 @@ export default function Lab() {
           </div>}
 
           {painting && <PaintPanel engine={engine.current} aim={aim} close={() => setPainting(false)} />}
-          {simOpen && !painting && (
+          {fixing && !painting && <MendPanel engine={engine.current} fix={snap.fix!} hazard={snap.hazard} />}
+          {simOpen && !painting && !fixing && (
             <section className="lab-sim lab-panel" aria-label="Simulate a disaster">
               {snap.hazard?.running ? (
                 <>
@@ -411,7 +416,7 @@ export default function Lab() {
             </section>
           )}
 
-          {!simOpen && !painting && <section className="lab-inspect lab-panel">
+          {!simOpen && !painting && !fixing && <section className="lab-inspect lab-panel">
             <p className="lab-eyebrow">{insp ? insp.eyebrow : 'Selected part'}</p>
             <h2>{insp ? insp.name : 'Nothing placed'}</h2>
             <span className={`lab-status tone-${insp ? insp.tone : 'ok'}`}>{insp ? insp.status : 'Drag a part onto the platform'}</span>
@@ -419,7 +424,7 @@ export default function Lab() {
             <dl>{insp?.rows.map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
           </section>}
 
-          {(view === 'tension' || pins) && !simOpen && !painting && (
+          {(view === 'tension' || pins) && !simOpen && !painting && !fixing && (
             <section className="lab-weak lab-panel">
               <p className="lab-eyebrow">{view === 'tension' ? 'Highest tension · share of strength' : 'Weak points · highest first'}</p>
               {list.length ? (
@@ -434,7 +439,7 @@ export default function Lab() {
             </section>
           )}
 
-          {!painting && <section className="lab-legend lab-panel">
+          {!painting && !fixing && <section className="lab-legend lab-panel">
             {view === 'tension' ? (
               <>
                 <p className="lab-eyebrow">Fibre stress vs material strength</p>
@@ -453,6 +458,7 @@ export default function Lab() {
           </section>}
         </div>
 
+        {snap.found > 0 && !running && !fixing && !painting && !waved && !where.busy && <FixBar title={snap.hazard?.title ?? 'The disaster'} found={snap.found} open={openFix} hide={() => setWaved(true)} />}
         <div className="lab-toasts" role="status" aria-live="polite">
           {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
         </div>

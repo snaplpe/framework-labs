@@ -358,3 +358,65 @@
 .lab-full { border-color: var(--warn); }
 .lab-number { display: grid; grid-template-columns: 1fr auto; gap: 5px 6px; align-items: center; }
 .lab-number label { grid-column: 1 / -1; font-weight: 600; font-size: 12px; }
+
+/* Auto fix: the offer after a disaster, the list of what was too weak, and the numbers pinned to it */
+.lab-fixbar { position: absolute; left: 50%; bottom: 74px; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; width: max-content; max-width: calc(100% - 32px); animation: lab-rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.lab-fixbar p { font-size: 13px; line-height: 1.35; }
+.lab-fixbar b { font-weight: 650; }
+.lab-fixbar .lab-sim-go { padding: 9px 14px; }
+.lab-fixbar ~ .lab-toasts { bottom: 136px; }
+@keyframes lab-rise { from { opacity: 0; translate: 0 14px; } }
+.lab-sim-go svg { width: 14px; height: 14px; flex: none; }
+.lab-fixbar .lab-sim-go, .lab-fix .lab-sim-go { display: flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }
+.lab-x { flex: none; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--quiet); font-size: 19px; line-height: 1; cursor: pointer; }
+.lab .lab-x { color: var(--quiet); font-size: 19px; }
+.lab-x:hover { background: var(--fill); }
+.lab-fix { padding: 12px 10px 10px; display: flex; flex-direction: column; gap: 9px; min-height: 0; }
+.lab-fix header { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; padding: 0 2px; }
+.lab-fix header .lab-x { margin: -5px -4px 0 0; }
+.lab-fix h2 { font-weight: 700; font-size: 16px; line-height: 1.2; letter-spacing: -0.01em; margin: 6px 0 3px; }
+.lab-fix-sub { font-size: 12px; line-height: 1.45; color: var(--quiet); }
+.lab-fix ol { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 90px; margin: 0 -4px; padding: 1px 4px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.lab-fix li { border: 1px solid var(--line); border-radius: 9px; flex: none; transition: border-color 0.12s; }
+.lab-fix li:hover, .lab-fix li[data-on] { border-color: var(--blue); }
+.lab-fix-row { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center; width: 100%; border: 0; background: transparent; padding: 7px 9px 7px 7px; text-align: left; cursor: pointer; border-radius: 9px; }
+.lab-fix-row em { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 11.5px; color: #fff; background: #d92d20; }
+.lab-fix-row em svg { width: 13px; height: 13px; }
+li[data-state='held'] .lab-fix-row em { background: #b45309; }
+li[data-state='done'] .lab-fix-row em { background: var(--blue); color: var(--blue-ink); }
+.lab-fix-row b { font-weight: 600; font-size: 12.5px; line-height: 1.25; min-width: 0; }
+.lab-fix-row small { font-size: 11.5px; color: var(--quiet); white-space: nowrap; }
+li[data-state='done'] .lab-fix-row small { color: var(--blue); font-weight: 600; }
+.lab-fix-more { padding: 1px 10px 10px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.45; user-select: text; -webkit-user-select: text; }
+.lab-fix-more p[data-cure] { display: grid; grid-template-columns: 14px 1fr; gap: 7px; padding: 8px 9px; border-radius: 8px; background: var(--soft); color: var(--soft-ink); }
+.lab-fix-more p[data-cure] svg { width: 14px; height: 14px; margin-top: 2px; }
+.lab-fix-more .lab-sim-go, .lab-fix-more .lab-tool { padding: 8px 10px; }
+.lab-fix-foot { display: flex; flex-direction: column; gap: 6px; }
+.lab-fix dl { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.lab-fix dl div { display: flex; justify-content: space-between; gap: 12px; }
+.lab-fix dt { color: var(--quiet); }
+.lab-fix dd { margin: 0; text-align: right; font-weight: 600; white-space: nowrap; }
+.lab-scan { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.lab-scan i { display: block; height: 100%; width: 38%; border-radius: 99px; background: var(--blue); animation: lab-scan 1.1s ease-in-out infinite; }
+@keyframes lab-scan { from { transform: translateX(-100%); } to { transform: translateX(265%); } }
+.lab-versus { display: flex; flex-direction: column; gap: 7px; }
+.lab-versus div { display: grid; grid-template-columns: 58px 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
+.lab-versus span { color: var(--quiet); }
+.lab-versus i { height: 14px; border-radius: 4px; background: #d92d20; transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.lab-versus [data-now] i { background: var(--blue); }
+.lab-versus b { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lab-fault { position: absolute; left: 0; top: 0; display: none; align-items: center; gap: 0; padding: 0; border: 2px solid #fff; border-radius: 99px; background: #d92d20; box-shadow: 0 2px 8px rgb(0 0 0 / 0.28); cursor: pointer; pointer-events: auto; will-change: transform; animation: lab-pin 0.32s cubic-bezier(0.2, 1.3, 0.4, 1) backwards; }
+.lab .lab-fault { color: #fff; }
+.lab-fault b { min-width: 21px; height: 21px; padding: 0 5px; display: grid; place-items: center; font-weight: 700; font-size: 12px; line-height: 1; }
+.lab-fault span { max-width: 0; overflow: hidden; white-space: nowrap; font-weight: 600; font-size: 12px; line-height: 1; transition: max-width 0.2s, padding 0.2s; }
+.lab-fault:hover span, .lab-fault[data-on='1'] span { max-width: 190px; padding-right: 10px; }
+.lab-fault::after { content: ''; position: absolute; left: 50%; top: 100%; width: 2px; height: 12px; margin-left: -1px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); }
+.lab-fault:hover, .lab-fault[data-on='1'] { z-index: 2; }
+.lab-fault[data-state='held'] { background: #b45309; }
+.lab-fault[data-state='done'] { background: #2563eb; }
+@keyframes lab-pin { from { opacity: 0; scale: 0.4; } }
+@media (max-width: 860px) {
+  .lab-fix { width: min(320px, calc(100vw - 20px)); max-height: 46vh; }
+  .lab-fixbar { bottom: 10px; gap: 8px; padding-left: 12px; }
+  .lab-fixbar p { font-size: 12px; }
+}

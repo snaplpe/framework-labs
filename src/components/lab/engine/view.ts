@@ -44,6 +44,9 @@ import { createLamps, tubes } from './lamps';
 import { createRig } from './rig';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
+import { load as loadScene, save as saveScene, type Saved } from './state';
+import { createHardware, createMarks } from './hardware';
+import { createDoctor, type FixState, type Launch } from './doctor';
 
 /** What the brush is over: which part, which of its surfaces, what that is made of (its map) and what is on it now. */
 export interface Aim { part: string; surface: string; stuff: Stuff; map: string; coat: Coat | null; painted?: number }      // painted: a number that goes up with every click that paints
@@ -64,6 +67,8 @@ export interface Snapshot {
   tension: { label: string; where: string; mpa: string; pct: number; tone: Tone }[];
   // the disaster being simulated: what it is, its live readings, and what it has done so far
   drawn: Drawing | null;                 // the last building the architect drew, for as long as there is anything left of it
+  fix: FixState | null;                  // Auto fix, while it is open
+  found: number;                         // how many things gave way in the last disaster: what there is for Auto fix to look into
   hazard: { kind: HazardKind; title: string; canReset: boolean; running: boolean; readout: [string, string][]; damage: { broken: number; loose: number; glass: number; burnt: number; gone: number } } | null;
 }
 export interface LabOptions {
@@ -99,6 +104,8 @@ export interface Lab {
   simulate(kind: HazardKind, level: number, heading: number): void;   // start a disaster; it acts on everything in the scene
   expect(): void;                        // one is about to be chosen: what a fire is drawn with takes the graphics card a while to get ready
   stopSimulation(): void;
+  // Auto fix. open: look over what gave way (false: nothing did). mend: put right this one, or all of them. point: show where one is. again: the same disaster once more, just as it was.
+  autofix: { open(): boolean; mend(id: number | null): void; undo(id: number): void; point(id: number | null, go?: boolean): void; again(): void; close(): void };
   attach(): void;                        // fix the selected part to whatever it is touching
   detach(): void;
   setView(mode: ViewMode): void;
@@ -1094,7 +1101,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   async function putDown(list: Placed[], old: () => Part[], clear: boolean): Promise<'up' | 'full' | 'off'> {
     if (!roomFor(list, old(), clear).spot) return 'full'; await sendFor(list); if (!alive || sim.hazard) return 'off';            // (off: a disaster was started before it was here)
     const was = old(), { plan, spot } = roomFor(list, was, clear); if (!spot) return 'full';                          // (somebody may have put something there in the meantime)
-    if (clear) { sim.clear(); debris.clear(); effects.clear(); saved = null; hazard = null; drawn = null; } else if (was.length) wipe(was);
+    if (clear) { doctor.forget(); sim.clear(); debris.clear(); effects.clear(); saved = null; hazard = null; drawn = null; } else if (was.length) wipe(was);
     const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; measure(); selected = hovered = null; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return 'up';
   }
   // The light models of everything the architect uses (2 MB), as soon as anybody looks at the panel.
@@ -1271,7 +1278,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function setDetail(d: Detail) {
     if (d === quality) return; quality = d; settle();
     // everything is drawn afresh from the other models, and the maps are changed under the materials that use them
-    views.forEach((v, id) => { if (!v.slots) lose(v, id); }); kits.shed(); looks.clear(); outfits.clear();
+    views.forEach((v, id) => { if (!v.slots) lose(v, id); }); hardware.drop(); kits.shed(); looks.clear(); outfits.clear();
     texCache.forEach((e) => { if (TEXTURES[e.name]?.max) loader.load(mapUrl(e.name, e.map), (n) => { if (!alive || quality !== d) return; e.t.dispose(); e.t.image = n.image; e.t.needsUpdate = true; }); });
   }
   // Max on a machine that cannot keep up with it goes over to Low by itself, once, unless the visitor has said which one it is to be. What counts is the time the drawing takes: the physics is the same in both.
@@ -1380,32 +1387,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       d.burnt && plural(d.burnt, 'part burnt away', 'parts burnt away'), d.gone && plural(d.gone, 'part was carried off', 'parts were carried off')].filter(Boolean) as string[];
     return out.length ? names(out) + '.' : 'Nothing broke.';
   }
-  // The scene as it stood when a simulation was started, so that Reset can put it back: every part, where it was and what
-  // state it was in, and every fixing.
-  interface Saved { parts: { kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; lot?: number; coats?: Coats; ck?: string; broken?: boolean; piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null] }[]; links: { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number }[] }
+  // The scene as it stood when a simulation was started, so that Reset can put it back.
   let saved: Saved | null = null;
-  function save(): Saved {
-    const index = new Map<Part, number>();
-    const parts = sim.objects.map((o, i) => { index.set(o, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot, coats: o.coats, ck: o.ck };
-      return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken }; });
-    const links = sim.links.map((l) => { const q = l.a.body.rotation(); qa.set(q.x, q.y, q.z, q.w); const n = new THREE.Vector3(...l.na).applyQuaternion(qa), t = new THREE.Vector3(...l.ta).applyQuaternion(qa);
-      return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: [n.x, n.y, n.z] as Vec3, t: [t.x, t.y, t.z] as Vec3, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap }; });
-    return { parts, links };
-  }
-  function restore(s: Saved) {
-    if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
-    hazard = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false;
-    const made = s.parts.map((p) => {
-      if (p.piece) { const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat); c.k = { ...p.k }; return c as Part; }
-      if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b as Part; }
-      const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; if (p.ends) m.ends = p.ends; return m as Part;
-    }); made.forEach((o, i) => { const p = s.parts[i]; o.lot = p.lot; o.coats = p.coats; o.ck = p.ck; });
-    for (const l of s.links) { const k = sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len, l.t, l.wide); k.Tcap = l.T; k.Vcap = l.V; }
+  function restore(s: Saved): Part[] {
+    doctor.settle(); if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
+    hazard = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false; shaken = 3; return loadScene(sim, s);
   }
   function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
   function simulate(kind: HazardKind, level: number, heading = 0) {
-    if (sim.hazard && hazard) { hazard.stop(); sim.hazard = null; }
-    if (sim.frozen) sim.setFrozen(false);
     // it is aimed at the selected part, or else at the biggest thing that has been built
     let at: Vec3 | null = null;
     const sel = picked && selected && sim.objects.includes(selected) ? selected : null;
@@ -1416,11 +1405,23 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       for (const o of sim.objects) { if (done.has(o)) continue; const grp = sim.groupOf(o); grp.forEach((p) => done.add(p)); if (grp.length > best.length) best = grp; }
       if (best.length > 1) { at = [0, 0, 0]; for (const p of best) { const t = p.body.translation(); at[0] += t.x / best.length; at[2] += t.z / best.length; } }
     }
-    damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 };
-    saved = save();
-    hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9), still: stage!.place ? rest : undefined });
-    sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
+    launch({ kind, level, heading, at, seed: Math.floor(Math.random() * 1e9), title: `${HAZARDS[kind].reveal ?? HAZARDS[kind].label} · ${HAZARDS[kind].levels[level].name}` });
   }
+  function launch(l: Launch) {
+    if (sim.hazard && hazard) { hazard.stop(); sim.hazard = null; } if (sim.frozen) sim.setFrozen(false);
+    damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; const now = saveScene(sim); saved = now.state; doctor.begin(l, now.state, now.ids);
+    hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, still: stage!.place ? rest : undefined });
+    sim.hazard = hazard; effects.begin(l.at ?? [0, 0, 0]);
+  }
+  // ---------- Auto fix ----------
+  const calmly = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // a close look at one spot, from outside the building it is on
+  function goTo(p: Vec3, from: Vec3) {
+    const c = camera.position, t = controls.target, a = va.set(p[0] - from[0], 0, p[2] - from[2]); if (a.length() < 0.8) a.set(c.x - t.x, 0, c.z - t.z); a.normalize(); const b = vb.set(c.x - t.x, 0, c.z - t.z).normalize(); if (a.dot(b) > 0.2) a.lerp(b, 0.5).normalize(); const far = 6.2, up = p[1] > 2.4 ? 3.4 : 2.1;
+    const to = new THREE.Vector3(p[0] + a.x * far, Math.max(p[1] + up, 1.3), p[2] + a.z * far); if (rig.walking) rig.walk(false); if (calmly()) { camera.position.copy(to); t.set(p[0], p[1], p[2]); return; } glide = { p0: c.clone(), p1: to, t0: t.clone(), t1: new THREE.Vector3(p[0], p[1], p[2]), k: 0 };
+  }
+  const marks = createMarks(THREE, scene), hardware = createHardware(THREE, scene, kits, (l) => warmer.warm(l, {}));
+  const doctor = createDoctor({ sim, marks, pins: opts.pins, place: (el, p, lift) => place(el, p, lift), restore, launch, look: (parts) => glideTo(parts), goTo, changed: () => { tick = 0; }, still: calmly });
   // where the pointer is, for grass that parts and sand that takes a line
   const hand = { at: new THREE.Vector2(), on: false, down: false, busy: () => dragging || (!controls.enabled && !onGround) };
   const onHand = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); hand.on = e.type !== 'pointerleave' && (e.pointerType !== 'touch' || onGround); hand.down = (e.buttons & 1) > 0 && (onGround || e.type !== 'pointerup'); hand.at.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
@@ -1462,6 +1463,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (news) handleEvents();
     if (rising && rising.hold > 0) rising.hold -= fx; else if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
     if (news) { syncViews(); updateArrows(); updateStuds(); } if (slow) glideViews(1 / spread);
+    if (hardware.update(sim.objects, sim.links, (o) => views.get(o.id)?.now ?? undefined, viewMode === 'material' ? null : (l) => (viewMode === 'util' ? ramp(l.util) : ZERO))) shaken = 2; marks.update(Math.min(0.05, fx || 1 / 60), marked, canvas.height); doctor.update(sim.hazard ? 2 : 9);
     const h = sim.held && sim.held.ghost ? sim.held : null;
     const f = h || (hovered && sim.objects.includes(hovered) ? hovered : selected && sim.objects.includes(selected) ? selected : null);
     frameBox.visible = !!f && !(h && !landing);
@@ -1475,14 +1477,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
     if (!manual && !steering && !rig.active && !rig.moving) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
     gliding(fx); rig.update(fx);
-    const weak = rising ? [] : weakest(), tens = rising ? [] : tensest(); if (news || !slow) updatePins(weak, tens);
+    const weak = rising || doctor.busy ? [] : weakest(), tens = rising || doctor.busy ? [] : tensest(); if (news || !slow) updatePins(weak, tens);
     if (tick % 30 === 0) measure(); if (tick++ % 6 === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
         walking: rig.walking, count: sim.objects.length, drawn: drawn && lotOf(drawn.lot).length ? drawn.drawing : null, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
         weak: [...weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
           ...sim.links.filter((l) => l.util > 0.03).map((l) => ({ label: `${l.count} ${l.fixing.name}`, where: `${l.a.label} to ${l.b ? l.b.label.toLowerCase() : 'the platform'} · ${fmt(Math.max(l.tension, l.shear) / 1000, 2)} kN`, pct: Math.round(l.util * 100), tone: tone(l.util) }))].sort((a, b) => b.pct - a.pct).slice(0, 3),
-        hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} · ${hazard.level.name}`, canReset: !!saved, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
+        fix: doctor.state(), found: doctor.found, hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} · ${hazard.level.name}`, canReset: !!saved, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
         tension: tens.map((o) => ({ label: o.label, where: `${faceOf(o)}, ${along(o, o.tensionK)}`, mpa: fmt(o.tension / 1e6, 1), pct: Math.round(o.tension / o.mat.strength * 100), tone: tone(o.tension / o.mat.strength) })),
       });
     }
@@ -1497,7 +1499,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   raf = requestAnimationFrame(frame);
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { packed, warmer, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; starter(); }, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { packed, warmer, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = null; doctor.forget(); starter(); }, doctor, marks, hardware, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { if (saved) restore(saved); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1514,9 +1516,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); }, actHere: (id) => { stage!.act(id); tell(); }, touchGround: (on) => { touching = on; controls.mouseButtons.RIGHT = on ? null as never : THREE.MOUSE.PAN; canvas.style.cursor = ''; tell(); },
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
-    reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
-    restart: () => { saved = null; starter(); opts.onToast('Project restarted.', 'ok'); },
-    clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; },
+    reset: () => { if (saved) { const was = saved; doctor.close(); doctor.returned(restore(was)); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
+    restart: () => { saved = null; doctor.forget(); starter(); opts.onToast('Project restarted.', 'ok'); },
+    clear: () => { doctor.forget(); if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; } saved = null; hazard = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; },
+    autofix: { open: () => doctor.open(), mend: (id) => doctor.fix(id), undo: (id) => doctor.undo(id), point: (id, go) => doctor.point(id, go), again: () => doctor.again(), close: () => doctor.close() },
     dispose() {
       alive = false; cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
@@ -1527,7 +1530,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
       THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
-      warmer.dispose(); twins.dispose(); delete (window as unknown as { __lab?: unknown }).__lab;
+      warmer.dispose(); twins.dispose(); hardware.drop(); delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
 }

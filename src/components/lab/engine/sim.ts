@@ -94,6 +94,11 @@ interface Feel { c: Vec3; q: Quat; h: Vec3; exact: boolean; v?: Vec3[] }
 interface Common extends Carried {
   lot?: number;         // which ready-made building it came with, until somebody moves it by itself
   stem?: number;        // which one it broke off from
+  root?: number;        // the part it is a length of, once that has snapped
+  peak?: number;        // the most of its strength it has had to use since the disaster began
+  tough?: number;       // how many times as strong as it came it has been made (what k starts from)
+  fits?: Fit[];         // the hardware that did it
+  guard?: number;       // how many times as well as it came it stands up to fire
   coats?: Coats; ck?: string;    // what it is painted with, surface by surface, and that as one word (only for the eye)
   id: number; label: string; mat: Material; body: Body; mass: number;
   half: Vec3; off: Vec3;  // bounding box: half sizes, and its centre measured from the body's origin (the centroid)
@@ -131,7 +136,7 @@ export interface Block extends Common {
 // which side of the section was being stretched, and how suddenly it went (0 slowly, 1 with a bang).
 export interface Break { seed: number; at: number; pull: [number, number]; bang: number }
 // What a broken piece came from: its surface, its grain and its strength are still those of the whole.
-export interface Whole { id: number; kind: PartKind; label: string; mat: Material; bases: Solid[]; rho: number; L: number; uo: number; fullL: number; scale: number[]; dims: Vec3; wall: Masonry | null; tiled: [number, number] | null; kit?: KitBody | null; coats?: Coats; ck?: string; stem?: number }
+export interface Whole { id: number; kind: PartKind; label: string; mat: Material; bases: Solid[]; rho: number; L: number; uo: number; fullL: number; scale: number[]; dims: Vec3; wall: Masonry | null; tiled: [number, number] | null; kit?: KitBody | null; coats?: Coats; ck?: string; stem?: number; root?: number }
 // A piece of something that broke: one or more cells still holding together, in the frame of the whole it came from (`home`: where its middle was there).
 export interface Chunk extends Common {
   kind: PartKind; from: Whole; cells: Cell[]; bonds: Bond[]; home: Vec3; dims: Vec3;
@@ -207,9 +212,17 @@ export interface Link {
   F: Vec3; M: Vec3;                   // force and moment passing through it, on a (world axes, smoothed)
   Fi: Vec3; Mi: Vec3;                 // the same, at this instant
   tension: number; shear: number; moment: number; util: number;
+  peak?: number;                      // the most of its strength it has had to use since the disaster began
+  fits?: Fit[]; firm?: number;        // brackets and the like that have been added to it, on a; how much stiffer they make it
   slip: number;                       // how far it has been dragged, as a share of what it can stand: 1 and it lets go
   j: Joint | null;                    // its place in the structural model
 }
+/** A piece of hardware put in to hold something better, such as an angle bracket. It is drawn on the part it sits on (`p`: where, `m`: where its model's x, y and z go, three numbers each, in
+ *  that part's own frame), and what it holds is counted in what the joint or the part can take. */
+export interface Fit { kind: string; p: Vec3; m: number[]; coats?: Coats; ck?: string }
+/** What gave way in a disaster, and why: the first time each thing did. For whoever wants to know afterwards what was too weak. `a`, `b`: the ids of the whole parts it happened to
+ *  (b: null for the ground); `link`: the id of the fixing; `t`: seconds into the disaster. */
+export interface Fault { t: number; k: 'joint' | 'broke' | 'glass' | 'bent' | 'burnt' | 'gone'; a: number; b: number | null; link: number; at: Vec3; how: string; force: number; cap: number; speed: number; use: number; mat: Material; label: string }      // use: how many times what it could take was on it
 export type SimEvent =
   | { type: 'strike'; point: Vec3; label: string }
   | { type: 'blast'; point: Vec3; label: string }
@@ -226,6 +239,7 @@ export type SimEvent =
   | { type: 'lost'; label: string };
 
 export interface Sim {
+  readonly faults: Fault[];                        // what gave way in the last disaster, in the order it did
   world: RAPIER.World; objects: Part[]; links: Link[]; events: SimEvent[]; held: Part | null; time: number; contacts: Contact[];
   panesOf(o: Part): { was: number; cap: number }[];
   jointsOf(o: Part): { a: string; b: string; use: number; T: number }[];                    // how hard each joint of a fitting is working
@@ -577,9 +591,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const TILED: Record<string, [number, number]> = { pantiles: [6, 0.34] };              // roof tiles laid as one patch: how many side by side, and how far apart up the slope
   const WALLS: Record<string, Masonry> = { brick_wall: { l: 0.24, h: 0.075, run: 2 }, block_wall: { l: 0.45, h: 0.225, run: 1 } };
   let rubble = 0;                          // how many there are
+  // The book of what gave way (see Fault).
+  const faults: Fault[] = [], noted = new Set<string>(), paneMat = (m: Material) => m === lib.float || m === lib.glass; let began = 0, byLoad = false;
+  const rootOf = (o: Part): number => (isChunk(o) ? o.from.root ?? o.from.id : o.root ?? o.id);
+  function note(k: Fault['k'], o: Part, at: Vec3, more: Partial<Fault> = {}) {
+    if (!sim.hazard || faults.length > 6000) return; const a = rootOf(o); if (k !== 'joint') { const key = `${k}|${a}`; if (noted.has(key)) return; noted.add(key); }
+    faults.push({ t: sim.time - began, k, a, b: null, link: -1, at: [at[0], at[1], at[2]], how: '', force: 0, cap: 0, speed: 0, use: 1, mat: o.mat, label: o.label, ...more });
+  }
   // A part as one solid, for cutting up. Null for what does not come apart in lumps: metal, tubes and trays, and made-up things like a fridge.
   function wholeOf(o: Part): Whole | null {
-    if (isChunk(o)) return o.from; if (!isMember(o) && o.kit) return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases: [], rho: 1, L: 0, uo: 0, fullL: 0, scale: [...o.scale], dims: [...o.dims], wall: null, tiled: null, kit: o.kit, coats: o.coats, ck: o.ck, stem: o.lot ?? o.stem }; if (!ruleOf.has(o.mat)) return null;
+    if (isChunk(o)) return o.from; if (!isMember(o) && o.kit) return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases: [], rho: 1, L: 0, uo: 0, fullL: 0, scale: [...o.scale], dims: [...o.dims], wall: null, tiled: null, kit: o.kit, coats: o.coats, ck: o.ck, stem: o.lot ?? o.stem, root: rootOf(o) }; if (!ruleOf.has(o.mat)) return null;
     let bases: Solid[], L = 0, uo = 0, fullL = 0;
     if (isMember(o)) {
       const h = o.sec.hull; let A = 0; for (let i = 0; i < h.length; i++) { const a = h[i], b = h[(i + 1) % h.length]; A += (a[0] * b[1] - a[1] * b[0]) / 2; } L = o.L; uo = o.uo; fullL = o.fullL;
@@ -587,7 +608,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       if (!bases.length) return null;
     } else { if (!o.checked) return null; bases = [o.shape === 'cyl' ? post(o.dims[0] / 2, o.dims[1]) : box(o.half)]; }
     let V = 0; const tiled = TILED[o.kind] ?? null; for (const b of tiled ? tiling((o as Member).sec.outer, -L / 2, L / 2, tiled[0], tiled[1]) : bases.map((b) => cellOf(b))) V += b.vol;
-    return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases, rho: o.mass / V, L, uo, fullL, scale: [...o.scale], dims: [2 * o.half[0], 2 * o.half[1], 2 * o.half[2]], wall: WALLS[o.kind] ?? null, tiled, coats: o.coats, ck: o.ck, stem: o.lot ?? o.stem };
+    return { id: o.id, kind: o.kind, label: o.label, mat: o.mat, bases, rho: o.mass / V, L, uo, fullL, scale: [...o.scale], dims: [2 * o.half[0], 2 * o.half[1], 2 * o.half[2]], wall: WALLS[o.kind] ?? null, tiled, coats: o.coats, ck: o.ck, stem: o.lot ?? o.stem, root: rootOf(o) };
   }
   // The contact solver only looks at the first four corners of a face. On one with more a piece would teeter: all but four corners, spread as wide as they go, are
   // set back by a hair, so that it rests on those four.
@@ -820,7 +841,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return Array.from({ length: n }, (_, k) => makeLink(a, b, add(p.p, scale(p.t, p.len * ((k + 0.5) / n - 0.5))), p.n, p.len / n, p.t, p.wide));
   }
   function unlink(l: Link) {
-    const i = links.indexOf(l); if (i < 0) return; links.splice(i, 1);
+    const i = links.indexOf(l); if (i < 0) return; links.splice(i, 1); if (l.fits?.length) l.a.fits = [...(l.a.fits ?? []), ...l.fits];      // (its brackets stay on the part they were put on)
     for (const o of [l.a, l.b]) if (o) { o.links.splice(o.links.indexOf(l), 1); touched.add(o.cl); wakeMates(o); }
   }
   function wakeMates(o: Part) { rouse(o.cl); o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (m && m.cl !== o.cl) rouse(m.cl); }); }
@@ -887,7 +908,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     cl.parts.forEach((o, i) => {
       for (const l of o.links) if (l.a === o) {
         const p = add(o.lp, qrot(o.lq, l.pa)), g = { a: i, b: l.b ? no.get(l.b)! : -1, ra: sub(p, o.lc), rb: l.b ? sub(p, l.b.lc) : [0, 0, 0] as Vec3, n: qrot(o.lq, l.na), t: qrot(o.lq, l.ta) };
-        if (l.j) Object.assign(l.j, g); else { l.j = joint({ ...g, kn: l.count * l.fixing.kn, ks: l.count * l.fixing.ks, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap, grip: GRIP, give: l.fixing.give, last: l.fixing.last }); fresh.push(js.length); }
+        if (l.j) Object.assign(l.j, g); else { l.j = joint({ ...g, kn: (l.firm ?? 1) * l.count * l.fixing.kn, ks: (l.firm ?? 1) * l.count * l.fixing.ks, len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap, grip: GRIP, give: l.fixing.give, last: l.fixing.last }); fresh.push(js.length); }
         js.push(l.j);
       }
       // An assembly fixed to the ground rides on it, so the physics library sees no contact between the two: whatever part of it merely
@@ -977,7 +998,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const o of cl.parts) for (const l of o.links) if (l.a === o && l.j) {
       const j = l.j, F = qrot(cl.r, j.F), M = qrot(cl.r, j.Mo); l.Fi = F; l.Mi = M; l.slip = j.slip / j.give;
       for (let k = 0; k < 3; k++) { l.F[k] += ease * (F[k] - l.F[k]); l.M[k] += ease * (M[k] - l.M[k]); }
-      l.tension += ease * (j.tension - l.tension); l.shear += ease * (j.shear - l.shear); l.moment += ease * (j.moment - l.moment); l.util += ease * (j.util - l.util);
+      l.tension += ease * (j.tension - l.tension); l.shear += ease * (j.shear - l.shear); l.moment += ease * (j.moment - l.moment); l.util += ease * (j.util - l.util); if (j.util > (l.peak ?? 0)) l.peak = j.util;
       if (j.gone) gone.push(l);
     }
     if (!cl.anchored) centre(cl);
@@ -1176,7 +1197,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const ubk = obj.axial < 0 ? -obj.axial / Pcr : 0, mid = NS >> 1; obj.overT = ubk >= 1 && settled ? obj.overT + dt : 0;
     if (ubk > maxU || (ubk >= 1 && mode !== 'shear')) { maxU = Math.max(maxU, ubk); maxK = mode === 'shear' || maxU === ubk ? mid : maxK; mode = 'buckling'; sig = -obj.axial / sec.A; cap = Pcr / sec.A; }
     if (ubk > 0.02) for (let k = 0; k < n; k++) if (obj.util[k] < ubk) obj.util[k] = ubk;
-    if (mat.ductile && obj.overT > BUCKLE_HOLD && !obj.buckled) { obj.buckled = obj.yielded = true; events.push({ type: 'buckle', point: memberPoint(obj, mid), label: obj.label, force: -obj.axial, Pcr: obj.Pcr, part: obj }); }
+    if (mat.ductile && obj.overT > BUCKLE_HOLD && !obj.buckled) { obj.buckled = obj.yielded = true; events.push({ type: 'buckle', point: memberPoint(obj, mid), label: obj.label, force: -obj.axial, Pcr: obj.Pcr, part: obj }); note('bent', obj, memberPoint(obj, mid), { how: 'buckled', force: -obj.axial, cap: obj.Pcr }); }
     obj.blow = blow; obj.blowK = clamp(blowK, 1, NS - 1); obj.tearK = tearK; obj.spring = spring * dx / (2 * E);
     // Nothing carries more than it can: a ductile section tops out at its plastic capacity plus a little strain hardening, and the
     // rest of the demand goes into folding it. A brittle one over its strength is already breaking, so the figure stops at U_MAX.
@@ -1186,7 +1207,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     // what stays when the load is gone
     if (mat.ductile && settled) {
       let any = 0; for (let k = 0; k < n; k++) any = Math.max(any, Math.abs(obj.kpz[k]), Math.abs(obj.kpy[k]));
-      if (any > 1e-5) { bend(obj, obj.kpz, obj.kpy); const was = obj.set; obj.set = sagOf(obj); if (!obj.yielded && obj.set > 0.002 && was <= 0.002) { obj.yielded = true; events.push({ type: 'yield', point: memberPoint(obj, maxK), label: obj.label, mat, part: obj }); } }
+      if (any > 1e-5) { bend(obj, obj.kpz, obj.kpy); const was = obj.set; obj.set = sagOf(obj); if (!obj.yielded && obj.set > 0.002 && was <= 0.002) { obj.yielded = true; events.push({ type: 'yield', point: memberPoint(obj, maxK), label: obj.label, mat, part: obj }); note('bent', obj, memberPoint(obj, maxK), { how: 'yielded', force: obj.sigma, cap: obj.cap }); } }
     }
     bend(obj);
     // pressed at its ends, it can straighten no faster than it can lift what presses on it
@@ -1246,6 +1267,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function keep(o: Part): Kept[] {
     return o.links.map((l) => { const left = Math.max(0.05, 1 - l.slip); return { other: mate(l, o), P: linkPoint(l), n: qrot(l.a.wr, l.na), t: qrot(l.a.wr, l.ta), len: l.len, wide: l.wide, count: l.count, from: l.a === o, T: l.Tcap * left, V: l.Vcap * left }; });
   }
+  // The hardware on a part that is about to come apart, and which of its pieces each bit of it is on then.
+  const hardware = (o: Part) => [...(o.fits ?? []), ...o.links.flatMap((l) => (l.a === o ? l.fits ?? [] : []))].map((f) => ({ f, P: add(o.wp, qrot(o.wr, f.p)) }));
+  function rebolt(bits: { f: Fit; P: Vec3 }[], pick: (P: Vec3) => Part | null) { for (const { f, P } of bits) { const p = pick(P); if (p && !(isChunk(p) && p.crumb)) (p.fits ??= []).push({ ...f, p: qrot(qinv(p.wr), sub(P, p.wp)) }); } }
   function rehang(k: Kept, pick: (P: Vec3) => Part | null) {
     const by = new Map<Part, number[]>(); for (let i = 0; i < k.count; i++) { const s = k.count > 1 ? (i / (k.count - 1) - 0.5) * 0.92 * k.len : 0, p = pick(add(k.P, scale(k.t, s))); if (p) { const l = by.get(p); if (l) l.push(s); else by.set(p, [s]); } }
     by.forEach((at, p) => {
@@ -1260,7 +1284,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const home: Vec3 = isChunk(o) ? o.home : [0, 0, 0], t = o.wp, q = o.wr, inv = qinv(q), mid = add(t, qrot(q, o.cm)), lv = speedOf(o), av = spinOf(o), kept = keep(o), rand = rng(o.id * 31 + 7), parts: Part[] = [], owns = new Array<Part | null>(cells.length).fill(null);
     // of a vehicle, whatever its core is in goes on being the vehicle, less what has come off it
     const car = carOf(o), dent: Dent | null = car ? dentOf(car) : isMember(o) ? null : o.dent ?? null, ofPiece = (i: number) => w.kit!.zones[cells[i].piece!].piece, warp = dent && dent.ver ? (p: Vec3) => shiftAt(dent, p) : null;
-    remove(o);
+    const bits = hardware(o); remove(o);
     for (const g of groups(cells, bonds)) {
       let m = 0; const c: Vec3 = [0, 0, 0]; for (const i of g) { const q = cells[i].vol * (cells[i].rho ?? w.rho); m += q; for (let k = 0; k < 3; k++) c[k] += q * cells[i].c[k]; } for (let k = 0; k < 3; k++) c[k] /= m;
       if (m < (rubble > 1.2 * RUBBLE ? 8 : rubble > 0.85 * RUBBLE ? 3.5 : rubble > 0.5 * RUBBLE ? 1 : 0.03)) continue;      // too small to matter among all that lies about already: it is dust and grit from here on
@@ -1277,7 +1301,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       cells.forEach((c, i) => { let far = -Infinity; for (const f of c.s.f) { const a = c.s.v[f[0]], n = cross(sub(c.s.v[f[1]], a), sub(c.s.v[f[2]], c.s.v[f[1]])), l = len(n); if (l > 1e-12) far = Math.max(far, dot(sub(x, a), n) / l); } if (far < d) { d = far; best = i; } });
       return best < 0 ? null : owns[best];
     };
-    for (const k of kept) rehang(k, nearest);
+    for (const k of kept) rehang(k, nearest); rebolt(bits, nearest);
     return parts;
   }
   const surface = (bonds: Bond[]) => { let A = 0; for (const b of bonds) if (!(b.k > 0)) A += 2 * b.A; return A; };
@@ -1303,7 +1327,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     if (R.way === 'dice' && isChunk(o)) { crumble(o, dir, v); return []; }                    // a clump of dice only ever held together by being jammed
     if (cells.length < 2) return []; const first = !isChunk(o), area = bonds.length ? surface(bonds) : 3 * Math.cbrt(cells.length) * cellArea(o), parts = apart(o, w, cells, bonds, blow, Math.min(3, 0.12 * v));
-    events.push({ type: 'smash', point: P, dir, speed: v, label: o.label, mat: o.mat, area, size: r, hard: x, first, parts });
+    events.push({ type: 'smash', point: P, dir, speed: v, label: o.label, mat: o.mat, area, size: r, hard: x, first, parts }); note(paneMat(o.mat) ? 'glass' : 'broke', o, P, { how: 'struck', speed: v, force: x, cap: 1 });
     if (R.way === 'dice') for (const p of [...parts]) { const at = isChunk(p) ? len(sub(p.home, blow.P)) : 9; if (rand() < 0.12 + 0.12 * (x - 1) + 0.9 * Math.exp(-((at / (0.14 + 1.3 * r)) ** 2))) { crumble(p as Chunk, dir, 0.2 * v); parts.splice(parts.indexOf(p), 1); } }      // round the blow, and all over if it was hard enough, it goes to dice at once
     return parts;
   }
@@ -1345,7 +1369,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const ends = old[at].zone.f.map((f, i) => ({ n: faceNormal(old[at].zone, f), p: old[at].zone.v[f[0]], tag: old[at].zone.tag[i] })).filter((e) => e.tag >= CRACK); if (ends.length) for (const z of Array.from(new Set(s.cells.map((c) => c.zone)))) { let q: Solid | null = z; for (const e of ends) if (q) q = cutSolid(q, e.n, dot(e.n, e.p), e.tag); if (q && q !== z) for (const c of s.cells) if (c.zone === z) c.zone = q; }
     const V = s.cells.reduce((a, c) => a + c.vol, 0), rest = old.filter((c) => c.zone !== zone), first = rest.length, no = new Map(rest.map((c, i) => [c, i])), fresh = s.cells.map((c) => ({ ...c, rho: mass / V, mat: key, piece: old[at].piece })), k = (/crush/.test(mat.limit) ? mat.strength / 8 : mat.strength) / JOINT.ft, spot = (p: Vec3) => first + nearestCell(fresh, p), cells = [...rest, ...fresh];
     const bonds = [...bonds0.filter((b) => !(old[b.a].zone === zone && old[b.b].zone === zone)).map((b) => { const ia = old[b.a].zone === zone, ib = old[b.b].zone === zone; return { ...b, a: ia ? spot(b.c) : no.get(old[b.a])!, b: ib ? spot(b.c) : no.get(old[b.b])!, k: dice && (ia || ib) ? 0 : b.k }; }), ...s.bonds.map((b) => ({ ...b, a: b.a + first, b: b.b + first, k: b.k * k, k0: b.k0 * k }))];
-    const whole = !isChunk(o), parts = apart(o, w, cells, bonds, blow, Math.min(3, 0.12 * v)); events.push({ type: 'smash', point: P, dir, speed: v, label: o.label, mat, area: surface(s.bonds), size: r, hard: x, first: whole, parts });
+    const whole = !isChunk(o), parts = apart(o, w, cells, bonds, blow, Math.min(3, 0.12 * v)); events.push({ type: 'smash', point: P, dir, speed: v, label: o.label, mat, area: surface(s.bonds), size: r, hard: x, first: whole, parts }); note(paneMat(mat) ? 'glass' : 'broke', o, P, { how: byLoad ? 'pressed' : 'struck', speed: byLoad ? 0 : v, force: x, cap: 1, mat });
     if (dice) for (const p of [...parts]) if (isChunk(p) && p.cells.every((c) => c.mat === key) && p.cells.length < 6 && rand() < 0.75) { crumble(p, dir, 0.2 * v); parts.splice(parts.indexOf(p), 1); }
     return parts;
   }
@@ -1434,13 +1458,13 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     // each bit goes on with the speed it had already picked up against the rest (not what the load of the last moment would do to it by itself: that load is
     // the floor or the thing leaning on it, and stops the instant it gives way)
     const drift = (g: number[]): [Vec3, Vec3] => { let m = 0; const v: Vec3 = [0, 0, 0], u: Vec3 = [0, 0, 0]; for (const i of g) { const n = 6 * fr.node[i], k = cells[i].vol * cells[i].rho!; m += k; for (let j = 0; j < 3; j++) { v[j] += k * fr.was[n + j]; u[j] += k * fr.was[n + 3 + j]; } } const s = 1 / m, c = Math.min(1, 1.5 / Math.max(1e-6, len(v) * s)), d = Math.min(1, 6 / Math.max(1e-6, len(u) * s)); return [qrot(q, scale(v, s * c)), qrot(q, scale(u, s * d))]; };
-    const first = !isChunk(o), parts = apart(o, w, cells, bonds, null, 0, drift); events.push({ type: 'smash', point: P, dir, speed: 0.3, label: o.label, mat: lib[cells[b0.a].mat!] ?? o.mat, area: 0, size: 0.05, hard: 1, first, parts }); return parts;
+    const first = !isChunk(o), parts = apart(o, w, cells, bonds, null, 0, drift); events.push({ type: 'smash', point: P, dir, speed: 0.3, label: o.label, mat: lib[cells[b0.a].mat!] ?? o.mat, area: 0, size: 0.05, hard: 1, first, parts }); note('broke', o, P, { how: 'racked', mat: lib[cells[b0.a].mat!] ?? o.mat }); return parts;
   }
-  function pop(o: Block | Chunk, cell: number): Part[] { const w = wholeOf(o); if (!w?.kit) return []; const c = (isChunk(o) ? o.cells : w.kit.cells)[cell]; if (!c) return []; blows.set(o, cell); const e = extent(c.s), d = [0, 1, 2].map((k) => e.hi[k] - e.lo[k]), n: Vec3 = [0, 0, 0]; n[d.indexOf(Math.min(...d))] = 1; return smashKit(o, w, add(o.wp, qrot(o.wr, sub(c.c, isChunk(o) ? o.home : [0, 0, 0]))), qrot(o.wr, n), 0.05, 2.2, 0.6); }
+  function pop(o: Block | Chunk, cell: number): Part[] { const w = wholeOf(o); if (!w?.kit) return []; const c = (isChunk(o) ? o.cells : w.kit.cells)[cell]; if (!c) return []; blows.set(o, cell); const e = extent(c.s), d = [0, 1, 2].map((k) => e.hi[k] - e.lo[k]), n: Vec3 = [0, 0, 0]; n[d.indexOf(Math.min(...d))] = 1; byLoad = true; try { return smashKit(o, w, add(o.wp, qrot(o.wr, sub(c.c, isChunk(o) ? o.home : [0, 0, 0]))), qrot(o.wr, n), 0.05, 2.2, 0.6); } finally { byLoad = false; } }
   const brittle = (c: Cell) => { const R = lib[c.mat!] ? ruleOf.get(lib[c.mat!]) : undefined; return !!R && (R.way === 'dice' || R.way === 'glass'); }, glassIn = (o: Part) => { const K = kitOf(o); return !K ? -1 : (isChunk(o) ? o.cells : K.cells).findIndex((c) => brittle(c) && c.vol * c.rho! > 0.25 && !!K.zones[c.piece!] && K.cells.some((q) => q.zone === c.zone)); };
   // More weight on it than it was made to carry: the joints under the load give, most of them at once
   function collapse(o: Block): Part[] {
-    const w = wholeOf(o)!, K = o.kit!, rand = rng(o.id * 17 + 3), bonds = K.bonds.map((b) => (b.fast || rand() < 0.3 ? { ...b } : { ...b, k: 0 })), top = add(o.wp, [0, o.half[1] * 0.6, 0]), parts = apart(o, w, K.cells, bonds, null, 0); events.push({ type: 'smash', point: top, dir: [0, -1, 0], speed: 0.5, label: o.label, mat: o.mat, area: 0.02, size: 0.1, hard: 1, first: true, parts }); return parts;
+    const w = wholeOf(o)!, K = o.kit!, rand = rng(o.id * 17 + 3), bonds = K.bonds.map((b) => (b.fast || rand() < 0.3 ? { ...b } : { ...b, k: 0 })), top = add(o.wp, [0, o.half[1] * 0.6, 0]), parts = apart(o, w, K.cells, bonds, null, 0); events.push({ type: 'smash', point: top, dir: [0, -1, 0], speed: 0.5, label: o.label, mat: o.mat, area: 0.02, size: 0.1, hard: 1, first: true, parts }); note('broke', o, top, { how: 'crushed', force: o.load, cap: (o.kit?.spec.carry ?? 0) * o.k.s }); return parts;
   }
   function crumble(o: Chunk, dir: Vec3, v: number) { events.push({ type: 'crumble', point: [...o.wp], label: o.label, mat: o.mat, cells: o.cells.map((c) => c.s), home: o.home, rot: { ...o.wr }, vel: speedOf(o), spin: spinOf(o), dir, speed: v }); remove(o); }
   // What a small loose piece bears before it is flattened: a hollow one folds long before its material is crushed.
@@ -1457,12 +1481,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       cells = divide(w.bases, seeds, [1, 1, 1]); bonds = bond(cells, (a, b) => ((dot(sub(cells[a].c, c.c), c.ax) > 0) === (dot(sub(cells[b].c, c.c), c.ax) > 0) ? 1 : 0)); void side;
     }
     const P = add(o.wp, qrot(o.wr, sub(c.c, isChunk(o) ? o.home : [0, 0, 0]))), dir = qrot(o.wr, c.ax), area = surface(bonds), parts = apart(o, w, cells, bonds, null, 0);
-    events.push({ type: 'smash', point: P, dir, speed: 0.3, label: o.label, mat: o.mat, area, size: 0.05, hard: 1, first: !isChunk(o), parts }); return parts;
+    events.push({ type: 'smash', point: P, dir, speed: 0.3, label: o.label, mat: o.mat, area, size: 0.05, hard: 1, first: !isChunk(o), parts }); note('broke', o, P, { how: 'bent' }); return parts;
   }
   // A lump squeezed past its strength.
   function crush(o: Block): Part[] {
     const w = wholeOf(o); if (!w) return []; const up = qrot(qinv(o.wr), [0, 1, 0]), P = o.wp, sigma = Math.min(o.sigma, 1.3 * (o.mat.comp ?? o.mat.strength)), cells = divide(w.bases, squashSeeds(w.bases[0], up, rng(o.id)), [1, 1, 1]), parts = apart(o, w, cells, [], { P: [0, 0, 0], n: up, r: Math.min(...o.half), x: 1 }, 0.5);
-    events.push({ type: 'crush', point: P, label: o.label, sigma, mat: o.mat, parts }); return parts;
+    events.push({ type: 'crush', point: P, label: o.label, sigma, mat: o.mat, parts }); note('broke', o, P, { how: 'crushed', force: sigma, cap: o.mat.comp ?? o.mat.strength }); return parts;
   }
 
   // A brittle member breaks across. Loaded slowly past its strength it snaps in two at the worst section; struck, it breaks where it was hit and
@@ -1472,11 +1496,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const xf = clamp(xs[at0], -L / 2 + minPiece, L / 2 - minPiece), where = memberPoint(obj, at0), mode = obj.bang ? 'bending' as Mode : obj.mode, cap = obj.bang ? obj.mat.strength : obj.cap, sigma = Math.min(obj.bang ? obj.bang * obj.mat.strength : obj.sigma, 1.4 * cap), bang = clamp((Math.max(obj.bang, obj.maxUtil) - 1) / 3, 0, 1);
     const cuts = [-L / 2, xf, L / 2]; if (burst) { const lo = xf + L / 2, hi = L / 2 - xf; if (Math.max(lo, hi) >= 2 * minPiece + 0.3) cuts.push(lo > hi ? (xf - L / 2) / 2 : (xf + L / 2) / 2); cuts.sort((a, b) => a - b); }
     const s0 = Math.hypot(obj.tensionAt[0], obj.tensionAt[1]) || 1, pull: [number, number] = [obj.tensionAt[0] / s0, obj.tensionAt[1] / s0], cracks = cuts.map((x): Break => ({ seed: nextId++, at: obj.uo + x + L / 2, pull, bang }));
-    const parts: Member[] = [], kept = keep(obj), t = obj.wp, q = obj.wr, mid = add(t, qrot(q, obj.cm)), lv = speedOf(obj), av = spinOf(obj), at = (f: Float32Array, x: number) => { const k = clamp((x + L / 2) / L * NS, 0, NS), i = Math.min(NS - 1, Math.floor(k)); return f[i] + (f[i + 1] - f[i]) * (k - i); };
+    const parts: Member[] = [], kept = keep(obj), bits = hardware(obj), t = obj.wp, q = obj.wr, mid = add(t, qrot(q, obj.cm)), lv = speedOf(obj), av = spinOf(obj), at = (f: Float32Array, x: number) => { const k = clamp((x + L / 2) / L * NS, 0, NS), i = Math.min(NS - 1, Math.floor(k)); return f[i] + (f[i + 1] - f[i]) * (k - i); };
     remove(obj);
     for (let i = 0; i + 1 < cuts.length; i++) {
       const x0 = cuts[i], x1 = cuts[i + 1], cx = (x0 + x1) / 2, a = at(obj.a, cx), b = at(obj.b, cx), P = add(t, qrot(q, [cx + at(obj.u, cx), at(obj.v, cx), at(obj.w, cx)])), r = qmul(q, turnAt(a, b));
-      const p = addMember(obj.kind, P, r, x1 - x0, null, obj.uo + x0 + L / 2, obj.scale, obj.fullL); p.coats = obj.coats; p.ck = obj.ck; p.stem = obj.lot ?? obj.stem; p.ends = [i ? cracks[i] : obj.ends[0], i + 2 < cuts.length ? cracks[i + 1] : obj.ends[1]];
+      const p = addMember(obj.kind, P, r, x1 - x0, null, obj.uo + x0 + L / 2, obj.scale, obj.fullL); p.coats = obj.coats; p.ck = obj.ck; p.stem = obj.lot ?? obj.stem; p.root = rootOf(obj); p.ends = [i ? cracks[i] : obj.ends[0], i + 2 < cuts.length ? cracks[i + 1] : obj.ends[1]];
       // the bend it had there, in its own stations; and the place of its axis that puts every section where it was
       if (obj.defl > 0.001) {
         for (let k = 0; k <= NS; k++) { const x = cx + p.xs[k]; p.kz[k] = at(obj.kz, x); p.ky[k] = at(obj.ky, x); p.kvz[k] = at(obj.kvz, x); p.kvy[k] = at(obj.kvy, x); p.kpz[k] = at(obj.kpz, x); p.kpy[k] = at(obj.kpy, x); }
@@ -1484,9 +1508,9 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       }
       p.body.setLinvel(xyz(add(lv, cross(av, sub(P, mid)))), true); p.body.setAngvel(xyz(av), true); p.k = { ...obj.k }; p.fire = obj.fire ? { ...obj.fire } : null; parts.push(p);        // as hot and as burnt as what it broke from
     }
-    const inv = qinv(q); for (const k of kept) rehang(k, (X) => { const x = near(obj, ...qrot(inv, sub(X, t))); for (let i = 0; i + 1 < cuts.length; i++) if (x <= cuts[i + 1] || i + 2 === cuts.length) return parts[i]; return null; });
+    const inv = qinv(q); for (const k of kept) rehang(k, (X) => { const x = near(obj, ...qrot(inv, sub(X, t))); for (let i = 0; i + 1 < cuts.length; i++) if (x <= cuts[i + 1] || i + 2 === cuts.length) return parts[i]; return null; }); rebolt(bits, (X) => { const x = near(obj, ...qrot(inv, sub(X, t))); for (let i = 0; i + 1 < cuts.length; i++) if (x <= cuts[i + 1] || i + 2 === cuts.length) return parts[i]; return null; });
     const all: Part[] = [...parts, ...slivers(obj, xf, pull, bang, where, add(lv, cross(av, sub(where, mid))))];
-    events.push({ type: 'fracture', point: where, sigma, cap, mode, label: obj.label, mat: obj.mat, parts }); void deep;
+    events.push({ type: 'fracture', point: where, sigma, cap, mode, label: obj.label, mat: obj.mat, parts }); note('broke', obj, where, { how: bang ? 'struck' : mode, force: sigma, cap }); void deep;
     return all;
   }
   // Timber that lets go in bending throws long splinters off its stretched side.
@@ -1966,6 +1990,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const l of loose) {
       const j = l.j!, lever = j.util - Math.hypot(j.pull, j.push), how = lever > j.pull && lever > j.push ? 'levered off' : j.pull >= j.push ? 'pulled out' : 'sheared off', Mcap = l.Tcap * Math.max(LEVER * l.len, 0.04);
       events.push({ type: 'unlink', point: linkPoint(l), a: l.a.label, b: l.b ? l.b.label : 'the platform', fixing: l.fixing, count: l.count, how, force: how === 'sheared off' ? Math.max(j.shear, l.Vcap) : how === 'pulled out' ? Math.max(j.tension, l.Tcap) : Math.max(j.moment, Mcap), cap: how === 'sheared off' ? l.Vcap : how === 'pulled out' ? l.Tcap : Mcap });
+      { const e = events[events.length - 1] as Extract<SimEvent, { type: 'unlink' }>; note('joint', l.a, e.point, { b: l.b ? rootOf(l.b) : null, link: l.id, how, force: e.force, cap: e.cap, use: Math.max(1, j.util) }); }
       for (const o of [l.a, l.b]) if (o && hitParts.has(o)) resist.set(o, (resist.get(o) ?? 0) + Math.min(l.Tcap, l.Vcap));
       lies(l); unlink(l);
     }
@@ -2031,7 +2056,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
         let through = o.load, pushed = 0; for (const l of o.links) through = Math.max(through, len(l.F)); for (const e of o.ext) pushed += e.F; through = Math.max(through, pushed);        // wind or water pressing on the glass itself
         const rated = o.breaks * o.k.s, u = Math.max(through, hit && hit.F > 3 * rated ? hit.F : 0) / rated; o.maxUtil = Math.min(U_MAX, through / rated);
         o.overT = u >= 1 && settled ? o.overT + DT * Math.min(u * u, 80) : Math.max(0, o.overT - DT / 2);
-        if (o.overT > LINK_HOLD) { o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: Math.max(through, hit?.F ?? 0), cap: o.breaks, part: o }); if (hit) resist.set(o, rated); }
+        if (o.overT > LINK_HOLD) { o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: Math.max(through, hit?.F ?? 0), cap: o.breaks, part: o }); note('glass', o, o.wp, { how: hit ? 'struck' : 'pressed', force: Math.max(through, hit?.F ?? 0), cap: o.breaks }); if (hit) resist.set(o, rated); }
       } else if (o.checked && !o.mat.ductile && settled && sim.time - o.born > 0.3) {
         const over = o.maxUtil >= 1; o.overT = over ? o.overT + DT : 0;
         if (o.overT > LINK_HOLD && Math.max(d[0], d[2]) > 0.08 && o.shape === 'box') crushed.push(o);          // loaded past its crushing strength
@@ -2108,8 +2133,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const o of objects) o.pv = speedOf(o);
     while (acc >= DT - 1e-9 && steps < 6) { yield* tick(); acc -= DT; steps++; }
     if (!steps) return;
-    contacts.length = 0; for (const o of objects) for (const c of o.cs) if (c.other !== -3) contacts.push(c);
-    for (const o of [...objects]) if (o.wp[1] < (landAt ? landAt(o.wp[0], o.wp[2]) : 0) - 8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > (isChunk(o) && rubble > 100 ? (o.mass < 25 && rubble > 350 ? 0.07 : 0.16) : 1) * AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); remove(o); }
+    contacts.length = 0; for (const o of objects) { for (const c of o.cs) if (c.other !== -3) contacts.push(c); if (storm && o.maxUtil > (o.peak ?? 0)) o.peak = o.maxUtil; }
+    for (const o of [...objects]) if (o.wp[1] < (landAt ? landAt(o.wp[0], o.wp[2]) : 0) - 8 || o.wp[0] * o.wp[0] + o.wp[2] * o.wp[2] > (isChunk(o) && rubble > 100 ? (o.mass < 25 && rubble > 350 ? 0.07 : 0.16) : 1) * AWAY * AWAY) { events.push({ type: 'lost', label: o.label }); note('gone', o, o.wp, { how: 'carried off' }); remove(o); }
     flush();
   }
 
@@ -2132,13 +2157,13 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (on) for (const l of links) quiet(l);
   }
   function shatter(o: Part, why = 'force') {
-    const g = glassIn(o); if (g >= 0) { pop(o as Block | Chunk, g); flush(); return; } if (isMember(o) || isChunk(o) || o.broken || !o.breaks) return; o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: why === 'heat' ? 0 : o.load, cap: o.breaks, part: o }); }
-  function burn(o: Part) { events.push({ type: 'burnt', point: [...o.wp], label: o.label }); remove(o); }
+    const g = glassIn(o); if (g >= 0) { pop(o as Block | Chunk, g); flush(); return; } if (isMember(o) || isChunk(o) || o.broken || !o.breaks) return; o.broken = true; events.push({ type: 'shatter', point: [...o.wp], label: o.label, force: why === 'heat' ? 0 : o.load, cap: o.breaks, part: o }); note('glass', o, o.wp, { how: why }); }
+  function burn(o: Part) { events.push({ type: 'burnt', point: [...o.wp], label: o.label }); note('burnt', o, o.wp, { how: 'burnt' }); remove(o); }
   let storm: Hazard | null = null;
   const sim: Sim = {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
-    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; }, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
+    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; if (h) { began = sim.time; faults.length = 0; noted.clear(); for (const l of links) l.peak = 0; for (const o of objects) o.peak = 0; } }, faults, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
     addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), linkPoint, groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; }, coarse: false, get pace() { return DT; },
     free() { world.free(); },
   };
