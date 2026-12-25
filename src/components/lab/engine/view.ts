@@ -39,7 +39,7 @@ import { createTwins } from './twins';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { findSpot, planOf, setDown } from './plot';
 import { createCalm, createDisplacer } from './calm';
-import { createLamps } from './lamps';
+import { createLamps, tubes } from './lamps';
 import { createRig } from './rig';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
@@ -1300,9 +1300,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     } return Float32Array.from(out);
   }
   function stirred() { let s = sim.objects.length; for (const o of sim.objects) { if (o.ghost || Math.max(o.half[0], o.half[1], o.half[2]) < 0.2) continue; s = (s * 31 + o.id * 7 + Math.round(o.wp[0] * 14) * 3 + Math.round(o.wp[1] * 14) * 5 + Math.round(o.wp[2] * 14) * 11) % 2147483647; } return s; }
-  let used = 1;                                              // how far the eye has opened to the dark of a room
+  let used = 1; const NONE = new Float32Array(0);            // how far the eye has opened to the dark of a room
   function seeRooms(dt: number) {
-    const at = sun.target.position; light.work(stirred(), shades, [sun.position.x - at.x, sun.position.y - at.y, sun.position.z - at.z], performance.now() / 1000, quality === 'max');
+    const at = sun.target.position; light.work(stirred() + (light.lamps > 0 ? 0.5 : 0), shades, [sun.position.x - at.x, sun.position.y - at.y, sun.position.z - at.z], performance.now() / 1000, quality === 'max', () => (light.lamps > 0 ? tubes(sim) : NONE));
     const e = camera.matrixWorld.elements, [v, here] = light.meter([camera.position.x, camera.position.y, camera.position.z], [-e[8], -e[9], -e[10]], [e[4], e[5], e[6]], 0.72 * Math.tan(camera.fov * Math.PI / 360)); used += (Math.min(quality === 'max' ? 6 : 8, Math.pow(v, -0.3 - (quality === 'max' ? 0.56 : 0.78) * Math.min(1, Math.max(0, (0.95 - here) / 0.3)))) - used) * Math.min(1, dt * 2.6);
   }
 
@@ -1354,7 +1354,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   let marked = 1; const lamps = createLamps(THREE, scene, kits, () => quality === 'max');
   // the lamps of what has been built come on as it gets dark; in the lab they always glow
-  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred); if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
+  function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred); light.lamps = Math.PI * night; if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
     const k = a ? 0.8 / stage!.exposure : 1; if (k !== marked) { marked = k; (frameBox.material as THREE.LineBasicMaterial).color.set(0x2563eb).multiplyScalar(k); (arrows.material as THREE.MeshBasicMaterial).color.set(0xb5179e).multiplyScalar(k); } }
   function settleIn() { const h = stage!.place ? lieOf : null; sim.setLand(h); debris.setLand(h); }
   async function go(id: string | null): Promise<boolean> {

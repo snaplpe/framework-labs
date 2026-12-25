@@ -600,7 +600,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   // car: this piece is the rest of a vehicle; warp: it has been bent out of the shape its cells have
   // Rails, boards, panes: what fills its box to within a twentieth is a box as far as anything that touches it goes, and boxes are found out about ten times as fast.
-  const boxy = (q: Cell, h: Vec3) => q.vol > 0.95 * 8 * h[0] * h[1] * h[2];
+  // (with few about they keep their eased edges: on square ends a broken frame would go on standing under a load that ought to bring it down)
+  const boxy = (q: Cell, h: Vec3) => grade >= 2 && q.vol > 0.95 * 8 * h[0] * h[1] * h[2];
   function addChunk(from: Whole, cells: Cell[], bonds: Bond[], pos: Vec3, quat: Quat, car: Car | null = null, warp: ((p: Vec3) => Vec3) | null = null, off = false): Chunk {
     let V = 0; const c: Vec3 = [0, 0, 0], lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity], J = [0, 0, 0, 0, 0, 0, 0, 0, 0];
     const rho = (q: Cell) => q.rho ?? from.rho; let mass = 0;
