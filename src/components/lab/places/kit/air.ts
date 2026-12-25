@@ -184,12 +184,12 @@ const SKY = `
 
 // The northern lights: curtains a hundred kilometres up, their folds drifting, their rays flickering, green below and violet where they thin out. Followed step by step along every line of sight, onto a strip like that of the clouds.
 const AURORA = `
-  varying vec2 vUv; ${NOISE} ${STRIP} uniform float uT, uSteps;
+  varying vec2 vUv; ${NOISE} ${STRIP} uniform float uT, uSteps, uNew, uTurn;
   float fold(vec2 p) { vec2 w = vec2(vnoise(p * 0.50 + uT * 0.021), vnoise(p * 0.50 + 7.3 - uT * 0.017)) - 0.5, v = vec2(vnoise(p * 1.7 - uT * 0.045), vnoise(p * 1.7 + 3.1 + uT * 0.038)) - 0.5; vec2 q = p + 2.6 * w + 0.62 * v; return sin(q.y * 1.35 + 1.2 * sin(q.x * 0.40 + 0.6)); }
-  void main() { float a = (vUv.x - 0.5) * 6.2831853, e = upOf(vUv.y); vec3 d = vec3(cos(e) * cos(a), sin(e), cos(e) * sin(a)), s = vec3(0.0); float jit = hash12(gl_FragCoord.xy + fract(uT) * 60.0);
+  void main() { float a = (vUv.x - 0.5) * 6.2831853, e = upOf(vUv.y); vec3 d = vec3(cos(e) * cos(a), sin(e), cos(e) * sin(a)), s = vec3(0.0); float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(uTurn, 64.0), vec2(0.06711056, 0.00583715))));
     for (float i = 0.0; i < uSteps; i++) { float f = (i + jit) / uSteps, h = 1.0 + 1.35 * f; vec2 p = d.xz * (h / (d.y + 0.10)) * 1.15; float b = fold(p), wide = 0.045 + 0.10 * f, c = exp(-b * b / (wide * wide * 2.0)); if (c < 0.01) continue; float ray = 0.35 + 0.65 * smoothstep(0.25, 0.80, vnoise(vec2(p.x * 7.0 + uT * 0.35, p.y * 7.0)) * 0.6 + vnoise(vec2(p.x * 19.0 - uT * 0.6, p.y * 19.0)) * 0.4), gate = smoothstep(0.30, 0.62, vnoise(p * 0.33 + vec2(uT * 0.012, 4.0))), v = smoothstep(0.0, 0.05, f) * exp(-f * (2.6 + 2.2 * (1.0 - ray)));
       vec3 k = mix(vec3(0.08, 1.0, 0.36), vec3(0.40, 0.15, 0.85), smoothstep(0.18, 0.72, f)); k += vec3(0.75, 0.10, 0.38) * smoothstep(0.10, 0.0, f) * 0.55; s += k * c * ray * gate * v; }
-    gl_FragColor = vec4(s * (5.2 / uSteps) * smoothstep(0.01, 0.16, d.y), 1.0); }`;
+    gl_FragColor = vec4(s * (7.4 / uSteps) * smoothstep(0.01, 0.16, d.y), uNew); }`;      // each picture is laid thinly over the last: the grain of the few steps is gone, and the lights drift slowly enough for it not to show
 
 const QUAD = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const DOME = 'varying vec3 vDir; void main() { vec4 v = inverse(projectionMatrix) * vec4(position.xy, 1.0, 1.0); vDir = transpose(mat3(viewMatrix)) * (v.xyz / v.w); gl_Position = vec4(position.xy, 1.0, 1.0); }';
@@ -259,7 +259,7 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
   let max = o.max, quick = target(1024, 160), fine: THREE_NS.WebGLRenderTarget[] = [], cur = 0, job: { rt: THREE_NS.WebGLRenderTarget; k: number; n: number; at: THREE_NS.Vector3 } | null = null, since = 0, blend = 1, blendFor = 1, fresh = 0;
   const TX = 256, TY = 64, sizeFine = () => (max ? [7168, 896] : [3584, 448]) as [number, number];
   function strips() { fine.forEach((t) => t.dispose()); const [w, h] = sizeFine(); fine = [target(w, h), target(w, h)]; job = null; } strips();
-  let lights: THREE_NS.WebGLRenderTarget | null = null; const auroraMat = mat(AURORA, { uT: U.uTime, uSteps: { value: 30 } });
+  let lights: THREE_NS.WebGLRenderTarget | null = null; const auroraMat = mat(AURORA, { uT: U.uTime, uSteps: { value: 30 }, uNew: { value: 1 }, uTurn: { value: 0 } }); auroraMat.transparent = true; let kept = false, turnNo = 0;
   const drift = v3(), trueKey = v3(0, 1, 0), pxShade = new Uint8Array(4); let shaded = 1, asking = false, askAt = 0;
 
   function aim(m: THREE_NS.ShaderMaterial, at: THREE_NS.Vector3) { const u = m.uniforms; u.uDrift.value.copy(at); u.uKey.value.copy(m === marchMat ? trueKey : key); u.uKeyE.value.setRGB(keyE[0], keyE[1], keyE[2]); }
@@ -312,7 +312,7 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
       U.uCloudP.value.y = 0.5 + (drift.x) / 25.6; U.uCloudP.value.z = 0.5 + (drift.z) / 25.6;
       let changed = false; if (dirty) { dirty = false; settle(); drawQuick(); if (was.distanceTo(sunV) > 0.004) leap = restless = true; changed = was.distanceTo(sunV) > 0.004 || moved; if (changed) was.copy(sunV); moved = false; }
       if (fresh > 0) fresh = Math.max(1e-3, fresh - dt); since += dt; if (!job && (fresh > 0 ? fresh <= 0.002 : since > 14 && blend >= 1)) begin(); if (job) piece(max ? 2 : 1);
-      { const k = (state.aurora ?? 0) * smooth(-0.045, -0.16, sunV.y); W.uAurora.value = k * 0.85 / exposure; if (k > 0.003) { const [w, h] = max ? [2048, 384] : [1024, 224]; if (!lights || lights.width !== w) { lights?.dispose(); lights = target(w, h); W.tAurora.value = lights.texture; } auroraMat.uniforms.uSteps.value = max ? 44 : 26; pass(auroraMat, lights); } }
+      { const k = (state.aurora ?? 0) * smooth(-0.045, -0.16, sunV.y); W.uAurora.value = k * 0.85 / exposure; if (k > 0.003) { const [w, h] = max ? [2048, 384] : [1280, 256]; if (!lights || lights.width !== w) { lights?.dispose(); lights = target(w, h); W.tAurora.value = lights.texture; kept = false; } auroraMat.uniforms.uSteps.value = max ? 44 : 26; for (let i = kept ? 1 : 12; i > 0; i--) { auroraMat.uniforms.uNew.value = kept ? 0.1 : 1 / (13 - i); auroraMat.uniforms.uTurn.value = turnNo++; pass(auroraMat, lights); } kept = true; } else kept = false; }
       if (blend < 1) { blend = Math.min(1, blend + dt / blendFor); W.uMix.value = blend * blend * (3 - 2 * blend); }
       askAt -= dt; if (!asking && askAt <= 0) { askAt = 0.3; asking = true; const q = (v: number) => Math.floor((((v % 1) + 1) % 1) * 512) % 512; renderer.readRenderTargetPixelsAsync(shadeRT, q(U.uCloudP.value.y - 8 / 25600), q(U.uCloudP.value.z), 1, 1, pxShade).then(() => { asking = false; const v = mixf(1, pxShade[0] / 255, U.uCloudP.value.w); shaded += (v - shaded) * 0.4; }, () => { asking = false; askAt = 9; }); free2(); }
       return changed;

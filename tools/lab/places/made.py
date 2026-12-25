@@ -400,7 +400,7 @@ def columns(seed):
                 if k==2: hh=H*r.uniform(0.93,0.99)
                 n=max(2,int(hh/3.2)) if L.Q else 1; ys=np.linspace(0,hh,n+1); pr=[(0,-1.5)]+[(R*0.985,-1.5)]; q0=R*0.985
                 for j,y in enumerate(ys[1:]): q1=R*(0.965+0.045*r.random()); pr+=[(q0,y-0.05),(q0-0.045,y-0.02),(q1-0.045,y+0.005),(q1,y+0.03)] if (L.Q and j<n-1) else [(q0,y)]; q0=q1
-                pr+=[(0,hh+r.uniform(-0.06,0.10))]; m=lathe(pr,6,20).rot('y',30+r.normal(0,2.5)).rot('z',r.normal(0,0.35)).rot('x',r.normal(0,0.35)).move(x+r.normal(0,0.02),0,z+r.normal(0,0.03)); ms.append(m.tex(0.55,0,(r.random()*3,r.random()*3)))
+                pr+=[(0,hh+r.uniform(-0.06,0.10))]; m=lathe(pr,6,20).rot('y',30+r.normal(0,2.5)).rot('z',r.normal(0,0.35)).rot('x',r.normal(0,0.35)).move(x+r.normal(0,0.02),0,z+r.normal(0,0.03)); ms.append(m.tex(0.55,0,(r.random()*3,0.4*(8*len(ms)+r.uniform(0.9,3.8)))))       # which column it is can be read from how far its surface has been moved: the joints across it are drawn by that
         b.add('basalt',*ms); return b
     return f
 def basaltblock(seed):
