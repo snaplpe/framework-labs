@@ -1177,7 +1177,19 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const ZERO3: Vec3 = [0, 0, 0];
   // ---------- the hidden hill: type "apple" ----------
   const meadow = createMeadow(THREE, { scene, renderer, sun, hemi, floor, floorY: -PLATFORM.thick, centre: [-5, 0] });
-  let alive = true; settle();
+  let alive = true; settle(); overlook();
+  // The opening view: the whole house from its porch side, with the loaded plank beyond it, in the part of the window that the panels leave free. In a narrow window
+  // the house has it to itself.
+  function overlook() {
+    const W = canvas.clientWidth, H = canvas.clientHeight; if (W < 50 || H < 50) return; const side = W > 600 ? 316 : 0, foot = W > 600 ? 104 : 0, near = sim.objects.filter((o) => o.lot !== undefined || (W - side > 700 && Math.hypot(o.wp[0], o.wp[2]) < 1.6)); if (!near.length) return;
+    const pts: THREE.Vector3[] = []; for (const o of near) for (let c = 0; c < 8; c++) pts.push(new THREE.Vector3((c & 1 ? 1 : -1) * o.half[0] + o.off[0], (c & 2 ? 1 : -1) * o.half[1] + o.off[1], (c & 4 ? 1 : -1) * o.half[2] + o.off[2]).applyQuaternion(qa.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w)).add(vb.set(o.wp[0], o.wp[1], o.wp[2])));
+    const a = -35 * Math.PI / 180, e = 15 * Math.PI / 180, from = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), right = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), up = new THREE.Vector3().crossVectors(from, right), at = new THREE.Vector3(-7, 1, 0), k = Math.tan(camera.fov * Math.PI / 360); let d = 24;
+    const x0 = -0.95, x1 = 0.97 - 2 * side / W, y0 = -0.97 + 2 * foot / H, y1 = 0.9; for (let i = 0; i < 24; i++) {
+      let l = 9, r = -9, b = 9, t = -9; for (const p of pts) { va.copy(p).sub(at); const z = d - va.dot(from), x = va.dot(right) / (z * k * camera.aspect), y = va.dot(up) / (z * k); l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y); }
+      d = Math.min(controls.maxDistance - 1, d * Math.pow(Math.max((r - l) / (x1 - x0), (t - b) / (y1 - y0)), 0.7)); at.addScaledVector(right, 0.7 * ((l + r) / 2 - (x0 + x1) / 2) * k * camera.aspect * d).addScaledVector(up, 0.7 * ((b + t) / 2 - (y0 + y1) / 2) * k * d);
+    }
+    controls.target.copy(at); camera.position.copy(at).addScaledVector(from, d); controls.update();
+  }
   let typed = '';
   const toMeadow = () => {
     // grass grows everywhere except under what stands on the ground
