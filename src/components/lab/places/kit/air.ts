@@ -163,7 +163,7 @@ const SKY = `
   void main() {
     vec3 d = normalize(vDir); vec3 L = clearSky(d);
     // stars and the Milky Way, dimmed by the air low down
-    vec3 T = through(0.0, max(d.y, 0.0)); if (d.y > -0.02 && uNight > 0.001) { vec3 s = uStars * d; vec3 m = texture(tNight, vec2(atan(s.y, s.x) * 0.15915494 + 0.5, asin(clamp(s.z, -1.0, 1.0)) * 0.31830989 + 0.5)).rgb; L += m * m * T * uNight; }
+    vec3 T = through(0.0, max(d.y, 0.0)); if (d.y > -0.02 && uNight > 0.001) { vec3 s = uStars * d; vec3 m = texture(tNight, vec2(atan(s.y, s.x) * 0.15915494 + 0.5, asin(clamp(s.z, -1.0, 1.0)) * 0.31830989 + 0.5)).rgb; m *= m; m = mix(vec3(dot(m, vec3(0.3333))), m, 0.5) * vec3(0.92, 0.97, 1.12); L += m * T * uNight; }
     if (uDisc > 0.0) {
       float c = dot(d, uMoonDir); if (c > 0.9999 && uMoonE.g > 0.0) { vec3 x = normalize(cross(vec3(0.0, 1.0, 0.0), uMoonDir)), y = cross(uMoonDir, x); vec2 q = vec2(dot(d, x), dot(d, y)) / 0.0078; float r = dot(q, q); if (r < 1.0) { vec3 nn = normalize(x * q.x + y * q.y - uMoonDir * sqrt(1.0 - r)); float lit = smoothstep(-0.08, 0.35, dot(nn, uSunDir)); vec3 a = texture(tMoon, vec2(0.5 + asin(q.x) * 0.3183 * 0.98, 0.5 + asin(q.y) * 0.3183)).rgb; L += a * a * T * (0.015 + lit) * uMoonE * smoothstep(1.0, 0.94, r); } }
       float k = 1.0 - dot(d, uSunDir), e = 1.0 - k / 1.15e-5; if (e > 0.0) L += uSunE * T * min(smoothstep(0.0, 0.10, e) * (0.4 + 0.6 * sqrt(max(e, 0.0))) * 900.0, 260.0); L += uSunE * T * (0.010 / (1.0 + k * 26000.0) * 6.0 + 0.0012 / (1.0 + k * 900.0));
@@ -298,14 +298,14 @@ export function createAir(THREE: T3, renderer: THREE_NS.WebGLRenderer, spec: Air
     update(dt, eye) {
       U.uTime.value += dt; const w = state.wind, sp = w[2], l = Math.hypot(w[0], w[1]) || 1; if (!blown1) { const q = U.uWind.value as THREE_NS.Vector4; q.x = w[0] / l; q.y = w[1] / l; q.z += (sp - q.z) * Math.min(1, dt * 0.8); } drift.x -= w[0] / l * (3 + sp * 1.1) * dt * 1e-3; drift.z -= w[1] / l * (3 + sp * 1.1) * dt * 1e-3; U.uEye.value.copy(eye); W.uDrift.value.copy(drift);
       U.uCloudP.value.y = 0.5 + (drift.x) / 25.6; U.uCloudP.value.z = 0.5 + (drift.z) / 25.6;
-      let changed = false; if (dirty) { dirty = false; settle(); drawQuick(); leap = leap || was.distanceTo(sunV) > 0.004; changed = was.distanceTo(sunV) > 0.004 || moved; if (changed) was.copy(sunV); moved = false; }
+      let changed = false; if (dirty) { dirty = false; settle(); drawQuick(); if (was.distanceTo(sunV) > 0.004) leap = restless = true; changed = was.distanceTo(sunV) > 0.004 || moved; if (changed) was.copy(sunV); moved = false; }
       if (fresh > 0) fresh = Math.max(1e-3, fresh - dt); since += dt; if (!job && (fresh > 0 ? fresh <= 0.002 : since > 14 && blend >= 1)) begin(); if (job) piece(max ? 2 : 1);
       if (blend < 1) { blend = Math.min(1, blend + dt / blendFor); W.uMix.value = blend * blend * (3 - 2 * blend); }
       askAt -= dt; if (!asking && askAt <= 0) { askAt = 0.3; asking = true; const q = (v: number) => Math.floor((((v % 1) + 1) % 1) * 512) % 512; renderer.readRenderTargetPixelsAsync(shadeRT, q(U.uCloudP.value.y - 8 / 25600), q(U.uCloudP.value.z), 1, 1, pxShade).then(() => { asking = false; const v = mixf(1, pxShade[0] / 255, U.uCloudP.value.w); shaded += (v - shaded) * 0.4; }, () => { asking = false; askAt = 9; }); free2(); }
       return changed;
     },
     light(cube) { if (!cube) return; U.uRound.value = cube.texture; cubeMat.uniforms.tCube.value = cube.texture; pass(cubeMat, small); if (!lit) { renderer.readRenderTargetPixels(small, 0, 0, 48, 8, got); harmonics(got); } else if (!reading) { reading = true; renderer.readRenderTargetPixelsAsync(small, 0, 0, 48, 8, got).then(() => { reading = false; harmonics(got); }, () => { reading = false; }); free2(); } },
-    finish() { if (dirty) { dirty = false; settle(); leap = true; } fresh = 0; begin(); piece(1e6); blend = 1; W.uMix.value = 1; W.tOld.value = W.tNew.value; W.uOldAt.value.copy(W.uNewAt.value); },
+    finish() { if (dirty) { dirty = false; settle(); leap = true; restless = true; } fresh = 0; begin(); piece(1e6); blend = 1; W.uMix.value = 1; W.tOld.value = W.tNew.value; W.uOldAt.value.copy(W.uNewAt.value); },
     storm(s) {
       const { m, sky } = s; W.uStorm.value = s.domed ? 0 : m; W.uStormCol.value.setRGB(sky[0], sky[1], sky[2]); if (m <= 0 && !dimmed) return; dimmed = m > 0; const k = s.sun + s.flash * 1.6, q = 1 - 0.72 * m + s.flash * 0.7;
       U.uSunCol.value.setRGB(keyCol.r * k, keyCol.g * k, keyCol.b * k); const g = [sky[0], sky[1], sky[2]].map((v) => v * 0.55 * m); for (let i = 0; i < 9; i++) { U.uSh.value[i].copy(clearSh[i]).multiplyScalar(q); } U.uSh.value[0].add(v3(g[0], g[1], g[2])); U.uSh.value[1].add(v3(g[0], g[1], g[2]).multiplyScalar(0.35));

@@ -3,12 +3,14 @@ import type { PlaceKind } from './stage';
 export interface PlaceCard { id: string; name: string; line: string; tries: string[] }      // tries: what there is to do there
 export const PLACES: PlaceCard[] = [{ id: 'hill', name: 'The hill', line: 'Open grassland above old farmland', tries: ['Move the pointer through the grass: it parts.'] },
   { id: 'beach', name: 'The beach', line: 'A quiet bay with palms, surf and a reef', tries: ['Draw in the sand.', 'Turn the waves up.'] },
-  { id: 'alps', name: 'The mountains', line: 'Deep snow above an alpine valley', tries: ['Draw in the snow.', 'Turn the snowfall up.'] }];
+  { id: 'alps', name: 'The mountains', line: 'Deep snow above an alpine valley', tries: ['Draw in the snow.', 'Turn the snowfall up.'] },
+  { id: 'canyon', name: 'The red desert', line: 'Buttes, sage and a stone arch', tries: ['Draw in the sand.', 'Turn the wind up.'] }];
 export async function loadPlace(id: string): Promise<PlaceKind> {
   switch (id) {
     case 'hill': return (await import('./hill')).default;
     case 'beach': return (await import('./beach')).default;
     case 'alps': return (await import('./alps')).default;
+    case 'canyon': return (await import('./canyon')).default;
     default: throw new Error(`no place called ${id}`);
   }
 }

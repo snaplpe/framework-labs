@@ -70,7 +70,7 @@ export interface LabOptions {
 // Low and Max are the same lab: the same parts, forces and breaks. They differ in the models, the textures, the light and how many crumbs and drops there are.
 export type Detail = 'low' | 'max';
 /** Where the lab stands: null on its slab, else one of the places; the time of day there; and what else can be changed. */
-export interface Whereabouts { id: string | null; busy: string | null; hour: number; knobs: Knob[] }
+export interface Whereabouts { id: string | null; busy: string | null; hour: number; knobs: Knob[]; acts: { id: string; label: string }[] }
 // A part resized from its gear button: length in metres, and how much its height and width are stretched (loads: length, height, width).
 export interface Custom { L?: number; scale?: [number, number, number] }
 export interface Lab {
@@ -90,7 +90,7 @@ export interface Lab {
   unpaint(): boolean;                    // take back the last stroke
   swatch(map: string, stuff: Stuff, coat: Coat | null): Promise<string>;   // a picture of a finish on that surface
   go(id: string | null): Promise<boolean>;      // to a place, or back to the slab; everything that has been built comes along
-  setHour(h: number): void; turnKnob(id: string, v: number): void;
+  setHour(h: number): void; turnKnob(id: string, v: number): void; actHere(id: string): void;      // the hour, what can be changed, and what can be set going
   detail: Detail;
   setDetail(d: Detail): void;
   reset(): void;                         // back to how the scene stood before the last simulation
@@ -1184,7 +1184,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // ---------- simulated disasters ----------
   const ZERO3: Vec3 = [0, 0, 0];
   // ---------- somewhere else ----------
-  stage = createStage({ THREE, scene, camera, renderer, sun, hemi, hide: [floor], base: '/places', load: loadPlace, max: quality === 'max', dome: effects.dome });
+  stage = createStage({ THREE, scene, camera, renderer, sun, hemi, hide: [floor], base: '/places', load: loadPlace, max: quality === 'max', dome: effects.dome, blocked: (x, z) => sim.stands(x, z) });
   let alive = true; settle(); overlook();
   // The opening view: the whole house from its porch side, with the loaded plank beyond it, in the part of the window that the panels leave free. In a narrow window
   // the house has it to itself.
@@ -1199,7 +1199,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     controls.target.copy(at); camera.position.copy(at).addScaledVector(from, d); controls.update();
   }
   let typed = '';
-  const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [] });
+  const tell = (busy: string | null = null) => opts.onPlace?.({ id: stage!.id, busy, hour: stage!.air?.state.hour ?? 12, knobs: stage!.place?.knobs.map((k) => ({ ...k })) ?? [], acts: stage!.place?.acts ?? [] });
   async function go(id: string | null): Promise<boolean> {
     if (id === stage!.id && !stage!.busy) return true; tell(id ?? 'lab');
     try {
@@ -1332,7 +1332,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     brush: (b, again) => { const was = !!brush; brush = b; if (b && again && coated?.stuff === again) for (const [o, id] of coated.list) if (sim.objects.includes(o)) paintPart(o, id, b.coats[again] ?? null); if (!b) { coated = null; over = null; press = null; canvas.style.cursor = ''; if (was) opts.onAim?.(null); } },
     unpaint: () => { coated = null; const s = strokes.pop(); if (!s) return false; for (const { o, coats } of s) if (sim.objects.includes(o)) repaint(o, coats); return true; },
     swatch: (map, stuff, coat) => swatches.ask(map, stuff, coat),
-    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); },
+    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); }, actHere: (id) => { stage!.act(id); tell(); },
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { restore(saved); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },

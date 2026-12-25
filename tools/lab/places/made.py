@@ -220,8 +220,52 @@ def signpost():
     b=Bag(); b.add('steel',cyl(0.030,2.75,n=24,bevel=0.004).move(0,1.0,0)); 
     for i,(y,a,w) in enumerate(((2.16,20,0.62),(1.96,-155,0.58),(1.76,28,0.50))): o=[(0,-0.075),(w,-0.075),(w+0.075,0),(w,0.075),(0,0.075)]; g=plate(o,0.006,bevel=0.0015,axis='z').move(0.02,0,0.034); b.add('yellow',g.move(0,y,0).rot('y',a)); b.add('char',*[box((q,0.020,0.0012),0.0002,1).move(0.10+q/2,y+dy,0.0382).rot('y',a) for q,dy in ((w*0.62,0.026),(w*0.45,-0.026))])
     b.add('steel',ball(0.034,20).move(0,2.38,0)); return b
+# ---------- the desert
+FIN.update(zinc=S('galv',0xb9b4aa,1.15,0.6,0.7),rust=S('ironcast',0x9a5a38,1.25,0.25,0.25),greywood=S('timber',0x9d9184,1.25,0.2,gain=0.75),straw=S('timber',0xcaa873,1.2,0.15,gain=0.9),bone=S('render',0xf0e4cc,0.9,0.35),water=dict(map=None,tint=[0.035,0.05,0.05],rough=0.04,gloss=1.0,metal=0,thru=0))
+def windpump():
+    """a farm wind pump: its tower, the head and the tail vane; the wheel is a thing of its own, for it turns"""
+    b=Bag(); H=8.6; leg=lambda sx,sz,y: (sx*(1.05-0.90*y/H),y,sz*(1.05-0.90*y/H)); lv=[0.0,1.9,3.7,5.4,7.0,H]
+    for sx in (-1,1):
+        for sz in (-1,1): b.add('zinc',tube([leg(sx,sz,y) for y in (-0.3,H)],0.034,8))
+    for y in lv[1:-1]:
+        c=[leg(sx,sz,y) for sx,sz in ((-1,-1),(1,-1),(1,1),(-1,1))]; b.add('zinc',*[tube([c[k],c[(k+1)%4]],0.018,6) for k in range(4)])
+    for y0,y1 in zip(lv,lv[1:]):
+        for (ax,az),(bx,bz) in (((-1,-1),(1,-1)),((1,-1),(1,1)),((1,1),(-1,1)),((-1,1),(-1,-1))): b.add('rust',tube([leg(ax,az,y0+0.05),leg(bx,bz,y1)],0.007,5),tube([leg(bx,bz,y0+0.05),leg(ax,az,y1)],0.007,5))
+    b.add('greywood',box((0.95,0.04,0.95),0.006,1).move(0,H-0.75,0)); b.add('zinc',*[cyl(0.012,0.34,n=8,along='x').move(leg(1,1,y)[0]-0.0,y,leg(1,1,y)[2]+0.03) for y in np.arange(0.5,H-0.9,0.33)]); b.add('rust',cyl(0.016,H-0.2,n=10).move(0,H/2-0.3,0),lathe([(0,-0.22),(0.15,-0.20),(0.17,-0.05),(0.17,0.16),(0.12,0.26),(0,0.28)],24).move(0,H+0.24,0),cyl(0.045,0.62,n=16,along='z').move(0,H+0.28,0.26))
+    b.add('zinc',tube([(0,H+0.28,-0.15),(0,H+0.30,-2.1)],0.022,8),tube([(0,H+0.14,-0.15),(0,H+0.30,-1.5)],0.012,6),plate([(-0.02,-1.35),(0.34,-1.55),(0.42,-2.75),(-0.34,-2.75),(-0.26,-1.55)],0.004,bevel=0.0008,axis='x').rot('z',90).move(0,H+0.28,0) if False else merge(box((0.006,0.30,0.55),0.001,1).move(0,H+0.30,-1.75),box((0.006,0.62,0.72),0.001,1).move(0,H+0.30,-2.38))); b.add('plain_red',box((0.0075,0.13,0.70),0.001,1).move(0,H+0.30,-2.38)); return b
+def pumpwheel():
+    b=Bag(); R1,R0=1.28,0.42; n=18
+    for k in range(n):
+        a=2*math.pi*k/n; m=seg(7,3); P=np.array([[(( -0.5+q)*(0.13+0.19*u),R0+(R1-R0)*u,0.035*math.sin((q-0.5)*2.6)*(0.4+0.6*u)+(q-0.5)*0.16) for q in np.linspace(0,1,m+1)] for u in np.linspace(0,1,seg(5,2)+1)]); g=grid(P); b.add('zinc',two(fix(g)).rot('z',-math.degrees(a)))
+    for r in (0.52,1.10): b.add('zinc',tube([(r*math.cos(a),r*math.sin(a),0.0) for a in np.linspace(0,2*math.pi,seg(60,24)+1)[:-1]],0.010,6,closed=True))
+    b.add('rust',*[tube([(0.06*math.cos(a),0.06*math.sin(a),z),(1.10*math.cos(a),1.10*math.sin(a),0.0)],0.008,6) for a in np.linspace(0,2*math.pi,7)[:-1] for z in (-0.09,0.09)],cyl(0.075,0.26,n=20,along='z',bevel=0.01)); return b
+def tank():
+    b=Bag(); R,H=1.55,0.68; pr=[(R,0.0)]+[(R+0.012*math.sin(y*46),y) for y in np.linspace(0.03,H-0.05,seg(40,10))]+[(R+0.018,H-0.02),(R+0.018,H),(R-0.018,H),(R-0.018,H-0.03),(R-0.02,0.05),(0,0.05)]; b.add('zinc',lathe(pr,72)); b.add('water',lathe([(R-0.02,H-0.10),(0,H-0.10)][::-1],48) if False else up(grid(np.array([[(q*(R-0.02)*math.cos(a),H-0.11,q*(R-0.02)*math.sin(a)) for a in np.linspace(0,2*math.pi,49)] for q in (0.0,1.0)])))); b.add('rust',tube(smooth([(0,0.2,-2.1),(0,1.05,-2.1),(0,1.05,-1.35),(0,0.90,-1.35)],0.08,6),0.022,10)); return b
+def wirefence():
+    b=Bag(); r=np.random.default_rng(14); lean=r.normal(0,3,2); P=[(0.012*math.sin(y*4),y,0.018*math.sin(y*2.3)) for y in np.linspace(-0.3,1.28,seg(12,5))]; b.add('greywood',tube(P,0.052,seg(14,8)).rot('z',lean[0]).rot('x',lean[1])); 
+    for y in (0.42,0.76,1.10):
+        t=np.linspace(0,1,seg(24,8)); b.add('rust',tube([(3.4*x,y-0.10*4*x*(1-x)*(0.5+0.5*y),0.05) for x in t],0.0026,5)); b.add('rust',*[tube([(3.4*x-0.012,y-0.10*4*x*(1-x)*(0.5+0.5*y)-0.022,0.05-0.012),(3.4*x+0.012,y-0.10*4*x*(1-x)*(0.5+0.5*y)+0.022,0.05+0.012)],0.0016,4) for x in np.linspace(0.04,0.96,20 if L.Q else 6)])
+    return b
+def cartwheel():
+    b=Bag(); R=0.58; pr=[(-0.028,-0.024),(0.028,-0.024),(0.028,0.024),(-0.028,0.024)]; a=np.linspace(0,2*math.pi,seg(72,24)+1)[:-1]
+    ring=lambda q,w,h: lathe([(q-h,-w),(q+h,-w),(q+h,w),(q-h,w),(q-h,-w)],seg(72,24)).rot('x',90); b.add('greywood',ring(R,0.026,0.032)); b.add('rust',ring(R+0.036,0.028,0.004)); b.add('greywood',*[tube([(0.07*math.cos(q),0.07*math.sin(q),0),(R*math.cos(q),R*math.sin(q),0)],0.017,10) for q in np.linspace(0,2*math.pi,13)[:-1]],lathe([(0,-0.13),(0.05,-0.13),(0.075,-0.06),(0.085,0),(0.075,0.06),(0.05,0.13),(0,0.13)],28).rot('x',90)); b.add('rust',*[ring(0.066,0.012,0.012).move(0,0,z) for z in (-0.085,0.085)]); return b
+def skull():
+    """a cow's skull, bleached by the sun"""
+    from skimage.measure import marching_cubes
+    h=0.0055 if L.Q else 0.016; ax=lambda a,b_: np.arange(a,b_,h); X,Y,Z=np.meshgrid(ax(-0.17,0.17),ax(-0.10,0.14),ax(-0.30,0.27),indexing='ij'); el=lambda c,r,p=2.0: ((np.abs(X-c[0])/r[0])**p+(np.abs(Y-c[1])/r[1])**p+(np.abs(Z-c[2])/r[2])**p)**(1/p)-1; X0=np.abs(X); es=lambda c,r: (((X0-c[0])/r[0])**2+((Y-c[1])/r[1])**2+((Z-c[2])/r[2])**2)**0.5-1; sm=lambda a,b_,k: (lambda q: b_+(a-b_)*q-k*q*(1-q))(np.clip(0.5+0.5*(b_-a)/k,0,1))
+    d=el((0,0.035,-0.16),(0.105,0.080,0.110)); d=sm(d,el((0,0.022,0.02),(0.070,0.058,0.20)),0.35); d=sm(d,el((0,0.0,0.20),(0.052,0.036,0.075)),0.3); d=sm(d,es((0.105,0.045,-0.10),(0.038,0.040,0.060)),0.3); d=np.maximum(d,-(es((0.098,0.050,-0.085),(0.034,0.036,0.040)))*0.9); d=np.maximum(d,-(es((0.022,0.034,0.225),(0.017,0.022,0.060)))*0.9); d=np.maximum(d,-(el((0,-0.075,0.05),(0.045,0.055,0.24)))*0.8); d=d+0.05*noise(np.stack([X,Y,Z],-1),26,3,2)
+    v,f,_,_=marching_cubes(d.astype(np.float32),0,spacing=(h,h,h)); v=v+np.array([-0.17,-0.10,-0.30]); a,b1,c=v[f[:,0]],v[f[:,1]],v[f[:,2]]; f=f if np.einsum('ij,ij->i',a,np.cross(b1,c)).sum()>0 else f[:,::-1]; b=Bag(); b.add('bone',shade(v,f,70))
+    for s in (-1,1): P=smooth([(s*0.09,0.075,-0.215),(s*0.19,0.090,-0.235),(s*0.29,0.135,-0.215),(s*0.335,0.225,-0.165),(s*0.330,0.300,-0.120)],0.09,8); n=len(P); b.add('greywood',merge(*[tube([P[i],P[i+1]],0.030*(1-0.88*(i/(n-1))**1.3)+0.002,12,round_end=True) for i in range(n-1)]))
+    return b
+def tumbleweed():
+    b=Bag(); r=np.random.default_rng(23); n=150 if L.Q else 46; tw=[]
+    for k in range(n):
+        d=PR.unit(r.normal(0,1,3)); e=PR.unit(np.cross(d,r.normal(0,1,3))); R0,R1=r.uniform(0.02,0.16),r.uniform(0.40,0.50); t=np.linspace(0,1,seg(9,4)); w=r.uniform(0.9,1.9); P=[tuple((R0+(R1-R0)*q**0.7)*(d*math.cos(w*q)+e*math.sin(w*q))) for q in t]; tw.append(tube(P,0.0042,5 if L.Q else 3,cap=False))
+        if L.Q:
+            for j in range(2): i=int(r.integers(4,8)); p=np.array(P[i]); g=PR.unit(np.cross(p,r.normal(0,1,3)))*r.uniform(0.07,0.14); tw.append(tube([tuple(p),tuple(p*0.99+g*0.6),tuple(p*0.97+g)],0.0026,4,cap=False))
+    b.add('straw',*tw); return b
 FIN['fieldstone']=S('granite_broken',0xa39d90,1.1,0.25); FIN['fieldstone2']=S('sandstone_broken',0xb0a288,1.1,0.25)
 FIN['star']=S('leather',0xe0632a,1.1,0.4)
-ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench,woodpile=woodpile,snowman=snowman,sled=sled,skis=skis,lantern=lantern,hut=hut(True),cabin=hut(False),signpost=signpost)
+ALL=dict(parasol=parasol,lounger=lounger,towel=towel,surfboard=surfboard,boat=boat,jetty=jetty,starfish=starfish,drywall=drywall(5),drywall2=drywall(6),railfence=railfence,fieldgate=fieldgate,oldbench=oldbench,woodpile=woodpile,snowman=snowman,sled=sled,skis=skis,lantern=lantern,hut=hut(True),cabin=hut(False),signpost=signpost,windpump=windpump,pumpwheel=pumpwheel,tank=tank,wirefence=wirefence,cartwheel=cartwheel,skull=skull,tumbleweed=tumbleweed)
 if __name__=='__main__':
     for n in sys.argv[1:] or list(ALL): put(n,ALL[n])

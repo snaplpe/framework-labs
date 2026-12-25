@@ -1,0 +1,55 @@
+# The red desert: a plain of sand and sage with buttes standing on it, a dry river, a ledge of rock and a stone arch.      python3 tools/lab/places/canyon.py [fast]
+import sys, os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import numpy as np, cv2, gc, land as L
+rng=np.random.default_rng(5); S=L.smooth; s=(0.5736,-0.8192); T=(0.8192,0.5736); FAST='fast' in sys.argv; W=lambda q,t: (q*s[0]+t*T[0],q*s[1]+t*T[1])
+ARCH=(58.0,-47.0); LEDGE=[(-88,-30),(-70,-43),(-52,-50),(-33,-60),(-12,-72)]
+WASH=L.curve([W(q,t) for q,t in ((420,-900),(330,-620),(250,-400),(265,-230),(195,-110),(150,0),(175,110),(240,210),(225,360),(300,520),(420,800))],1.0)
+ROAD=L.curve([(-150,64),(-95,44),(-58,34),(-26,23.5),(4,19.5),(30,17),(58,4),(84,-22),(120,-66),(170,-118),(260,-190),(420,-300),(700,-520),(1000,-800)],1.0)
+DOMES=[(ARCH[0]+2,ARCH[1]-1,27,15,4.6,-0.85)]+[(*W(q,t),a,b,h,r) for q,t,a,b,h,r in ((128,96,22,15,4.0,0.3),(205,-150,46,26,9,0.7),(330,60,60,34,13,1.2),(410,-300,80,40,17,0.2),(300,330,64,42,15,2.0),(520,170,95,50,24,0.9),(620,-90,110,60,30,1.9),(-150,60,50,30,9,0.5),(-260,-120,80,44,17,1.4),(-210,210,60,40,12,2.6),(-60,-170,34,20,5.5,0.4),(-20,190,40,24,7,1.1))]
+def terrain(n,cell,x0,X,Z,near=False):
+    f=lambda fr,o,sd,k=0: L.fbm(n,cell,fr,o,seed=sd,kind=k,x0=x0,z0=x0); q=X*s[0]+Z*s[1]; t=X*T[0]+Z*T[1]; r=np.hypot(X,Z)
+    y=f(1/60,3,21)*1.3*S(18,70,r)+f(1/420,4,22)*7*S(90,420,r)-0.012*np.clip(q-40,0,1500)-0.004*np.clip(q-1540,0,6000)+0.006*np.maximum(0,-q-300)+f(1/2600,3,23)*26*S(900,2600,r)
+    d=L.along(WASH,n,cell) if cell<=2.5 else None
+    if d is not None: w=15+5*f(1/70,2,24); y=y-3.1*np.exp(-(np.abs(d)/w)**5)*(0.85+0.3*f(1/26,2,25))-0.5*np.exp(-((d-w*0.5)/(w*0.25))**2)
+    rock=np.zeros_like(y); e=f(1/11,4,26)*0.20+f(1/34,3,27)*0.34; wx,wz=f(1/48,3,36)*17,f(1/48,3,37)*17
+    for cx,cz,a,b,h,rot in DOMES:                             # bare rock that the wind has rounded, in steps where its beds come out
+        c_,s_=np.cos(rot),np.sin(rot); g_=min(1,a/40); u=((X-cx+wx*g_)*c_-(Z-cz+wz*g_)*s_)/a; v=((X-cx+wx*g_)*s_+(Z-cz+wz*g_)*c_)/b; k=1-(u*u+v*v)*(1+e*0) + e*0.9; m=np.clip(k,0,1); g=h*(1-(1-m)**1.8); st=h/max(2,round(h/1.5)); g=g+0.55*(st*0.5/np.pi)*np.sin(2*np.pi*g/st)*(m>0); y=np.where(m>0,np.maximum(y,y*0.8+g),y); rock=np.maximum(rock,S(0.0,0.10,k))
+    if cell<=2.5:                                            # the ledge on the left: a step in the land, the rock face to the front
+        C=L.curve(LEDGE,1.0); dl=L.along(C,n,cell); i=np.argmin(np.hypot(X[...,None]-C[::12,0],Z[...,None]-C[::12,1]),-1) if n<=1100 else None; g=np.gradient(C[::12],axis=0); nx,nz=g[i,1],-g[i,0]; l=np.hypot(nx,nz)+1e-6; side=((X-C[::12][i,0])*nx+(Z-C[::12][i,1])*nz)/l; ti=i/(len(C[::12])-1); end=S(0,0.16,ti)*S(1,0.80,ti); side=side+f(1/9,3,28)*2.2+f(1/30,2,29)*3
+        up=5.4*(0.62*S(-0.8,1.0,side)+0.38*S(2.5,4.4,side))*S(95,20,side)*end*(0.85+0.3*f(1/40,2,30)); fall=S(100,55,dl); y=y+up*fall; rock=np.maximum(rock,S(-2.5,-0.5,side)*S(30,8,side)*end*fall)
+    return y,rock,d
+# ---------- the plain and its buttes, 20 km across
+F=4097 if not FAST else 2049; cf=20480/(F-1); af=((np.arange(F)-(F-1)/2)*cf).astype(np.float32); Xf,Zf=np.meshgrid(af,af); xf=-10240.0; NF=lambda f,o,sd,k=0: L.fbm(F,cf,f,o,seed=sd,kind=k,x0=xf,z0=xf); HF,rockf,_=terrain(F,cf,xf,Xf,Zf); HF=HF.astype(np.float32)
+B=[(2050,-560,150,250,300,0.2),(2060,-318,26,30,215,0),(2400,640,165,235,312,0.5),(2390,408,24,28,228,0),(3350,80,235,215,292,0.1),(6300,-2700,1900,900,420,0.15),(6900,2700,1700,1000,385,-0.2),(9300,300,4300,800,330,0.0),(2750,1720,30,26,240,0),(2790,1800,21,20,200,0),(2830,1866,17,17,158,0),(900,1720,430,640,262,0.3),(4300,-1500,420,300,335,0.8),(4700,1350,300,420,300,0.4),(-2500,500,700,820,330,0.2),(-2100,-1900,520,430,285,0.9),(-3800,-700,1500,900,350,0.1),(-2300,2400,800,500,300,0.5),(500,-3300,900,700,340,0.3),(300,3900,900,900,320,0.7),(-6500,1500,3000,1200,400,0.2),(1400,-5200,1500,900,380,0.4)]
+n1,n2,n3,n4,n5=NF(1/260,4,31),NF(1/75,3,32),NF(1/27,3,33,1),NF(1/52,4,34,1),NF(1/900,3,35); cap=np.zeros_like(HF); G_=np.zeros_like(HF)
+for q,t,a,b,H,rot in B:
+    cx,cz=W(q,t); R=max(a,b)*1.25+0.46*H/0.55+120; i0,i1=np.searchsorted(af,[cx-R,cx+R]); j0,j1=np.searchsorted(af,[cz-R,cz+R]); sl=(slice(j0,j1),slice(i0,i1))
+    if i1-i0<2 or j1-j0<2: continue
+    x,z=Xf[sl]-cx,Zf[sl]-cz; c_,s_=np.cos(rot),np.sin(rot); u=np.abs(x*c_-z*s_)/a; v=np.abs(x*s_+z*c_)/b; m=min(a,b); d=(1-(u**2.6+v**2.6)**(1/2.6))*m*(1 if m>60 else 1.0)+n5[sl]*(0.42*m if m>300 else 0)+n1[sl]*0.42*min(m,300)+n2[sl]*0.20*min(m,170)-np.maximum(0,n4[sl])*(16 if m>60 else 2)+n3[sl]*(4.5 if m>60 else 2.0)
+    hb=H*(0.42+0.05*n5[sl]); w2=8+5*n2[sl]; inside=hb+(H-hb)*(0.50*S(-1,5,d)+0.40*S(w2,w2+6,d)+0.10*S(w2+14,w2+24,d))+S(20,160,d)*7*n1[sl]; talus=hb*np.clip(1+d/(hb/0.58),0,1)**1.18; talus=talus-S(0.02,0.5,talus/hb)*(np.maximum(0,n4[sl]+0.1)*13+n3[sl]*2.0); g=np.where(d>-0.5,inside,talus); G_[sl]=np.maximum(G_[sl],g); cap[sl]=np.maximum(cap[sl],S(-0.02,0.02,g/H-0.44)*S(0,3,d+2))
+HF=HF+G_; del G_
+if not FAST: HF0=HF.copy(); HF,wear=L.rain(HF,cf,900000,seed=3,inertia=0.10,cap=3,dep=0.3,ero=0.25,life=60,rad=2); HF=np.where(cap>0.05,HF0*0.8+HF*0.2,HF).astype(np.float32); del HF0,wear
+gy,gx=np.gradient(HF,cf); slf=np.hypot(gx,gy); r=np.hypot(Xf,Zf); bush=S(0.10,0.45,NF(1/16,2,41)+0.35*NF(1/200,3,42))*S(0.35,0.15,slf); pale=S(0.05,0.5,NF(1/420,4,43)); dark=S(0.0,0.5,NF(1/260,4,44))
+sand=np.array([0.47,0.225,0.115],np.float32)*(1+0.16*NF(1/900,3,45))[...,None]; col=sand*(1-0.30*pale[...,None])+np.array([0.60,0.36,0.215],np.float32)*0.30*pale[...,None]; col=col*(1-0.26*dark[...,None]); talus=S(0.18,0.42,slf); col=col*(1-talus[...,None])+np.array([0.335,0.125,0.065],np.float32)*(1+0.25*n2+0.2*n3)[...,None]*talus[...,None]; col=col*(1-0.62*bush[...,None])+np.array([0.135,0.135,0.082],np.float32)*0.62*bush[...,None]; col=np.clip(col,0.01,1).astype(np.float32)
+# ---------- near: the kilometre and the hundred metres
+def lay(n,cell,x0,fine=0):
+    ax=(x0+np.arange(n)*cell).astype(np.float32); X,Z=np.meshgrid(ax,ax); y,rock,d=terrain(n,cell,x0,X,Z); f=S(0,16,L.pad_distance(X,Z)); m=((ax-xf)/cf).astype(np.float32); mx,my=np.meshgrid(m,m); k=S(820,980,np.maximum(np.abs(X),np.abs(Z))); y=y*(1-k)+cv2.remap(HF,mx,my,cv2.INTER_CUBIC)*k; return y*f,rock*S(0,6,L.pad_distance(X,Z)),d,X,Z
+Mm=1024; cm=2.0; hm,rockm,dm,Xm,Zm=lay(Mm,cm,-1023.0); Nn=1024; cn=0.25; hn,rockn,dnw,Xn,Zn=lay(Nn,cn,-128+cn/2); pn=L.pad_distance(Xn,Zn)
+nf=lambda fr,o,sd,k=0: L.fbm(Nn,cn,fr,o,seed=sd,kind=k,x0=-128+cn/2,z0=-128+cn/2); hn+=(0.10*nf(1/9,4,51)+0.028*nf(1/2.2,3,52))*S(1,8,pn)*(1-rockn)+rockn*(0.16*nf(1/3.2,4,53,1)+0.10*nf(1/7,3,54)); rn=L.along(ROAD,Nn,cn); rm=L.along(ROAD,Mm,cm)
+ruts=lambda d: -0.045*(np.exp(-((np.abs(d)-0.82)/0.24)**4))+0.022*np.exp(-((np.abs(d)-1.32)/0.25)**2)+0.03*np.exp(-(d/0.35)**2); hn+=ruts(rn)*S(1,4,pn)
+def shares(n,cell,x0,X,Z,hh,rock,d,road):
+    f=lambda fr,o,sd,k=0: L.fbm(n,cell,fr,o,seed=sd,kind=k,x0=x0,z0=x0); gy,gx=np.gradient(hh,cell); sl=np.hypot(gx,gy); rk=np.clip(np.maximum(rock,S(0.62,0.95,sl)),0,1); bed=S(1.0,0.75,np.abs(d)/(15+5*f(1/70,2,24)))*(1-rk); stones=S(0.02,0.42,f(1/14,4,61)+0.25*S(0.10,0.3,sl))*0.85*(1-rk)*(1-bed); pan=S(0.18,0.5,f(1/46,3,62))*(1-stones)*(1-rk)*(1-bed); tr=np.exp(-(road/1.75)**6)*(1-rk); stones=stones*(1-tr*0.8); pan=np.maximum(pan*(1-tr),0.55*tr*(1-stones)*(1-bed)); return np.stack([stones,pan,rk,bed],-1)
+s0=shares(Nn,cn,-128+cn/2,Xn,Zn,hn,rockn,dnw,rn); s1=shares(Mm,cm,-1023.0,Xm,Zm,hm,rockm,dm,rm); Tn=2048; k_=L.fbm(Tn,1.0,1/23,4,seed=71); k2=L.fbm(Tn,1.0,1/160,3,seed=72); tint=np.stack([1+0.07*k_+0.08*k2,1+0.07*k_+0.02*k2,1+0.07*k_-0.05*k2],-1)
+# ---------- what grows and lies there
+put=lambda P,lo,hi: np.column_stack([np.asarray(P,float).reshape(-1,2),rng.uniform(0,6.2832,len(P)),rng.uniform(lo,hi,len(P))]); pad=lambda P: L.pad_distance(P[:,0],P[:,1]); at=lambda P,m,n,c: m[np.clip(((P[:,1]/(n*c)+0.5)*n).astype(int),0,n-1),np.clip(((P[:,0]/(n*c)+0.5)*n).astype(int),0,n-1)]
+free=np.clip(1-s1[...,2]*1.0-s1[...,3]*0.8,0,1)*S(2.0,5.0,rm); fm=lambda fr,o,sd: L.fbm(Mm,cm,fr,o,seed=sd,x0=-1023.0,z0=-1023.0); den=S(-0.25,0.45,fm(1/36,3,81)+0.3*fm(1/11,2,82)); wet=np.exp(-((np.abs(dm)-21)/9)**2)
+hero=np.array([[33.0,-24.0,0.4,1.05],[-33.5,-17.5,2.0,0.95],[41,-6,1.1,0.8],[-40,12,3.0,1.0],[38,30,4.2,0.9],[-22,36,5.1,0.85],[20,-37,2.6,0.75],[72,-24,0.9,1.1],[86,8,3.3,1.0],[-14,-52,1.9,0.9]]); J=L.strew(rng,free*(0.05*den+0.5*wet+0.12*s1[...,2])*(np.hypot(Xm,Zm)>48),2048,900,8); J=J[pad(J)>22]; Jn=J[np.max(np.abs(J),1)<150]; Jf=J[np.max(np.abs(J),1)>=150]
+c0=slice(Mm//2-100,Mm//2+100); G=L.strew(rng,np.clip(free*den*1.2,0,1)[c0,c0]*(np.hypot(Xm,Zm)<195)[c0,c0],400,2600,1.7); g0=np.max(np.abs(G),1)>126; G=G[(pad(G)>2.6)&(g0|(at(G,rn,1024,0.25)>1.9))]; G2=L.strew(rng,free*den*(np.hypot(Xm,Zm)>=190),2048,14000,4.2); D=rng.uniform(-75,75,(2400,2)); D=D[(pad(D)>2.2)&(at(D,rn,1024,0.25)>1.7)&(at(D,rockn,1024,0.25)<0.4)&(at(D,nf(1/9,3,83),1024,0.25)>-0.10)][:900]
+R1=rng.uniform(-105,105,(260,2)); R1=R1[(pad(R1)>8)&(at(R1,rn,1024,0.25)>3.2)]; prob=0.10+0.9*at(R1,cv2.GaussianBlur(rockn.astype(np.float32),(0,0),14),1024,0.25); R1=R1[rng.random(len(R1))<prob*1.3][:46]; R2=rng.uniform(-60,60,(1500,2)); R2=R2[(pad(R2)>1.2)&(at(R2,rn,1024,0.25)>1.0)&(at(R2,s0[...,0]+s0[...,2]*0.6,1024,0.25)>0.35)][:420]; st=lambda P,k,b: np.column_stack([P,rng.uniform(0,6.28,len(P)),rng.gamma(k,b,len(P))+0.12])
+FS=np.array([W(q,t) for q,t in ((330,40),(520,140),(620,-90),(410,-300),(300,330),(205,-150))]); R3=np.vstack([c+rng.normal(0,34,(9,2)) for c in FS])
+things=dict(juniper=np.vstack([hero,put(Jn,0.65,1.15)]),juniperfar=put(Jf,0.7,1.25),sage=put(G,0.55,1.15),sagefar=put(G2,0.8,1.6),dry=put(D,0.7,1.5),rock=st(R1,2.0,0.34),rockfar=np.column_stack([R3,rng.uniform(0,6.28,len(R3)),rng.uniform(1.2,3.6,len(R3))]),stones=st(R2,2.2,0.55))
+k_=(F-1)//1024; HFs=HF[::k_,::k_].copy(); cols=cv2.resize(col[:-1,:-1],(1024,1024),interpolation=cv2.INTER_AREA); sh=cv2.resize(HF[:-1,:-1],(1024,1024),interpolation=cv2.INTER_AREA); Hv=HF
+for k_ in 'Xf Zf rockf gx gy slf r bush pale dark sand talus n1 n2 n3 n4 n5 cap'.split(): globals().pop(k_,None)
+gc.collect(); d=f'{L.PUB}/canyon'; os.makedirs(d,exist_ok=True); ix=L.put_things(f'{d}/things.bin.gz',things); eyes=[(x,y,z) for x in (-34,0,34) for z in (-30,0,30) for y in (2,16)]; fi=L.put_far(d,Hv,cf,0.00075,60,eyes,col,lift=6,q=84,reach=1200)
+info=L.put_place('canyon',(hn,256),(hm,2048),s0,s1,tint,['redsand','redstones','redcracks','slickrock','drysand'],fi,sh,20480,extra=dict(things=ix),colours=[[0.47,0.225,0.115],[0.40,0.185,0.10],[0.50,0.265,0.150],[0.54,0.265,0.150],[0.56,0.335,0.200]],relief=[1.0,1.2,1.0,1.4,1.0]); print(fi,{k:len(v) for k,v in things.items()})
+Hs=L.shade(HFs,20.0,az=100,el=24)[:1024,:1024]; cv2.imwrite('/home/claude/shots/a_canyon.jpg',np.hstack([cv2.resize((np.clip(cols*Hs[...,None]*2.2,0,1)**(1/2.2)*255)[...,::-1].astype(np.uint8),(1000,1000),interpolation=cv2.INTER_AREA),cv2.resize((np.dstack([L.shade(hm,cm,az=100,el=30)]*3)*255).astype(np.uint8),(1000,1000))]))

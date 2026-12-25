@@ -100,6 +100,26 @@ ALL=dict(
     ledge=lambda: scan('ledge','coast_land_rocks_03',(22000,4000,500),sink=0.16,res='2k',size=2048),
     driftlog=lambda: scan('driftlog','dead_tree_trunk_02',(9000,1600,220),sink=0.16,sat=0.5,gain=1.45,tint=(1.0,0.98,0.95)),
     driftwood=lambda: scan('driftwood','dry_branches_medium_01',(3500,700,120),sink=0.12,sat=0.45,gain=1.35),
+    # the desert
+    redrock1=lambda: scan('redrock1','namaqualand_boulder_04',(9000,1600,220),sink=0.10,res='2k',size=2048),
+    redrock2=lambda: scan('redrock2','namaqualand_boulder_06',(9000,1600,220),sink=0.10,res='2k',size=2048),
+    redrock3=lambda: scan('redrock3','namaqualand_boulder_02',(11000,2000,300),sink=0.08,res='2k',size=2048,whole=True),
+    redrock4=lambda: scan('redrock4','namaqualand_boulder_03',(9000,1600,220),sink=0.08,res='2k',size=2048),
+    redcliff1=lambda: scan('redcliff1','namaqualand_cliff_01',(18000,3200,450),sink=0.05,res='2k',size=2048,whole=True),
+    redcliff2=lambda: scan('redcliff2','namaqualand_cliff_02',(18000,3200,450),sink=0.05,res='2k',size=2048,whole=True),
+    redstones=lambda: scan('redstones','namaqualand_stones_01',(1600,300,70),sink=0.12),
+    redrubble=lambda: scan('redrubble','namaqualand_rocks_01',(3500,600,110),sink=0.12),
+    drybush=lambda: scan('drybush','wild_rooibos_bush',(9000,2600,700),sink=0.02,cut=True),
+    darkbush=lambda: scan('darkbush','searsia_burchellii',(12000,3400,900),sink=0.02,cut=True),
+    # the woods
+    stump1=lambda: scan('stump1','tree_stump_01',(9000,1600,240),sink=0.06,res='2k',size=2048,whole=True),
+    stump2=lambda: scan('stump2','tree_stump_02',(8000,1500,220),sink=0.06,res='2k',size=2048,whole=True),
+    fallentree=lambda: scan('fallentree','dead_tree_trunk',(10000,1800,260),sink=0.14,res='2k',size=2048,whole=True),
+    roots=lambda: scan('roots','root_cluster_01',(12000,2200,320),sink=0.08,res='2k',size=2048,whole=True),
+    ferns=lambda: scan('ferns','fern_02',(4200,1300,380),sink=0.02,cut=True),
+    # lava
+    lavarock1=lambda: scan('lavarock1','rock_07',(8000,1400,200),sink=0.12,res='2k',size=2048,sat=0.35,gain=0.62),
+    lavarock2=lambda: scan('lavarock2','rock_09',(8000,1400,200),sink=0.10,res='2k',size=2048,sat=0.30,gain=0.62),
 )
 if __name__=='__main__':
     for n in sys.argv[1:] or list(ALL): ALL[n]()

@@ -126,7 +126,7 @@ export default function Lab() {
   const [pins, setPins] = useState(true);
   const [detail, setDetail] = useState<Detail>('max');                   // which models and light: the physics is the same in both
   const [library, setLibrary] = useState<'Custom' | 'Prebuilt' | 'Location'>('Custom');
-  const [where, setWhere] = useState<Whereabouts>({ id: null, busy: null, hour: 12, knobs: [] });      // where the lab stands
+  const [where, setWhere] = useState<Whereabouts>({ id: null, busy: null, hour: 12, knobs: [], acts: [] });      // where the lab stands
   const [group, setGroup] = useState('All');
   const [query, setQuery] = useState('');
   const [dock, setDock] = useState<number | null>(null);                 // width of the parts panel in px; null = a quarter of the window

@@ -10,11 +10,13 @@ import type { Land } from './kit/land';
 type T3 = typeof THREE_NS;
 type V3 = [number, number, number];
 /** What a place is built with. */
-export interface Ground { THREE: T3; renderer: THREE_NS.WebGLRenderer; camera: THREE_NS.PerspectiveCamera; near: THREE_NS.Group; back: THREE_NS.Scene; air: Air; trace: Trace; cast: Cast; max: boolean; dir: string; base: string; lens: Vista['lens']; still: () => boolean }
+export interface Ground { THREE: T3; renderer: THREE_NS.WebGLRenderer; camera: THREE_NS.PerspectiveCamera; near: THREE_NS.Group; back: THREE_NS.Scene; air: Air; trace: Trace; cast: Cast; max: boolean; dir: string; base: string; lens: Vista['lens']; still: () => boolean; blocked(x: number, z: number): boolean }      // blocked: does something the visitor has built stand there?
+
 export interface Knob { id: string; label: string; min: number; max: number; step: number; value: number; show?(v: number): string }
 export interface Place {
   land: Land;
   knobs: Knob[]; turn(id: string, v: number): void;          // what the visitor can change besides the time of day
+  acts?: { id: string; label: string }[]; act?(id: string): void;      // what can be set going with a button
   casts: boolean;                                            // it has things further off that throw shadows (trees, rocks)
   update(dt: number, eye: THREE_NS.Vector3): void;
   point?(p: V3 | null, v: [number, number], down: boolean): void;      // where on the ground the pointer is, and how fast it goes
@@ -23,14 +25,14 @@ export interface Place {
 }
 export interface PlaceKind { air: AirSpec; hour: number; soft: [number, number, number]; marks?: [number, number]; open?: number; snow?: number; view: { turn: number; up: number; fill: number }; build(g: Ground): Promise<Place> }      // soft: how deep the ground gives, how fast marks fill in again (m/s), how fast grass stands up again; snow: how much of it lies on whatever stands in the open; open: how far the eye opens here against elsewhere (dark ground wants more light than pale sand); marks: the middle of the stretch of ground that keeps marks; view: from where the house is first seen, and how much of the picture it takes
 export interface Vista { back: THREE_NS.Scene; eye(camera: THREE_NS.PerspectiveCamera): THREE_NS.PerspectiveCamera; veil: THREE_NS.ShaderMaterial; lens: { color: THREE_NS.Texture | null; depth: THREE_NS.Texture | null; resolve: (() => void) | null } }      // lens: the picture as far as it has got, for water to look through
-export interface StageEnv { THREE: T3; scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; renderer: THREE_NS.WebGLRenderer; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; hide: THREE_NS.Object3D[]; base: string; load(id: string): Promise<PlaceKind>; max: boolean; dome?: THREE_NS.Object3D }      // dome: the sky of a storm, which has to be behind the hills
+export interface StageEnv { THREE: T3; scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; renderer: THREE_NS.WebGLRenderer; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; hide: THREE_NS.Object3D[]; base: string; load(id: string): Promise<PlaceKind>; max: boolean; blocked?(x: number, z: number): boolean; dome?: THREE_NS.Object3D }      // dome: the sky of a storm, which has to be behind the hills
 export interface Stage {
   readonly id: string | null; readonly on: boolean; readonly busy: boolean; readonly vista: Vista | null; readonly place: Place | null; readonly kind: PlaceKind | null; readonly air: Air | null;
   go(id: string | null): Promise<boolean>;
   light: { sun: number; hemi: number; env: number };         // how bright the lab's own lights are to be, before a disaster dims them
   exposure: number;                                         // how far the eye has opened
   update(dt: number, stirred: boolean): void;               // before the picture is drawn
-  hour(h: number): void; turn(id: string, v: number): void; detail(max: boolean): void;
+  hour(h: number): void; turn(id: string, v: number): void; act(id: string): void; detail(max: boolean): void;
   mood(m: number, sunLeft: number, sky: V3, far: number, flash: number, domed: boolean, wind: V3 | null, vortex: { x: number; z: number; rc: number } | null): void;      // a disaster takes the light away and brings weather of its own
   point(at: THREE_NS.Vector2 | null, down: boolean, dt: number): void;      // where the pointer is on the picture
   settle(): void; dispose(): void;
@@ -85,7 +87,7 @@ export function createStage(env: StageEnv): Stage {
     try {
       const k = await env.load(to); if (turn !== asked) return false; leave(); LAB.env = scene.environmentIntensity; const c = sun.shadow.camera; was = { pos: sun.position.clone(), at: sun.target.position.clone(), col: sun.color.clone(), cam: [c.left, c.right, c.top, c.bottom, c.near, c.far], env: scene.environment, hide: env.hide.map((h) => h.visible), near: camera.near, far: camera.far, bias: [sun.shadow.bias, sun.shadow.normalBias, sun.shadow.radius] };
       const a = createAir(THREE, renderer, k.air, k.hour, { max, base: `${env.base}/sky` }), t = createTrace(THREE, renderer, { scene, cast, max, deep: k.soft[0], heal: k.soft[1], spring: k.soft[2], centre: k.marks }), n2 = new THREE.Group(), b2 = new THREE.Scene(); a.uniforms.uRound.value = shown.texture; key.copy(a.key);
-      const p = await k.build({ THREE, renderer, camera, near: n2, back: b2, air: a, trace: t, cast, max, dir: `${env.base}/${to}`, base: env.base, lens: vista.lens, still: () => turn !== asked }); if (turn !== asked) { p.dispose(); a.dispose(); t.dispose(); was = null; return false; }
+      const p = await k.build({ THREE, renderer, camera, near: n2, back: b2, air: a, trace: t, cast, max, dir: `${env.base}/${to}`, base: env.base, lens: vista.lens, still: () => turn !== asked, blocked: (x, z) => env.blocked?.(x, z) ?? false }); if (turn !== asked) { p.dispose(); a.dispose(); t.dispose(); was = null; return false; }
       air = a; trace = t; kind = k; place = p; id = to; for (const q of [...n2.children]) near.add(q); for (const q of [...b2.children]) back.add(q); back.add(a.sky); if (env.dome) back.add(env.dome); near.add(p.land.mesh); if (p.land.far) back.add(p.land.far); near.traverse((q) => { q.layers.enable(1); if (!q.userData.lab) q.layers.disable(0); }); camera.layers.enable(1); camera.near = 0.12; camera.far = 2600; camera.updateProjectionMatrix(); env.hide.forEach((h) => { h.visible = false; }); veils(); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03; first = true; midDue = true; lain.on = false; lain.due = 2; busy = false; return true;
     } catch (e) { if (turn === asked) { busy = false; if (!place) was = null; } throw e; }
   }
@@ -105,6 +107,7 @@ export function createStage(env: StageEnv): Stage {
       else if (due > 0) { face(faceAt++); if (faceAt === 6) { faceAt = 0; mirrorAll(); due--; } } else if (air.restless && again > 0) { again--; due = 1; }
     },
     hour(h) { air?.set({ hour: h }); }, turn(k, v) { if (!place) return; const q = place.knobs.find((x) => x.id === k); if (q) q.value = v; place.turn(k, v); due = Math.max(due, 2); },
+    act(k) { place?.act?.(k); },
     mood(m, left, sky, far, flash, domed, wind, vortex) { if (air) air.storm({ m, sun: left, sky, far, flash, domed, wind, vortex }); },
     point(at, down, dt) {
       if (!place?.point) return; if (!at) { place.point(null, [0, 0], false); hadHand = false; return; } ray.setFromCamera(at, camera); const o = ray.ray.origin, d = ray.ray.direction; let t = 0.3, hit = false;

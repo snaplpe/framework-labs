@@ -30,6 +30,7 @@ export default function PlacePanel({ engine, where }: { engine: Engine | null; w
                 <input type="range" min={k.min} max={k.max} step={k.step} value={k.value} onChange={(e) => engine?.turnKnob(k.id, +e.target.value)} />
               </label>
             ))}
+            {where.acts.length > 0 && <div className="lab-place-acts">{where.acts.map((a) => <button key={a.id} type="button" onClick={() => engine?.actHere(a.id)}>{a.label}</button>)}</div>}
             <ul>{PLACES.find((p) => p.id === id)?.tries.map((t) => <li key={t}>{t}</li>)}</ul>
           </div>
         )}

@@ -239,6 +239,7 @@ export interface Sim {
   groupOf(obj: Part): Part[];                             // it and everything fixed to it, directly or through other parts
   clear(): void;
   raycast(o: Vec3, d: Vec3, exclude?: Part | null): { obj: Part | null; point: Vec3; normal: { x: number; y: number; z: number } } | null;
+  stands(x: number, z: number): boolean;     // is there something there that one would walk into?
   partOf(c: RAPIER.Collider): Part | null;                // whose collision shape is this?
   ofCar(car: Car): Part | null;                           // what a vehicle is now: bits come off it, and what is left is a new part
   worldHalfHeight(obj: Part): number;
@@ -669,6 +670,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function groupOf(o: Part): Part[] { flush(); return [o, ...o.cl.parts.filter((p) => p !== o)]; }
 
   // ================= picking and dragging =================
+  function standsAt(x: number, z: number) { const hit = world.castRay(new R.Ray({ x, y: 1.7, z }, { x: 0, y: -1, z: 0 }), 1.55, true); return !!hit && owner.has(hit.collider.handle); }
   function raycast(o: Vec3, d: Vec3, exclude: Part | null = null) {
     // a carried part, and everything fixed to it and carried with it, is not in the way of the cursor
     const skip = exclude ? new Set(sim.held === exclude ? carry : [exclude]) : null;
@@ -2039,7 +2041,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
     world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen, hazard: null, ground, shatter, glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn, link, moveGround, settleGround, groundAt: () => gp,
-    addBlock, addMember, addChunk, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
+    addBlock, addMember, addChunk, remove, attach, assemble, detach, linkPoint, groupOf, clear, raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab, moveHeld, release, rotateHeld, memberPoint, fibreStress, step,
     free() { world.free(); },
   };
   return sim;

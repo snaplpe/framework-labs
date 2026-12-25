@@ -26,6 +26,22 @@ def fill(c,on):                                               # carry the colour
     on=on.astype(np.float32); acc=c*on[...,None]; w=on.copy(); a2,w2=acc.copy(),w.copy()
     for s in (1.5,4,12,40): b=cv2.GaussianBlur(acc,(0,0),s); v=cv2.GaussianBlur(w,(0,0),s); miss=(w2<0.5)&(v>1e-3); a2[miss]=(b/np.maximum(v,1e-6)[...,None])[miss]; w2[miss]=1
     return np.where(on[...,None]>0.5,c,np.where(w2[...,None]>0.5,a2,c[on>0.5].mean(0) if on.any() else c))
+def scale_sprigs(n=6,H=760,seed=3,old=(0.40,0.45,0.29),young=(0.60,0.63,0.41),berry=(0.42,0.47,0.55)):
+    """sprays of juniper: cords of tiny scales that fork again and again. Made, not scanned."""
+    rng=np.random.default_rng(seed); out=[]
+    for k in range(n):
+        W=int(H*1.2); c=np.zeros((H,W,3),np.float32); a=np.zeros((H,W),np.float32); z=np.zeros((H,W),np.float32); ber=[]
+        def cord(x,y,an,ln,w,lv):
+            m=int(ln/2.6); bend=rng.normal(0,0.010); nxt=rng.uniform(8,16); side=rng.choice([-1,1])
+            for i in range(m):
+                t=i/m; an+=bend+rng.normal(0,0.012); x+=np.sin(an)*2.6; y-=np.cos(an)*2.6; r=max(1.6,w*(1-0.45*t)); young_=np.clip(t*0.55+0.22*(lv>0)+0.18*(lv>1)+rng.normal(0,0.10),0,1); q=np.array(old)*(1-young_)+np.array(young)*young_; q=q*(0.86+0.28*((i//2)%2)); p=(int(x*8),int(y*8)); cv2.circle(c,p,int((r+0.6)*8),tuple(float(v) for v in q),-1,cv2.LINE_AA,3); cv2.circle(a,p,int((r+0.6)*8),1.0,-1,cv2.LINE_AA,3); cv2.circle(z,p,int(r*0.62*8),float(0.5+0.5*rng.random()*0.4+0.1*lv),-1,cv2.LINE_AA,3)
+                nxt-=1
+                if nxt<=0 and lv<3 and t<0.92: cord(x,y,an+side*rng.uniform(0.55,0.95),ln*(1-t*0.75)*rng.uniform(0.30,0.50)*(1.0 if lv==0 else 0.85),r*0.88,lv+1); side=-side; nxt=rng.uniform(4,9)*(1+0.3*lv)
+                if rng.random()<0.0010*(lv>0): ber.append((x+rng.normal(0,6),y+rng.normal(0,6)))
+        cord(W/2,H-4,rng.normal(0,0.05),H*0.84,6.0,0)
+        for x,y in ber: r=rng.uniform(8,11); cv2.circle(c,(int(x),int(y)),int(r),tuple(float(v*0.9) for v in berry),-1,cv2.LINE_AA); cv2.circle(c,(int(x-2),int(y-2)),int(r*0.6),tuple(float(v*1.15) for v in berry),-1,cv2.LINE_AA); cv2.circle(a,(int(x),int(y)),int(r),1.0,-1,cv2.LINE_AA); cv2.circle(z,(int(x),int(y)),int(r*0.6),1.2,-1,cv2.LINE_AA)
+        h=cv2.GaussianBlur(z,(0,0),1.6)*3.2; gy,gx=np.gradient(h); nn=np.dstack([-gx,gy,np.ones_like(gx)]); nn/=np.linalg.norm(nn,axis=-1,keepdims=True); al=np.clip(a,0,1); c=fill(c,al>0.9); ys,xs=np.where(al>0.4); x0,x1,y0=max(0,xs.min()-4),min(W,xs.max()+5),max(0,ys.min()-4); sl=(slice(y0,H),slice(x0,x1)); out.append((np.dstack([c,al])[sl].astype(np.float32).copy(),nn[sl].astype(np.float32).copy()))
+    return out
 class Sheet:
     """an atlas: things are pasted into it and remembered by their rectangle"""
     def __init__(s,size=2048): s.S=size; s.c=np.zeros((size,size,4),np.float32); s.n=np.zeros((size,size,3),np.float32); s.n[...,2]=1; s.t=np.zeros((size,size),np.float32); s.x=s.y=s.h=0; s.r=[]
