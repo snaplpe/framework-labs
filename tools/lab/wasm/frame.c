@@ -136,9 +136,9 @@ static f64 look(S *s) {
 i32 EXPORT(step)(S *s) {
   i32 N = 6 * s->n; f64 dt = s->dt;
   for (i32 k = 0; k < N; k++) { s->q0[k] = s->q[k] + dt * s->v[k] + dt * dt * (0.5 - s->BETA) * s->acc[k]; s->v0[k] = s->v[k] + dt * (1 - s->GAMMA) * s->acc[k]; }
-  i32 it = 0; f64 left = look(s);
+  i32 it = 0; f64 left = look(s), first = left;
   for (; it < 10; it++) {
-    if (it && small(s, 2e-4)) break; i32 same = s->moving; for (i32 e = 0; e < s->m && same; e++) if (s->soft[e] != s->inK[e] || s->soft[e] == 1 || s->soft[e] == 3) same = 0;
+    if (it && (small(s, 2e-4) || (it > 3 && left < 1e-4 * first))) break; i32 same = s->moving; for (i32 e = 0; e < s->m && same; e++) if (s->soft[e] != s->inK[e] || s->soft[e] == 1 || s->soft[e] == 3) same = 0;
     if (!same) factor(s, s->cm, s->ck); solve(s, s->res, s->dq); for (i32 k = 0; k < N; k++) s->q[k] += s->dq[k];
     f64 now = look(s), part = 1, best = now, at = 1;
     for (i32 h = 0; h < 4 && now > 0.9 * left; h++) { f64 to = part / 2; for (i32 k = 0; k < N; k++) s->q[k] += (to - part) * s->dq[k]; part = to; now = look(s); if (now < best) { best = now; at = part; } }

@@ -1247,12 +1247,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind, level, heading, floorY: -PLATFORM.thick, at: at ?? undefined, seed: Math.floor(Math.random() * 1e9) });
     sim.hazard = hazard; effects.begin(at ?? [0, 0, 0]);
   }
-  let last = performance.now(), tick = 0, raf = 0, sunWas = NaN, bitsWere = 0;
+  let last = performance.now(), toll = 0, tick = 0,                       // (toll: what a second of physics has been costing, in ms)
+    raf = 0, sunWas = NaN, bitsWere = 0;
   let manual = false, post: (() => void) | null = null;
   function frame(now: number) {
     if (!alive) return;
-    const gap = now - last, dt = Math.min(gap / 1000, 0.1); last = now;
-    if (!manual) { pace(gap - sums, now); advance(dt); }
+    const gap = now - last; let dt = Math.min(gap / 1000, 0.1); last = now;
+    // The physics gets 22 ms of a frame. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
+    // catch up: all of it, weather and dust included, goes on smoothly in slightly slower motion.
+    if (!manual) { pace(gap - sums, now); if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
     raf = requestAnimationFrame(frame);
   }
   // one frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion)
