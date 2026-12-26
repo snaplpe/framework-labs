@@ -5,6 +5,7 @@ import { LIT, NOISE, OUT } from './glsl';
 import { HAZE, type Air, type Uniforms } from './air';
 import type { Land } from './land';
 import { grab } from './land';
+import { woods } from './woods';
 
 type T3 = typeof THREE_NS;
 interface MeshInfo { verts: number; tris: number; lo: number[]; hi: number[]; uv: number[] }
@@ -125,7 +126,7 @@ export function createPlants(THREE: T3, renderer: THREE_NS.WebGLRenderer, o: { a
   const ghost = keep(new THREE.ShaderMaterial({ colorWrite: false, depthWrite: false, depthTest: false, vertexShader: 'void main() { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }' }));      // throws a shadow and is not seen
   function add(kinds: Species[], where: ArrayLike<number>, po: PlantOptions = {}) {
     const n = where.length / 4, at = new Float32Array(n * 6), kind = new Uint8Array(n), row = kinds.map((k) => { shapeOf(k); let r = all.indexOf(k); if (r < 0) { r = all.length; all.push(k); } return r; }); let sd = 7 + stands.length * 13; const R = () => { sd = (sd * 1664525 + 1013904223) >>> 0; return sd / 4294967296; };
-    for (let i = 0; i < n; i++) { const x = where[4 * i], z = where[4 * i + 1], t = where[4 * i + 2]; at.set([x, o.land.height(x, z), z, where[4 * i + 3], t, R()], 6 * i); kind[i] = Math.floor(R() * kinds.length); }
+    for (let i = 0; i < n; i++) { const x = where[4 * i], z = where[4 * i + 1], t = where[4 * i + 2]; at.set([x, o.land.height(x, z), z, where[4 * i + 3], t, R()], 6 * i); kind[i] = Math.floor(R() * kinds.length); const { height, crown } = kinds[kind[i]].info, s = where[4 * i + 3]; if (!po.far && !po.flat && height * s > 2.2 && Math.hypot(x, z) < 150) woods.list.push({ x, y: at[6 * i + 1], z, r: crown[1] * s, h: height * s }); }
     const only = !!(po.far || po.flat), mirror = po.mirror !== false, inst = (most: number) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(THREE.DynamicDrawUsage), b = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(THREE.DynamicDrawUsage); return { a, b }; };
     const lod = kinds.map((s) => [0, 1, 2].map((l) => {
       const e = { meshes: [] as THREE_NS.Mesh[], ...inst(only ? 1 : Math.min(n, 400)), n: 0 }; if (only) return e; const sh = shapeOf(s), put = (g0: THREE_NS.BufferGeometry, m: { mat: THREE_NS.ShaderMaterial; dep: THREE_NS.ShaderMaterial }) => { const g = keep(new THREE.InstancedBufferGeometry()); Object.keys(g0.attributes).forEach((k) => g.setAttribute(k, g0.attributes[k])); g.setIndex(g0.index); g.setAttribute('treeA', e.a); g.setAttribute('treeB', e.b); g.instanceCount = 0; const q = new THREE.Mesh(g, m.mat); q.customDepthMaterial = m.dep; q.castShadow = true; q.frustumCulled = false; q.renderOrder = 2; if (mirror) q.layers.enable(4); group.add(q); e.meshes.push(q); };

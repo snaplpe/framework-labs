@@ -46,6 +46,7 @@ import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazard
 import { createEffects } from './effects';
 import { load as loadScene, save as saveScene, type Saved } from './state';
 import { createCraneView } from './crane';
+import { woods } from '../places/kit/woods';
 import { createHardware, createMarks } from './hardware';
 import { createDoctor, type FixState, type Launch } from './doctor';
 
@@ -1153,7 +1154,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function overall(): Snapshot['inspector'] {
     if (!sim.objects.length) return null; let mass = 0, whole = 0, bits = 0, top = 0, hard: Part | null = null; for (const o of sim.objects) { mass += o.mass; if (isChunk(o) || (isMember(o) && o.piece)) bits++; else whole++; if (!isChunk(o) && o.maxUtil > top) { top = o.maxUtil; hard = o; } }
     let work = 0, wl: (typeof sim.links)[number] | null = null, down = 0; for (const l of sim.links) { if (!l.b) down++; if (l.util > work) { work = l.util; wl = l; } } const u = Math.max(top, work), d = drawn && lotOf(drawn.lot).length ? drawn.drawing : null;
-    const rows: Row[] = [{ label: 'Parts', value: bits ? `${whole} whole, ${bits} broken pieces` : String(whole) }, { label: 'Weight', value: mass < 1000 ? fmt(mass, 0) + ' kg' : fmt(mass / 1000, mass < 1e4 ? 1 : 0) + ' tonnes' }, { label: 'Fixings', value: sim.links.length ? `${sim.links.length}, ${down} of them to the ground` : 'None yet' }];
+    const rows: Row[] = [{ label: 'Parts', value: bits ? `${whole} whole, ${bits} broken pieces` : String(whole) }, { label: 'Weight', value: mass < 1000 ? fmt(mass, 0) + ' kg' : fmt(mass / 1000, mass < 1e4 ? 1 : 0) + ' tonnes' }, { label: 'Fixings', value: sim.links.length ? `${sim.links.length}, ${down} of them to ${sim.links.some((l) => l.deck) ? 'the platform on the hook' : 'the ground'}` : 'None yet' }];
     if (hard) rows.push({ label: 'Hardest-working part', value: `${hard.label} · ${share(top)}` }); if (wl) rows.push({ label: 'Hardest-working fixing', value: `${wl.fixing.name} · ${share(work)}` });
     return { eyebrow: 'Everything here', name: d ? d.name : `${sim.objects.length} ${sim.objects.length === 1 ? 'part' : 'parts'}`, status: u >= 1 ? 'Something is overloaded' : u > 0.8 ? 'Close to its limit' : 'Within capacity', tone: tone(u), used: clamp(u, 0, 1), rows };
   }
@@ -1355,7 +1356,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // While a crane is at work the camera goes along with it: what hangs on the hook and the place it will come down on stay in the picture. It stops the moment anybody takes hold of it.
   let chase: { turn: number; rise: number; v: THREE.Vector3; w: THREE.Vector3 } | null = null;
-  function follow() { const c = hazard?.crane; if (!c) return; if (rig.walking) rig.walk(false); glide = null; measure(); const t = controls.target, p = camera.position; chase = { turn: Math.atan2(p.x - t.x, p.z - t.z) * 180 / Math.PI, rise: 9, v: new THREE.Vector3(), w: new THREE.Vector3() }; }
+  // from which side one sees most of what goes on there: the one the camera is on, unless there are trees in the way
+  function openSide(at: Vec3): number {
+    const t = controls.target, p = camera.position, now = Math.atan2(p.x - t.x, p.z - t.z) * 180 / Math.PI; if (!woods.list.length) return now; let best = now, least = Infinity;
+    for (let d = 0; d <= 180; d += 10) for (const s of d % 180 ? [1, -1] : [1]) {
+      const a = (now + s * d) * Math.PI / 180, x1 = Math.sin(a), z1 = Math.cos(a); let bad = 0.05 * d; for (const far of [27, 42, 58]) {
+        const x = at[0] + x1 * far, z = at[2] + z1 * far, y = 3 + 0.16 * far; if (lieOf(x, z) > y - 2) bad += 8; for (const w of woods.list) {
+          const dx = w.x - x, dz = w.z - z, D = Math.hypot(dx, dz), low = w.y + 0.12 * w.h, high = w.y + w.h; if (D < w.r + 2.5 && y < high + 1) bad += 9 + 20 * (1 - D / (w.r + 2.5));
+          const k = -(dx * x1 + dz * z1) / far; if (k <= 0 || k > 0.85) continue; const off = Math.abs(dx * z1 - dz * x1), h = y + (5 - y) * k; if (off < 0.35 * far * (1 - k) * 0.5 + w.r && h > low - 2 && h < high) bad += 3.2 * (1 - 0.6 * k); } }
+      if (bad < least) { least = bad; best = now + s * d; }
+    } return best;
+  }
+  function follow(at: Vec3) { const c = hazard?.crane; if (!c) return; if (rig.walking) rig.walk(false); glide = null; measure(); chase = { turn: openSide(at), rise: 9, v: new THREE.Vector3(), w: new THREE.Vector3() }; }
   function chasing(dt: number) {
     if (!chase || !dt) return; const c = hazard?.crane; if (!c || !sim.hazard || glide || steering || rig.active || rig.walking || sim.held) { chase = null; return; }
     const s = fitted([], chase.turn, chase.rise, 1, 0.9, c.sees); if (!s) return; const h = Math.min(dt, 0.05); if (calmly()) { camera.position.copy(s.at).addScaledVector(s.from, s.d); controls.target.copy(s.at); chase = null; return; }
@@ -1420,14 +1432,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       for (const o of sim.objects) { if (done.has(o)) continue; const grp = sim.groupOf(o); grp.forEach((p) => done.add(p)); if (grp.length > best.length) best = grp; }
       if (best.length > 1) { at = [0, 0, 0]; for (const p of best) { const t = p.body.translation(); at[0] += t.x / best.length; at[2] += t.z / best.length; } }
     }
-    if (kind === 'crane') { if (!sim.objects.length) { opts.onToast('There is nothing here to pick up yet.', 'warn'); return; } const c = camera.position, t = controls.target; heading = Math.round(Math.atan2(t.z - c.z, t.x - c.x) * 180 / Math.PI); }      // (it stands on the far side, somewhat out of the way)
+    if (kind === 'crane') { if (!sim.objects.length) { opts.onToast('There is nothing here to pick up yet.', 'warn'); return; } const a = openSide(at ?? [0, 0, 0]) * Math.PI / 180; heading = Math.round(Math.atan2(-Math.cos(a), -Math.sin(a)) * 180 / Math.PI); }      // (it stands on the far side, somewhat out of the way)
     launch({ kind, level, heading, at, seed: Math.floor(Math.random() * 1e9), title: `${HAZARDS[kind].reveal ?? HAZARDS[kind].label} · ${HAZARDS[kind].levels[level].name}` });
   }
   function launch(l: Launch) {
     dismiss(); if (sim.frozen) sim.setFrozen(false);
     damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; const now = saveScene(sim); saved = now.state; doctor.begin(l, now.state, now.ids);
-    hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, still: stage!.place ? rest : undefined });
-    sim.hazard = hazard; effects.begin(l.at ?? [0, 0, 0]); chase = null; follow();
+    hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, still: stage!.place ? rest : undefined, trees: woods.list });
+    sim.hazard = hazard; effects.begin(l.at ?? [0, 0, 0]); chase = null; if (hazard.crane) follow(l.at ?? [0, 0, 0]);
   }
   // ---------- Auto fix ----------
   const calmly = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;

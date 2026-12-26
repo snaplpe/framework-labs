@@ -6,6 +6,7 @@ import { LIT, NOISE } from './kit/glsl';
 import { createCast, type Cast } from './kit/cast';
 import { createTrace, type Trace } from './kit/trace';
 import type { Land } from './kit/land';
+import { woods } from './kit/woods';
 
 type T3 = typeof THREE_NS;
 type V3 = [number, number, number];
@@ -86,7 +87,7 @@ export function createStage(env: StageEnv): Stage {
   const vista: Vista = { back, veil, lens: { color: null, depth: null, resolve: null }, eye(c) { eye2.copy(c, false); eye2.layers.enableAll(); eye2.near = 60; eye2.far = 90000; eye2.updateProjectionMatrix(); eye2.position.copy(c.position); eye2.quaternion.copy(c.quaternion); eye2.updateMatrixWorld(true); return eye2; } };
 
   function leave() {
-    if (!was) return; place?.dispose(); air?.dispose(); trace?.dispose(); near.clear(); back.clear(); if (env.dome) scene.add(env.dome); place = null; air = null; trace = null; kind = null; id = null; sun.position.copy(was.pos); sun.target.position.copy(was.at); sun.target.updateMatrixWorld(); sun.color.copy(was.col); const c = sun.shadow.camera; [c.left, c.right, c.top, c.bottom, c.near, c.far] = was.cam; c.updateProjectionMatrix(); scene.environment = was.env; [sun.shadow.bias, sun.shadow.normalBias, sun.shadow.radius] = was.bias; env.hide.forEach((h, i) => { h.visible = was!.hide[i]; }); camera.near = was.near; camera.far = was.far; camera.updateProjectionMatrix(); camera.layers.set(0); Object.assign(light, LAB); exposure = 0.8; was = null; midLight.shadow.map?.dispose(); midLight.shadow.map = null;
+    if (!was) return; woods.list = []; place?.dispose(); air?.dispose(); trace?.dispose(); near.clear(); back.clear(); if (env.dome) scene.add(env.dome); place = null; air = null; trace = null; kind = null; id = null; sun.position.copy(was.pos); sun.target.position.copy(was.at); sun.target.updateMatrixWorld(); sun.color.copy(was.col); const c = sun.shadow.camera; [c.left, c.right, c.top, c.bottom, c.near, c.far] = was.cam; c.updateProjectionMatrix(); scene.environment = was.env; [sun.shadow.bias, sun.shadow.normalBias, sun.shadow.radius] = was.bias; env.hide.forEach((h, i) => { h.visible = was!.hide[i]; }); camera.near = was.near; camera.far = was.far; camera.updateProjectionMatrix(); camera.layers.set(0); Object.assign(light, LAB); exposure = 0.8; was = null; midLight.shadow.map?.dispose(); midLight.shadow.map = null;
   }
   async function go(to: string | null): Promise<boolean> {
     const turn = ++asked; if (to === id && !busy) return true; if (!to) { busy = false; leave(); return true; } busy = true;

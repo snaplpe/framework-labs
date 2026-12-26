@@ -25,6 +25,7 @@ export interface LiftSpec {
   at: Vec3 | null; heading: number;                                    // what is lifted; which way is straight away from whoever is watching, degrees: the crane stands somewhat to one side of that
   floor: number; high: number; how: LetGo; rand: () => number;
   land(x: number, z: number): number; rough: boolean;                  // how high the ground is, and whether it is anything but a flat floor
+  trees?: { x: number; z: number; r: number; h: number }[];            // where it had better not stand
 }
 
 const isMember = (o: Part): o is Member => 'sec' in o, ease = (t: number) => { const x = clamp(t, 0, 1); return x * x * x * (x * (6 * x - 15) + 10); };
@@ -69,6 +70,7 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
     const spots = (back: number) => [[0, 0], [4.5, 4], [-4.5, 4], [4.5, -4], [-4.5, -4], [4.5, 0], [-4.5, 0]].map(([x, z]) => w.land(C[0] + out[0] * (back + size * x) - out[2] * size * z, C[2] + out[2] * (back + size * x) + out[0] * size * z)), under = spots(0), rough = Math.max(...under) - Math.min(...under);
     // what is in its way there, and how uneven or how wet it is
     let bad = 6 * Math.max(0, rough - 0.35) + (Math.min(...under) < -0.7 ? 30 : 0) + 2 * Math.max(0, Math.max(...spots(way)) - Math.min(...spots(way)) - 1); for (const o of others) { const m = middleOf(o), d = sub(m, C), x = d[0] * out[0] + d[2] * out[2], z = -d[0] * out[2] + d[2] * out[0], e = spread(o), r = Math.hypot(e[0], e[2]); if (x > -6 * size - r && x < way + 5 * size + r && Math.abs(z) < 5.2 * size + r) bad += o.mass > 60 ? 4 : 0.6; }
+    for (const t of w.trees ?? []) { const dx = t.x - C[0], dz = t.z - C[2], x = dx * out[0] + dz * out[2], z = -dx * out[2] + dz * out[0]; if (x > -6.5 * size - 0.5 * t.r && x < way + 5 * size && Math.abs(z) < 5.2 * size + 0.5 * t.r) bad += x < 8 * size ? 2.5 : 1; else if (x < 0 && x > -go && Math.abs(z) < 1.6 * size + 0.8 * t.r && t.h > 5 + 0.9 * (-x - 4 * size)) bad += 1.5; }      // (in its way, or in the way of its boom)
     return { out, reach, go, k, height, stand, C, bad, rise: Math.max(...under), spots };
   }
   let place = site(w.heading + 55), least = place.bad; for (const [d, dear] of [[-55, 0.05], [40, 0.3], [-40, 0.3], [70, 0.4], [-70, 0.4], [90, 0.9], [-90, 0.9], [20, 1.2], [-20, 1.2], [112, 1.8], [-112, 1.8], [140, 3], [-140, 3], [180, 4]]) { if (least <= dear) break; const x = site(w.heading + d); if (x.bad + dear < least) { place = x; least = x.bad + dear; } }

@@ -85,7 +85,7 @@ export const HAZARDS: Record<HazardKind, { label: string; reveal?: string; blurb
     { name: 'Wildfire front', note: 'a wall of flame crosses the scene', seeds: 0, front: 1 }] },
 };
 
-export interface HazardOptions { kind: HazardKind; level: number; heading: number; at?: Vec3; floorY: number; seed?: number; still?(x: number, z: number): number }      // still: out in the open, how far below the floor water comes to rest there
+export interface HazardOptions { kind: HazardKind; level: number; heading: number; at?: Vec3; floorY: number; seed?: number; still?(x: number, z: number): number; trees?: { x: number; z: number; r: number; h: number }[] }      // still: out in the open, how far below the floor water comes to rest there; trees: and what stands about there
 export interface HazardRun extends Hazard {
   kind: HazardKind; level: Level; time: number; done: boolean;
   ground: Vec3;                                  // where the ground has moved to
@@ -371,7 +371,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
 
   // ================= the crane =================
   if (opts.kind === 'crane') {
-    const lift = createLift(R as never, sim, { at: opts.at ?? null, heading: opts.heading, floor, high: num('h'), how: L.how as LetGo, rand, land: (x, z) => sim.landAt(x, z), rough: !!opts.still });
+    const lift = createLift(R as never, sim, { at: opts.at ?? null, heading: opts.heading, floor, high: num('h'), how: L.how as LetGo, rand, land: (x, z) => sim.landAt(x, z), rough: !!opts.still, trees: opts.trees });
     if (lift) { run.crane = lift.crane; run.step = (dt) => lift.step(dt); run.frame = (dt) => { run.time += dt; begin(); lift.frame(dt); if (lift.done) run.done = true; }; run.readout = () => lift.readout(); run.leave = () => lift.leave(); } else { run.step = () => undefined; run.frame = () => { run.done = true; }; }
   }
 
