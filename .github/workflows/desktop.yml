@@ -80,6 +80,8 @@ jobs:
           Start-Process -FilePath .\Framework-Labs-Setup.exe -ArgumentList '/S' -Wait
           $dir = Join-Path $env:LOCALAPPDATA 'Framework Labs'
           Get-ChildItem $dir | Select-Object -First 20 | Format-Table Name
+          Write-Host ("files under site: " + (Get-ChildItem (Join-Path $dir 'site') -Recurse -File).Count)
+          Get-ChildItem (Join-Path $dir 'site') | Select-Object -First 30 | Format-Table Name
           $exe = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notmatch 'uninst' } | Select-Object -First 1
           Write-Host "Starting $($exe.FullName)"
           Start-Process -FilePath $exe.FullName
