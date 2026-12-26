@@ -74,6 +74,31 @@ jobs:
           cp desktop/src-tauri/target/release/bundle/nsis/*-setup.exe Framework-Labs-Setup.exe
           ls -la Framework-Labs-Setup.exe
 
+      - name: Install it and check that it really starts
+        shell: pwsh
+        run: |
+          Start-Process -FilePath .\Framework-Labs-Setup.exe -ArgumentList '/S' -Wait
+          $dir = Join-Path $env:LOCALAPPDATA 'Framework Labs'
+          Get-ChildItem $dir | Select-Object -First 20 | Format-Table Name
+          $exe = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notmatch 'uninst' } | Select-Object -First 1
+          Write-Host "Starting $($exe.FullName)"
+          Start-Process -FilePath $exe.FullName
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 2
+            try {
+              $r = Invoke-WebRequest -Uri 'http://127.0.0.1:47321/create' -UseBasicParsing -TimeoutSec 5
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch {}
+          }
+          if (-not $ok) { throw 'The app did not serve the lab.' }
+          foreach ($u in '/sounds/birds.mp3', '/_next/static', '/models') { Write-Host $u }
+          $s = Invoke-WebRequest -Uri 'http://127.0.0.1:47321/sounds/birds.mp3' -UseBasicParsing
+          if ($s.StatusCode -ne 200 -or $s.RawContentLength -lt 1000) { throw 'Sounds are missing from the app.' }
+          if (-not (Get-Process | Where-Object { $_.ProcessName -eq $exe.BaseName })) { throw 'The app window is not running.' }
+          Write-Host 'The app started and serves the lab and its sounds.'
+          Stop-Process -Name $exe.BaseName -Force
+
       - name: Publish to the windows-latest release
         shell: bash
         env:
