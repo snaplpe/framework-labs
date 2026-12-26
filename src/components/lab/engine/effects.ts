@@ -204,7 +204,7 @@ export function createEffects(THREE: T3, env: Env) {
   }
   let hzMid: Vec3 = [0, 0, 0];
   return {
-    update,
+    update, dust,
     begin(mid: Vec3) { hzMid = mid; nextFlash = 2.5; },
     blaze: lamp, air: () => air0, skyLight: () => weather.skyLight(), dome: weather.dome, bright: () => weather.bright, clear() { dust.clear(); haze.live.length = glow.live.length = 0; },
     // the fire by itself, laid over a picture that is on the screen already
