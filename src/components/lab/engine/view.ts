@@ -1356,18 +1356,21 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // While a crane is at work the camera goes along with it: what hangs on the hook and the place it will come down on stay in the picture. It stops the moment anybody takes hold of it.
   let chase: { turn: number; rise: number; v: THREE.Vector3; w: THREE.Vector3 } | null = null;
-  // from which side one sees most of what goes on there: the one the camera is on, unless there are trees in the way
-  function openSide(at: Vec3): number {
-    const t = controls.target, p = camera.position, now = Math.atan2(p.x - t.x, p.z - t.z) * 180 / Math.PI; if (!woods.list.length) return now; let best = now, least = Infinity;
-    for (let d = 0; d <= 180; d += 10) for (const s of d % 180 ? [1, -1] : [1]) {
-      const a = (now + s * d) * Math.PI / 180, x1 = Math.sin(a), z1 = Math.cos(a); let bad = 0.05 * d; for (const far of [27, 42, 58]) {
-        const x = at[0] + x1 * far, z = at[2] + z1 * far, y = 3 + 0.16 * far; if (lieOf(x, z) > y - 2) bad += 8; for (const w of woods.list) {
-          const dx = w.x - x, dz = w.z - z, D = Math.hypot(dx, dz), low = w.y + 0.12 * w.h, high = w.y + w.h; if (D < w.r + 2.5 && y < high + 1) bad += 9 + 20 * (1 - D / (w.r + 2.5));
-          const k = -(dx * x1 + dz * z1) / far; if (k <= 0 || k > 0.85) continue; const off = Math.abs(dx * z1 - dz * x1), h = y + (5 - y) * k; if (off < 0.35 * far * (1 - k) * 0.5 + w.r && h > low - 2 && h < high) bad += 3.2 * (1 - 0.6 * k); } }
-      if (bad < least) { least = bad; best = now + s * d; }
+  // From which side, and from how high up, one sees most of what goes on there: from where the camera is, unless there are trees or a hill in the way. (seen: what there will be to see, if that is known yet)
+  function openSide(at: Vec3, high: number, seen?: Vec3[]): { turn: number; rise: number } {
+    const t = controls.target, p = camera.position, now = Math.atan2(p.x - t.x, p.z - t.z) * 180 / Math.PI, floor = -PLATFORM.thick; let best = { turn: now, rise: 9 }, least = Infinity; if (!stage!.on) return best;
+    for (let d = 0; d <= 180; d += 12) for (const s of d % 180 ? [1, -1] : [1]) for (const [rise, dear] of [[9, 0], [15, 0.7], [22, 1.6]]) {
+      const turn = now + s * d; let bad = 0.035 * d + dear; if (bad >= least) continue; const a = (turn + 180 + 55) * Math.PI / 180, c: Vec3 = [at[0] + 24 * Math.sin(a), floor, at[2] + 24 * Math.cos(a)];
+      const see = seen ?? [-1, 1].flatMap((x) => [-1, 1].flatMap((z): Vec3[] => [[at[0] + 6 * x, floor, at[2] + 6 * z], [at[0] + 6 * x, floor + high + 14, at[2] + 6 * z], [c[0] + 6 * x, floor, c[2] + 6 * z], [c[0] + 3 * x, floor + 11, c[2] + 3 * z]])), v = fitted([], turn, rise, 1, 0.9, see); if (!v) return best;
+      const e = va.copy(v.at).addScaledVector(v.from, v.d), ex = e.x, ey = e.y, ez = e.z, aims: [number, number, number, number][] = [[at[0], floor + 1.5, at[2], 1], [at[0], floor + high + 3, at[2], 0.9], [at[0], floor + 0.5 * high + 2, at[2], 0.7], [c[0], floor + 3, c[2], 0.35]]; if (ey < lieOf(ex, ez) + 1.8) bad += 10;
+      for (const w of woods.list) {
+        const D = Math.hypot(w.x - ex, w.z - ez), low = w.y + 0.12 * w.h, top = w.y + w.h; if (D < w.r + 3 && ey < top + 1) bad += 8 + 20 * (1 - D / (w.r + 3)); if (D > v.d + 12) continue;
+        for (const [x, y, z, much] of aims) { const dx = x - ex, dz = z - ez, l2 = dx * dx + dz * dz, k = ((w.x - ex) * dx + (w.z - ez) * dz) / l2; if (k <= 0.02 || k > 0.93) continue; const off = Math.abs((w.x - ex) * dz - (w.z - ez) * dx) / Math.sqrt(l2), h = ey + (y - ey) * k; if (off < w.r + 1 && h > low && h < top) bad += much * (2.4 - 1.2 * k); }
+      }
+      if (bad < least) { least = bad; best = { turn, rise }; }
     } return best;
   }
-  function follow(at: Vec3) { const c = hazard?.crane; if (!c) return; if (rig.walking) rig.walk(false); glide = null; measure(); chase = { turn: openSide(at), rise: 9, v: new THREE.Vector3(), w: new THREE.Vector3() }; }
+  function follow(at: Vec3) { const c = hazard?.crane; if (!c) return; if (rig.walking) rig.walk(false); glide = null; measure(); chase = { ...openSide(at, c.high, [...c.sees, ...c.all.slice(-8)]), v: new THREE.Vector3(), w: new THREE.Vector3() }; }
   function chasing(dt: number) {
     if (!chase || !dt) return; const c = hazard?.crane; if (!c || !sim.hazard || glide || steering || rig.active || rig.walking || sim.held) { chase = null; return; }
     const s = fitted([], chase.turn, chase.rise, 1, 0.9, c.sees); if (!s) return; const h = Math.min(dt, 0.05); if (calmly()) { camera.position.copy(s.at).addScaledVector(s.from, s.d); controls.target.copy(s.at); chase = null; return; }
@@ -1432,7 +1435,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       for (const o of sim.objects) { if (done.has(o)) continue; const grp = sim.groupOf(o); grp.forEach((p) => done.add(p)); if (grp.length > best.length) best = grp; }
       if (best.length > 1) { at = [0, 0, 0]; for (const p of best) { const t = p.body.translation(); at[0] += t.x / best.length; at[2] += t.z / best.length; } }
     }
-    if (kind === 'crane') { if (!sim.objects.length) { opts.onToast('There is nothing here to pick up yet.', 'warn'); return; } const a = openSide(at ?? [0, 0, 0]) * Math.PI / 180; heading = Math.round(Math.atan2(-Math.cos(a), -Math.sin(a)) * 180 / Math.PI); }      // (it stands on the far side, somewhat out of the way)
+    if (kind === 'crane') { if (!sim.objects.length) { opts.onToast('There is nothing here to pick up yet.', 'warn'); return; } const a = openSide(at ?? [0, 0, 0], HAZARDS.crane.levels[level].h as number).turn * Math.PI / 180; heading = Math.round(Math.atan2(-Math.cos(a), -Math.sin(a)) * 180 / Math.PI); }      // (it stands on the far side, somewhat out of the way)
     launch({ kind, level, heading, at, seed: Math.floor(Math.random() * 1e9), title: `${HAZARDS[kind].reveal ?? HAZARDS[kind].label} · ${HAZARDS[kind].levels[level].name}` });
   }
   function launch(l: Launch) {

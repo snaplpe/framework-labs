@@ -18,7 +18,7 @@ export interface Crane {
   deck: { p: Vec3; q: Quat; a: number; b: number; beams: number } | null;      // the platform: the middle of its upper side
   slings: { from: Vec3; to: Vec3; on: boolean }[];                     // from the frame to the ends of the beams; on: they carry
   smoke: number;                                                       // how hard its engine works, 0 to 1
-  sees: Vec3[]; all: Vec3[];                                           // what one wants to have in the picture just now; and the outermost points of everything there is to see of it from beginning to end
+  high: number; sees: Vec3[]; all: Vec3[];                                           // how far up it goes; what one wants to have in the picture just now; and the outermost points of everything there is to see of it from beginning to end
 }
 export interface Lift { crane: Crane; done: boolean; step(dt: number): void; frame(dt: number): void; readout(): [string, string][]; halt(): void; leave(): void }      // halt: broken off, whatever it was at
 export interface LiftSpec {
@@ -83,7 +83,7 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
   const COME = 3.6, LOWER = 2.3, HITCH = 0.8, T3 = 0.3 + Math.sqrt(5.77 * H / 1.5), HANG = w.how === 'flat' ? 1.3 : 1.7, t1 = COME, t2 = t1 + LOWER, t3 = t2 + HITCH, t4 = t3 + T3, t5 = t4 + HANG;
   let t = 0, clock = 0, freed = false, let2 = false, quiet = 0, hit = 0, fastest = 0, swing: [number, number, number, number] = [0, 0, 0, 0], spin = 0, about = 0, jerk = 0, seen = 0, unhooked = 0, still = false; const gone = Array.from({ length: 2 * beams }, () => false);
   const crane3 = qaxis([0, 1, 0], facing), spinning = w.how === 'turn' ? 0.2 * (w.rand() < 0.5 ? -1 : 1) : 0, side = w.rand() < 0.5 ? 1 : -1;      // (which of its long sides lets go first)
-  const crane: Crane = { at: C, yaw: facing, size, run: 0, luff: luff0, bays, boom, tip: [0, 0, 0], hook: [0, 0, 0], tilt: QI, pad: w.rough ? C : null, thud: 0, frame: { p: [0, 0, 0], q: yawQ, a, b: b + 0.25, cross: Math.max(2, Math.round(2 * a / 6) + 1) }, deck: null, slings: [], smoke: 0, sees: [], all: [] };
+  const crane: Crane = { at: C, yaw: facing, size, run: 0, luff: luff0, bays, boom, tip: [0, 0, 0], hook: [0, 0, 0], tilt: QI, pad: w.rough ? C : null, thud: 0, frame: { p: [0, 0, 0], q: yawQ, a, b: b + 0.25, cross: Math.max(2, Math.round(2 * a / 6) + 1) }, deck: null, slings: [], smoke: 0, high: H, sees: [], all: [] };
   sim.setDeck([a, (PLATE + BEAM) / 2, b], [S[0], S[1] - 0.004, S[2]], yawQ); let moored = false;
   const lift = (x: number) => H * ease((x - t3) / T3);
   // Everything that hangs: a pendulum in two directions from the wheels at the head of the boom, set off by the way the crane drives and by the first pull on the load.
