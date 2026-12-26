@@ -779,7 +779,7 @@ export const MEMBERS = {
 
   // ---- rail, piling and kerbs
   rail:       { label: 'Railway rail',     size: '54 kg/m',      material: 'railsteel', L: 3.0,   section: S.rail,       skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 0.8, tint: 0xffc49a } },
-  sheet_pile: { label: 'Steel sheet pile', size: 'U 600 × 9.5',  material: 's355',      L: 3.0,   section: S.sheet_pile, skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
+  sheet_pile: { fix: 'driven', label: 'Steel sheet pile', size: 'U 600 × 9.5',  material: 's355',      L: 3.0,   section: S.sheet_pile, skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   kerb:       { label: 'Concrete kerb',    size: '125 × 255',    material: 'precast',   L: 0.915, section: S.kerb,       skin: { face: 'concrete', cap: 'concrete' } },
 } satisfies Record<string, MemberSpec>;
 
@@ -975,6 +975,7 @@ const FIXINGS = {
   plate:   { name: 'heavy angle brackets', one: 'angle bracket', tension: 11500, shear: 15000, spacing: 0.6, max: 8, kn: 1.1e7, ks: 8e6, give: 0.028 },
   footing: { name: 'metres of footing cast in the ground', one: 'metre of footing', tension: 40000, shear: 120000, spacing: 1, max: 12, kn: 3e8, ks: 2e8, give: 0.02 },
   deep:    { name: 'deep concrete footing', one: 'deep concrete footing', tension: 2.5e6, shear: 2.5e6, spacing: 9, max: 1, kn: 8e8, ks: 5e8, give: 0.05 },      // a bollard that stops a car: the tube goes a metre down
+  driven:  { name: 'metres driven into the ground', one: 'metre driven into the ground', tension: 1.5e6, shear: 1.5e6, spacing: 9, max: 1, kn: 6e8, ks: 4e8, give: 0.06 },      // sheet piling: as much of it is under the ground as over it
   foot:    { name: 'steel angle brackets, anchored', one: 'angle bracket', tension: 9000, shear: 11000, spacing: 0.6, max: 8, kn: 9e6, ks: 6e6, give: 0.022 },
   mineral: { name: 'resin anchors (M10)', one: 'resin anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 4e7, ks: 2.5e7, give: 0.007 },
   metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6, kn: 1.5e8, ks: 0.8e8, give: 0.012 },
@@ -1016,7 +1017,7 @@ const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIAL
 // `ra`, `rb`: what the two parts are always fixed with, if they are such parts; of two, the weaker.
 export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey, cast = false): Fixing {
   if (cast && !b) return FIXINGS.footing;
-  if (ra === 'deep' || rb === 'deep') { if (!b) return FIXINGS.deep; if (ra === 'deep') ra = undefined; if (rb === 'deep') rb = undefined; }
+  if (ra === 'deep' || rb === 'deep' || ra === 'driven' || rb === 'driven') { if (!b) return FIXINGS[(ra ?? rb)!]; if (ra === 'deep' || ra === 'driven') ra = undefined; if (rb === 'deep' || rb === 'driven') rb = undefined; }
   const tiles = (m: Material | null, r?: FixingKey) => r === 'tile' || r === 'cap' || (!!m && classOf.get(m) === 'tile'), stone = (m: Material | null) => !!m && classOf.get(m) === 'mineral'; if ((tiles(a, ra) && stone(b)) || (tiles(b, rb) && stone(a))) return FIXINGS.flash;
   const hard = (r?: FixingKey) => r === 'stud' || r === 'cast' || r === 'base', one = (m: Material) => a === m || b === m;
   if (ra === 'mullion' && rb === 'mullion') return FIXINGS.mullion; if (ra === 'mullion') ra = 'hang'; if (rb === 'mullion') rb = 'hang';

@@ -69,7 +69,7 @@ export function createMarks(THREE: typeof THREE_NS, scene: THREE_NS.Scene): Mark
     transparent: true, depthTest: false, depthWrite: false, uniforms: uni,
     vertexShader: `attribute vec3 aTint; attribute float aBorn; uniform float uT, uFade, uH; varying vec3 vC; varying float vA; varying float vPop;
       void main(){ float t = uT - aBorn, up = smoothstep(0., .16, t), pop = exp(-5. * max(t, 0.)); vC = aTint; vPop = pop; vA = t < 0. ? 0. : up * (uFade > 0. ? 1. - smoothstep(uFade * .55, uFade, t) : 1.);
-        vec4 e = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * e; float near = clamp(9. / max(-e.z, .1), .55, 1.7); gl_PointSize = (uH / 900.) * near * (11. + 16. * pop); }`,
+        vec4 e = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * e; float near = clamp(9. / max(-e.z, .1), .55, 1.7); gl_PointSize = (uH / 900.) * near * (13.5 + 17. * pop); }`,
     fragmentShader: `varying vec3 vC; varying float vA; varying float vPop; uniform float uDim;
       void main(){ float r = length(gl_PointCoord - .5) * 2., w = fwidth(r) * 1.2; float core = 1. - smoothstep(.52 - w, .52, r), ring = smoothstep(.52 - w, .52, r) * (1. - smoothstep(.74 - w, .74, r)), halo = (1. - smoothstep(.7, 1., r)) * .28; float a = vA * max(max(core, ring), halo); if (a < .004) discard;
         vec3 c = mix(vC, vec3(1.), ring * .92); c = mix(c, vec3(1.), .5 * vPop * core); gl_FragColor = vec4(c * uDim, a);

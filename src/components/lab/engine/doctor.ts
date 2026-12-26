@@ -13,6 +13,7 @@ export interface FixState { phase: 'scan' | 'list' | 'again' | 'result'; title: 
 interface Ids { parts: Map<number, number>; links: Map<number, number> }
 interface Deps {
   sim: Sim; marks: Marks; pins: HTMLElement; place(el: HTMLElement, p: Vec3, lift: number): void; restore(s: Saved): Part[]; launch(l: Launch): void;
+  keep(): void;                                                                   // the scene as it is now is the one to go on with
   look(parts: Part[]): void; goTo(p: Vec3, from: Vec3): void; changed(): void;      // look: have all of these in the picture; goTo: a close look at this spot, seen from away from `from`
   still(): boolean;                                                               // nobody wants things to move about by themselves
 }
@@ -61,12 +62,14 @@ export function createDoctor(d: Deps) {
     /** It has been put back, by the button for that. */
     returned(parts: Part[]) { if (last) last.back = { parts, links: sim.links.slice() }; },
     forget() { last = null; job = null; due = false; phase = 'list'; unpin(); marks.clear(); active = null; },
-    open, fix, undo, point, close: () => { close(); if (last) last.back = null; }, again,
+    open, fix, undo, point, again,
+    // (once something has been put in, the scene is no longer the one the book is about)
+    close() { if (!job && phase !== 'result') return; const mended = !!job && job.done.size > 0; close(); if (mended) { last = null; d.keep(); } else if (last) last.back = null; },
     get busy() { return !!job || phase === 'again' || phase === 'result'; },
     /** Whether there is anything to look into. */
-    get found() { return last && !sim.hazard ? last.report?.count ?? sim.faults.length : 0; },
+    get found() { return sim.hazard ? 0 : book()?.count ?? 0; },
     state(): FixState | null {
-      if (!last || (!job && phase !== 'again' && phase !== 'result')) return null; const items = job && phase !== 'scan' ? job.list.map((t, id): FixItem => ({ id, title: t.title, why: t.why, cure: t.cure, held: t.held, done: job!.done.has(id), went: t.key === 'cars' ? `${t.of} to put up` : t.held ? 'at its limit' : t.key === 'fire' ? `${t.hit} burnt` : `${t.hit} of ${t.of}` })) : [];
+      if (!last || (!job && phase !== 'again' && phase !== 'result')) return null; const items = job && phase !== 'scan' ? job.list.map((t, id): FixItem => ({ id, title: t.title, why: t.why, cure: t.cure, held: t.held, done: job!.done.has(id), went: t.build ? 'nothing in the way' : t.held ? 'at its limit' : t.key === 'fire' ? `${t.hit} burnt` : `${t.hit} of ${t.of}` })) : [];
       return { phase, title: last.run.title, before, after, seen: marks.sweeping, items, active, left: items.filter((x) => !x.done).length };
     },
     /** Once a picture. `ms`: how long it may take over looking. */

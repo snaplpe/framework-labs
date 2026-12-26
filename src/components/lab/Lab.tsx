@@ -189,7 +189,7 @@ export default function Lab() {
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [simOpen, setSimOpen] = useState(false), [toolsOpen, setToolsOpen] = useState(false);      // (toolsOpen: on a phone, where there is no room to have them out all the time)
   const [painting, setPainting] = useState(false);                       // the brush is out
-  const [waved, setWaved] = useState(false); const running = !!snap.hazard?.running, fixing = snap.fix !== null; useEffect(() => { if (running) setWaved(false); }, [running]);      // (waved: no thanks to the offer that comes up after a disaster)
+  const [waved, setWaved] = useState(false); const running = !!snap.hazard?.running, fixing = snap.fix !== null; useEffect(() => { if (running) setWaved(false); }, [running]); useEffect(() => { if (fixing) setWaved(true); }, [fixing]);      // (waved: no thanks to the offer that comes up after a disaster)
   const openFix = () => { setPainting(false); setToolsOpen(false); if (frozen) toggleFreeze(); if (view !== 'material') chooseView('material'); engine.current?.autofix.open(); };
   const [aim, setAim] = useState<Aim | null>(null);
   useEffect(() => { if (where.sea !== undefined) setHzDir(where.sea); }, [where.id, where.sea]);      // by the sea, waves come from the sea
@@ -207,7 +207,7 @@ export default function Lab() {
       const t = e.target;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && painting) { e.preventDefault(); engine.current?.unpaint(); return; }
       if ((t instanceof HTMLInputElement && t.type !== 'range') || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key.toLowerCase() === 'z') toggleFreeze(); else if (e.key.toLowerCase() === 'v') toggleWalk(); else if (e.key.toLowerCase() === 'p') togglePaint(); else if (e.key === 'Escape') { setPainting(false); if (walking.current) engine.current?.walk(false); }
+      if (e.key.toLowerCase() === 'z') toggleFreeze(); else if (e.key.toLowerCase() === 'v') toggleWalk(); else if (e.key.toLowerCase() === 'p') togglePaint(); else if (e.key === 'Escape') { setPainting(false); if (walking.current) engine.current?.walk(false); else engine.current?.autofix.close(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -335,7 +335,7 @@ export default function Lab() {
             </button>
             <ThemeToggle />
           </div>
-          {!painting && <div className="lab-tools lab-panel" data-open={toolsOpen || undefined}>
+          {!painting && !fixing && <div className="lab-tools lab-panel" data-open={toolsOpen || undefined}>
             <div className="lab-tabs" role="group" aria-label="What to show">
               {VIEWS.map((v) => <button key={v.id} type="button" aria-pressed={view === v.id} title={v.hint} onClick={() => chooseView(v.id)}>{v.label}</button>)}
             </div>
@@ -349,7 +349,7 @@ export default function Lab() {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
               {snap.hazard?.running ? `${snap.hazard.title} running` : 'Simulate a disaster'}
             </button>
-            {snap.found > 0 && !running && !fixing && <button type="button" className="lab-simulate lab-paintbtn" onClick={openFix} title="Find out what was too weak in the last disaster, and put it right"><Wrench />Auto fix what gave way</button>}
+            {snap.found > 0 && !running && <button type="button" className="lab-simulate lab-paintbtn" onClick={openFix} title="Find out what was too weak in the last disaster, and put it right"><Wrench />Auto fix what gave way</button>}
             <button type="button" className="lab-simulate lab-paintbtn" aria-pressed={painting} onClick={togglePaint} title="Paint, stain, limewash or weather anything in the scene (P)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3.500 20.500c3 0 6-.8 6.800-3.500.6-2-1.300-3.900-3.300-3.200-2.400.9-1.500 4-3.500 6.700zM9.500 13.500l8.700-9.300a2 2 0 0 1 2.800 2.800l-9.300 8.700" /></svg>
               Paint and finishes
@@ -465,7 +465,7 @@ export default function Lab() {
 
         {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
 
-        {!painting && !snap.walking && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
+        {!painting && !fixing && !snap.walking && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
           <span>{snap.selected ?? 'Click a part to select it'}</span>
           {TURNS.map((t) => (
             <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>

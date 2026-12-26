@@ -467,7 +467,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
           for (const n of all) { const dx = n.b.c[0] - t.x, dy = n.b.c[1] - t.y + 0.3, dz = n.b.c[2] - t.z, d = Math.hypot(dx, dy, dz); if (d < 6 && n.o !== o) { const J = Math.min(n.o.mass * 6, 2500 / (1 + d * d)) / (d || 1); n.o.body.applyImpulse({ x: dx * J, y: dy * J, z: dz * J }, true); if (n.f.ignites && d < 3.5) light(n.o); } }
           s.out = true; dead.push(o); continue;
         }
-        if ((f.char && 2 * s.char >= 0.92 * thick(o)) || (f.melt && f.melt > 0 && s.T >= f.melt)) { s.out = true; dead.push(o); }
+        if ((f.char && 2 * s.char >= 0.92 * thick(o)) || (f.melt && f.melt > 0 && s.T >= (guard > 1 && f.melt < 400 ? 1100 : f.melt))) { s.out = true; dead.push(o); }      // (plastic that has been changed for steel of the same shape)
       }
       for (const o of dead) { sim.burn(o); gone++; }
       idle = burning || (wild && frontS < 30) ? 0 : idle + dt; if (idle > 6) run.done = true;

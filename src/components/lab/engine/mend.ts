@@ -6,7 +6,7 @@ import { burns } from './hazards.ts';
 import type { Fault, Fit, Link, Part, Sim } from './sim.ts';
 import type { Saved } from './state.ts';
 import { fitter } from './fit.ts';
-import { bollards, type Plot } from './shield.ts';
+import { bollards, wedge, type Pile, type Plot } from './shield.ts';
 import { tell } from './explain.ts';
 import { coatsKey, type Coat, type Coats } from './coat.ts';
 import { clamp, qrot, type Vec3 } from './math.ts';
@@ -24,7 +24,7 @@ export const areaOf = (kind: string): Area => AREA.get(kind) ?? 'part';
 
 // What a joint between two of them belongs to: the first of these that either is part of; and for the bones of a building, what they do for one another.
 const LEADS: Area[] = ['in', 'out', 'solar', 'chimney', 'tiles', 'trim', 'porch', 'rail', 'glazing', 'facade', 'stairs'];
-export type Group = Area | 'top' | 'corner' | 'foot' | 'loose' | 'cars' | 'fire' | `pair:${string}`;
+export type Group = Area | 'top' | 'corner' | 'foot' | 'loose' | 'cars' | 'mud' | 'fire' | `pair:${string}`;
 export function groupOf(a: string, b: string | null): Group {
   const A = areaOf(a), B: Area | 'ground' = b === null ? 'ground' : areaOf(b), has = (x: Area) => A === x || B === x; for (const l of LEADS) if (has(l)) return l;
   if (has('part')) return `pair:${[a, b ?? 'ground'].sort().join('+')}`;
@@ -44,7 +44,7 @@ export const HARD: Record<Hard, { one: string; many: string; T: number; V: numbe
 const FOR: Record<FixingKey, Hard[]> = {
   foam: ['bolt'], board: ['tie'], tile: ['hook'], cap: ['cap'], gauge: ['cap', 'bolt'], sheet: ['bolt'], wood: ['tie', 'angle', 'hold'], clt: ['plate', 'gusset'], plate: ['angle', 'hold'], foot: ['angle', 'hold'], mineral: ['anchor', 'gusset'], metal: ['gusset'], frame: ['tie', 'angle'],
   bracket: ['strap'], hook: ['bolt'], tie: ['tie', 'angle'], flash: ['strap', 'angle'], hang: ['gusset'], stud: ['gusset'], base: ['gusset'], cast: ['gusset'], clamp: ['anchor'], stack: ['gusset'], channel: ['angle'], mullion: ['strap', 'angle'], tieback: ['gusset'],
-  strap: ['anchor'], heavy: ['gusset'], footing: ['pile'], deep: ['pile'],
+  strap: ['anchor'], heavy: ['gusset'], footing: ['pile'], deep: ['pile'], driven: ['pile'],
 };
 /** What it takes to make this joint `r` times as strong: which hardware, how many, and what the joint holds with them. */
 export function harder(l: Link, r: number): { hard: Hard; n: number; T: number; V: number } {
@@ -74,13 +74,13 @@ export interface Trouble {
   key: Group; title: string; why: string; cure: string; first: number; hit: number; of: number; need: number; held: boolean;       // first: when, s; hit: how many went, of how many; need: how many times as strong it has to be; held: nothing went, but it was close
   links: number[]; parts: number[]; tough: number; guard: number;                                                                    // which fixings and parts of the saved scene get it; how many times as strong the parts are made, and how many times as well they stand up to fire
   at: number[]; where: Vec3[];                                                                                                       // the worst of it, first things first (fixings; ~n for part n), and where that is
-  build?: { kind: SolidKind; at: [number, number][]; lot?: number };                                                                 // what is put up besides
+  build?: { posts?: [number, number][]; piles?: Pile[]; tall?: number; lot?: number };                                               // what is put up besides: crash bollards, or a wall of sheet piles so high
   joints: Map<number, Mended>; on: Map<number, Fit[]>;                                                                               // worked out by `scan`: what goes on every fixing, and on parts by themselves
 }
 interface Mended { hard: Hard; n: number; T: number; V: number; fits: Fit[]; shade?: Shade }
 const NAMES: Partial<Record<Group, string>> = {
   tiles: 'Roof tiles', roof: 'Roof panels to each other', top: 'Roof to the walls', corner: 'Walls to each other', foot: 'Walls to the ground floor', floor: 'Floors', frame: 'The frame', trim: 'Gutters and roof edges', solar: 'Rooftop equipment', chimney: 'Chimney', glazing: 'Windows and doors',
-  facade: 'Façade', shaft: 'Concrete shaft', porch: 'Porch and decking', rail: 'Railings', stairs: 'Stairs', out: 'Things in the garden', in: 'Things indoors', loose: 'Loose things', base: 'Ground floor', wall: 'Wall panels', gable: 'Gables', cars: 'The side the cars come from', fire: 'What the fire fed on',
+  facade: 'Façade', shaft: 'Concrete shaft', porch: 'Porch and decking', rail: 'Railings', stairs: 'Stairs', out: 'Things in the garden', in: 'Things indoors', loose: 'Loose things', base: 'Ground floor', wall: 'Wall panels', gable: 'Gables', cars: 'The side the cars come from', mud: 'The side it comes down from', fire: 'What the fire fed on',
 };
 // how many times as strong a joint of each is made at the least: what holds little to begin with has the furthest to go
 const LEAST: Partial<Record<Group, number>> = { tiles: 9, trim: 6, solar: 5, porch: 7, rail: 5, chimney: 6, glazing: 6, out: 6, in: 5, corner: 4, top: 5, foot: 4, roof: 4, floor: 3, frame: 3, facade: 5, shaft: 2.5, stairs: 5 };
@@ -118,10 +118,11 @@ export function diagnose(r: Report, saved: Saved, run: Run): Trouble[] {
     }
   }
   // Cars: no wall is made for that. They are stopped before they get there, which leaves the building as it is.
-  if (run.kind === 'cars' && r.count) {
+  if ((run.kind === 'cars' || run.kind === 'landslide') && r.count) {
     const c = run.at ?? [0, 0, 0], lots = new Map<number, number>(); saved.parts.forEach((p) => { if (p.lot !== undefined && Math.hypot(p.pos[0] - c[0], p.pos[2] - c[2]) < 12) lots.set(p.lot, (lots.get(p.lot) ?? 0) + 1); }); const lot = Array.from(lots).sort((a, b) => b[1] - a[1])[0]?.[0], hits = saved.parts.map((_, i) => i).filter((i) => r.parts[i]?.length);
-    const target = plots(saved, (i) => (lot !== undefined ? saved.parts[i].lot === lot : Math.hypot(saved.parts[i].pos[0] - c[0], saved.parts[i].pos[2] - c[2]) < 5)), at = bollards(target, plots(saved, () => true), c, run.heading, run.level === 3), first = Math.min(...r.parts.map((f) => f?.[0].t ?? Infinity), ...r.joints.map((j) => j?.t ?? Infinity)), there = saved.parts.some((p) => p.kind === 'bollard');
-    if (at.length && !there) out.push(all('cars', { first: Math.min(first, 99) - 0.01, hit: at.length, of: at.length, build: { kind: 'bollard', at, lot }, at: hits.slice(0, 1).map((i) => ~i), where: at.map(([x, z]): Vec3 => [x, 1.0, z]) }));
+    const target = plots(saved, (i) => (lot !== undefined ? saved.parts[i].lot === lot : Math.hypot(saved.parts[i].pos[0] - c[0], saved.parts[i].pos[2] - c[2]) < 5)), all0 = plots(saved, () => true), first = Math.min(...r.parts.map((f) => f?.[0].t ?? Infinity), ...r.joints.map((j) => j?.t ?? Infinity)), base = { first: Math.min(first, 99) - 0.01, at: hits.slice(0, 1).map((i) => ~i) }, there = (k: string) => saved.parts.filter((p) => p.kind === k).length;
+    if (run.kind === 'cars') { const posts = bollards(target, all0, c, run.heading, run.level === 3); if (posts.length && !there('bollard')) out.push(all('cars', { ...base, hit: posts.length, of: posts.length, build: { posts, lot }, where: posts.map(([x, z]): Vec3 => [x, 1.0, z]) })); }
+    else { const piles = wedge(target, all0, c, run.heading), tall = [3, 3, 4.5, 6][run.level] ?? 3; if (piles.length > 3 && there('sheet_pile') < 6) out.push(all('mud', { ...base, hit: piles.length, of: piles.length, build: { piles, tall, lot }, where: piles.map((p): Vec3 => [p.x, tall * 0.8, p.z]) })); }
   }
   if (!fire || !out.length) bags.forEach((b) => {
     const hit = b.went.length + b.broke.length, held = !hit; if (held && b.peak < 0.9) return; const area = (Object.keys(IN) as string[]).includes(b.key) ? (b.key as Area) : null;
@@ -171,6 +172,16 @@ export function* scan(sim: Sim, list: Trouble[], r: Report, saved: Saved, parts:
   }
 }
 
+// A member stood on end (its length up) with its width along (x, z).
+function upright(x: number, z: number) {
+  // the columns of the turn: its length goes up, its depth to the side of the wall, its width along it
+  const m = [[0, -z, x], [1, 0, 0], [0, x, z]], t = m[0][0] + m[1][1] + m[2][2], q = { x: 0, y: 0, z: 0, w: 1 };
+  if (t > 0) { const s = 2 * Math.sqrt(t + 1); q.w = s / 4; q.x = (m[2][1] - m[1][2]) / s; q.y = (m[0][2] - m[2][0]) / s; q.z = (m[1][0] - m[0][1]) / s; }
+  else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) { const s = 2 * Math.sqrt(1 + m[0][0] - m[1][1] - m[2][2]); q.w = (m[2][1] - m[1][2]) / s; q.x = s / 4; q.y = (m[0][1] + m[1][0]) / s; q.z = (m[0][2] + m[2][0]) / s; }
+  else if (m[1][1] > m[2][2]) { const s = 2 * Math.sqrt(1 + m[1][1] - m[0][0] - m[2][2]); q.w = (m[0][2] - m[2][0]) / s; q.x = (m[0][1] + m[1][0]) / s; q.y = s / 4; q.z = (m[1][2] + m[2][1]) / s; }
+  else { const s = 2 * Math.sqrt(1 + m[2][2] - m[0][0] - m[1][1]); q.w = (m[1][0] - m[0][1]) / s; q.x = (m[0][2] + m[2][0]) / s; q.y = (m[1][2] + m[2][1]) / s; q.z = s / 4; }
+  return q;
+}
 /** What was done, and how to undo it. `fits`: the hardware that went in; `made`: the parts. */
 export interface Repair { fits: { o: Part; f: Fit }[]; made: Part[]; undo(): void }
 /** Puts it right, once `scan` has been over it. */
@@ -186,7 +197,10 @@ export function mend(sim: Sim, t: Trouble, parts: Part[], links: Link[], floor =
   t.on.forEach((f, i) => { const o = parts[i]; if (!o || !here.has(o) || o.fits) return; keep(o); o.fits = f; for (const x of f) fits.push({ o, f: x }); });
   if (t.tough > 1 || t.guard > 1) for (const i of t.parts) { const o = parts[i]; if (!o || !here.has(o)) continue; keep(o); if (t.guard > 1) o.guard = Math.max(o.guard ?? 1, t.guard); if (t.tough > 1) { o.tough = Math.max(o.tough ?? 1, t.tough); o.k.s = Math.max(o.k.s, o.tough); } }
   if (t.build) {
-    const { kind, at, lot } = t.build, h = (SOLIDS as unknown as Record<string, { dims: number[] }>)[kind].dims[1], c = livery(parts, lot); for (const [x, z] of at) { const y = floor + sim.landAt(x, z), o = sim.addBlock([x, y + h / 2, z], undefined, kind); o.lot = lot; if (c) { o.coats = { brushed: c }; o.ck = coatsKey(o.coats); } sim.link(o, null, [x, y, z], [0, -1, 0], 0.5, [1, 0, 0], 0.5); made.push(o); }
+    const { posts = [], piles = [], tall = 3, lot } = t.build, h = SOLIDS.bollard.dims[1], c = livery(parts, lot);
+    for (const [x, z] of posts) { const y = floor + sim.landAt(x, z), o = sim.addBlock([x, y + h / 2, z], undefined, 'bollard'); o.lot = lot; if (c) { o.coats = { brushed: c }; o.ck = coatsKey(o.coats); } sim.link(o, null, [x, y, z], [0, -1, 0], 0.5, [1, 0, 0], 0.5); made.push(o); }
+    // piles stand on end, every other one the other way about, their edges in one plane
+    for (const p of piles) { const k = p.flip ? -1 : 1, zx = k * p.e[0], zz = k * p.e[1], n: [number, number] = [-zz, zx], y = floor + sim.landAt(p.x, p.z), o = sim.addMember('sheet_pile', [p.x + 0.063 * n[0], y + tall / 2, p.z + 0.063 * n[1]], upright(zx, zz), tall); o.lot = lot; if (c) { o.coats = { face: c }; o.ck = coatsKey(o.coats); } o.tough = o.k.s = 3; const l = sim.link(o, null, [p.x, y, p.z], [0, -1, 0], 0.56, [p.e[0], 0, p.e[1]], 0.3); l.Tcap = l.Vcap = 1.4e6 * tall; made.push(o); }      // (of the heaviest rolling)
     back.push(() => { for (const o of made) if (sim.objects.includes(o)) sim.remove(o); });
   }
   return { fits, made, undo: () => { back.reverse().forEach((f) => f()); } };

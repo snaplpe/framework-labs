@@ -48,11 +48,16 @@ export function tell(t: Trouble, r: Report, saved: Saved, links: Link[], run: Ru
   const n0 = t.at[0], name = (i: number) => (i < 0 ? 'the ground' : an(spoken(saved.parts[i].kind)));
   if (t.key === 'cars') {
     t.why = `${upper(run.level === 0 ? 'one car' : 'cars')} came straight at it, and nothing was in the way. No wall is made to stop that.`;
-    t.cure = `${many(t.build!.at.length, 'crash bollard', 'crash bollards')} ${run.level === 3 ? 'all round it' : 'across the way they come'}: steel tubes filled with concrete, each on a footing that stops a car. They stand 1.35 m apart, so people still walk through.`; return;
+    t.cure = `${many(t.build!.posts!.length, 'crash bollard', 'crash bollards')} ${run.level === 3 ? 'all round it' : 'across the way they come'}: steel tubes filled with concrete, each on a footing that stops a car. They stand 1.35 m apart, so people still walk through.`; return;
+  }
+  if (t.key === 'mud') {
+    t.why = 'Mud and boulders, twice as heavy as water, ran straight into it. A wall that takes all of that would have to be as thick as a bunker’s.';
+    t.cure = `A wedge of ${t.build!.piles!.length} steel sheet piles, ${digits(t.build!.tall!)} m high and driven just as deep, with its point uphill. It does not stop the flow: it parts it, and most goes by on either side.`; return;
   }
   if (t.key === 'fire') {
-    const burnt = r.parts.filter((f) => f?.some((x) => x.k === 'burnt')).length; t.why = `${burnt ? `${many(burnt, 'part', 'parts')} burnt away` : `${many(t.hit, 'part', 'parts')} gave way in the heat`}, the first ${after(t.first)}: ${name(~n0)}. Bare timber feeds a fire as fast as it can take hold.`;
-    t.cure = `A clear fire-retardant coat on ${t.parts.length} parts, and fire-rated glass in the same frames. It cannot be seen. Treated timber does not feed the flames and chars ${t.guard} times slower.`; return;
+    const ash = r.parts.map((f, i) => ({ i, t: f?.find((x) => x.k === 'burnt')?.t ?? -1 })).filter((x) => x.t >= 0).sort((a, b) => a.t - b.t), soft = (i: number) => /pvc|acrylic|poly|xps|plastic/.test(stuffIn(saved.parts[i].kind)), mins = Math.max(1, Math.round((ash[0]?.t ?? t.first) * 1.5)), wood = !ash.length || ash.some((x) => !soft(x.i));
+    t.why = `${ash.length ? `${many(ash.length, 'part', 'parts')} burnt away` : `${many(t.hit, 'part', 'parts')} gave way in the heat`}, the first ${many(mins, 'minute', 'minutes')} in: ${name(ash[0]?.i ?? ~n0)}. ${wood ? 'Bare timber feeds a fire as fast as it can take hold.' : 'Plastic is soft long before timber burns.'}`;
+    t.cure = `${wood ? `A clear fire-retardant coat on ${t.parts.length} parts, which cannot be seen, and fire-rated glass in the same frames. Treated timber does not feed the flames and chars ${t.guard} times slower.` : ''}${t.parts.some(soft) ? `${wood ? ' ' : ''}Plastic gutters and pipes are changed for steel of the same shape and colour.` : ''}`; return;
   }
   if (t.key === 'loose') {
     const w = saved.parts[~n0]; t.why = `${t.hit === t.of ? (t.hit === 1 ? `${upper(name(~n0))} just stood there` : 'Nothing held them down') : `${t.hit} of ${many(t.of, 'loose thing', 'loose things')} ${t.hit === 1 ? 'was' : 'were'} thrown about`}. ${t.hit === 1 || !w ? 'Only its own weight kept it in place.' : `Only their own weight kept them in place, and that was not enough for ${name(~n0)}.`}`;
@@ -63,7 +68,7 @@ export function tell(t: Trouble, r: Report, saved: Saved, links: Link[], run: Ru
   if (t.held) say.push(`Nothing gave way here, but it was close: the joint between ${name(saved.links[n0].a)} and ${name(saved.links[n0].b)} ${r.peakL[n0] > 0.985 ? 'was at its limit' : `got to ${Math.round(100 * r.peakL[n0])}% of what it holds`}.`);
   else {
     const j = t.at.find((n) => n >= 0), f = (w ?? (j !== undefined ? r.joints[j] : null))?.fault, L = j !== undefined ? links[j] : null, s = j !== undefined ? saved.links[j] : null;
-    if (f && s && L) { const u = f.how === 'levered off' ? ' m' : ''; say.push(`${upper(name(s.a))} came off ${name(s.b)} ${after(f.t)}: its ${L.count === 1 ? L.fixing.one : `${L.count} ${L.fixing.name}`} ${L.count === 1 ? 'was' : 'were'} ${f.how} at ${force(f.force)}${u}${f.force < 1.12 * f.cap ? `, which is as much as ${L.count === 1 ? 'it holds' : 'they hold'}` : `. ${L.count === 1 ? 'It holds' : 'They hold'} ${force(f.cap)}${u}`}.`); if (went > 1) say.push(`${went} of ${t.links.length} such joints went.`); }
+    if (f && s && L) { const u = f.how === 'levered off' ? ' m' : ''; say.push(`${upper(name(s.a))} came off ${name(s.b)} ${after(f.t)}: its ${L.count === 1 ? L.fixing.one : `${L.count} ${L.fixing.name}`}${s.firm && s.firm > 1 ? ', and what was added last time,' : ''} ${L.count === 1 && !(s.firm && s.firm > 1) ? 'was' : 'were'} ${f.how} at ${force(f.force)}${u}${f.force < 1.12 * f.cap ? `, which is as much as ${L.count === 1 ? 'it holds' : 'they hold'}` : `. ${L.count === 1 ? 'It holds' : 'They hold'} ${force(f.cap)}${u}`}.`); if (went > 1) say.push(`${went} of ${t.links.length} such joints went.`); }
     const p = t.at.find((n) => n < 0), b = p !== undefined ? r.parts[~p]?.find((x) => x.k !== 'gone' && x.k !== 'burnt') : undefined; if (b) { say.push(broke(b, saved.parts[~p!].kind)); if (gone > 1) say.push(`${gone} broke.`); }
   }
   t.why = say.join(' ');
@@ -73,6 +78,7 @@ export function tell(t: Trouble, r: Report, saved: Saved, links: Link[], run: Ru
   const put: string[] = [], times = was > 0 ? now / was : 1, colour = Array.from(shade).sort((a, b) => b[1] - a[1])[0]?.[0], tone = colour === 'black' ? ', in black to go with the timber' : colour === 'white' ? ', in white like the walls' : colour === 'its own colour' ? ', painted like the rest of the metalwork' : '';
   const holds = times > 1.4 ? (t.joints.size === 1 ? ` The joint then holds about ${Math.round(times)} times as much.` : ` Each joint then holds about ${Math.round(times)} times as much.`) : '';
   if (t.key === 'tiles') { const h = seen.get('fit_hook') ?? 0, c = seen.get('fit_cap') ?? 0; if (h || c) put.push(`${h ? `A steel storm hook on the nose of every tile, ${h.toLocaleString('en-US')} in all` : ''}${h && c ? ', and ' : ''}${c ? `${h ? 'two' : 'Two'} sealed screws through every ridge tile` : ''}.${holds}`); else if (t.joints.size) put.push(`Longer screws and clips under every tile.${holds}`); }
+  else if (Array.from(t.joints.keys()).filter((i) => (saved.links[i].firm ?? 1) > 1).length > 0.6 * t.joints.size && t.joints.size) put.push(`As much hardware again, out of sight behind the first.${holds.replace('times as much', 'times as much as it does now')}`);
   else {
     const l = Array.from(seen).filter(([k]) => k !== 'fit_band').sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => many(n, ...(MODELS[k] ?? ['bracket', 'brackets']))); if (l.length < 2) for (const [h, n] of Array.from(hidden).sort((a, b) => b[1] - a[1]).slice(0, 2 - l.length)) l.push(`${many(n, HARD[h].one, HARD[h].many)} out of sight`);
     if (l.length) put.push(`${upper(list(l))}${tone}.${holds}`);
