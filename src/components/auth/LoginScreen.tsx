@@ -678,6 +678,16 @@ export default function LoginScreen() {
             </div>
             <ArrowIcon />
           </Link>
+          <Link href="/download" className="test-shortcut">
+            <span className="badge">
+              <Icon name="plus" />
+            </span>
+            <div>
+              <strong>Get the Windows app</strong>
+              <span>Everything here, installed on your computer.</span>
+            </div>
+            <ArrowIcon />
+          </Link>
 
           {mode === 'signup' && <p className="fineprint">By creating an account you agree to the terms of use and privacy policy.</p>}
           </>

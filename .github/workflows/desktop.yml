@@ -106,8 +106,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete windows-latest --cleanup-tag --yes || true
-          gh release create windows-latest Framework-Labs-Setup.exe \
-            --target "${{ github.sha }}" \
-            --title "Framework Labs for Windows" \
-            --notes "The Windows app: the whole of Framework Labs, including the 3D Lab, running on your own computer. Built from commit ${{ github.sha }}."
+          if ! gh release view windows-latest >/dev/null 2>&1; then
+            gh release create windows-latest --target "${{ github.sha }}" \
+              --title "Framework Labs for Windows" \
+              --notes "The Windows app: the whole of Framework Labs, including the 3D Lab, running on your own computer."
+          fi
+          # Replaces the file in place, so the download link never goes dead while a new build is published.
+          gh release upload windows-latest Framework-Labs-Setup.exe --clobber
