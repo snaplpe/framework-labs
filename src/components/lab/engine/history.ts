@@ -4,8 +4,8 @@ import { coatsKey, type Coats } from './coat.ts';
 import type { Link, Part, Sim } from './sim.ts';
 import { putBack, save, tieBack, type Saved, type SavedPart } from './state.ts';
 
-/** The scene at one moment. parts, links: what its parts and fixings are called; bent: which of the parts had been bent for good; era: between which two disasters it was; pick: the selected part. */
-export interface Shot { state: Saved; parts: number[]; links: number[]; bent: boolean[]; era: number; pick: number }
+/** The scene at one moment. parts, links: what its parts and fixings are called; ids: which of them had which id at that moment; bent: which of the parts had been bent for good; era: between which two disasters it was; pick: the selected part. */
+export interface Shot { state: Saved; ids: { parts: Map<number, number>; links: Map<number, number> }; parts: number[]; links: number[]; bent: boolean[]; era: number; pick: number }
 export interface Steps { undo: string | null; redo: string | null }
 interface Deps { sim: Sim; whole(s: Saved): Part[]; repaint(o: Part, coats?: Coats): void; picked(): Part | null; pick(o: Part | null): void; changed(): void }      // whole: put all of it back from scratch
 export type History = ReturnType<typeof createHistory>;
@@ -18,11 +18,11 @@ export function createHistory(d: Deps) {
   // A part that is put back is a new one to the lab. Here it goes on under the name of the one it stands for.
   const partName = new Map<number, number>(), linkName = new Map<number, number>(), nameOf = (id: number) => partName.get(id) ?? id, tieOf = (id: number) => linkName.get(id) ?? id;
   function take(): Shot {
-    const { state } = save(sim), o = d.picked(); return { state, parts: sim.objects.map((p) => nameOf(p.id)), links: sim.links.map((l) => tieOf(l.id)), bent: sim.objects.map(bentOf), era, pick: o ? sim.objects.indexOf(o) : -1 };
+    const { state, ids } = save(sim), o = d.picked(); return { state, ids, parts: sim.objects.map((p) => nameOf(p.id)), links: sim.links.map((l) => tieOf(l.id)), bent: sim.objects.map(bentOf), era, pick: o ? sim.objects.indexOf(o) : -1 };
   }
   // is this still the part that was saved, where it was and as it was? (Things settle by a hair; that is no difference.)
   function same(p: SavedPart, o: Part, bent: boolean): boolean {
-    if (o.held || o.kind !== p.kind || Math.abs(o.wp[0] - p.pos[0]) + Math.abs(o.wp[1] - p.pos[1]) + Math.abs(o.wp[2] - p.pos[2]) > 5e-3 || 1 - Math.abs(o.wr.x * p.quat.x + o.wr.y * p.quat.y + o.wr.z * p.quat.z + o.wr.w * p.quat.w) > 6e-6) return false;
+    if (o.held || o.kind !== p.kind) return false; const { p: w, q: r } = sim.restOf(o); if (Math.abs(w[0] - p.pos[0]) + Math.abs(w[1] - p.pos[1]) + Math.abs(w[2] - p.pos[2]) > 6e-3 || 1 - Math.abs(r.x * p.quat.x + r.y * p.quat.y + r.z * p.quat.z + r.w * p.quat.w) > 6e-6) return false;
     if (o.k.s !== p.k.s || o.k.e !== p.k.e || !!o.fire || bentOf(o) !== bent || o.tough !== p.tough || o.guard !== p.guard || o.fits !== p.fits) return false;
     if ('sec' in o) return !p.piece && o.L === p.L && o.ends === p.ends && o.scale[0] === p.scale[0] && o.scale[1] === p.scale[1]; if ('cells' in o) return p.piece?.cells === o.cells;
     return !p.piece && !!o.broken === !!p.broken && o.scale.every((x, i) => x === p.scale[i]);
@@ -33,7 +33,7 @@ export function createHistory(d: Deps) {
     if (kept.size < 0.35 * s.parts.length) return null; for (const o of [...sim.objects]) if (!kept.has(o)) sim.remove(o);
     const ties = new Map(sim.links.map((l) => [tieOf(l.id), l])), hold = s.links.map((l, i) => { const k = ties.get(shot.links[i]); return k && k.a === keep[l.a] && (l.b < 0 ? !k.b : k.b === keep[l.b]) && k.Tcap === l.T && k.Vcap === l.V && k.fits === l.fits ? k : null; }), stay = new Set<Link | null>(hold);
     for (const l of [...sim.links]) if (!stay.has(l)) sim.unlink(l);
-    const made = keep.map((o, i) => { const p = s.parts[i]; if (o) { o.lot = p.lot; if ((o.coats ? coatsKey(o.coats) : '') !== (p.coats ? coatsKey(p.coats) : '')) d.repaint(o, p.coats); return o; } const n = putBack(sim, p); partName.set(n.id, shot.parts[i]); return n; });
+    const made = keep.map((o, i) => { const p = s.parts[i]; if (o) { o.lot = p.lot; const worn = 'cells' in o ? o.from.coats : o.coats, wore = p.piece ? p.piece.from.coats : p.coats; if (coatsKey(worn) !== coatsKey(wore)) d.repaint(o, wore); return o; } const n = putBack(sim, p); partName.set(n.id, shot.parts[i]); return n; });
     hold.forEach((k, i) => { if (k) return; const l = s.links[i], n = tieBack(sim, l, made[l.a], l.b < 0 ? null : made[l.b]); linkName.set(n.id, shot.links[i]); }); return made;
   }
   function whole(shot: Shot): Part[] { const made = d.whole(shot.state); made.forEach((o, i) => partName.set(o.id, shot.parts[i])); sim.links.forEach((l, i) => { if (i < shot.links.length) linkName.set(l.id, shot.links[i]); }); return made; }
@@ -47,12 +47,15 @@ export function createHistory(d: Deps) {
     redo(): string | null { const s = future.pop(); if (!s) return null; past.push({ name: s.name, shot: take(), at: 0 }); go(s.shot); return s.name; },
     /** Back to how it was, without a trace. */
     back: go,
+    /** Back to this moment, which was a step: it and all that came after it are undone. Gives back the parts, in the order they were saved in. */
+    until(shot: Shot): Part[] {
+      const i = past.findIndex((s) => s.shot === shot), now = i < 0 ? null : take(); if (now) { future = [{ name: past[i].name, shot: now }]; past = past.slice(0, i); } go(shot);
+      const live = new Map(sim.objects.map((o) => [nameOf(o.id), o])); return shot.parts.map((n) => live.get(n)!);
+    },
     /** A disaster begins: from here on nothing is where it was. */
     turn() { era = ++eras; },
-    /** The scene has been put back to this one by somebody else: these are its parts, in that order. */
-    returned(shot: Shot, made: Part[]) { made.forEach((o, i) => partName.set(o.id, shot.parts[i])); era = shot.era; },
     clear() { past = []; future = []; partName.clear(); linkName.clear(); },
-    top: () => past[past.length - 1]?.name ?? null,
+    top: () => past[past.length - 1]?.name ?? null, topShot: () => past[past.length - 1]?.shot ?? null, get era() { return era; },
     get steps(): Steps { return { undo: past[past.length - 1]?.name ?? null, redo: future[future.length - 1]?.name ?? null }; },
   };
   return self;

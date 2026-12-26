@@ -255,6 +255,7 @@ export interface Sim {
   detach(obj: Part): number;
   unlink(l: Link): void;                                  // undo this one fixing
   linkPoint(l: Link): Vec3;
+  restOf(o: Part): { p: Vec3; q: Quat };                   // where it would be if its building did not give under its own weight: that is how it is saved, or it would sink a little more every time it is put back
   groupOf(obj: Part): Part[];                             // it and everything fixed to it, directly or through other parts
   clear(): void;
   raycast(o: Vec3, d: Vec3, exclude?: Part | Set<Part> | null): { obj: Part | null; point: Vec3; normal: { x: number; y: number; z: number } } | null;
@@ -1015,6 +1016,14 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const o of cl.parts) { const e = o.el!, r = sub(o.lc, cl.com), a = cross(dw, r), b = cross(dt, r); for (let i = 0; i < 3; i++) { if (fast) { e.v[i] -= dv[i] + a[i]; e.v[3 + i] -= dw[i]; } if (far) { e.q[i] -= dq[i] + b[i]; e.q[3 + i] -= dt[i]; } } }
     if (fast) { const v = qrot(cl.r, dv), w = qrot(cl.r, dw); cl.v = add(cl.v, v); cl.w = add(cl.w, w); if (late.has(cl)) { cl.dv = add(cl.dv, v); cl.dw = add(cl.dw, w); } cl.body.setLinvel(xyz(cl.v), false); cl.body.setAngvel(xyz(cl.w), false); }
     if (far) { const c = add(cl.t, qrot(cl.r, add(cl.com, dq))), r = qnorm(qmul(cl.r, qturn(dt))); cl.t = sub(c, qrot(r, cl.com)); cl.r = r; cl.body.setTranslation(xyz(cl.t), false); cl.body.setRotation(cl.r, false); }
+  }
+  // Where a part would be if nothing gave: in an assembly, without the sway; and what stands loose on a floor, as much higher as the floor has gone down under it.
+  const sunk = (o: Part, deep = 0): number => {
+    let F = 0, d = 0; if (deep < 5) o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (!m || m.cl === o.cl) return; let up = 0; for (const c of p.a === o ? p.fa : p.fb) up += c.f[1]; if (!(up > 0)) return; F += up; d += up * (m.cl.parts.length > 1 || m.cl.anchored ? (m.el ? qrot(m.cl.r, [m.el.q[0], m.el.q[1], m.el.q[2]])[1] : 0) : sunk(m, deep + 1)); }); return F > 0.3 * o.mass * G ? d / F : 0;
+  };
+  function unsagged(o: Part): { p: Vec3; q: Quat } {
+    const cl = o.cl; if (cl.parts.length > 1 || cl.anchored) return o.el ? { p: add(cl.t, qrot(cl.r, o.lp)), q: qmul(cl.r, o.lq) } : { p: [...o.wp], q: o.wr };
+    const d = o.held || cl.touches === 0 ? 0 : sunk(o); return { p: [o.wp[0], o.wp[1] - (Math.abs(d) < 0.2 ? d : 0), o.wp[2]], q: o.wr };
   }
   // A new building sinks a little under its own weight, a tall one by an inch at the top. What has been put down on its floors goes with them; it does not drop after them.
   function sink(cl: Cluster) {
@@ -2264,7 +2273,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
     world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; if (h) { began = sim.time; faults.length = 0; noted.clear(); for (const l of links) l.peak = 0; for (const o of objects) o.peak = 0; } }, faults, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), setDeck: own(setDeck), moveDeck: (p, q) => { if (deck) deck.to = { p, q }; }, freeDeck: own(freeDeck), beach: own(beach), deckAt, jolt: (v) => { jolted = v; }, unmoor: own(unmoor), board: own(board), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
-    addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), unlink: own(unlink), linkPoint, groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; }, coarse: false, get pace() { return DT; },
+    addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), unlink: own(unlink), linkPoint, restOf: unsagged, groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; }, coarse: false, get pace() { return DT; },
     free() { world.free(); },
   };
   return sim;

@@ -53,7 +53,7 @@ export function createDoctor(d: Deps) {
   // (what was put in later goes first: it may sit on what went in before)
   function undo(id: number) { if (!job || phase !== 'list') return; const order = Array.from(job.done.keys()), k = order.indexOf(id); if (k < 0) return; const later = order.slice(k + 1); for (const i of [...later].reverse()) job.done.get(i)!.undo(); job.done.get(id)!.undo(); job.done.delete(id); for (const i of later) { job.done.delete(i); job.done.set(i, mend(sim, job.list[i], job.parts, job.links)); } active = id; dress(); show(); d.changed(); }
   function close(tell = true) { if (job) { job = null; } unpin(); marks.clear(); active = null; phase = 'list'; if (tell) d.changed(); }
-  function again() { if (!last) return; const run = last.run; unpin(); marks.clear(); active = null; due = true; job = null; phase = 'again'; after = null; d.launch(run); d.changed(); }
+  function again() { if (!last) return; const run = last.run; if (job?.done.size) d.keep(); unpin(); marks.clear(); active = null; due = true; job = null; phase = 'again'; after = null; d.launch(run); d.changed(); }
   return {
     /** A disaster begins on this scene. */
     begin(run: Launch, saved: Saved, ids: Ids) { if (!due) { close(false); } due = false; last = { run, saved, ids, report: null, back: null }; },

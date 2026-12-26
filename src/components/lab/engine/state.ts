@@ -15,20 +15,20 @@ export interface Saved { parts: SavedPart[]; links: SavedLink[] }
 
 const isMember = (o: Part): o is Extract<Part, { sec: unknown }> => 'sec' in o, isChunk = (o: Part): o is Extract<Part, { cells: Cell[] }> => 'cells' in o;
 
-const partOf = (o: Part): SavedPart => {
-  const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot, coats: o.coats, ck: o.ck, tough: o.tough, guard: o.guard, fits: o.fits };
+const partOf = (sim: Sim, o: Part): SavedPart => {
+  const { p, q } = sim.restOf(o), base = { kind: o.kind as string, pos: [p[0], p[1], p[2]] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot, coats: o.coats, ck: o.ck, tough: o.tough, guard: o.guard, fits: o.fits };
   return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken };
 };
 /** One part by itself, as it is now. */
-export const saveOne = (_: Sim, o: Part): SavedPart => partOf(o);
+export const saveOne = (sim: Sim, o: Part): SavedPart => partOf(sim, o);
 
 /** The scene as it is now. `ids`: which saved part and which saved fixing are the ones that have these ids at present. */
 export function save(sim: Sim): { state: Saved; ids: { parts: Map<number, number>; links: Map<number, number> } } {
   const index = new Map<Part, number>(), ids = { parts: new Map<number, number>(), links: new Map<number, number>() };
   const parts = sim.objects.map((o, i): SavedPart => {
-    index.set(o, i); ids.parts.set(o.id, i); return partOf(o);
+    index.set(o, i); ids.parts.set(o.id, i); return partOf(sim, o);
   });
-  const links = sim.links.map((l, i): SavedLink => { ids.links.set(l.id, i); const q = l.a.body.rotation(), r = { x: q.x, y: q.y, z: q.z, w: q.w }; return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: qrot(r, l.na), t: qrot(r, l.ta), len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap, fits: l.fits, firm: l.firm }; });
+  const links = sim.links.map((l, i): SavedLink => { ids.links.set(l.id, i); const i0 = index.get(l.a)!, p = parts[i0], r = p.quat, w = qrot(r, l.pa); return { a: i0, b: l.b ? index.get(l.b)! : -1, at: [p.pos[0] + w[0], p.pos[1] + w[1], p.pos[2] + w[2]], n: qrot(r, l.na), t: qrot(r, l.ta), len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap, fits: l.fits, firm: l.firm }; });
   return { state: { parts, links }, ids };
 }
 
