@@ -315,7 +315,7 @@ export default function Lab() {
   }, [group, query, sizes, editing, grab, resize]);
 
   return (
-    <div className="lab" data-bare={bare || undefined} style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
+    <div className="lab" data-bare={bare || undefined} data-tools={toolsOpen || undefined} style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
       <aside ref={paletteRef} className="lab-dock" aria-label="Parts">
         <header className="lab-title">
           <Link href="/" className="lab-mark" aria-label="Framework Labs start page">
@@ -375,7 +375,7 @@ export default function Lab() {
                 {DETAILS.map((d) => <button key={d.id} type="button" aria-pressed={detail === d.id} title={d.hint} onClick={() => chooseDetail(d.id)}>{d.label}</button>)}
               </div>
             </div>
-            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => { setPainting(false); if (!simOpen) engine.current?.expect(); setSimOpen((o) => !o); }} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
+            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => { setPainting(false); if (!simOpen) engine.current?.expect(); setSimOpen((o) => !o); if (window.matchMedia('(max-width: 860px)').matches) setToolsOpen(false); }} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
               {snap.hazard?.running ? `${snap.hazard.title} running` : 'Simulate a disaster'}
             </button>
@@ -403,6 +403,7 @@ export default function Lab() {
           {fixing && !painting && <MendPanel engine={engine.current} fix={snap.fix!} hazard={snap.hazard} />}
           {simOpen && !painting && !fixing && (
             <section className="lab-sim lab-panel" aria-label="Simulate a disaster">
+              <button type="button" className="lab-x lab-sim-x" aria-label="Close" onClick={() => setSimOpen(false)}>×</button>
               {snap.hazard?.running ? (
                 <>
                   <p className="lab-eyebrow">Simulating</p>

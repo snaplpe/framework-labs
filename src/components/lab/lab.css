@@ -524,3 +524,13 @@ li[data-state='done'] .lab-fix-row small { color: var(--blue); font-weight: 600;
 }
 
 @media (min-width: 861px) and (max-width: 1760px) { .lab-partbar kbd { display: none; } .lab-partbar button { padding: 7px 9px; } }
+.lab-sim-x { display: none; }
+@media (max-width: 860px) {
+  .lab-side { align-items: flex-end; }
+  .lab[data-tools] .lab-partbar { display: none; }
+  .lab-sim { position: fixed; left: 0; right: 0; bottom: 0; height: 40%; z-index: 5; border-radius: 0; border-width: 1px 0 0; box-shadow: none; padding: 10px 10px 8px; }      /* (in place of the parts, like Auto fix) */
+  .lab-sim-body { flex: 1; }
+  .lab-sim-x { display: block; position: absolute; right: 8px; top: -44px; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .lab-sim-kinds { grid-template-columns: repeat(6, 1fr); }
+  .lab-sim dl { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 14px; }
+}
