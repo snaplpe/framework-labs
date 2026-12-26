@@ -7,6 +7,7 @@ import { useEffect } from 'react';
  *  country/region Vercel already attaches to the request. */
 export default function PageViewTracker() {
   useEffect(() => {
+    if (navigator.userAgent.includes('FrameworkLabsDesktop')) return;
     const body = JSON.stringify({ path: window.location.pathname });
     try {
       if (navigator.sendBeacon) {

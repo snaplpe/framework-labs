@@ -1,5 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // The Windows app (desktop/) ships the site as a self-contained local server. Only that build asks for it,
+  // so the normal website build on Vercel is unchanged.
+  ...(process.env.FL_DESKTOP === '1' ? { output: 'standalone' } : {}),
   // TEMPORARY: unrelated pre-existing type errors in the auth/teams/share code
   // (src/components/auth/AuthForm.tsx, src/lib/auth/actions.ts,
   // src/components/projects/ProjectDashboard.tsx, src/app/teams/invite/route.ts,

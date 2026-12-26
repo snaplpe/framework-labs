@@ -20,6 +20,9 @@ const authRatelimit = process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_
   : null;
 
 export async function middleware(request: NextRequest) {
+ // The Windows app runs this same site on the person's own computer: no account, no rate limits, no network.
+ if (process.env.FL_DESKTOP === '1') return NextResponse.next();
+
  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
 const requestHeaders = new Headers(request.headers);
 requestHeaders.set('x-nonce', nonce);

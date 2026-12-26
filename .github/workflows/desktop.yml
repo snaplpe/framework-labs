@@ -1,0 +1,77 @@
+name: Windows app
+
+# Builds the Windows installer (the whole site, running on the person's own computer) and puts it on the
+# "windows-latest" release, which the website's download button points at.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'src/**'
+      - 'public/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'next.config.mjs'
+      - '.github/workflows/desktop.yml'
+
+concurrency:
+  group: windows-app
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install the site
+        run: npm ci
+
+      - name: Build the site for the app
+        shell: bash
+        env:
+          FL_DESKTOP: '1'
+          # Placeholders only: the app never signs in and never calls these.
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:1
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: offline
+          SUPABASE_SERVICE_ROLE_KEY: offline
+        run: npx next build
+
+      - name: Gather the site folder
+        run: node desktop/assemble.mjs
+
+      - name: Build the installer
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --publish never
+
+      - name: Check the installer
+        shell: bash
+        run: |
+          ls -la desktop/dist
+          test -f desktop/dist/Framework-Labs-Setup.exe
+
+      - name: Publish to the windows-latest release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete windows-latest --cleanup-tag --yes || true
+          gh release create windows-latest desktop/dist/Framework-Labs-Setup.exe \
+            --target "${{ github.sha }}" \
+            --title "Framework Labs for Windows" \
+            --notes "The Windows app: the whole of Framework Labs, including the 3D Lab, running on your own computer. Built from commit ${{ github.sha }}."

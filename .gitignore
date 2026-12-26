@@ -53,3 +53,8 @@ Thumbs.db__pycache__/
 # python caches
 __pycache__/
 *.pyc
+
+# Windows app build
+desktop/site/
+desktop/dist/
+desktop/node_modules/
