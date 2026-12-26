@@ -123,6 +123,7 @@ export const LOOKS: Record<string, { dims: [number, number, number]; rigid?: [nu
   crane_lug: {"dims":[0.36,0.95,0.36]},
   crane_mat: {"dims":[1.5,0.28,3.4]},
   crane_node: {"dims":[0.62,0.78,0.62]},
+  crane_shoe: {"dims":[0.46,0.34,1.26]},
   crane_tip: {"dims":[7.4,3,2.6]},
   crane_track: {"dims":[9.2,1.78,1.3]},
   crane_upper: {"dims":[11.6,9.4,6.4]},

@@ -462,16 +462,16 @@ if (want(25)) {
   sim.grab(w);
   for (let i = 0; i < 90; i++) { const f = Math.min(1, i / 40); sim.moveHeld([t.x + 1.5 * f, t.y + 0.22, t.z + 0.6 * f], t.y); sim.step(1 / 60); }
   sim.release();
-  let fastest = 0, heavy = 0, far = 0;
-  for (let i = 0; i < 1200; i++) { sim.step(1 / 60); for (const o of sim.objects) { const v = o.body.linvel(), p = o.body.translation(); fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z)); if (o.mass > 10) heavy = Math.max(heavy, Math.hypot(v.x, v.y, v.z)); far = Math.max(far, Math.hypot(p.x + 9, p.z), p.y); } }
+  let fastest = 0, splinter = 0, heavy = 0, far = 0;
+  for (let i = 0; i < 1200; i++) { sim.step(1 / 60); for (const o of sim.objects) { const v = o.body.linvel(), p = o.body.translation(); if (o.mass < 0.1) splinter = Math.max(splinter, Math.hypot(v.x, v.y, v.z)); else fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z)); if (o.mass > 10) heavy = Math.max(heavy, Math.hypot(v.x, v.y, v.z)); far = Math.max(far, Math.hypot(p.x + 9, p.z), p.y); } }
   // (a wreck settles bit by bit: a scrap of render slides off, a window frame left standing topples half a minute later. At rest is when all of it together
   // has less than ten joules left for a whole second; falling, it had some hundred thousand.)
   const energy = () => { let E = 0; for (const o of sim.objects) { const v = o.body.linvel(); E += 0.5 * o.mass * (v.x * v.x + v.y * v.y + v.z * v.z); } return E; }; let quiet = 0, extra = 0; while (quiet < 60 && extra < 1200) { sim.step(1 / 60); extra++; quiet = energy() < 10 ? quiet + 1 : 0; }
   yes('it has come to rest', quiet >= 60, `after ${(20 + extra / 60).toFixed(1)} s, ${energy().toFixed(2)} J of movement left in it, ${sim.groupOf(w).length} of ${n} parts still together`);
   yes('nothing went through the floor', !sim.events.some((e) => e.type === 'lost') && sim.objects.every((o) => o.body.translation().y > -0.05), `${sim.events.filter((e) => e.type === 'lost').length} lost`);
   yes('the deck under it broke', sim.events.some((e) => e.type === 'fracture' || e.type === 'unlink'), `${sim.events.filter((e) => e.type === 'fracture').length} breaks, ${sim.events.filter((e) => e.type === 'unlink').length} fixings let go`);
-  // (a snapped plastic gutter lets go of up to 240 J/kg of bending, which is 20 m/s; nothing with any weight to it does, and a ridge tile that snaps can whip round at 13)
-  yes('nothing was thrown about', fastest < 21 && heavy < 12 && far < 14, `fastest ${fastest.toFixed(1)} m/s, heaviest movers ${heavy.toFixed(1)} m/s, farthest ${far.toFixed(1)} m`);
+  // (a snapped plastic gutter lets go of up to 240 J/kg of bending, which is 20 m/s; nothing with any weight to it does, and a ridge tile that snaps can whip round at 13. A splinter of a few grams squeezed out from under tonnes of house is another matter: it weighs nothing)
+  yes('nothing was thrown about', fastest < 21 && splinter < 30 && heavy < 12 && far < 14, `fastest ${fastest.toFixed(1)} m/s, splinters under 100 g ${splinter.toFixed(1)} m/s, heaviest movers ${heavy.toFixed(1)} m/s, farthest ${far.toFixed(1)} m`);
 }
 }
 

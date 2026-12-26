@@ -8,7 +8,7 @@ import type { Mist } from './post';
 export type Hue = 0 | 1 | 2;                                 // grey-white of concrete, plaster and stone; red of brick and tile; brown of wood and earth
 interface Kernel { memory: WebAssembly.Memory; init(a: number, b: number, c: number, h: number): void; where(i: number): number; step(dt: number, pull: number, sink: number, fade: number): number }
 const NX = 60, NY = 22, NZ = 52, H = 0.5, clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
-export interface Dust { puff(p: Vec3, amount: number, radius: number, hue: Hue, v?: Vec3): void; update(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, centre: Vec3, floor: number, rain?: number): void; mist: Mist | null; clear(): void; dispose(): void }
+export interface Dust { puff(p: Vec3, amount: number, radius: number, hue: Hue, v?: Vec3): void; update(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, centre: Vec3, floor: number, rain?: number): void; mist: Mist | null; clear(): void; dispose(): void; readonly amount: number; thick: number }      // amount: how much of it hangs in the air, all told; thick: from how much on it settles faster
 
 export function createDust(THREE: typeof THREE_NS): Dust {
   let K: Kernel | null = null, tex: THREE_NS.Data3DTexture | null = null, F: Float32Array[] = [], bg: Float32Array, out: Uint8Array, min: Vec3 = [0, 0, 0], amount = 0, owed = 0, live = false; const drift: Vec3 = [0, 0, 0], queue: { p: Vec3; a: number; r: number; hue: Hue; v: Vec3 }[] = [];
@@ -33,10 +33,11 @@ export function createDust(THREE: typeof THREE_NS): Dust {
       const q = o.wr, X = (a: number, b: number, c: number) => { const tx = 2 * (q.y * c - q.z * b), ty = 2 * (q.z * a - q.x * c), tz = 2 * (q.x * b - q.y * a); return [a + q.w * tx + q.y * tz - q.z * ty, b + q.w * ty + q.z * tx - q.x * tz, c + q.w * tz + q.x * ty - q.y * tx]; }, n = o.half.map((l) => Math.max(1, Math.min(8, Math.round(2 * l / 0.45))));
       for (let a = 0; a < n[0]; a++) for (let b = 0; b < n[1]; b++) for (let c = 0; c < n[2]; c++) { const r = X((2 * a + 1 - n[0]) / n[0] * o.half[0], (2 * b + 1 - n[1]) / n[1] * o.half[1], (2 * c + 1 - n[2]) / n[2] * o.half[2]), i = Math.floor((o.wp[0] + r[0] - min[0]) / H), j = Math.floor((o.wp[1] + r[1] - min[1]) / H), k = Math.floor((o.wp[2] + r[2] - min[2]) / H); if (i < 0 || j < 0 || k < 0 || i >= NX || j >= NY || k >= NZ) continue; const m = (j * NZ + k) * NX + i, f = 0.65; u[m] += f * (vel.x - u[m]); v[m] += f * (vel.y - v[m]); w[m] += f * (vel.z - w[m]); }
     }
-    amount = K!.step(dt, air ? 2.2 : 0.35, 0.10, (air ? 0.16 : 0.085) + 0.5 * rain); (tex!.image.data as unknown as Uint8Array).set(out); tex!.needsUpdate = true; const m = air ? air([min[0] + NX * H / 2, floor + 3, min[2] + NZ * H / 2]) : [0.05, 0.12, 0.03]; for (let i = 0; i < 3; i++) drift[i] += clamp(m[i], -14, 14) * dt * 0.8;
+    // (a whole house coming down at once raises more than anybody can see through: what there is too much of settles soon)
+    amount = K!.step(dt, air ? 2.2 : 0.35, 0.10, (air ? 0.16 : 0.085) + 0.5 * rain + Math.min(1.1, 0.45 * Math.max(0, amount / self.thick - 1))); (tex!.image.data as unknown as Uint8Array).set(out); tex!.needsUpdate = true; const m = air ? air([min[0] + NX * H / 2, floor + 3, min[2] + NZ * H / 2]) : [0.05, 0.12, 0.03]; for (let i = 0; i < 3; i++) drift[i] += clamp(m[i], -14, 14) * dt * 0.8;
   }
   const self: Dust = {
-    mist: null,
+    mist: null, get amount() { return amount; }, thick: 520,
     puff(p, a, r, hue, v = [0, 0, 0]) { if (queue.length < 500) queue.push({ p: [...p], a, r, hue, v }); },
     update(dt, sim, air, centre, floor, rain = 0) {
       if (!queue.length && amount < 0.4) { self.mist = null; if (live && amount < 0.4) live = false; return; } if (!live) start(centre, floor);

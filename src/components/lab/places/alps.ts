@@ -15,13 +15,13 @@ const DRIFT = 'float drift(vec2 p) { return 0.60 * vnoise(p * 0.19 + vec2(3.0, 8
 const HUTS: [number, number, number, number][] = [[47, -47, -0.75, 1.0], [-49, -58, 0.35, 1.05], [96, -20, -1.2, 0.95]], LAMPS: P2[] = [[-8.4, 15.6], [4.2, 20.6], [16.4, 24.6], [30.4, 24.4]];
 const kind: PlaceKind = {
   air: { lat: 46.5, north: -40, tilt: -15, moon: 12.4, haze: 0.55, cover: 0.17, base: 3.1, top: 4.3, lumps: 9, wisps: 0.7, ground: [0.62, 0.65, 0.70], wind: [0.8, 0.5, 1.6], mist: [0.00035, -215, 38] },
-  hour: 14.9, open: 1.02, snow: 0.85, soft: [0.16, 0.0006, 0.5], view: { turn: -35, up: 6, fill: 0.56 },
+  dust: [0.84, 0.87, 0.92], hour: 14.9, open: 1.02, snow: 0.85, soft: [0.16, 0.0006, 0.5], view: { turn: -35, up: 6, fill: 0.56 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max;
     const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, soak: 0, reach: 1000, uniforms: { ...trace.uniforms }, head: `${MARKS} ${DRIFT}`,
       lift: 'if (max(abs(p.x), abs(p.z)) < 60.0) p.y += marksAt(p.xz).z * (0.42 + 0.58 * drift(p.xz));',
       paint: `{ float snowy = 1.0 - w[3] - 0.5 * w[4]; vec4 mk = marksAt(p.xz); float d0 = drift(p.xz), e = 0.12; vec2 dg = vec2(drift(p.xz + vec2(e, 0.0)) - drift(p.xz - vec2(e, 0.0)), drift(p.xz + vec2(0.0, e)) - drift(p.xz - vec2(0.0, e))) / (2.0 * e), ms = (marksSlope(p.xz) * (0.42 + 0.58 * d0) + mk.z * 0.58 * dg * smoothstep(60.0, 40.0, max(abs(p.x), abs(p.z)))) * snowy; float pit = clamp((uMarks.y - mk.z) / uMarks.y, -0.5, 1.0) * snowy;
-        N = normalize(mix(N, ln.xyz, 0.45 * snowy)); N = normalize(N - vec3(ms.x, 0.0, ms.y)); open = mix(open, ln.w, 0.85 * snowy) * (1.0 - 0.32 * max(pit, 0.0)); g.col *= mix(vec3(1.0), vec3(0.93, 0.965, 1.0), max(pit, 0.0)); gloss = 0.25 * snowy; g.rough = 0.62; }`,
+        N = normalize(mix(N, ln.xyz, 0.45 * snowy)); N = normalize(N - vec3(ms.x, 0.0, ms.y)); open = mix(open, ln.w, 0.85 * snowy) * (1.0 - 0.32 * (1.0 - mk.w) * snowy); g.col *= mix(vec3(1.0), vec3(0.93, 0.965, 1.0), max(pit, 0.0)); gloss = 0.25 * snowy; g.rough = 0.62; }`,
       // crystals that catch the sun, each at its own moment
       finish: `{ float nearby = smoothstep(26.0, 3.0, dist) * (1.0 - w[3]); if (nearby > 0.0) { for (int i = 0; i < 2; i++) { float fr = i == 0 ? 95.0 : 37.0; vec2 gc = floor(p.xz * fr); vec3 r3 = hash32(gc + float(i) * 91.0); vec3 gn = normalize(vec3(r3.x - 0.5, 0.42, r3.y - 0.5)); vec2 q = fract(p.xz * fr) - r3.zy * 0.6 - 0.2; float s = pow(max(dot(normalize(V + uSun), gn), 0.0), 900.0) * smoothstep(0.20, 0.02, dot(q, q) * 4.0); L += uSunCol * sh * s * nearby * 26.0; } } }`,
       // the rock over there, a little crisper than its map
