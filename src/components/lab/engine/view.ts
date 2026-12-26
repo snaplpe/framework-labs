@@ -46,6 +46,8 @@ import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazard
 import { createEffects } from './effects';
 import { load as loadScene, putBack, save as saveScene, saveOne, tieBack, type Saved, type SavedLink, type SavedPart } from './state';
 import { createHistory, type Shot, type Steps } from './history';
+import { createSound } from './sound';
+import { createListener } from './listen';
 import { createCraneView } from './crane';
 import { woods } from '../places/kit/woods';
 import { createHardware, createMarks } from './hardware';
@@ -981,7 +983,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (pending) { pending = null; controls.enabled = true; } if (!dragging || !gest) return false; const g = gest; gest = null; dragging = false; controls.enabled = true; canvas.style.cursor = ''; paletteState(false); hist.back(g.shot); return true;
   }
   // The selected part a little to the side, as one sees it: on, and along whichever way of the slab is nearest to that.
-  let nudged: { o: Part; at: [number, number]; t: number } | null = null;
+  const movable = () => picked && !!selected && sim.objects.includes(selected) && !dragging && !rig.walking && !sim.hazard; let nudged: { o: Part; at: [number, number]; t: number } | null = null;
   function nudge(right: number, away: number, by: number) {
     const o = selected; if (!o || !sim.objects.includes(o) || dragging || rig.walking || (o.held && nudged?.o !== o)) return false; const e = camera.matrixWorld.elements, x = e[0] * right - e[8] * away, z = e[2] * right - e[10] * away, now = performance.now(), was = hist.take(); goOn();
     const from: [number, number] = nudged?.o === o && now - nudged.t < 700 ? nudged.at : [o.wp[0], o.wp[2]], to: [number, number] = Math.abs(x) > Math.abs(z) ? [from[0] + Math.sign(x) * by, from[1]] : [from[0], from[1] + Math.sign(z) * by];
@@ -1037,7 +1039,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   controls.minDistance = 1.2; controls.maxDistance = 40;
   // on foot, doors open by themselves
   const DOORS = /^(door|slider|inner_door|gate|garage)$/, ajar = () => new Set(sim.objects.filter((o) => DOORS.test(o.kind)));
-  const rig = createRig(THREE, camera, controls, canvas, { floor: (x, z) => (stage?.place ? stage.place.land.height(x, z) : 0) + sim.groundAt()[1], near: () => (stage?.place ? 0.35 : 0.12), bound: () => (stage?.on ? 200 : 60), button: () => (touching && stage?.on ? 2 : 0), calm: !controls.enableDamping,
+  const rig = createRig(THREE, camera, controls, canvas, { floor: (x, z) => (stage?.place ? stage.place.land.height(x, z) : 0) + sim.groundAt()[1], near: () => (stage?.place ? 0.35 : 0.12), bound: () => (stage?.on ? 200 : 60), button: () => (touching && stage?.on ? 2 : 0), calm: !controls.enableDamping, mine: () => movable(),
     under: (x, y, z) => { const h = sim.raycast([x, y, z], [0, -1, 0], ajar()); return h && h.normal.y > 0.3 ? h.point[1] : null; }, wall: (x, y, z, dx, dz, far) => { const h = sim.raycast([x, y, z], [dx, 0, dz], ajar()); return h && h.obj ? Math.hypot(h.point[0] - x, h.point[2] - z) : far + 9; } }); rig.update(0);
   let steering = false; controls.addEventListener('start', () => { steering = true; }); controls.addEventListener('end', () => { steering = false; });
 
@@ -1072,12 +1074,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const BRUSH = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M4 24c4 0 7-1 8-4 .8-2.4-1.800-4.600-4-3.600C5.500 17.500 6 21 4 24z" fill="#2f6fed" stroke="#fff" stroke-width="1.400"/><path d="M10.500 16.500 21.500 4.500a2.200 2.200 0 0 1 3.200 3L13 18.800z" fill="#20242a" stroke="#fff" stroke-width="1.400"/></svg>')}") 4 24, crosshair`;
   const onKey = (e: KeyboardEvent) => {
     const t = e.target;
-    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
-    const k = e.key.toLowerCase();
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || e.altKey) return; const k = e.key.toLowerCase();
+    if (k.startsWith('arrow')) { if (e.shiftKey && movable() && nudge(k === 'arrowright' ? 1 : k === 'arrowleft' ? -1 : 0, k === 'arrowup' ? 1 : k === 'arrowdown' ? -1 : 0, e.ctrlKey || e.metaKey ? 0.5 : 0.05)) e.preventDefault(); return; }
+    if (e.ctrlKey || e.metaKey) return;
     if (k.length === 1) { typed = (typed + k).slice(-5); if (typed === 'apple') { typed = ''; toMeadow(); } }
     if (k === 'l') { attach(); return; }
     if (k === 'u') { detach(); return; }
-    if (k.startsWith('arrow')) { if (t instanceof Element && t.closest('[role=separator]')) return; const by = e.shiftKey ? 0.5 : 0.05; if (nudge(k === 'arrowright' ? 1 : k === 'arrowleft' ? -1 : 0, k === 'arrowup' ? 1 : k === 'arrowdown' ? -1 : 0, by)) e.preventDefault(); return; }
     const rot = ({ q: ['yaw', 15], e: ['yaw', -15], r: ['yaw', 90], f: ['roll', 90], t: ['pitch', 90] } as const)[k as 'q' | 'e' | 'r' | 'f' | 't'];
     if (rot) turn(rot[0], rot[1]);
     else if (k === 'delete' || k === 'backspace') { const o = (dragging && sim.held) || selected || hovered; if (o) { removePart(o); e.preventDefault(); } }
@@ -1094,7 +1096,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const DUSTY: Record<string, number> = { concrete: 1, brick: 1, clay: 0.85, plaster: 1, sandstone: 1, granite: 0.7, wood: 0.4, board: 0.45, foam: 0.12, glass: 0.08, dice: 0.08, plastic: 0.04, metal: 0.03 };       // how much of a cloud it makes when it breaks
   const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
   const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05,
-    open: () => !!stage?.on, eye: () => { if (!stage?.on) return { scale: 1, lab: 1, dark: 0 }; const e = stage.exposure; return { scale: Math.min(1, 1.6 / e), lab: 0.8 / e, dark: Math.min(1, Math.max(0, Math.log2(e / 2.6) / 3.2)), dust: stage.dust }; }, lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
+    flashed: () => listener.flash(), open: () => !!stage?.on, eye: () => { if (!stage?.on) return { scale: 1, lab: 1, dark: 0 }; const e = stage.exposure; return { scale: Math.min(1, 1.6 / e), lab: 0.8 / e, dark: Math.min(1, Math.max(0, Math.log2(e / 2.6) / 3.2)), dust: stage.dust }; }, lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
   // a disaster that is over, or is broken off, takes away what it brought along
   function dismiss() { if (!hazard) return; if (sim.hazard) { hazard.stop(); sim.hazard = null; } hazard.leave?.(); hazard = null; }
   function starter() {
@@ -1285,7 +1287,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   function handleEvents() {
     for (const ev of sim.events.splice(0)) {
-      scatter(ev); if (ev.type === 'crumble') continue;
+      scatter(ev); listener.heard(ev); if (ev.type === 'crumble') continue;
       if (hazard) {                                        // in a disaster things break by the dozen: they are counted, not announced one by one
         const d = damage;
         if (ev.type === 'smash' && ev.area > 0 && /^(glass|float)$/.test(matKey.get(ev.mat) ?? '')) d.glass++; else if (ev.type === 'fracture' || ev.type === 'crush' || (ev.type === 'smash' && ev.first)) d.broken++; else if (ev.type === 'unlink') d.loose++; else if (ev.type === 'shatter') d.glass++; else if (ev.type === 'burnt') d.burnt++; else if (ev.type === 'lost') d.gone++;
@@ -1524,6 +1526,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const c = camera.position, t = controls.target, a = va.set(p[0] - from[0], 0, p[2] - from[2]); if (a.length() < 0.8) a.set(c.x - t.x, 0, c.z - t.z); a.normalize(); const b = vb.set(c.x - t.x, 0, c.z - t.z).normalize(); if (a.dot(b) > 0.2) a.lerp(b, 0.5).normalize(); const far = 6.2, up = p[1] > 2.4 ? 3.4 : 2.1;
     const to = new THREE.Vector3(p[0] + a.x * far, Math.max(p[1] + up, 1.3), p[2] + a.z * far); if (rig.walking) rig.walk(false); if (calmly()) { camera.position.copy(to); t.set(p[0], p[1], p[2]); return; } glide = { p0: c.clone(), p1: to, t0: t.clone(), t1: new THREE.Vector3(p[0], p[1], p[2]), k: 0 };
   }
+  const sound = createSound('/sounds'), listener = createListener({ sound, sim, camera, keyOf: (m) => matKey.get(m) ?? '', where: () => { const a = stage!.on ? stage!.air : null; if (!a) return null; const w = stage!.place!.knobs.find((k) => k.id === 'waves' || k.id === 'sea'); return { id: stage!.id!, hour: a.state.hour, wind: a.state.wind[2], sea: w ? (w.value - w.min) / Math.max(1e-6, w.max - w.min) : 0 }; } });
   const marks = createMarks(THREE, scene), hardware = createHardware(THREE, scene, kits, (l) => warmer.warm(l, {})), lifter = createCraneView(THREE, scene, kits, (l) => warmer.warm(l, {}));
   const doctor = createDoctor({ sim, marks, pins: opts.pins, place: (el, p, lift) => place(el, p, lift), restore: (st) => (savedShot && st === savedShot.state ? hist.until(savedShot) : restore(st)), launch, keep: () => { if (mended) hist.push('Auto fix', mended); mended = null; saved = savedShot = null; }, look: (parts) => glideTo(parts), goTo, changed: () => { tick = 0; shaken = 3; }, still: calmly });
   // where the pointer is, for grass that parts and sand that takes a line
@@ -1569,7 +1572,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const g = under;
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
     platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
-    if (news) handleEvents();
+    if (news) { handleEvents(); if (dt > 0) listener.stepped(); } listener.frame(eye, tempo, sim.hazard ? hazard : null, rig.walking);
     if (rising && rising.hold > 0) rising.hold -= fx; else if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
     if (news) { syncViews(); updateArrows(); updateStuds(); } if (slow) glideViews(1 / wide4);
     if (hardware.update(sim.objects, sim.links, (o) => views.get(o.id)?.now ?? undefined, viewMode === 'material' ? null : (l) => (viewMode === 'util' ? ramp(l.util) : ZERO), camera.position) && sim.hazard) shaken = 2; if (lifter.update(hazard?.crane ?? null, lieOf)) shaken = 2; marks.update(Math.min(0.05, fx || 1 / 60), marked, canvas.height); doctor.update(sim.hazard ? 2 : 9);
@@ -1624,11 +1627,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { packed, warmer, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { packed, warmer, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
-    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: () => {}, look: lookAt, photo, still, open,
+    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), look: lookAt, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
     attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { if (!stage!.on && !warmer.busy) void warmer.warm(null, { direct: true }); },
@@ -1647,7 +1650,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     clear: () => { const was = hist.take(), n = sim.objects.length; goOn(); doctor.forget(); dismiss(); saved = savedShot = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; if (n) { hist.push('Clear all', was); opts.onToast('Everything is gone. Undo brings it back.', 'ok', 'step'); } },
     autofix: { open: () => { mended = null; return doctor.open(); }, mend: (id) => { mended ??= hist.take(); doctor.fix(id); }, undo: (id) => doctor.undo(id), point: (id, go) => doctor.point(id, go), again: () => doctor.again(), close: () => doctor.close() },
     dispose() {
-      alive = false; cancelAnimationFrame(raf);
+      alive = false; cancelAnimationFrame(raf); sound.dispose();
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel); window.removeEventListener('keydown', onKey);
       canvas.removeEventListener('pointermove', onHand); canvas.removeEventListener('pointerleave', onHand); canvas.removeEventListener('pointerdown', onHand); canvas.removeEventListener('pointerup', onHand);

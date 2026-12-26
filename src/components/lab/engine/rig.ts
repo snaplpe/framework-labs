@@ -11,6 +11,7 @@ export interface RigEnv {
   bound(): number;                                           // how far from the middle it may be walked, m
   button(): number;                                          // which mouse button turns the view (0 left, 2 right)
   calm: boolean;                                             // no gliding to a stop
+  mine?(): boolean;                                          // the arrows with Shift belong to somebody else just now
   under(x: number, y: number, z: number): number | null;     // on foot: the height of whatever is underfoot, from the height y down
   wall(x: number, y: number, z: number, dx: number, dz: number, far: number): number;      // and how far it is to a wall that way
 }
@@ -28,7 +29,7 @@ export function createRig(THREE: T3, camera: THREE_NS.PerspectiveCamera, control
   const onMove = (e: PointerEvent) => { if (e.pointerId !== turning) return; if (!controls.enabled) { turning = -1; return; } turn(e); };
   const onUp = (e: PointerEvent) => { down.delete(e.pointerId); if (e.pointerId === turning) turning = -1; };
   const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || e.ctrlKey || e.metaKey || e.altKey;
-  const onKey = (e: KeyboardEvent) => { fast = e.shiftKey; const k = e.key.toLowerCase(); if (!WAY[k] || typing(e)) return; if (k.startsWith('arrow')) { if (e.target instanceof HTMLElement && e.target !== document.body && e.target !== canvas && !canvas.contains(e.target) && e.target.closest('[role="listbox"], [role="tablist"], [role="menu"], [role="slider"]')) return; e.preventDefault(); } keys.add(k); };
+  const onKey = (e: KeyboardEvent) => { fast = e.shiftKey; const k = e.key.toLowerCase(); if (!WAY[k] || typing(e)) return; if (k.startsWith('arrow')) { if (e.shiftKey && o.mine?.()) return; if (e.target instanceof HTMLElement && e.target !== document.body && e.target !== canvas && !canvas.contains(e.target) && e.target.closest('[role="listbox"], [role="tablist"], [role="menu"], [role="slider"]')) return; e.preventDefault(); } keys.add(k); };
   const onKeyUp = (e: KeyboardEvent) => { fast = e.shiftKey; keys.delete(e.key.toLowerCase()); }, onBlur = () => { keys.clear(); down.clear(); turning = -1; };
   canvas.addEventListener('pointerdown', onDown); window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp); window.addEventListener('pointercancel', onUp); window.addEventListener('keydown', onKey); window.addEventListener('keyup', onKeyUp); window.addEventListener('blur', onBlur);
   const look = () => { camera.lookAt(controls.target); if (tilt) camera.rotateX(tilt); };

@@ -13,6 +13,7 @@ type Vec3 = [number, number, number];
  *  strong as it does in the lab, `dark` is how much of a night it is (0..1). */
 export interface Eye { scale: number; lab: number; dark: number; dust?: Glow }      // dust: the light it hangs in, where that is not the lab's own
 interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; base(): THREE_NS.Color; target(): THREE_NS.Vector3; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; post: Post; maps: string; drops: number; hueOf(mat: unknown): Hue; dusty(mat: unknown): number;
+  flashed?(): void;                                          // there was lightning in the clouds
   open(): boolean;                                           // are we out in the open, under a sky of its own?
   eye(): Eye;
   lamps(): { sun: number; hemi: number; env: number }; mood(m: number, sunLeft: number, sky: THREE_NS.Color, far: number, flash: number, air: ((p: Vec3) => Vec3) | null, run: HazardRun | null): boolean }      // how bright the lights are when nothing is the matter; and whoever else has to know how dark it has become (true: it draws the haze itself)
@@ -164,7 +165,7 @@ export function createEffects(THREE: T3, env: Env) {
 
     // ---- storm: lightning
     flash *= Math.exp(-dt / 0.09);
-    if (run?.kind === 'storm' && !run.done && (nextFlash -= dt) < 0) { nextFlash = rr(1.5, 5); flash = Math.max(flash, 0.55); }      // sheet lightning, off in the cloud
+    if (run?.kind === 'storm' && !run.done && (nextFlash -= dt) < 0) { nextFlash = rr(1.5, 5); flash = Math.max(flash, 0.55); env.flashed?.(); }      // sheet lightning, off in the cloud
     // ---- (visitors)
     const us = run && !run.done && run.ufos ? run.ufos : [];
     for (let i = 0; i < saucers.length; i++) {
