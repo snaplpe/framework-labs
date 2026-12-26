@@ -136,7 +136,7 @@ export function diagnose(r: Report, saved: Saved, run: Run): Trouble[] {
 function pairName(k: string): string { const [a, b] = k.replace('pair:', '').split('+'); return b === undefined ? labelOf(a) : a === 'ground' ? `${labelOf(b)} to the ground` : b === 'ground' ? `${labelOf(a)} to the ground` : a === b ? `${labelOf(a)} to its like` : `${labelOf(a)} to ${labelOf(b).toLowerCase()}`; }
 
 // The colour it comes in: next to painted steel that steel's paint, on wood black, on white walls white; on brick, tiles and concrete as it leaves the zinc bath.
-const LOCK = 0.0858, RUST: Coat = { k: 'rust', c: 0x7a4225, g: 0, w: 0.6 };       // how far in front of the middle of a sheet pile its interlocks are, m; and the colour rolled steel has had time to go to
+const LOCK = 0.0858, RUST: Coat = { k: 'rust', c: 0x9a8c74, g: 0, w: 0.72 };       // how far in front of the middle of a sheet pile its interlocks are, m; and the colour rolled steel has had time to go to
 const BLACK: Coat = { k: 'powder', c: 0x1d1e20, g: 0.3, w: 0 }, WHITE: Coat = { k: 'powder', c: 0xeceae4, g: 0.35, w: 0 }, STEELY: Area[] = ['frame', 'facade', 'rail', 'glazing', 'solar'];
 const metalwork = (kind: string, coats?: Coats): Coat | undefined => {
   const a = areaOf(kind); if (coats && STEELY.includes(a)) { const c = Object.entries(coats).find(([k, c]) => /metal|alu|steel|galv|face|trim/.test(k) && /powder|paint|enamel/.test(c.k))?.[1]; if (c) return c; }
