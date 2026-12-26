@@ -120,6 +120,7 @@ export interface Lab {
   duplicate(all?: boolean): void;        // the selected part once more, or the whole structure it belongs to
   cancel(): boolean;                     // what is being carried goes back to where it was (false: nothing is)
   setTempo(x: number): void;             // 1: as it really happens; less: slow motion; 0: everything stands still
+  setSound(loud: number): void;          // how loud everything is, 0 to 1
   tickOnce(): void;                      // while it stands still: on by a sixtieth of a second
   look(at: Sight): void;                 // the camera goes and looks at it from there
   photo(): Promise<Blob | null>;         // the picture as it is, large, without the panels
@@ -1627,7 +1628,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
-    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, look: lookAt, photo, still, open,
+    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: () => {}, look: lookAt, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
     attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { if (!stage!.on && !warmer.busy) void warmer.warm(null, { direct: true }); },

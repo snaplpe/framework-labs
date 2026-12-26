@@ -6,7 +6,7 @@ import { putBack, save, tieBack, type Saved, type SavedPart } from './state.ts';
 
 /** The scene at one moment. parts, links: what its parts and fixings are called; ids: which of them had which id at that moment; bent: which of the parts had been bent for good; era: between which two disasters it was; pick: the selected part. */
 export interface Shot { state: Saved; ids: { parts: Map<number, number>; links: Map<number, number> }; parts: number[]; links: number[]; bent: boolean[]; era: number; pick: number }
-export interface Steps { undo: string | null; redo: string | null }
+export interface Steps { undo: string | null; redo: string | null; n: number }      // n goes up with every step, either way
 interface Deps { sim: Sim; whole(s: Saved): Part[]; repaint(o: Part, coats?: Coats): void; picked(): Part | null; pick(o: Part | null): void; changed(): void }      // whole: put all of it back from scratch
 export type History = ReturnType<typeof createHistory>;
 
@@ -14,7 +14,7 @@ const MOST = 120, HEAVY = 110000;                            // so many steps at
 const bentOf = (o: Part) => 'sec' in o && (o.kpz.some((x) => x !== 0) || o.kpy.some((x) => x !== 0));
 
 export function createHistory(d: Deps) {
-  const { sim } = d; let past: { name: string; shot: Shot; key?: string; at: number }[] = [], future: { name: string; shot: Shot }[] = [], era = 1, eras = 1;
+  const { sim } = d; let past: { name: string; shot: Shot; key?: string; at: number }[] = [], future: { name: string; shot: Shot }[] = [], era = 1, eras = 1, count = 0;
   // A part that is put back is a new one to the lab. Here it goes on under the name of the one it stands for.
   const partName = new Map<number, number>(), linkName = new Map<number, number>(), nameOf = (id: number) => partName.get(id) ?? id, tieOf = (id: number) => linkName.get(id) ?? id;
   function take(): Shot {
@@ -37,12 +37,12 @@ export function createHistory(d: Deps) {
     hold.forEach((k, i) => { if (k) return; const l = s.links[i], n = tieBack(sim, l, made[l.a], l.b < 0 ? null : made[l.b]); linkName.set(n.id, shot.links[i]); }); return made;
   }
   function whole(shot: Shot): Part[] { const made = d.whole(shot.state); made.forEach((o, i) => partName.set(o.id, shot.parts[i])); sim.links.forEach((l, i) => { if (i < shot.links.length) linkName.set(l.id, shot.links[i]); }); return made; }
-  function go(shot: Shot) { const made = (shot.era === era && patch(shot)) || whole(shot); era = shot.era; d.pick(shot.pick < 0 ? null : made[shot.pick] ?? null); d.changed(); }
+  function go(shot: Shot) { count++; const made = (shot.era === era && patch(shot)) || whole(shot); era = shot.era; d.pick(shot.pick < 0 ? null : made[shot.pick] ?? null); d.changed(); }
   const lighten = () => { let sum = 0; for (let i = past.length - 1; i >= 0; i--) { sum += past[i].shot.state.parts.length + past[i].shot.state.links.length; if (past.length - i > MOST || (sum > HEAVY && i < past.length - 1)) { past = past.slice(i + 1); return; } } };
   const self = {
     take,
     /** Something has been done; `shot` is how it was before. key: what is done again and again within a moment counts as one step. */
-    push(name: string, shot: Shot, key?: string) { const top = past[past.length - 1], now = performance.now(); future = []; if (key && top?.key === key && now - top.at < 1200) { top.at = now; return; } past.push({ name, shot, key, at: now }); lighten(); },
+    push(name: string, shot: Shot, key?: string) { count++; const top = past[past.length - 1], now = performance.now(); future = []; if (key && top?.key === key && now - top.at < 1200) { top.at = now; return; } past.push({ name, shot, key, at: now }); lighten(); },
     undo(): string | null { const s = past.pop(); if (!s) return null; future.push({ name: s.name, shot: take() }); go(s.shot); return s.name; },
     redo(): string | null { const s = future.pop(); if (!s) return null; past.push({ name: s.name, shot: take(), at: 0 }); go(s.shot); return s.name; },
     /** Back to how it was, without a trace. */
@@ -56,7 +56,7 @@ export function createHistory(d: Deps) {
     turn() { era = ++eras; },
     clear() { past = []; future = []; partName.clear(); linkName.clear(); },
     top: () => past[past.length - 1]?.name ?? null, topShot: () => past[past.length - 1]?.shot ?? null, get era() { return era; },
-    get steps(): Steps { return { undo: past[past.length - 1]?.name ?? null, redo: future[future.length - 1]?.name ?? null }; },
+    get steps(): Steps { return { undo: past[past.length - 1]?.name ?? null, redo: future[future.length - 1]?.name ?? null, n: count }; },
   };
   return self;
 }
