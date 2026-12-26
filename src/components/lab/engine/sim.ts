@@ -477,13 +477,13 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function meet() {                                        // who has started or stopped touching whom
     queue.drainCollisionEvents((h1, h2, on) => {
       const key = pkey(h1, h2), had = pairs.get(key);
-      if (!on) { if (had && !((!had.a || had.a.cl.anchored || had.a.cl.asleep) && (!had.b || had.b.cl.anchored || had.b.cl.asleep))) { part(had); if (had.a) stir(had.a.cl); if (had.b) stir(had.b.cl); } return; }       // (things at rest go on touching, whatever the library says)
+      if (!on) { if (had && !((!had.a || had.a.cl.anchored || had.a.cl.asleep) && (!had.b || had.b.cl.anchored || had.b.cl.asleep))) { const idle = had.meet.pairs.size > 1 && had.F < 0.02 * G * Math.min(had.a?.cl.m ?? 1e9, had.b?.cl.m ?? 1e9); part(had); if (!idle) { if (had.a) stir(had.a.cl); if (had.b) stir(had.b.cl); } } return; }       // (things at rest go on touching, whatever the library says; and that two of many faces that carry nothing part or meet is no news to things that touch in other places)
       if (had) return;
       let c1 = world.getCollider(h1), c2 = world.getCollider(h2), a = owner.get(h1) ?? null, b = owner.get(h2) ?? null;
       if (!c1 || !c2 || (!a && !b) || (a && b && a.cl === b.cl)) return;
       if (!a || (b && b.id < a.id)) { [a, b] = [b, a]; [c1, c2] = [c2, c1]; }          // always the older of the two first, and the ground last
       const on2 = !b && !!deck && (h1 === deck.col.handle || h2 === deck.col.handle), mk = `${a ? a.id : 0}|${b ? b.id : on2 ? 'd' : 0}`; let meet = meets.get(mk); if (!meet) meets.set(mk, meet = { a, b, ...(on2 ? { deck: true } : {}), pairs: new Set(), F: 0, Fw: 0, live: 0, met: 0, since: 0, ca: false, cb: false, odd: turns++ & 1 });
-      const p: Pair = { key, c1, c2, a, b, fa: [], fb: [], F: 0, felt: true, deep: 0, meet, woke: 0 }; meet.pairs.add(p); pairs.set(key, p); a?.touch.add(p); b?.touch.add(p); if (a) stir(a.cl); if (b) stir(b.cl);
+      const news = !meet.pairs.size, p: Pair = { key, c1, c2, a, b, fa: [], fb: [], F: 0, felt: true, deep: 0, meet, woke: 0 }; meet.pairs.add(p); pairs.set(key, p); a?.touch.add(p); b?.touch.add(p); if (news) { if (a) stir(a.cl); if (b) stir(b.cl); }
     });
   }
   // Of a patch with more than four points the library solves four, and the others go on showing an old figure: so its choice is made over again here, in the
@@ -1283,7 +1283,13 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const p: Vec3 = [s.x + mix(obj.u), mix(obj.v), mix(obj.w)], a = mix(obj.a), b = mix(obj.b); let d: Vec3 = [p[0] - s.p[0], p[1] - s.p[1], p[2] - s.p[2]], far = len(d), da = a - s.a, db = b - s.b;
       // only once the shape has really changed: nudging colliders for every flicker in the forces would itself shake the parts resting on them
       const look = () => { const c = sh.c!.translation(), q2 = sh.c!.rotation(), ax = qrot(qmul(q2, qinv(s.q0)), [1, 0, 0]), h = sh.feel, down = Math.abs(qrot(q2, [h[0], 0, 0])[1]) + Math.abs(qrot(q2, [0, h[1], 0])[1]) + Math.abs(qrot(q2, [0, 0, h[2]])[1]); for (const e of [0, 1]) { const g = (e - 0.5) * 0.92 * step2, r = world.castRay(new R.Ray({ x: c.x + ax[0] * g, y: c.y + ax[1] * g, z: c.z + ax[2] * g }, { x: 0, y: -1, z: 0 }), down + 2e-3, true, undefined, undefined, undefined, undefined, (o2) => owner.get(o2.handle)?.cl !== obj.cl); s.on[e] = r ? under(r.collider) : -9; } };
-      const cast = (dir: Vec3, go: number) => world.castShape(sh.c!.translation(), sh.c!.rotation(), xyz(dir), sh.c!.shape, 0, go, true, undefined, undefined, undefined, undefined, (o2) => owner.get(o2.handle)?.cl !== obj.cl), under = (c: RAPIER.Collider) => owner.get(c.handle)?.id ?? -2;
+      const under = (c: RAPIER.Collider) => owner.get(c.handle)?.id ?? -2, cast = (dir: Vec3, go: number) => {
+        const from = sh.c!.translation(), q2 = sh.c!.rotation(), behind = new Set<number>(); for (let n = 0; n < 6; n++) {
+          const hit = world.castShape(from, q2, xyz(dir), sh.c!.shape, 0, go, true, undefined, undefined, undefined, undefined, (o2) => !behind.has(o2.handle) && owner.get(o2.handle)?.cl !== obj.cl); if (!hit || hit.time_of_impact > 1e-6) return hit;
+          // it touches this already, and what lies on it does not stand in its way as it goes down
+          const c = hit.collider.projectPoint(from, false)?.point; if (!c || (c.x - from.x) * dir[0] + (c.y - from.y) * dir[1] + (c.z - from.z) * dir[2] > 0) return hit; behind.add(hit.collider.handle);
+        } return null;
+      };
       if (far < 1e-3 && Math.abs(da) + Math.abs(db) < 2e-3) {
         if (++s.look % 30 === 0) look();                     // is it lying on something here?
         continue;
@@ -2212,7 +2218,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const seen = new Set<Cluster>();
     clusters.forEach((s) => {
       if (s.anchored || s.calm || seen.has(s)) return; const isl = island(s, seen);
-      if (isl.every((cl) => (cl.calm || (cl.still > 0.6 && (cl.still > 3 || balanced(cl)))) && !cl.parts[0].held)) isl.forEach(doze); else for (const cl of isl) if (cl.still > 2 && !cl.parts[0].held) doze(cl);        // all of it, or whatever has lain still for a good while
+      if (isl.every((cl) => (cl.calm || (cl.still > 0.6 && (cl.still > 3 || balanced(cl)))) && !cl.parts[0].held)) isl.forEach(doze); else for (const cl of isl) if (cl.still > 4.5 && !cl.parts[0].held) doze(cl);        // all of it, or whatever has lain still for a good while (longer than it takes all of it: with one of them asleep the push between them is not what it was, and that wakes it again)
     });
   }
   function settleHeld() {
