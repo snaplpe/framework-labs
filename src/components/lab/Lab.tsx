@@ -403,7 +403,7 @@ export default function Lab() {
           {fixing && !painting && <MendPanel engine={engine.current} fix={snap.fix!} hazard={snap.hazard} />}
           {simOpen && !painting && !fixing && (
             <section className="lab-sim lab-panel" aria-label="Simulate a disaster">
-              <button type="button" className="lab-x lab-sim-x" aria-label="Close" onClick={() => setSimOpen(false)}>×</button>
+              <header className="lab-sim-head"><b>{running ? 'Under way' : 'Simulate a disaster'}</b><button type="button" className="lab-x" aria-label="Close" onClick={() => setSimOpen(false)}>×</button></header>
               {snap.hazard?.running ? (
                 <>
                   <p className="lab-eyebrow">Simulating</p>
