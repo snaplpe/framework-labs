@@ -187,12 +187,13 @@ export interface Contact { p: Vec3; f: Vec3; F: number; other: number; deep?: nu
 interface Pair { key: string; c1: RAPIER.Collider; c2: RAPIER.Collider; a: Part | null; b: Part | null; fa: Contact[]; fb: Contact[]; F: number; felt: boolean; deep: number; meet: Meet; woke: number }
 // Everything two parts touch one another at. F: how hard they push in all; Fw: how hard last step; live: counts down from the last blow; met: how
 // fast the two would run into one another this step if they did not push. ca, cb: the first (the second) is a loose part caught between this and something else.
-interface Meet { a: Part | null; b: Part | null; pairs: Set<Pair>; F: number; Fw: number; live: number; met: number; since: number; ca: boolean; cb: boolean; peak?: number; odd: number }
+interface Meet { a: Part | null; b: Part | null; pairs: Set<Pair>; F: number; Fw: number; live: number; met: number; since: number; ca: boolean; cb: boolean; peak?: number; odd: number; deck?: boolean }      // deck: the other side is not the ground but the platform a crane lifts with
 // An assembly: parts fixed to one another, moving as one rigid body. Fixed down to the ground it rides on it.
 export interface Cluster {
   id: number; body: RAPIER.RigidBody; parts: Part[]; anchored: boolean;
   m: number; com: Vec3; I: number[]; Ii: number[];       // mass, centre and inertia, in the body's frame
   home: Vec3;                                            // anchored: where it stands when the ground is where it started
+  rides: { p: Vec3; q: Quat } | null;                    // anchored to the platform of a crane: where it stands on that
   t: Vec3; r: Quat; v: Vec3; w: Vec3; pv: Vec3; pw: Vec3;   // where it is and how it moves; and how it moved before the last step
   st: Structure | null; feet: Joint[]; green: boolean;   // its structural model; never yet settled under its own weight
   f: Float64Array; still: number; calm: boolean; asleep: boolean; had: number;         // the loads last solved for; how long nothing has changed; so there is nothing to do; and it is left out of the physics, and how hard things pressed on it then
@@ -215,6 +216,7 @@ export interface Link {
   peak?: number;                      // the most of its strength it has had to use since the disaster began
   fits?: Fit[]; firm?: number;        // brackets and the like that have been added to it, on a; how much stiffer they make it
   slip: number;                       // how far it has been dragged, as a share of what it can stand: 1 and it lets go
+  deck?: boolean;                     // (b: null) not to the ground: chained down on the platform of a crane
   j: Joint | null;                    // its place in the structural model
 }
 /** A piece of hardware put in to hold something better, such as an angle bracket. It is drawn on the part it sits on (`p`: where, `m`: where its model's x, y and z go, three numbers each, in
@@ -272,6 +274,13 @@ export interface Sim {
   groundAt(): Vec3;                                      // where the ground is now
   settleGround(): void;                                  // the shaking is over: let it come gently back to where it belongs
   moveGround(to: Vec3): void;                             // where the ground should be after the next physics step
+  // A platform that things stand on and that goes its own way: what a crane lifts them with. `half`: its half length, thickness and width; its upper side is at the height of `p`. Null takes it away.
+  setDeck(half: Vec3 | null, p?: Vec3, q?: Quat): void;
+  moveDeck(p: Vec3, q: Quat): void;                       // where it should be after the next physics step
+  freeDeck(mass: number, hinge?: { at: Vec3; axis: Vec3 } | null): void;      // it is let go: from now on it falls like anything else, or hangs by one edge. Called again without a hinge, that lets go too
+  deckAt(): { p: Vec3; q: Quat; v: Vec3 } | null;
+  unmoor(parts: Part[]): number;                          // undo everything that holds these to the ground, or to the platform
+  board(parts: Part[]): number;                           // what holds these to the ground is undone there and made fast to the platform instead; how many fixings that was
   shatter(obj: Part, why?: string): void;                 // break a window, door or panel's glass
   glazed(obj: Part): boolean;                             // is there glass in it that can still break?
   burn(obj: Part): void;                                  // a part burnt away to nothing
@@ -324,6 +333,37 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { const x = at(j), z = at(i); H[j * (n + 1) + i] = Math.abs(x) < LEVEL[0] && Math.abs(z) < LEVEL[1] ? -0.08 : h(x, z); }       // (column by column: a column runs along z)
     hilly.push(slab(0, 0, LEVEL[0] + 0.4, LEVEL[1] + 0.4), world.createCollider(R.ColliderDesc.heightfield(n, n, H, { x: size, y: 1, z: size }).setFriction(0.8).setRestitution(0.02), ground));
   }
+  // The platform a crane lifts with. As long as it hangs it goes where the crane takes it, and what stands on it rides on it as it rode on the ground. Let go, it is a thing like any other: a raft of steel.
+  let deck: { body: RAPIER.RigidBody; col: RAPIER.Collider; half: Vec3; p: Vec3; q: Quat; v: Vec3; w: Vec3; a: Vec3; al: Vec3; to: { p: Vec3; q: Quat } | null } | null = null, raft: { o: Block; half: Vec3; hook: RAPIER.RigidBody | null } | null = null;
+  const crew = new Set<Part>();                            // all that is on it
+  function takeDeck() { crew.clear(); if (!deck) return; for (const x of Array.from(pairs.values())) if (x.meet.deck) { const o = x.a; part(x); if (o) stir(o.cl); } world.removeRigidBody(deck.body); deck = null; }
+  function setDeck(half: Vec3 | null, p: Vec3 = [0, 0, 0], q: Quat = QI) {
+    takeDeck(); if (raft) { if (raft.hook) world.removeRigidBody(raft.hook); if (objects.includes(raft.o)) remove(raft.o); raft = null; } if (!half) return;
+    const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(p[0], p[1], p[2]).setRotation(q)), col = world.createCollider(R.ColliderDesc.cuboid(half[0], half[1], half[2]).setTranslation(0, -half[1], 0).setFriction(0.9).setRestitution(0).setActiveEvents(R.ActiveEvents.COLLISION_EVENTS), body);
+    deck = { body, col, half, p, q, v: [0, 0, 0], w: [0, 0, 0], a: [0, 0, 0], al: [0, 0, 0], to: null };
+  }
+  function freeDeck(mass: number, hinge: { at: Vec3; axis: Vec3 } | null = null) {
+    if (raft?.hook) { world.removeRigidBody(raft.hook); raft.hook = null; stir(raft.o.cl); }
+    if (deck) {
+      const D = deck, h = D.half, c = sub(D.p, qrot(D.q, [0, h[1], 0])), o = addBlock(c, D.q, 'raft', [2 * h[0] / SOLIDS.raft.dims[0], 2 * h[1] / SOLIDS.raft.dims[1], 2 * h[2] / SOLIDS.raft.dims[2]]); o.mass = mass; o.J = boxI(mass, 2 * h[0], 2 * h[1], 2 * h[2]); weigh(o.cl);
+      o.cl.v = add(D.v, cross(D.w, sub(c, D.p))); o.cl.w = D.w; o.cl.body.setLinvel(xyz(o.cl.v), true); o.cl.body.setAngvel(xyz(D.w), true); takeDeck(); raft = { o, half: h, hook: null };
+    } if (!raft || !objects.includes(raft.o)) return; const o = raft.o;
+    // (the axis is told in the frame the two have in common: so what it hangs from is turned the way it is)
+    if (hinge) { raft.hook = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(hinge.at[0], hinge.at[1], hinge.at[2]).setRotation(o.wr)); const back = qinv(o.wr); world.createImpulseJoint(R.JointData.revolute({ x: 0, y: 0, z: 0 }, xyz(qrot(back, sub(hinge.at, o.wp))), xyz(qrot(back, hinge.axis))), raft.hook, o.cl.body, true); }
+  }
+  const deckAt = (): { p: Vec3; q: Quat; v: Vec3 } | null => { if (deck) return { p: deck.p, q: deck.q, v: deck.v }; if (!raft || !objects.includes(raft.o)) return null; const o = raft.o; return { p: add(o.wp, qrot(o.wr, [0, raft.half[1], 0])), q: o.wr, v: o.cl.v }; };
+  const deckV = (P: Vec3): Vec3 => add(deck!.v, cross(deck!.w, sub(P, deck!.p)));
+  // how fast the point P of something that is fixed down is carried along: with the ground, or with that platform
+  const ridden = (cl: Cluster, P: Vec3): Vec3 => (cl.rides && deck ? deckV(P) : gv);
+  const footOf = (m: Meet | null | undefined, P: Vec3): Vec3 => (deck && m?.deck ? deckV(P) : gv);
+  function unmoor(parts: Part[]): number { let n = 0; for (const o of parts) for (const l of [...o.links]) if (!l.b) { unlink(l); n++; } for (const o of parts) stir(o.cl); return n; }
+  function board(parts: Part[]): number {
+    if (!deck) return 0; world.propagateModifiedBodyPositionsToColliders(); const all = new Set(parts), low = new Set<Part>(); let n = 0; all.forEach((o) => crew.add(o));
+    for (const o of all) for (const l of o.links) if (!l.b) { l.deck = true; n += l.count; low.add(o); }
+    // (what was put together but never fixed down is chained on where it stands)
+    for (const cl of new Set(Array.from(all).map((o) => o.cl))) if (cl.parts.length > 1 && !cl.anchored) for (const o of [...cl.parts]) if (o.wp[1] - worldHalfHeight(o) < deck.p[1] + 0.05) for (const l of attach(o, true)) if (!l.b) l.deck = true;
+    for (const o of all) { touched.add(o.cl); stir(o.cl); } return n;
+  }
   let gp: Vec3 = [0, 0, 0], gv: Vec3 = [0, 0, 0], ga: Vec3 = [0, 0, 0], shaking = false;       // where the ground is, how fast it moves, and its acceleration
 
   const objects: Part[] = [], events: SimEvent[] = [], contacts: Contact[] = [], links: Link[] = [], clusters = new Set<Cluster>();
@@ -370,7 +410,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
 
   const newBody = (t: Vec3, q: Quat) => world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(t[0], t[1], t[2]).setRotation(q).setCanSleep(false).setSoftCcdPrediction(SWEEP).setLinearDamping(0.02).setAngularDamping(0.12));
   function newCluster(body: RAPIER.RigidBody, t: Vec3, r: Quat): Cluster {
-    const cl: Cluster = { id: nextId++, body, parts: [], anchored: false, m: 0, com: [0, 0, 0], I: [], Ii: [], home: [0, 0, 0], t, r, v: [0, 0, 0], w: [0, 0, 0], pv: [0, 0, 0], pw: [0, 0, 0], st: null, feet: [], green: true, f: new Float64Array(0), still: 0, calm: false, asleep: false, had: 0, pt: [...t], pr: { ...r }, mark: [...t], face: { ...r }, path: 0, restless: 0, dv: [0, 0, 0], dw: [0, 0, 0], ref: [1e9, 0, 0, 0, 0, 0], touches: 0, lazy: false, stout: 1 };
+    const cl: Cluster = { id: nextId++, body, parts: [], anchored: false, m: 0, com: [0, 0, 0], I: [], Ii: [], home: [0, 0, 0], rides: null, t, r, v: [0, 0, 0], w: [0, 0, 0], pv: [0, 0, 0], pw: [0, 0, 0], st: null, feet: [], green: true, f: new Float64Array(0), still: 0, calm: false, asleep: false, had: 0, pt: [...t], pr: { ...r }, mark: [...t], face: { ...r }, path: 0, restless: 0, dv: [0, 0, 0], dw: [0, 0, 0], ref: [1e9, 0, 0, 0, 0, 0], touches: 0, lazy: false, stout: 1 };
     clusters.add(cl); return cl;
   }
   // what an assembly weighs and how it turns, from its parts
@@ -405,7 +445,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   }
   function sync(cl: Cluster) {
     const t = cl.body.translation(), r = cl.body.rotation(), v = cl.body.linvel(), w = cl.body.angvel();
-    cl.t = [t.x, t.y, t.z]; cl.r = { x: r.x, y: r.y, z: r.z, w: r.w }; if (cl.anchored) { cl.v = gv; cl.w = [0, 0, 0]; } else { cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z]; }
+    cl.t = [t.x, t.y, t.z]; cl.r = { x: r.x, y: r.y, z: r.z, w: r.w }; if (cl.anchored) { cl.v = ridden(cl, add(cl.t, qrot(cl.r, cl.com))); cl.w = cl.rides && deck ? deck.w : [0, 0, 0]; } else { cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z]; }
     place(cl);
   }
 
@@ -433,7 +473,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       let c1 = world.getCollider(h1), c2 = world.getCollider(h2), a = owner.get(h1) ?? null, b = owner.get(h2) ?? null;
       if (!c1 || !c2 || (!a && !b) || (a && b && a.cl === b.cl)) return;
       if (!a || (b && b.id < a.id)) { [a, b] = [b, a]; [c1, c2] = [c2, c1]; }          // always the older of the two first, and the ground last
-      const mk = `${a ? a.id : 0}|${b ? b.id : 0}`; let meet = meets.get(mk); if (!meet) meets.set(mk, meet = { a, b, pairs: new Set(), F: 0, Fw: 0, live: 0, met: 0, since: 0, ca: false, cb: false, odd: turns++ & 1 });
+      const on2 = !b && !!deck && (h1 === deck.col.handle || h2 === deck.col.handle), mk = `${a ? a.id : 0}|${b ? b.id : on2 ? 'd' : 0}`; let meet = meets.get(mk); if (!meet) meets.set(mk, meet = { a, b, ...(on2 ? { deck: true } : {}), pairs: new Set(), F: 0, Fw: 0, live: 0, met: 0, since: 0, ca: false, cb: false, odd: turns++ & 1 });
       const p: Pair = { key, c1, c2, a, b, fa: [], fb: [], F: 0, felt: true, deep: 0, meet, woke: 0 }; meet.pairs.add(p); pairs.set(key, p); a?.touch.add(p); b?.touch.add(p); if (a) stir(a.cl); if (b) stir(b.cl);
     });
   }
@@ -655,7 +695,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const cl = o.cl; cl.parts.splice(cl.parts.indexOf(o), 1);
     if (!cl.parts.length) { cl.st?.drop(); cl.st = null; touched.delete(cl); clusters.delete(cl); world.removeRigidBody(cl.body); } else touched.add(cl);
   }
-  function clear() { for (const o of [...objects]) remove(o); touched.clear(); rests = []; resetGround(); }
+  function clear() { setDeck(null); for (const o of [...objects]) remove(o); touched.clear(); rests = []; resetGround(); }
 
   // ================= assemblies: who is fixed to whom, and so which parts move as one =================
   const touched = new Set<Cluster>();
@@ -700,9 +740,12 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
           }
           place(cl); for (const o of g) if (!o.shapes[0].c) lay(o);
         }
-        weigh(cl); cl.anchored = anchored;
+        weigh(cl); cl.anchored = anchored; cl.rides = null;
         if (sim.frozen && !g[0].held) cl.body.setBodyType(R.RigidBodyType.Fixed, true);
-        else if (anchored) { cl.home = sub(cl.t, gp); cl.body.setBodyType(R.RigidBodyType.KinematicPositionBased, true); cl.v = gv; cl.w = [0, 0, 0]; }
+        else if (anchored) {
+          const D = deck && g.some((o) => o.links.some((l) => !l.b && l.deck)) ? deck : null, back = D ? qinv(D.q) : QI; cl.rides = D ? { p: qrot(back, sub(cl.t, D.p)), q: qmul(back, cl.r) } : null;
+          cl.home = sub(cl.t, gp); cl.body.setBodyType(R.RigidBodyType.KinematicPositionBased, true); cl.v = ridden(cl, add(cl.t, qrot(cl.r, cl.com))); cl.w = D ? D.w : [0, 0, 0];
+        }
         else {
           if (wasUp || !had) cl.body.setBodyType(R.RigidBodyType.Dynamic, true);
           // it carries on with the momentum its parts had
@@ -944,7 +987,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     });
     // Riding on the ground it feels the ground's acceleration; free, it is accelerating as a whole under whatever is on it. Either way
     // the difference is what its fixings have to pass on.
-    const w = qrot(inv, cl.w), a: Vec3 = cl.anchored ? ga : [Ft[0] / cl.m, Ft[1] / cl.m, Ft[2] / cl.m], al: Vec3 = cl.anchored ? [0, 0, 0] : mv(cl.Ii, sub(qrot(inv, Mt), cross(w, mv(cl.I, w)))), aw = qrot(cl.r, al);
+    const w = qrot(inv, cl.w), a: Vec3 = cl.anchored ? (cl.rides && deck ? add(add(deck.a, cross(deck.al, sub(C, deck.p))), cross(deck.w, cross(deck.w, sub(C, deck.p)))) : ga) : [Ft[0] / cl.m, Ft[1] / cl.m, Ft[2] / cl.m], al: Vec3 = cl.anchored ? [0, 0, 0] : mv(cl.Ii, sub(qrot(inv, Mt), cross(w, mv(cl.I, w)))), aw = qrot(cl.r, al);
     cl.parts.forEach((o, i) => {
       const F: Vec3 = [f[6 * i], f[6 * i + 1], f[6 * i + 2]], M: Vec3 = [f[6 * i + 3], f[6 * i + 4], f[6 * i + 5]], m = o.mass; let ax = a;
       if (!cl.anchored) { const d = sub(at0[i], C); ax = add(a, add(cross(aw, d), cross(cl.w, cross(cl.w, d)))); }
@@ -1609,6 +1652,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       let gain = 0, lost = 0, slack = 0; const books = pile.map((cl) => {
         const e0 = heat(cl, cl.pv, cl.pw), e1 = heat(cl, cl.v, cl.w); let W = -cl.m * G * DT * (cl.v[1] + cl.pv[1]) / 2, push = 0.01, live = 0;            // (push: what overlapping things may come apart with, m/s)
         for (const o of cl.parts) { const more = borne.get(o); if (o.ext.length || more) { const v = speedOf(o); for (const l of [o.ext, more]) if (l) for (const e of l) { W += Math.max(0, dot(e.f, v)) * DT; live += e.F; } } o.touch.forEach((p) => { const m = p.a === o ? p.b : p.a; if (p.deep > 0.004) push = Math.max(push, 0.12 * Math.sqrt(Math.min(1, (m && !m.cl.anchored ? m.cl.m : 500) / cl.m)));      // (and a splinter does not lift a house)
+          if ((p.meet.deck || m?.cl.rides) && deck) for (const c of p.a === o ? p.fa : p.fb) { W += Math.max(0, dot(c.f, deckV(c.p))) * DT; live += 0.2 * c.F; }
           if (m?.cl.anchored && m.el) push = Math.max(push, 1.2 * Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2])); }); }
         const d = e1 - e0 - W; if (d > 0) gain += d; else lost -= d; slack += 0.5 * cl.m * push * push; return { cl, e0, e1, W, d, live: live / cl.m * DT };
       });
@@ -1624,7 +1668,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
           for (const o of cl.parts) {
             keep = Math.max(keep, o.bounce + 0.07); size = Math.max(size, o.half[0], o.half[1], o.half[2]);
             o.touch.forEach((p) => {
-              if (!p.felt) return; met++; const m = p.a === o ? p.b : p.a; if (!m) return; const y = m.cl; let sp = y.anchored ? (m.el ? Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2]) : 0) : len(sub(add(y.pv, cross(y.pw, lever(y, sub(c, add(y.t, qrot(y.r, y.com)))))), gv)); if (isMember(m) && m.defl > 1e-4) sp += Math.max(Math.abs(m.kvz[NS >> 1]), Math.abs(m.kvy[NS >> 1])) * m.L * m.L / 9;
+              if (!p.felt) return; met++; const m = p.a === o ? p.b : p.a; if (!m) { if (p.meet.deck && deck) { const v = len(sub(deckV(c), gv)); near = Math.max(near, v); most = Math.max(most, 1.3 * v + 0.15 + 1.5 * x.live); } return; } const y = m.cl; let sp = y.anchored ? (m.el ? Math.hypot(m.el.v[0], m.el.v[1], m.el.v[2]) : 0) + (y.rides ? len(sub(ridden(y, c), gv)) : 0) : len(sub(add(y.pv, cross(y.pw, lever(y, sub(c, add(y.t, qrot(y.r, y.com)))))), gv)); if (isMember(m) && m.defl > 1e-4) sp += Math.max(Math.abs(m.kvz[NS >> 1]), Math.abs(m.kvy[NS >> 1])) * m.L * m.L / 9;
               if (!y.anchored) sp *= Math.min(1, 2 * y.m / (y.m + cl.m)); near = Math.max(near, sp); if (sp > 0.05) most = Math.max(most, 1.6 * sp + 0.15 + 1.5 * x.live);      // (a heavy thing hardly notices a light one)
             });
           }
@@ -1656,8 +1700,21 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     low = Infinity; for (const o of cl.parts) low = Math.min(low, bottom(o)); under = gp[1] - low; if (under < most) return;      // (that was its box; this is its real shape)
     cl.t = [cl.t[0], cl.t[1] + under - 0.002, cl.t[2]]; if (cl.v[1] < gv[1]) { cl.v = [cl.v[0], gv[1], cl.v[2]]; cl.body.setLinvel(xyz(cl.v), true); } cl.body.setTranslation(xyz(cl.t), true); place(cl);
   }
+  // Nor does anything go through the platform of a crane once that has been dropped: what was on it and has been driven into it in this step, is put back on top.
+  function aboard(cl: Cluster) {
+    if (!raft || cl === raft.o.cl || cl.anchored || cl.parts[0].held) return; const R0 = raft.o, h = raft.half, back = qinv(R0.wr), inside = (p: Vec3): Vec3 => qrot(back, sub(p, R0.wp)), c = add(cl.t, qrot(cl.r, cl.com)), c1 = inside(c); if (c1[1] > h[1] + 6 || c1[1] < -h[1] - 1) return;
+    const was = qrot(qinv(R0.cl.pr), sub(add(cl.pt, qrot(cl.pr, cl.com)), R0.cl.pt)); if (was[1] < h[1] * 0.35) return; let low = h[1], thin = Infinity;      // (what was below it, or beside it, stays there)
+    const see = (p: Vec3) => { const x = inside(p); if (Math.abs(x[0]) < h[0] - 0.02 && Math.abs(x[2]) < h[2] - 0.02 && x[1] < low) low = x[1]; }, n = qrot(R0.wr, [0, 1, 0]);
+    for (const o of cl.parts) {
+      const m = inside(add(o.wp, qrot(o.wr, o.off))), e = Math.hypot(o.half[0], o.half[1], o.half[2]); if (m[1] - e > low || Math.abs(m[0]) > h[0] + e || Math.abs(m[2]) > h[2] + e) continue; thin = Math.min(thin, o.half[0], o.half[1], o.half[2]);
+      if (isMember(o)) { for (const k of [0, NS >> 1, NS]) for (const q of o.sec.hull) see(memberPoint(o, k, q[0], q[1])); continue; }
+      for (const f of o.feel) { if (f.v) { for (const v of f.v) see(add(o.wp, qrot(o.wr, v))); continue; } const q = qmul(o.wr, f.q), p = add(o.wp, qrot(o.wr, f.c)); for (let i = 0; i < 8; i++) see(add(p, qrot(q, [i & 1 ? f.h[0] : -f.h[0], i & 2 ? f.h[1] : -f.h[1], i & 4 ? f.h[2] : -f.h[2]]))); }
+    }
+    const under = h[1] - low; if (under < Math.max(0.012, Math.min(0.06, 0.7 * thin))) return; cl.t = add(cl.t, scale(n, under - 0.002)); const slow = dot(sub(cl.v, add(R0.cl.v, cross(R0.cl.w, sub(c, R0.wp)))), n);
+    if (slow < 0) { cl.v = sub(cl.v, scale(n, slow)); cl.body.setLinvel(xyz(cl.v), true); } cl.body.setTranslation(xyz(cl.t), true); place(cl);
+  }
   // how fast the point P of an assembly was moving before the last step
-  const before = (o: Part | null, P: Vec3): Vec3 => (!o || o.cl.anchored ? gv : add(o.cl.pv, cross(o.cl.pw, sub(P, add(o.cl.t, qrot(o.cl.r, o.cl.com))))));
+  const before = (o: Part | null, P: Vec3, m?: Meet): Vec3 => (!o ? footOf(m, P) : o.cl.anchored ? ridden(o.cl, P) : add(o.cl.pv, cross(o.cl.pw, sub(P, add(o.cl.t, qrot(o.cl.r, o.cl.com))))));
 
   // ================= blows =================
   // The contact solver takes an assembly for one rigid body, and one fixed to the ground for an immovable one: whatever hits it is stopped
@@ -1673,8 +1730,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     return Math.max(s, 1e-9);
   };
   // how fast the point P of a part was moving before the last step and would have gone on, with nothing touching it
-  const heading = (o: Part | null, P: Vec3): Vec3 => {
-    if (!o) return gv; const cl = o.cl; let v = before(o, P); if (!cl.anchored) v = [v[0], v[1] - G * DT, v[2]];
+  const heading = (o: Part | null, P: Vec3, m?: Meet): Vec3 => {
+    if (!o) return footOf(m, P); const cl = o.cl; let v = before(o, P); if (!cl.anchored) v = [v[0], v[1] - G * DT, v[2]];
     if (o.el && (cl.parts.length > 1 || cl.anchored)) { const e = o.el, r = sub(P, add(o.wp, qrot(o.wr, o.cm))), l = (k: number): Vec3 => qrot(cl.r, [e.v[k] + DT * e.a[k], e.v[k + 1] + DT * e.a[k + 1], e.v[k + 2] + DT * e.a[k + 2]]); v = add(v, add(l(0), cross(l(3), r))); if (!cl.anchored) v = [v[0], v[1] + G * DT, v[2]]; }
     return v;
   };
@@ -1686,7 +1743,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     let w = 1 / S0, wv = v0 * w, hold = 0, caught = false; const seen = new Set<Meet>([from]);
     o.touch.forEach((q) => {
       const m = q.meet; if (seen.has(m)) return; seen.add(m); const at = push(m); if (!at || !(m.F > 0)) return; const mine = m.a === o, on = mine ? dot(at.n, n) : -dot(at.n, n); if (on > -0.4) return;      // only what pushes back against it
-      const other = mine ? m.b : m.a, x = other ? behind(other, at.P, n, m, depth + 1) : { S: 1e-9, v: -dot(gv, n), held: 0 }, k = 1 / x.S; caught = true; w += k; wv += x.v * k; hold += x.held * k * k;
+      const other = mine ? m.b : m.a, x = other ? behind(other, at.P, n, m, depth + 1) : { S: 1e-9, v: -dot(footOf(m, at.P), n), held: 0 }, k = 1 / x.S; caught = true; w += k; wv += x.v * k; hold += x.held * k * k;
     });
     return { S: 1 / w, v: wv / w, held: hold / (w * w), caught };
   }
@@ -1700,7 +1757,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const built = (o: Part | null) => !!o && (o.cl.parts.length > 1 || o.cl.anchored || o.cl.asleep) && !o.held; let at = push(m); if (!at) { m.Fw = 0; return; }
     if (m.a?.held || m.b?.held) { cutTo(m, 0); m.Fw = 0; return; }               // still on the crane: it feels for the ground, and nothing carries it yet
     if (!built(m.a) && !built(m.b)) { m.Fw = m.F; return; }
-    const speed = (P: Vec3, n: Vec3) => -dot(sub(heading(m.a, P), heading(m.b, P)), n); const light = Math.min(m.a && !m.a.cl.anchored ? m.a.cl.m : Infinity, m.b && !m.b.cl.anchored ? m.b.cl.m : Infinity), fast = speed(at.P, at.n);
+    const speed = (P: Vec3, n: Vec3) => -dot(sub(heading(m.a, P, m), heading(m.b, P, m)), n); const light = Math.min(m.a && !m.a.cl.anchored ? m.a.cl.m : Infinity, m.b && !m.b.cl.anchored ? m.b.cl.m : Infinity), fast = speed(at.P, at.n);
     if (fast > 0.25 || m.F > 1.5 * m.Fw + 4 * light * G + 200) m.live = fast > 0.25 ? 24 : 6; if (m.live <= 0) { m.Fw = m.F; return; } m.live--;
     // Over the patch where they meet, a rigid-body solver may put the push anywhere; really it is spread by how far each point is pressed in.
     const list: [Contact, Contact | undefined][] = []; m.pairs.forEach((p) => p.fa.forEach((c, i) => list.push([c, p.fb[i]])));
@@ -1709,7 +1766,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const F = m.F; list.forEach(([x, y], i) => { const k = x.F > 0 ? F * w[i] / sum / x.F : 0; for (const c of [x, y]) if (c) { c.f = [c.f[0] * k, c.f[1] * k, c.f[2] * k]; c.F *= k; } }); at = push(m); if (!at) { m.Fw = 0; return; }
     }
     const { P, n } = at, back: Vec3 = [-n[0], -n[1], -n[2]], A = m.a ? behind(m.a, P, n, m, 0) : null, B = m.b ? behind(m.b, P, back, m, 0) : null;
-    const close = (A ? A.v : -dot(gv, n)) + (B ? B.v : -dot(gv, back)), Sa = A ? A.S : 0, Sb = B ? B.S : 0, held = (A ? A.held : 0) + (B ? B.held : 0), J = (close + held * m.Fw * DT) / (Sa + Sb);
+    const close = (A ? A.v : -dot(footOf(m, P), n)) + (B ? B.v : -dot(footOf(m, P), back)), Sa = A ? A.S : 0, Sb = B ? B.S : 0, held = (A ? A.held : 0) + (B ? B.held : 0), J = (close + held * m.Fw * DT) / (Sa + Sb);
     // And it cannot come on faster than the softer of the two is squeezed: sand, a tyre, a mattress take several steps over it (Hertz: a patch of radius a on stuff of stiffness E pushes back 2aE for every metre it is pressed in)
     const E = 1 / (1 / stiff(m.a) + 1 / stiff(m.b)); let r = clamp(J / (m.F * DT), 0, 1); if (E < 3e8) { let far = 0.06; for (const [x] of list) far = Math.max(far, 2 * len(sub(x.p, P))); const most = m.Fw + 0.7 * far * E * Math.max(0, close) * DT + 0.2 * light * G; if (most < r * m.F) r = most / m.F; }
     m.met = close + held * m.Fw * DT; m.ca = !!A?.caught; m.cb = !!B?.caught; if (r < 0.98) cutTo(m, r); m.Fw = m.F;
@@ -1748,7 +1805,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     m.pairs.forEach((p) => { for (const list of [p.fa, p.fb]) for (const c of list) { c.f = [c.f[0] * r, c.f[1] * r, c.f[2] * r]; c.F *= r; } p.F *= r; }); m.F *= r;
   }
   const moving = (o: Part | null, P: Vec3): Vec3 => {                          // how fast the point P of a part moves now
-    if (!o) return gv; const cl = o.cl, v = cl.anchored ? gv : add(cl.v, cross(cl.w, sub(P, add(cl.t, qrot(cl.r, cl.com)))));
+    if (!o) return gv; const cl = o.cl, v = cl.anchored ? ridden(cl, P) : add(cl.v, cross(cl.w, sub(P, add(cl.t, qrot(cl.r, cl.com)))));
     return o.el && (cl.parts.length > 1 || cl.anchored) ? add(v, add(qrot(cl.r, [o.el.v[0], o.el.v[1], o.el.v[2]]), cross(qrot(cl.r, [o.el.v[3], o.el.v[4], o.el.v[5]]), sub(P, add(o.wp, qrot(o.wr, o.cm)))))) : v;
   };
   // ================= vehicles =================
@@ -1930,18 +1987,24 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const to = gnext ?? gp, nv: Vec3 = [(to[0] - gp[0]) / DT, (to[1] - gp[1]) / DT, (to[2] - gp[2]) / DT]; ga = [(nv[0] - gv[0]) / DT, (nv[1] - gv[1]) / DT, (nv[2] - gv[2]) / DT]; gnext = null;
     const moving = len(nv) > 1e-9 || shaking; shaking = len(nv) > 1e-9;
     if (!sim.frozen) clusters.forEach((cl) => { if (cl.asleep && (!cl.calm || moving || (sim.hazard && cl.parts.some((o) => o.ext.length > 0)))) wake(cl); });
-    if (moving) { ground.setNextKinematicTranslation(xyz(to)); clusters.forEach((cl) => { if (cl.anchored) { cl.body.setNextKinematicTranslation(xyz(add(cl.home, to))); cl.calm = false; } }); }
+    if (moving) { ground.setNextKinematicTranslation(xyz(to)); clusters.forEach((cl) => { if (cl.anchored && !cl.rides) { cl.body.setNextKinematicTranslation(xyz(add(cl.home, to))); cl.calm = false; } }); }
+    if (deck) {
+      const D = deck, vb = D.v, wb = D.w, t = D.to ?? { p: D.p, q: D.q }, d = qmul(t.q, qinv(D.q)), k = d.w < 0 ? -2 : 2; D.v = scale(sub(t.p, D.p), 1 / DT); D.w = [d.x * k / DT, d.y * k / DT, d.z * k / DT]; D.to = null;
+      D.a = scale(sub(D.v, vb), 1 / DT); D.al = scale(sub(D.w, wb), 1 / DT);
+      if (len(D.v) + len(D.w) + len(D.a) > 1e-6) { clusters.forEach((cl) => { if (!cl.rides) return; cl.body.setNextKinematicTranslation(xyz(add(t.p, qrot(t.q, cl.rides.p)))); cl.body.setNextKinematicRotation(qnorm(qmul(t.q, cl.rides.q))); cl.calm = false; }); D.body.setNextKinematicTranslation(xyz(t.p)); D.body.setNextKinematicRotation(t.q); const up = (o: Part | null) => { if (!o || o.cl.rides || !clusters.has(o.cl)) return; if (o.cl.asleep) wake(o.cl); else stir(o.cl); }; crew.forEach(up); for (const p of pairs.values()) if (p.meet.deck || p.a?.cl.rides || p.b?.cl.rides) { up(p.a); up(p.b); } } D.p = t.p; D.q = t.q;
+    }
     clusters.forEach((cl) => { cl.pv = cl.v; cl.pw = cl.w; cl.pt = cl.t; cl.pr = cl.r; });
     yield; world.step(queue); yield; unshove(); sim.time += DT; gp = to; gv = nv; meet();
     if (sim.frozen) { carried().forEach((cl) => sync(cl)); settleHeld(); return; }
 
     const awake = new Set<Cluster>(), alpha = 1 - Math.exp(-DT / TAU);
     clusters.forEach((cl) => {
+      if (cl.rides && deck) { cl.t = add(deck.p, qrot(deck.q, cl.rides.p)); cl.r = qnorm(qmul(deck.q, cl.rides.q)); cl.home = sub(cl.t, gp); cl.v = ridden(cl, add(cl.t, qrot(cl.r, cl.com))); cl.w = deck.w; place(cl); return; }
       if (cl.anchored) { if (moving) { cl.t = add(cl.home, gp); cl.v = gv; place(cl); } return; }
       if (cl.asleep) return;
       sync(cl); awake.add(cl);
     });
-    honest(awake); awake.forEach(tether); awake.forEach(afloat); yield;
+    honest(awake); awake.forEach(tether); awake.forEach(afloat); if (raft && awake.has(raft.o.cl)) awake.forEach(aboard); yield;
     // The forces the step resolved. Those between things that are asleep have not changed.
     // (In a crowd the push between two loose pieces that hardly move is looked up every other step.)
     const busy = new Set<Meet>(), many = DT > 0.01 && rubble > 120, dull = (o: Part | null) => !o || (isChunk(o) && !o.links.length && o.cl.parts.length === 1 && Math.abs(o.cl.pv[0]) + Math.abs(o.cl.pv[1]) + Math.abs(o.cl.pv[2]) < 1.5);
@@ -1955,7 +2018,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     // there is something behind it that takes the push.
     busy.forEach((m) => {
       for (const o of [m.a, m.b]) {
-        if (!o || !o.cl.asleep || !(m.F > 0)) continue; const at = push(m); if (!at) continue; const cl = o.cl, d = o === m.a ? 1 : -1, v0 = -dot(sub(before(m.a, at.P), before(m.b, at.P)), at.n); if (v0 < 0.3 && m.F < 1.5 * cl.had + 0.5 * cl.m * G + 20) continue; wake(cl); awake.add(cl);
+        if (!o || !o.cl.asleep || !(m.F > 0)) continue; const at = push(m); if (!at) continue; const cl = o.cl, d = o === m.a ? 1 : -1, v0 = -dot(sub(before(m.a, at.P, m), before(m.b, at.P, m)), at.n); if (v0 < 0.3 && m.F < 1.5 * cl.had + 0.5 * cl.m * G + 20) continue; wake(cl); awake.add(cl);
         if (v0 < 0.3 || (o === m.a ? m.ca : m.cb)) continue; const J = Math.min(m.F * DT, 1.05 * v0 / whole(cl, at.P, at.n)) * d;
         cl.body.applyImpulseAtPoint({ x: at.n[0] * J, y: at.n[1] * J, z: at.n[2] * J }, xyz(at.P), true); const v = cl.body.linvel(), w = cl.body.angvel(); cl.v = [v.x, v.y, v.z]; cl.w = [w.x, w.y, w.z];
       }
@@ -1966,7 +2029,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const knocks: Knock[] = [];
     busy.forEach((m) => {
       if (!(m.F > 300)) return; const ma = m.a && !m.a.cl.anchored ? m.a.cl.m : Infinity, mb = m.b && !m.b.cl.anchored ? m.b.cl.m : Infinity; if (m.F < 15 * Math.min(ma, mb) * G) return;
-      const at = push(m); if (!at) return; const v = -dot(sub(before(m.a, at.P), before(m.b, at.P)), at.n); if (v < 0.5) return;
+      const at = push(m); if (!at) return; const v = -dot(sub(before(m.a, at.P, m), before(m.b, at.P, m)), at.n); if (v < 0.5) return;
       let r = 0; m.pairs.forEach((p) => { for (const c of p.fa) { const d = sub(c.p, at.P); r += c.F * dot(d, d); } }); knocks.push({ m, P: at.P, n: at.n, r: clamp(1.1 * Math.sqrt(r / m.F), 0.015, 1.5), F: m.F, v });
     });
     settleHeld(); yield;
@@ -2163,7 +2226,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const sim: Sim = {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
-    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; if (h) { began = sim.time; faults.length = 0; noted.clear(); for (const l of links) l.peak = 0; for (const o of objects) o.peak = 0; } }, faults, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
+    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; if (h) { began = sim.time; faults.length = 0; noted.clear(); for (const l of links) l.peak = 0; for (const o of objects) o.peak = 0; } }, faults, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), setDeck: own(setDeck), moveDeck: (p, q) => { if (deck) deck.to = { p, q }; }, freeDeck: own(freeDeck), deckAt, unmoor: own(unmoor), board: own(board), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
     addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), linkPoint, groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; }, coarse: false, get pace() { return DT; },
     free() { world.free(); },
   };

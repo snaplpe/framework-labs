@@ -9,6 +9,7 @@
 //   flood       the water flows round and into everything on its own (water.ts), leans on it, lifts it and drags it along
 //   fire        parts heat up from what burns near them; timber chars, steel and aluminium soften, glass cracks (Eurocode curves)
 // This file is physics only. What it looks like is in effects.ts.
+import { createLift, type Crane, type LetGo } from './lift.ts';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Block, Contact, FireState, Hazard, Member, Part, Sim } from './sim';
 import type { Material, SolidSpec } from './parts';
@@ -19,7 +20,7 @@ import { createAir, createGusts } from './wind.ts';
 
 type Vec3 = [number, number, number];
 type Rapier = typeof RAPIER;
-export type HazardKind = 'earthquake' | 'wind' | 'storm' | 'tornado' | 'flood' | 'landslide' | 'fire' | 'cars' | 'mystery' | 'mystery2';
+export type HazardKind = 'earthquake' | 'wind' | 'storm' | 'tornado' | 'flood' | 'landslide' | 'fire' | 'cars' | 'crane' | 'mystery' | 'mystery2';
 
 const G = 9.81, AIR = 1.225, WATER = 1000;
 export const FIRE_RATE = 90;             // a fire is shown ninety times faster than life: one second is a minute and a half
@@ -63,6 +64,11 @@ export const HAZARDS: Record<HazardKind, { label: string; reveal?: string; blurb
     { name: 'Debris flow', note: '1.5 m deep · 6 m/s · boulders', depth: 1.5, u: 6, n: 8, size: 0.8 },
     { name: 'Large debris flow', note: '3 m deep · 10 m/s · boulders', depth: 3, u: 10, n: 12, size: 1.3 },
     { name: 'Rock avalanche', note: '4 m deep · 15 m/s · boulders the size of cars', depth: 4, u: 15, n: 16, size: 2.2 }] },
+  crane: { label: 'Crane drop', aim: 'none', blurb: 'A crawler crane puts a platform of steel beams under whatever you have picked, undoes it from its foundations, lifts it with everything that is in it, and lets go. A structure is made to be stood on, not to be picked up, and least of all to land.', levels: [
+    { name: 'It slips', note: 'from 3 m, flat · 28 km/h', h: 3, how: 'flat' },
+    { name: 'Dropped', note: 'from 10 m, flat · 50 km/h', h: 10, how: 'flat' },
+    { name: 'One side lets go', note: 'from 14 m, it slides off', h: 14, how: 'side' },
+    { name: 'Let go at the top', note: 'from 30 m, turning over as it falls · 87 km/h', h: 30, how: 'turn' }] },
   mystery2: { label: '???', reveal: 'Alien abduction', aim: 'none', blurb: 'Nobody knows what this one does either. The last person to press it has not been seen since.', levels: [
     { name: 'Hmm', note: '?', n: 1, r: 3.2, pull: 1, h: 16, speed: 3 },
     { name: 'Uh oh', note: '??', n: 3, r: 4, pull: 2, h: 18, speed: 3.5 },
@@ -91,6 +97,8 @@ export interface HazardRun extends Hazard {
   vortex: { x: number; z: number; rc: number; vmax: number } | null;
   flames: { dir: Vec3; s: number } | null;       // a wildfire front: which way it travels and how far it has come
   clock: number;                                 // fire time, minutes
+  crane?: Crane;                                 // the crane, as it stands and moves
+  leave?(): void;                                // take away what was put into the physics for it
   readout(): [string, string][];
   stop(): void;
 }
@@ -359,6 +367,12 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       quiet = drops.length || moving ? 0 : quiet + dt; if (quiet > 2.5 || t > 45) run.done = true;
     };
     run.readout = () => [['Ducks', `${dropped}`], ['Still to come', `${drops.length}`], ['Heaviest duck', heaviest >= 1000 ? `${fmt(heaviest / 1000, 1)} t` : `${fmt(heaviest, 0)} kg`], ['Quacks', 'many']];
+  }
+
+  // ================= the crane =================
+  if (opts.kind === 'crane') {
+    const lift = createLift(R as never, sim, { at: opts.at ?? null, heading: opts.heading, floor, high: num('h'), how: L.how as LetGo, rand, land: (x, z) => sim.landAt(x, z) });
+    if (lift) { run.crane = lift.crane; run.step = (dt) => lift.step(dt); run.frame = (dt) => { run.time += dt; begin(); lift.frame(dt); if (lift.done) run.done = true; }; run.readout = () => lift.readout(); run.leave = () => lift.leave(); } else { run.step = () => undefined; run.frame = () => { run.done = true; }; }
   }
 
   // ================= (the second mystery) =================

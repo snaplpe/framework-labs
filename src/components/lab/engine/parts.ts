@@ -839,6 +839,7 @@ export const SOLIDS = {
   door:         { fix: 'frame', label: 'Front door with sidelight', shape: 'box', dims: [1.2, 2.1, 0.12],   density: 247.9, material: 'alu6063', model: 'door', skin: { top: '#2c3035' } },
   slider:       { fix: 'frame', label: 'Sliding glass door',     shape: 'box', dims: [2.4, 2.1, 0.14],      density: 204.2, material: 'alu6063', model: 'slider', skin: { top: '#2c3035' } },
   // vehicles: length x height x width, and a density that gives the kerb weight
+  raft:         { label: 'Lifting platform', hidden: true, shape: 'box', dims: [1, 0.35, 1], density: 960, made: 'Steel beams under steel plate', friction: 0.55, bounce: 0.02, skin: { top: 'steel' } },      // (a crane's: what it weighs is said when it is let go)
   car_hatch:    { label: 'Hatchback',  hidden: true, shape: 'box', dims: [3.95, 1.45, 1.72], density: 116.7, made: 'Pressed steel, 1.15 tonnes', material: 'steel', model: 'kit', style: 'hatch', paint: 0xc8102e, skin: { top: '#c8102e' } },
   car_sedan:    { label: 'Saloon car', hidden: true, shape: 'box', dims: [4.75, 1.44, 1.85], density: 122.5, made: 'Pressed steel, 1.55 tonnes', material: 'steel', model: 'kit', style: 'sedan', paint: 0x1f3a5f, skin: { top: '#1f3a5f' } },
   car_suv:      { label: 'SUV',        hidden: true, shape: 'box', dims: [4.85, 1.78, 1.96], density: 130, made: 'Pressed steel, 2.2 tonnes', material: 'steel', model: 'kit', style: 'suv', paint: 0xe9e9e6, skin: { top: '#e9e9e6' } },
