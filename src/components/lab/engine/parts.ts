@@ -779,7 +779,7 @@ export const MEMBERS = {
 
   // ---- rail, piling and kerbs
   rail:       { label: 'Railway rail',     size: '54 kg/m',      material: 'railsteel', L: 3.0,   section: S.rail,       skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 0.8, tint: 0xffc49a } },
-  sheet_pile: { label: 'Steel sheet pile', size: 'U 600 × 9.5',  material: 's355',      L: 3.0,   section: S.sheet_pile, skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
+  sheet_pile: { fix: 'driven', label: 'Steel sheet pile', size: 'U 600 × 9.5',  material: 's355',      L: 3.0,   section: S.sheet_pile, skin: { face: 'steel', cap: BARE_STEEL, relief: 1.6, shine: 1.1 } },
   kerb:       { label: 'Concrete kerb',    size: '125 × 255',    material: 'precast',   L: 0.915, section: S.kerb,       skin: { face: 'concrete', cap: 'concrete' } },
 } satisfies Record<string, MemberSpec>;
 
@@ -896,6 +896,7 @@ export const SOLIDS = {
   bbq: { label: 'Kettle barbecue', shape: 'box', dims: [0.680, 1.066, 0.596], density: 37.96, made: 'Enamelled steel, charcoal burning', material: 'alu6063', model: 'kit', style: 'bbq', skin: { top: '#101112' } },
   bin: { label: 'Wheelie bin', shape: 'box', dims: [0.580, 0.980, 0.755], density: 35.19, made: '240 litres, polyethylene', model: 'kit', style: 'bin', skin: { top: '#23402a' } },
   bicycle: { label: 'Bicycle', shape: 'box', dims: [1.720, 0.996, 0.590], density: 12.27, made: 'Aluminium frame, on its stand', material: 'alu6063', model: 'kit', style: 'bicycle', skin: { top: '#b3121a' } },
+  bollard: { fix: 'deep', label: 'Crash bollard', shape: 'box', dims: [0.500, 1.060, 0.500], density: 754.7, made: 'Steel tube filled with concrete, in a deep footing', material: 'steel', model: 'kit', style: 'bollard', skin: { top: '#c3c7ca' } },
   lamp_post: { label: 'Garden lamp post', shape: 'box', dims: [0.250, 2.435, 0.250], density: 124.2, made: 'Cast base, steel post, glass lantern', material: 'alu6063', model: 'kit', style: 'lamp_post', skin: { top: '#2c3035' } },
   sofa: { label: 'Sofa', shape: 'box', dims: [2.100, 0.780, 0.900], density: 35.23, made: 'Timber frame, foam and wool', material: 'timber', model: 'kit', style: 'sofa', skin: { top: '#8a8f96' } },
   armchair: { label: 'Armchair', shape: 'box', dims: [0.900, 0.780, 0.850], density: 49.67, made: 'Timber frame, foam and velvet', material: 'timber', model: 'kit', style: 'armchair', skin: { top: '#2f3e5c' } },
@@ -973,6 +974,8 @@ const FIXINGS = {
   clt:     { name: 'long timber screws (8 × 200)', one: 'long screw', tension: 5400, shear: 3300, spacing: 0.3, max: 16, kn: 9e6, ks: 3.6e6, give: 0.03 },
   plate:   { name: 'heavy angle brackets', one: 'angle bracket', tension: 11500, shear: 15000, spacing: 0.6, max: 8, kn: 1.1e7, ks: 8e6, give: 0.028 },
   footing: { name: 'metres of footing cast in the ground', one: 'metre of footing', tension: 40000, shear: 120000, spacing: 1, max: 12, kn: 3e8, ks: 2e8, give: 0.02 },
+  deep:    { name: 'deep concrete footing', one: 'deep concrete footing', tension: 2.5e6, shear: 2.5e6, spacing: 9, max: 1, kn: 8e8, ks: 5e8, give: 0.05 },      // a bollard that stops a car: the tube goes a metre down
+  driven:  { name: 'metres driven into the ground', one: 'metre driven into the ground', tension: 1.5e6, shear: 1.5e6, spacing: 9, max: 1, kn: 6e8, ks: 4e8, give: 0.06 },      // sheet piling: as much of it is under the ground as over it
   foot:    { name: 'steel angle brackets, anchored', one: 'angle bracket', tension: 9000, shear: 11000, spacing: 0.6, max: 8, kn: 9e6, ks: 6e6, give: 0.022 },
   mineral: { name: 'resin anchors (M10)', one: 'resin anchor', tension: 8000, shear: 10000, spacing: 0.3, max: 10, kn: 4e7, ks: 2.5e7, give: 0.007 },
   metal:   { name: 'bolts (M12, grade 8.8)', one: 'M12 bolt', tension: 48000, shear: 32000, spacing: 0.15, max: 6, kn: 1.5e8, ks: 0.8e8, give: 0.012 },
@@ -1001,6 +1004,7 @@ const FIXINGS = {
   strap:   { name: 'ratchet straps', one: 'ratchet strap', tension: 10000, shear: 10000, spacing: 1.0, max: 2, kn: 5e5, ks: 5e5, give: 0.06 },
 } satisfies Record<string, Fixing>;
 export type FixingKey = keyof typeof FIXINGS;
+export const fixingKey = (f: Fixing) => (Object.keys(FIXINGS) as FixingKey[]).find((k) => FIXINGS[k] === f)!;
 const RANK = ['foam', 'board', 'tile', 'gauge', 'sheet', 'wood', 'clt', 'mineral', 'metal'] as const;
 const CLASS: Record<string, (typeof RANK)[number]> = {
   xps: 'foam', gypsum: 'board', studwall: 'wood', galv: 'gauge', glass: 'sheet', acrylic: 'sheet', polycarb: 'sheet', pvc: 'sheet', gfrp: 'sheet', cfrp: 'sheet', wpc: 'sheet',
@@ -1013,6 +1017,7 @@ const classOf = new Map<Material, (typeof RANK)[number]>(Object.entries(MATERIAL
 // `ra`, `rb`: what the two parts are always fixed with, if they are such parts; of two, the weaker.
 export function fixingFor(a: Material, b: Material | null, ra?: FixingKey, rb?: FixingKey, cast = false): Fixing {
   if (cast && !b) return FIXINGS.footing;
+  if (ra === 'deep' || rb === 'deep' || ra === 'driven' || rb === 'driven') { if (!b) return FIXINGS[(ra ?? rb)!]; if (ra === 'deep' || ra === 'driven') ra = undefined; if (rb === 'deep' || rb === 'driven') rb = undefined; }
   const tiles = (m: Material | null, r?: FixingKey) => r === 'tile' || r === 'cap' || (!!m && classOf.get(m) === 'tile'), stone = (m: Material | null) => !!m && classOf.get(m) === 'mineral'; if ((tiles(a, ra) && stone(b)) || (tiles(b, rb) && stone(a))) return FIXINGS.flash;
   const hard = (r?: FixingKey) => r === 'stud' || r === 'cast' || r === 'base', one = (m: Material) => a === m || b === m;
   if (ra === 'mullion' && rb === 'mullion') return FIXINGS.mullion; if (ra === 'mullion') ra = 'hang'; if (rb === 'mullion') rb = 'hang';
@@ -1040,7 +1045,7 @@ export const CATALOGUE: { tab: string; note: string; groups: { name: string; kin
     { name: 'Floor', kinds: ['floor_slab'] },
     { name: 'Roof fittings', kinds: ['chimney', 'skylight', 'roof_vent', 'dish', 'cupola'] },
     { name: 'Porch', kinds: ['porch_deck', 'porch_rail', 'porch_post', 'porch_step', 'doormat', 'steel_rail'] },
-    { name: 'Outside the house', kinds: ['canopy', 'steps', 'glass_rail', 'wall_light', 'mailbox', 'heat_pump', 'ac_unit', 'water_butt', 'lamp_post'] },
+    { name: 'Outside the house', kinds: ['canopy', 'steps', 'glass_rail', 'wall_light', 'mailbox', 'heat_pump', 'ac_unit', 'water_butt', 'lamp_post', 'bollard'] },
     { name: 'Garden', kinds: ['fence', 'picket_fence', 'gate', 'planter', 'potted_tree', 'hedge', 'bench', 'patio_table', 'patio_chair', 'parasol', 'bbq', 'bin', 'bicycle'] },
     { name: 'Living room', kinds: ['sofa', 'armchair', 'coffee_table', 'tv', 'bookshelf', 'floor_lamp', 'fireplace', 'radiator'] },
     { name: 'Kitchen and dining', kinds: ['dining_table', 'dining_chair', 'base_unit', 'wall_cabinet', 'island', 'fridge', 'cooker', 'washer'] },

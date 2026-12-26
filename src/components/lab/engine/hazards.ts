@@ -136,6 +136,8 @@ const FIRE: Record<string, Fire> = {
   pvc: { ks: SOFT(80), melt: 220, tau: 1 }, polycarb: { ks: SOFT(140), melt: 320, tau: 1 }, acrylic: { ks: SOFT(100), ignites: 300, char: 3, tau: 1 }, xps: { ks: SOFT(90), ignites: 350, char: 20, melt: 500, tau: 0.5 },
   gfrp: { ks: FRP, ke: FRP, tau: 2 }, cfrp: { ks: FRP, ke: FRP, tau: 2 },
 };
+/** Does it burn? */
+export const burns = (material: string) => !!FIRE[material]?.ignites;
 // ISO 834: the temperature of the gases in a fire that has been going for t minutes
 export const ISO834 = (t: number) => 20 + 345 * Math.log10(8 * Math.max(0, t) + 1);
 
@@ -450,21 +452,22 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         if (wild) { const d = Math.abs((b.c[0] - centre[0]) * dir[0] + (b.c[2] - centre[2]) * dir[2] - frontS); Tenv = Math.max(Tenv, 20 + 1000 * Math.exp(-d / 4.5)); }
         // a thin part follows the gas within a minute or two; a heavy one takes a quarter of an hour
         const tau = f.tau ?? clamp(1.2 * thick(o) * 1000 * 0.5, 1.5, 22);
-        s.T += (Tenv - s.T) * (1 - Math.exp(-dm / tau));
+        // (what has been given a fire-retardant coat heats up more slowly, does not catch, goes out by itself when it has been set alight, and chars at a fraction of the rate)
+        const guard = o.guard ?? 1; s.T += (Tenv - s.T) * (1 - Math.exp(-dm / (tau * Math.sqrt(guard))));
         hottest = Math.max(hottest, s.T);
-        if (f.ignites && !s.burning && s.T >= f.ignites) light(o);
-        if (s.burning && f.char) { s.char += f.char / 1000 * dm; s.mins = run.clock - s.since; }
+        if (f.ignites && !s.burning && s.T >= f.ignites && guard === 1) light(o); if (guard > 1 && s.burning && run.clock - s.since > 4) s.burning = false;
+        if ((s.burning || (guard > 1 && s.T >= (f.ignites ?? 1e9))) && f.char) { s.char += f.char / 1000 * dm / guard; s.mins = run.clock - s.since; }
         // what is left: timber is as strong as ever inside the char line; metals and masonry lose strength with temperature
         let ks = f.ks ? f.ks(s.T) : 1, ke = f.ke ? f.ke(s.T) : ks;
         if (f.char) { const d0 = thick(o), wide = isMember(o) ? 2 * Math.max(o.half[1], o.half[2]) : 2 * Math.max(o.half[0], o.half[2]), a = Math.max(0, 1 - 2 * s.char / d0), w = Math.max(0, 1 - 2 * s.char / wide); ks *= a * a * w; ke *= a * a * a * w; }
-        o.k.s = Math.min(o.k.s, clamp(ks, 0.02, 1)); o.k.e = Math.min(o.k.e, clamp(ke, 0.02, 1));       // nothing gets its strength back when it cools
-        if (!isMember(o) && s.T > 180 && sim.glazed(o)) { sim.shatter(o, 'heat'); if (!sim.objects.includes(o)) continue; }             // ordinary glass cracks at a difference of about 150 degrees
+        o.k.s = Math.min(o.k.s, (o.tough ?? 1) * clamp(ks, 0.02, 1)); o.k.e = Math.min(o.k.e, clamp(ke, 0.02, 1));       // nothing gets its strength back when it cools
+        if (!isMember(o) && s.T > (guard > 1 ? 620 : 180) && sim.glazed(o)) { sim.shatter(o, 'heat'); if (!sim.objects.includes(o)) continue; }             // ordinary glass cracks at a difference of about 150 degrees
         if (f.melt === -1 && s.T > 380) {                                                                  // a gas cylinder bursts
           const t = o.body.translation(); sim.events.push({ type: 'blast', point: [t.x, t.y, t.z], label: o.label });
           for (const n of all) { const dx = n.b.c[0] - t.x, dy = n.b.c[1] - t.y + 0.3, dz = n.b.c[2] - t.z, d = Math.hypot(dx, dy, dz); if (d < 6 && n.o !== o) { const J = Math.min(n.o.mass * 6, 2500 / (1 + d * d)) / (d || 1); n.o.body.applyImpulse({ x: dx * J, y: dy * J, z: dz * J }, true); if (n.f.ignites && d < 3.5) light(n.o); } }
           s.out = true; dead.push(o); continue;
         }
-        if ((f.char && 2 * s.char >= 0.92 * thick(o)) || (f.melt && f.melt > 0 && s.T >= f.melt)) { s.out = true; dead.push(o); }
+        if ((f.char && 2 * s.char >= 0.92 * thick(o)) || (f.melt && f.melt > 0 && s.T >= (guard > 1 && f.melt < 400 ? 1100 : f.melt))) { s.out = true; dead.push(o); }      // (plastic that has been changed for steel of the same shape)
       }
       for (const o of dead) { sim.burn(o); gone++; }
       idle = burning || (wild && frontS < 30) ? 0 : idle + dt; if (idle > 6) run.done = true;
