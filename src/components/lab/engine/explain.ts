@@ -44,7 +44,7 @@ function better(kind: string): string {
   return /steel|s355|galv|stainless|rebar|alu|iron/.test(m) ? `The ${what} is changed for one of the same size with thicker walls` : /timber|oak|glulam|lvl|ply|osb|mdf|bamboo|chip|clt/.test(m) ? `Steel plates are let into the ${what}, out of sight` : /concrete|rc|precast|stone|granite|brick/.test(m) ? `The ${what} gets steel bars, set in resin` : /glass|float/.test(m) ? `The ${what} is changed for laminated glass` : `The ${what} is changed for a stronger grade of the same size`;
 }
 
-export function tell(t: Trouble, r: Report, saved: Saved, links: Link[], run: Run) {
+export function tell(t: Trouble, r: Report, saved: Saved, links: (Link | undefined)[], run: Run) {
   const n0 = t.at[0], name = (i: number) => (i < 0 ? 'the ground' : an(spoken(saved.parts[i].kind)));
   if (t.key === 'cars') {
     t.why = `${upper(run.level === 0 ? 'one car' : 'cars')} came straight at it, and nothing was in the way. No wall is made to stop that.`;
@@ -67,14 +67,14 @@ export function tell(t: Trouble, r: Report, saved: Saved, links: Link[], run: Ru
   const w = n0 >= 0 ? r.joints[n0] : null, went = t.links.filter((i) => r.joints[i]).length, gone = t.parts.filter((i) => r.parts[i]).length, say: string[] = [];
   if (t.held) say.push(`Nothing gave way here, but it was close: the joint between ${name(saved.links[n0].a)} and ${name(saved.links[n0].b)} ${r.peakL[n0] > 0.985 ? 'was at its limit' : `got to ${Math.round(100 * r.peakL[n0])}% of what it holds`}.`);
   else {
-    const j = t.at.find((n) => n >= 0), f = (w ?? (j !== undefined ? r.joints[j] : null))?.fault, L = j !== undefined ? links[j] : null, s = j !== undefined ? saved.links[j] : null;
+    const j = t.at.find((n) => n >= 0), f = (w ?? (j !== undefined ? r.joints[j] : null))?.fault, L = j !== undefined ? links[j] ?? null : null, s = j !== undefined ? saved.links[j] : null;
     if (f && s && L) { const u = f.how === 'levered off' ? ' m' : ''; say.push(`${upper(name(s.a))} came off ${name(s.b)} ${run.kind === 'crane' ? 'in the fall' : after(f.t)}: its ${L.count === 1 ? L.fixing.one : `${L.count} ${L.fixing.name}`}${s.firm && s.firm > 1 ? ', and what was added last time,' : ''} ${L.count === 1 && !(s.firm && s.firm > 1) ? 'was' : 'were'} ${f.how} at ${force(f.force)}${u}${f.force < 1.12 * f.cap ? `, which is as much as ${L.count === 1 ? 'it holds' : 'they hold'}` : `. ${L.count === 1 ? 'It holds' : 'They hold'} ${force(f.cap)}${u}`}.`); if (went > 1) say.push(`${went} of ${t.links.length} such joints went.`); }
     const p = t.at.find((n) => n < 0), b = p !== undefined ? r.parts[~p]?.find((x) => x.k !== 'gone' && x.k !== 'burnt') : undefined; if (b) { say.push(broke(b, saved.parts[~p!].kind)); if (gone > 1) say.push(`${gone} broke.`); }
   }
   t.why = say.join(' ');
   // ---- what goes in: counted as it can be seen; where it is all out of sight, as it was reckoned ----
   const seen = new Map<string, number>(), hidden = new Map<Hard, number>(), shade = new Map<string, number>(); let was = 0, now = 0; const see = (kind: string) => seen.set(kind, (seen.get(kind) ?? 0) + 1);
-  t.joints.forEach((m, i) => { const l = links[i]; was += l.Tcap; now += m.T; for (const f of m.fits) see(f.kind); if (!m.fits.length) hidden.set(m.hard, (hidden.get(m.hard) ?? 0) + m.n); if (m.shade) shade.set(m.shade, (shade.get(m.shade) ?? 0) + 1); }); t.on.forEach((l) => l.forEach((f) => see(f.kind)));
+  t.joints.forEach((m, i) => { const l = links[i]!; was += l.Tcap; now += m.T; for (const f of m.fits) see(f.kind); if (!m.fits.length) hidden.set(m.hard, (hidden.get(m.hard) ?? 0) + m.n); if (m.shade) shade.set(m.shade, (shade.get(m.shade) ?? 0) + 1); }); t.on.forEach((l) => l.forEach((f) => see(f.kind)));
   const put: string[] = [], times = was > 0 ? now / was : 1, colour = Array.from(shade).sort((a, b) => b[1] - a[1])[0]?.[0], tone = colour === 'black' ? ', in black to go with the timber' : colour === 'white' ? ', in white like the walls' : colour === 'its own colour' ? ', painted like the rest of the metalwork' : '';
   const holds = times > 1.4 ? (t.joints.size === 1 ? ` The joint then holds about ${Math.round(times)} times as much.` : ` Each joint then holds about ${Math.round(times)} times as much.`) : '';
   if (t.key === 'tiles') { const h = seen.get('fit_hook') ?? 0, c = seen.get('fit_cap') ?? 0; if (h || c) put.push(`${h ? `A steel storm hook on the nose of every tile, ${h.toLocaleString('en-US')} in all` : ''}${h && c ? ', and ' : ''}${c ? `${h ? 'two' : 'Two'} sealed screws through every ridge tile` : ''}.${holds}`); else if (t.joints.size) put.push(`Longer screws and clips under every tile.${holds}`); }

@@ -112,12 +112,12 @@ const DETAILS: { id: Detail; label: string; hint: string }[] = [
 const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: string; title: string }[] = [
   { mode: 'yaw', deg: 15, label: '↺ 15°', key: 'Q', title: 'Turn 15° anticlockwise' },
   { mode: 'yaw', deg: -15, label: '↻ 15°', key: 'E', title: 'Turn 15° clockwise' },
-  { mode: 'yaw', deg: 90, label: 'Turn 90°', key: 'R', title: 'Turn a quarter turn' },
-  { mode: 'roll', deg: 90, label: 'Flip on edge', key: 'F', title: 'Roll a quarter turn about its length' },
+  { mode: 'yaw', deg: 90, label: '90°', key: 'R', title: 'Turn a quarter turn' },
+  { mode: 'roll', deg: 90, label: 'Flip', key: 'F', title: 'Roll a quarter turn about its length' },
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], drawn: null, fix: null, found: 0, steps: { undo: null, redo: null, n: 0 }, crowd: 0, tempo: 1, hazard: null };
+const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], drawn: null, fix: null, found: 0, last: null, steps: { undo: null, redo: null, n: 0 }, crowd: 0, tempo: 1, hazard: null };
 
 const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'crane', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
@@ -488,33 +488,34 @@ export default function Lab() {
           </section>}
         </div>
 
-        {snap.found > 0 && !running && !fixing && !painting && !waved && !where.busy && <FixBar title={snap.hazard?.title ?? 'The disaster'} found={snap.found} open={openFix} hide={() => setWaved(true)} />}
-        {offer && phase === 'ready' && !running && !where.busy && (
-          <div className="lab-offer lab-panel" role="status">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            {offer.thumb && <img src={offer.thumb} alt="" />}
-            <p><b>Go on where you left off?</b><small>{offer.parts.toLocaleString('en-US')} parts · {ago(offer.at)}</small></p>
-            <button type="button" className="lab-sim-go" onClick={() => void takeUp()}>Open</button><button type="button" className="lab-x" aria-label="No thanks" onClick={() => setOffer(null)}>×</button>
+        {/* all that comes up from the bottom edge, one above the other */}
+        <div className="lab-foot">
+          <div className="lab-toasts" role="status" aria-live="polite">
+            {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
           </div>
-        )}
-        {(running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} />}
-        <div className="lab-toasts" role="status" aria-live="polite">
-          {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
+          {snap.found > 0 && !running && !fixing && !painting && !waved && !where.busy && <FixBar title={snap.hazard?.title ?? snap.last ?? 'The disaster'} found={snap.found} open={openFix} hide={() => setWaved(true)} />}
+          {offer && phase === 'ready' && !running && !where.busy && (
+            <div className="lab-offer lab-panel" role="status">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {offer.thumb && <img src={offer.thumb} alt="" />}
+              <p><b>Go on where you left off?</b><small>{offer.parts.toLocaleString('en-US')} parts · {ago(offer.at)}</small></p>
+              <button type="button" className="lab-sim-go" onClick={() => void takeUp()}>Open</button><button type="button" className="lab-x" aria-label="No thanks" onClick={() => setOffer(null)}>×</button>
+            </div>
+          )}
+          {(running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} />}
+          {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
+          {!painting && !fixing && !snap.walking && !running && snap.tempo === 1 && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
+            <span>{snap.selected ?? 'Click a part to select it'}</span>
+            {TURNS.map((t) => (
+              <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
+            ))}
+            <button type="button" className="is-attach" title="Fix it to every part it is touching (or, touching none, to the platform), the way it would be fixed on site" disabled={!snap.selected} onClick={() => engine.current?.attach()}>Attach <kbd>L</kbd></button>
+            <button type="button" title="Undo its fixings" disabled={!snap.fixed} onClick={() => engine.current?.detach()}>Detach{snap.fixed ? ` (${snap.fixed})` : ''} <kbd>U</kbd></button>
+            <button type="button" title={`Put another one of these beside it (${ctrl('D')}, or drag it with Alt held down)`} disabled={!snap.selected} onClick={() => engine.current?.duplicate()}>Copy</button>
+            {snap.crowd > 1 && <button type="button" title={`Put the whole structure up once more, where there is room (${ctrl('Shift+D')})`} onClick={() => engine.current?.duplicate(true)}>Copy all {snap.crowd}</button>}
+            <button type="button" className="is-remove" title="Remove this part" disabled={!snap.selected} onClick={() => engine.current?.removeSelected()}>Remove <kbd>Del</kbd></button>
+          </div>}
         </div>
-
-        {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
-
-        {!painting && !fixing && !snap.walking && !running && snap.tempo === 1 && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
-          <span>{snap.selected ?? 'Click a part to select it'}</span>
-          {TURNS.map((t) => (
-            <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
-          ))}
-          <button type="button" className="is-attach" title="Fix it to every part it is touching (or, touching none, to the platform), the way it would be fixed on site" disabled={!snap.selected} onClick={() => engine.current?.attach()}>Attach <kbd>L</kbd></button>
-          <button type="button" title="Undo its fixings" disabled={!snap.fixed} onClick={() => engine.current?.detach()}>Detach{snap.fixed ? ` (${snap.fixed})` : ''} <kbd>U</kbd></button>
-          <button type="button" title={`Put another one of these beside it (${ctrl('D')}, or drag it with Alt held down)`} disabled={!snap.selected} onClick={() => engine.current?.duplicate()}>Copy</button>
-          {snap.crowd > 1 && <button type="button" title={`Put the whole structure up once more, where there is room (${ctrl('Shift+D')})`} onClick={() => engine.current?.duplicate(true)}>Copy all {snap.crowd}</button>}
-          <button type="button" className="is-remove" title="Remove this part" disabled={!snap.selected} onClick={() => engine.current?.removeSelected()}>Remove <kbd>Del</kbd></button>
-        </div>}
 
         {phase !== 'ready' && (
           <div className="lab-loading" role="status">

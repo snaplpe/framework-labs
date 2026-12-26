@@ -14,7 +14,7 @@ const MOST = 120, HEAVY = 110000;                            // so many steps at
 const bentOf = (o: Part) => 'sec' in o && (o.kpz.some((x) => x !== 0) || o.kpy.some((x) => x !== 0));
 
 export function createHistory(d: Deps) {
-  const { sim } = d; let past: { name: string; shot: Shot; key?: string; at: number }[] = [], future: { name: string; shot: Shot }[] = [], era = 1, eras = 1, count = 0;
+  const { sim } = d; let past: { name: string; shot: Shot; key?: string; at: number; turn?: boolean }[] = [], future: { name: string; shot: Shot; before: Shot; turn?: boolean }[] = [], spot: Shot | null = null, era = 1, eras = 1, count = 0;      // (a step that was undone: how it was after it, and before it; spot: the moment the scene was last taken to, until something is done to it)
   // A part that is put back is a new one to the lab. Here it goes on under the name of the one it stands for.
   const partName = new Map<number, number>(), linkName = new Map<number, number>(), nameOf = (id: number) => partName.get(id) ?? id, tieOf = (id: number) => linkName.get(id) ?? id;
   function take(): Shot {
@@ -37,24 +37,31 @@ export function createHistory(d: Deps) {
     hold.forEach((k, i) => { if (k) return; const l = s.links[i], n = tieBack(sim, l, made[l.a], l.b < 0 ? null : made[l.b]); linkName.set(n.id, shot.links[i]); }); return made;
   }
   function whole(shot: Shot): Part[] { const made = d.whole(shot.state); made.forEach((o, i) => partName.set(o.id, shot.parts[i])); sim.links.forEach((l, i) => { if (i < shot.links.length) linkName.set(l.id, shot.links[i]); }); return made; }
-  function go(shot: Shot) { count++; const made = (shot.era === era && patch(shot)) || whole(shot); era = shot.era; d.pick(shot.pick < 0 ? null : made[shot.pick] ?? null); d.changed(); }
+  function go(shot: Shot) { count++; const made = (shot.era === era && patch(shot)) || whole(shot); era = shot.era; spot = shot; d.pick(shot.pick < 0 ? null : made[shot.pick] ?? null); d.changed(); }
   const lighten = () => { let sum = 0; for (let i = past.length - 1; i >= 0; i--) { sum += past[i].shot.state.parts.length + past[i].shot.state.links.length; if (past.length - i > MOST || (sum > HEAVY && i < past.length - 1)) { past = past.slice(i + 1); return; } } };
   const self = {
     take,
     /** Something has been done; `shot` is how it was before. key: what is done again and again within a moment counts as one step. */
-    push(name: string, shot: Shot, key?: string) { count++; const top = past[past.length - 1], now = performance.now(); future = []; if (key && top?.key === key && now - top.at < 1200) { top.at = now; return; } past.push({ name, shot, key, at: now }); lighten(); },
-    undo(): string | null { const s = past.pop(); if (!s) return null; future.push({ name: s.name, shot: take() }); go(s.shot); return s.name; },
-    redo(): string | null { const s = future.pop(); if (!s) return null; past.push({ name: s.name, shot: take(), at: 0 }); go(s.shot); return s.name; },
+    push(name: string, shot: Shot, key?: string) { count++; const top = past[past.length - 1], now = performance.now(); future = []; spot = null; if (key && top?.key === key && now - top.at < 1200) { top.at = now; return; } past.push({ name, shot, key, at: now }); lighten(); },
+    undo(): string | null { const s = past.pop(); if (!s) return null; future.push({ name: s.name, shot: take(), before: s.shot, turn: s.turn }); go(s.shot); return s.name; },
+    redo(): string | null { const s = future.pop(); if (!s) return null; past.push({ name: s.name, shot: s.before, at: 0, turn: s.turn }); go(s.shot); return s.name; },
     /** Back to how it was, without a trace. */
     back: go,
-    /** Back to this moment, which was a step: it and all that came after it are undone. Gives back the parts, in the order they were saved in. */
-    until(shot: Shot): Part[] {
-      const i = past.findIndex((s) => s.shot === shot), now = i < 0 ? null : take(); if (now) { future = [{ name: past[i].name, shot: now }]; past = past.slice(0, i); } go(shot);
-      const live = new Map(sim.objects.map((o) => [nameOf(o.id), o])); return shot.parts.map((n) => live.get(n)!);
+    /** To this moment, wherever it lies: what was done after it is undone, what was undone before it is done again, and if the scene has gone another way since, going there is a step of its own. */
+    until(shot: Shot, name: string) {
+      const i = past.findIndex((s) => s.shot === shot), j = i < 0 ? future.findIndex((s) => s.before === shot) : -1;
+      if (i >= 0) { let after = take(); for (let k = past.length - 1; k >= i; k--) { const s = past[k]; future.push({ name: s.name, shot: after, before: s.shot, turn: s.turn }); after = s.shot; } past.length = i; }
+      else if (j >= 0) while (future.length > j + 1) { const s = future.pop()!; past.push({ name: s.name, shot: s.before, at: 0, turn: s.turn }); }
+      else if (spot !== shot) { past.push({ name, shot: take(), at: 0 }); future = []; lighten(); }
+      go(shot);
     },
+    /** What there is in the scene now of the parts and fixings of that moment, in the order they were saved in. */
+    here(shot: Shot): { parts: (Part | undefined)[]; links: (Link | undefined)[] } { const p = new Map(sim.objects.map((o) => [nameOf(o.id), o])), l = new Map(sim.links.map((k) => [tieOf(k.id), k])); return { parts: shot.parts.map((n) => p.get(n)), links: shot.links.map((n) => l.get(n)) }; },
     /** A disaster begins: from here on nothing is where it was. */
-    turn() { era = ++eras; },
-    clear() { past = []; future = []; partName.clear(); linkName.clear(); },
+    turn() { era = ++eras; const s = past[past.length - 1]; if (s) s.turn = true; },
+    /** How it was before the last disaster among the steps. */
+    lastTurn(): Shot | null { for (let i = past.length - 1; i >= 0; i--) if (past[i].turn) return past[i].shot; return null; },
+    clear() { past = []; future = []; spot = null; partName.clear(); linkName.clear(); },
     top: () => past[past.length - 1]?.name ?? null, topShot: () => past[past.length - 1]?.shot ?? null, get era() { return era; },
     get steps(): Steps { return { undo: past[past.length - 1]?.name ?? null, redo: future[future.length - 1]?.name ?? null, n: count }; },
   };

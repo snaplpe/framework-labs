@@ -76,6 +76,7 @@ export interface Snapshot {
   drawn: Drawing | null;                 // the last building the architect drew, for as long as there is anything left of it
   fix: FixState | null;                  // Auto fix, while it is open
   found: number;                         // how many things gave way in the last disaster: what there is for Auto fix to look into
+  last: string | null;                   // and what that was
   steps: Steps;                          // what can be taken back, and what can be done again
   crowd: number;                         // of how many parts the structure is that the selected part belongs to
   tempo: number;                         // how fast time goes: 1 as it really does, 0 not at all
@@ -991,17 +992,21 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   // The same thing once more, beside the first: one part by itself, or a structure with all its fixings and what came with it, where there is room for it.
   const plainOnly = (o: Part) => !isChunk(o) && !o.held && o.kind !== 'raft';
+  const asPlaced = (l: SavedPart[]) => l.map((p) => ({ ...p, scale: isSolidKind(p.kind as PartKind) ? p.scale : [1, p.scale[0], p.scale[1]] })) as unknown as Placed[];      // (plot.ts reads lists as the architect writes them)
   function duplicate(all = false) {
     const o = selected; if (!o || !sim.objects.includes(o) || dragging || o.held) { opts.onToast('Click a part first, then copy it.', 'ok'); return; } if (!plainOnly(o)) { opts.onToast('That is a broken piece. Only whole parts can be copied.', 'warn'); return; } if (sim.hazard) { opts.onToast('Wait until the disaster is over, or stop it first.', 'ok'); return; }
     const was = hist.take(); goOn();
     if (!all) {
-      const c = putBack(sim, { ...saveOne(sim, o), lot: undefined }), g = groundOf(o), e = camera.matrixWorld.elements, along = Math.abs(e[0]) >= Math.abs(e[2]), d = along ? g[1] - g[0] + 0.12 : g[3] - g[2] + 0.12;
-      sim.grab(c); lastAim = along ? [o.wp[0] + Math.sign(e[0]) * d, o.wp[2]] : [o.wp[0], o.wp[2] + Math.sign(e[2]) * d]; retarget(); sim.release(); selected = c; hovered = null; picked = true; hist.push(`Copy ${o.label.toLowerCase()}`, was); return;
+      const g = groundOf(o), e = camera.matrixWorld.elements, along = Math.abs(e[0]) >= Math.abs(e[2]), d = along ? g[1] - g[0] + 0.12 : g[3] - g[2] + 0.12, taken = sim.objects.map(groundOf);
+      let to: [number, number] = along ? [o.wp[0] + Math.sign(e[0]) * d, o.wp[2]] : [o.wp[0], o.wp[2] + Math.sign(e[2]) * d]; const w = [(g[1] - g[0]) / 2, (g[3] - g[2]) / 2], off = [(g[0] + g[1]) / 2 - o.wp[0], (g[2] + g[3]) / 2 - o.wp[2]];
+      // right beside it, unless something stands there: a part of a building goes to the nearest free piece of ground outside
+      if (taken.some((t) => Math.min(t[1], to[0] + off[0] + w[0]) - Math.max(t[0], to[0] + off[0] - w[0]) > 0.02 && Math.min(t[3], to[1] + off[1] + w[1]) - Math.max(t[2], to[1] + off[1] - w[1]) > 0.02)) { const r = Math.max(w[0], w[1]), s = findSpot({ x0: -r, x1: r, z0: -r, z1: r, y1: 1 }, taken, SLAB, [camera.position.x, camera.position.z], to, 0.2); if (s) to = [s.x - off[0], s.z - off[1]]; }
+      const c = putBack(sim, { ...saveOne(sim, o), lot: undefined }); sim.grab(c); lastAim = to; retarget(); sim.release(); selected = c; hovered = null; picked = true; hist.push(`Copy ${o.label.toLowerCase()}`, was); return;
     }
     const set = (o.lot !== undefined ? sim.objects.filter((q) => q.lot === o.lot) : sim.groupOf(o)).filter(plainOnly), index = new Map(set.map((q, i) => [q, i])), full = saveScene(sim), parts = set.map((q) => saveOne(sim, q)), links = full.state.links.map((l) => ({ l, a: index.get(sim.objects[l.a]), b: l.b < 0 ? -1 : index.get(sim.objects[l.b]) })).filter((x) => x.a !== undefined && x.b !== undefined);
-    const plan = planOf(parts as unknown as Placed[]), taken = sim.objects.map(groundOf), eye: [number, number] = [camera.position.x, camera.position.z], mid = middle(set), spot = findSpot(plan, taken, SLAB, eye, mid) ?? findSpot(plan, taken, [SLAB[0] + 0.6, SLAB[1] + 0.6], eye, mid, 0.25); if (!spot) { opts.onToast('There is no room for another one of these on the slab.', 'warn'); return; }
+    const plan = planOf(asPlaced(parts)), taken = sim.objects.map(groundOf), eye: [number, number] = [camera.position.x, camera.position.z], mid = middle(set), spot = findSpot(plan, taken, SLAB, eye, mid) ?? findSpot(plan, taken, [SLAB[0] + 0.6, SLAB[1] + 0.6], eye, mid, 0.25); if (!spot) { opts.onToast('There is no room for another one of these on the slab.', 'warn'); return; }
     const cx = (plan.x0 + plan.x1) / 2, cz = (plan.z0 + plan.z1) / 2, cs = Math.round(Math.cos(spot.q * Math.PI / 2)), sn = Math.round(Math.sin(spot.q * Math.PI / 2)), spin = (v: Vec3): Vec3 => [cs * v[0] + sn * v[2], v[1], cs * v[2] - sn * v[0]], shift = (v: Vec3): Vec3 => { const q = spin([v[0] - cx, v[1], v[2] - cz]); return [q[0] + spot.x, q[1], q[2] + spot.z]; };
-    const put = setDown(parts as unknown as Placed[], plan, spot, 0) as unknown as SavedPart[]; lots++; const made = put.map((q) => putBack(sim, { ...q, lot: lots })); for (const x of links) { const l: SavedLink = { ...x.l, at: shift(x.l.at), n: spin(x.l.n), t: spin(x.l.t) }; tieBack(sim, l, made[x.a!], x.b! < 0 ? null : made[x.b!]); }
+    const put = setDown(asPlaced(parts), plan, spot, 0); lots++; const made = parts.map((q, i) => putBack(sim, { ...q, pos: put[i].pos, quat: put[i].quat, lot: lots })); for (const x of links) { const l: SavedLink = { ...x.l, at: shift(x.l.at), n: spin(x.l.n), t: spin(x.l.t) }; tieBack(sim, l, made[x.a!], x.b! < 0 ? null : made[x.b!]); }
     shaken = 3; selected = made[index.get(o)!]; hovered = null; picked = true; if (sim.frozen) sim.setFrozen(true); hist.push('Copy the structure', was); measure(); raise(made); glideTo(made);
   }
   function spawn(kind: PartKind, e: { clientX: number; clientY: number; pointerId: number; target: EventTarget | null }, size: Custom = {}) {
@@ -1488,15 +1493,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let savedShot: Shot | null = null, mended: Shot | null = null;      // the same as a step; and how it was before Auto fix put anything in
   const hist = createHistory({ sim, whole: restore, repaint, picked: () => (picked && selected && sim.objects.includes(selected) ? selected : null), pick: (o) => { selected = o; picked = !!o; hovered = null; }, changed: () => { shaken = 3; tick = 0; measure(); } });
   // Back to how it stood before the last disaster. That is the same as taking back the disaster and all that was done after it. A camera that had gone along with the crane goes home again.
+  const wrecked = () => !!savedShot && hist.era !== savedShot.era;
   function reset(): boolean {
-    if (!savedShot) return false; const was = savedShot, h = away; doctor.close(); const made = hist.until(was); savedShot = was; saved = was.state; goOn(); doctor.returned(made); if (h) { glide = { p0: camera.position.clone(), p1: h.p, t0: controls.target.clone(), t1: h.t, k: calmly() ? 0.999 : 0 }; away = null; } return true;
+    if (!savedShot) return false; const was = savedShot, h = away; doctor.close(); savedShot = was; saved = was.state; hist.until(was, 'Reset scene'); goOn(); if (h) { glide = { p0: camera.position.clone(), p1: h.p, t0: controls.target.clone(), t1: h.t, k: calmly() ? 0.999 : 0 }; away = null; } return true;
   }
+  // after a step back or forward: if it is not known any more what Reset would go back to, the steps know
+  const settled = () => { if (!savedShot) { savedShot = hist.lastTurn(); saved = savedShot?.state ?? null; } };
   const said = (text: string) => opts.onToast(text, 'ok', 'step'), small = (t: string) => t[0].toLowerCase() + t.slice(1);
   function undo() {
     if (cancel()) return; if (doctor.busy) { const n = hist.topShot(); doctor.close(); if (hist.topShot() === n) return; } coated = null; const name = hist.top(); if (!name) { said('There is nothing left to undo.'); return; }
-    if (savedShot && hist.topShot() === savedShot) reset(); else hist.undo(); goOn(); said(`Undone: ${small(name)}.`);
+    if (savedShot && hist.topShot() === savedShot) reset(); else hist.undo(); settled(); goOn(); said(`Undone: ${small(name)}.`);
   }
-  function redo() { if (cancel() || doctor.busy || sim.hazard) return; coated = null; const name = hist.redo(); said(name ? `Done again: ${small(name)}.` : 'There is nothing to do again.'); }
+  function redo() { if (cancel() || doctor.busy || sim.hazard) return; coated = null; const name = hist.redo(); settled(); said(name ? `Done again: ${small(name)}.` : 'There is nothing to do again.'); }
   function stopSimulation() { goOn(); if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
   function simulate(kind: HazardKind, level: number, heading = 0) {
     // it is aimed at the selected part, or else at the biggest thing that has been built
@@ -1528,7 +1536,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   const sound = createSound('/sounds'), listener = createListener({ sound, sim, camera, keyOf: (m) => matKey.get(m) ?? '', where: () => { const a = stage!.on ? stage!.air : null; if (!a) return null; const w = stage!.place!.knobs.find((k) => k.id === 'waves' || k.id === 'sea'); return { id: stage!.id!, hour: a.state.hour, wind: a.state.wind[2], sea: w ? (w.value - w.min) / Math.max(1e-6, w.max - w.min) : 0 }; } });
   const marks = createMarks(THREE, scene), hardware = createHardware(THREE, scene, kits, (l) => warmer.warm(l, {})), lifter = createCraneView(THREE, scene, kits, (l) => warmer.warm(l, {}));
-  const doctor = createDoctor({ sim, marks, pins: opts.pins, place: (el, p, lift) => place(el, p, lift), restore: (st) => (savedShot && st === savedShot.state ? hist.until(savedShot) : restore(st)), launch, keep: () => { if (mended) hist.push('Auto fix', mended); mended = null; saved = savedShot = null; }, look: (parts) => glideTo(parts), goTo, changed: () => { tick = 0; shaken = 3; }, still: calmly });
+  const doctor = createDoctor({ sim, marks, pins: opts.pins, place: (el, p, lift) => place(el, p, lift), back: () => { if (!savedShot) return { parts: [], links: [] }; if (wrecked()) hist.until(savedShot, 'Reset scene'); return hist.here(savedShot); }, launch, keep: () => { if (mended) hist.push('Auto fix', mended); mended = null; saved = savedShot = null; }, look: (parts) => glideTo(parts), goTo, changed: () => { tick = 0; shaken = 3; }, still: calmly });
   // where the pointer is, for grass that parts and sand that takes a line
   const hand = { at: new THREE.Vector2(), on: false, down: false, busy: () => dragging || (!controls.enabled && !onGround) };
   const onHand = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); hand.on = e.type !== 'pointerleave' && (e.pointerType !== 'touch' || onGround); hand.down = (e.buttons & 1) > 0 && (onGround || e.type !== 'pointerup'); hand.at.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
@@ -1596,7 +1604,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         walking: rig.walking, count: sim.objects.length, drawn: drawn && lotOf(drawn.lot).length ? drawn.drawing : null, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
         weak: [...weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
           ...sim.links.filter((l) => l.util > 0.03).map((l) => ({ label: `${l.count} ${l.fixing.name}`, where: `${l.a.label} to ${l.b ? l.b.label.toLowerCase() : 'the platform'} · ${fmt(Math.max(l.tension, l.shear) / 1000, 2)} kN`, pct: Math.round(l.util * 100), tone: tone(l.util) }))].sort((a, b) => b.pct - a.pct).slice(0, 3),
-        fix: doctor.state(), found: doctor.found, steps: hist.steps, crowd: sp ? sp.cl.parts.length : 0, tempo, hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} · ${hazard.level.name}`, canReset: !!saved, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
+        fix: doctor.state(), found: doctor.found, last: doctor.title, steps: hist.steps, crowd: sp ? sp.cl.parts.length : 0, tempo, hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} · ${hazard.level.name}`, canReset: !!saved, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
         tension: tens.map((o) => ({ label: o.label, where: `${faceOf(o)}, ${along(o, o.tensionK)}`, mpa: fmt(o.tension / 1e6, 1), pct: Math.round(o.tension / o.mat.strength * 100), tone: tone(o.tension / o.mat.strength) })),
       });
     }
@@ -1621,7 +1629,6 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const W = canvas.width, H = canvas.height, free = canvas.clientWidth > 600 ? (canvas.clientWidth - 250) / canvas.clientWidth : 1, X = W * free, k = Math.max(w / X, h / H), a = w / k, b = h / k; g.drawImage(canvas, (X - a) / 2, (H - b) / 2, a, b, 0, 0, w, h); return c.toDataURL('image/jpeg', 0.82);
   }
   // ---------- projects ----------
-  const wrecked = () => !!savedShot && hist.era !== savedShot.era;
   async function open(st: Saved, name: string, place: string | null, hour?: number) {
     const was = hist.take(); goOn(); doctor.forget(); saved = savedShot = null; drawn = null; restore(st); hist.turn(); hist.push(`Open ${name}`, was); for (const q of st.parts) lots = Math.max(lots, q.lot ?? 0); measure(); if (place !== stage!.id) await go(place); else overlook(); if (hour !== undefined && stage!.on) { stage!.hour(hour); tell(); }
   }
