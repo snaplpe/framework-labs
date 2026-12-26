@@ -516,7 +516,10 @@ li[data-state='done'] .lab-fix-row small { color: var(--blue); font-weight: 600;
   .lab-quick button { width: 36px; height: 36px; }
   .lab-sound:hover input { width: 0; margin: 0; opacity: 0; }
   .lab-time kbd { display: none; }
-  .lab-time .is-main { min-width: 92px; }
+  .lab-time { flex-wrap: wrap; justify-content: center; gap: 5px; padding: 5px; }
+  .lab-time > button { padding: 8px 9px; }
+  .lab-time .is-main { min-width: 82px; }
+  .lab-time .lab-tabs button { min-width: 38px; padding: 8px 4px; }
   .lab-offer { padding-right: 4px; }
   .lab-proj-new { flex-direction: row; align-items: center; }
   .lab-proj-new label { display: none; }
