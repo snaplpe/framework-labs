@@ -1,6 +1,6 @@
 name: Windows app
 
-# Builds the Windows installer (the whole site, running on the person's own computer) and puts it on the
+# Builds the Windows app (Tauri: Rust plus the system's own WebView2, with the whole lab carried as files) and puts it on the
 # "windows-latest" release, which the website's download button points at.
 on:
   workflow_dispatch:
@@ -13,6 +13,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'next.config.mjs'
+      - 'tsconfig.json'
       - '.github/workflows/desktop.yml'
 
 concurrency:
@@ -28,7 +29,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -37,33 +38,41 @@ jobs:
           node-version: '20'
           cache: 'npm'
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
       - name: Install the site
         run: npm ci
 
-      - name: Build the site for the app
+      - name: Keep only what runs in the browser, and build it as plain files
         shell: bash
         env:
           FL_DESKTOP: '1'
-          # Placeholders only: the app never signs in and never calls these.
           NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:1
           NEXT_PUBLIC_SUPABASE_ANON_KEY: offline
-          SUPABASE_SERVICE_ROLE_KEY: offline
-        run: npx next build
+        run: |
+          node desktop/prepare-site.mjs
+          npx next build
+          test -f out/create.html
+          mv out desktop/site
 
-      - name: Gather the site folder
-        run: node desktop/assemble.mjs
-
-      - name: Build the installer
+      - name: Build the app
         working-directory: desktop
+        shell: bash
         run: |
           npm install --no-audit --no-fund
-          npx electron-builder --win nsis --publish never
+          npx tauri icon src-tauri/app-icon.png
+          npx tauri build --bundles nsis
 
       - name: Check the installer
         shell: bash
         run: |
-          ls -la desktop/dist
-          test -f desktop/dist/Framework-Labs-Setup.exe
+          ls -la desktop/src-tauri/target/release/bundle/nsis
+          cp desktop/src-tauri/target/release/bundle/nsis/*-setup.exe Framework-Labs-Setup.exe
+          ls -la Framework-Labs-Setup.exe
 
       - name: Publish to the windows-latest release
         shell: bash
@@ -71,7 +80,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete windows-latest --cleanup-tag --yes || true
-          gh release create windows-latest desktop/dist/Framework-Labs-Setup.exe \
+          gh release create windows-latest Framework-Labs-Setup.exe \
             --target "${{ github.sha }}" \
             --title "Framework Labs for Windows" \
             --notes "The Windows app: the whole of Framework Labs, including the 3D Lab, running on your own computer. Built from commit ${{ github.sha }}."

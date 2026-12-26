@@ -2,37 +2,11 @@
   "name": "framework-labs-desktop",
   "version": "1.0.0",
   "private": true,
-  "description": "Framework Labs for Windows: the whole site, running on your own computer.",
-  "author": "Framework Labs",
-  "main": "main.js",
+  "description": "Framework Labs for Windows: the whole site as a small native app.",
   "scripts": {
-    "assemble": "node assemble.mjs",
-    "dist": "electron-builder --win nsis --publish never"
+    "tauri": "tauri"
   },
   "devDependencies": {
-    "electron": "33.2.1",
-    "electron-builder": "25.1.8"
-  },
-  "build": {
-    "appId": "com.frameworklabs.desktop",
-    "productName": "Framework Labs",
-    "directories": { "output": "dist" },
-    "files": ["main.js", "icon.png"],
-    "extraResources": [
-      { "from": "site", "to": "site", "filter": ["**/*", "**/.next/**"] }
-    ],
-    "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
-      "icon": "icon.png",
-      "signAndEditExecutable": false
-    },
-    "nsis": {
-      "oneClick": true,
-      "perMachine": false,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "Framework Labs",
-      "artifactName": "Framework-Labs-Setup.exe"
-    }
+    "@tauri-apps/cli": "2.1.0"
   }
 }

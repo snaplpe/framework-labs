@@ -1,0 +1,21 @@
+[package]
+name = "framework-labs"
+version = "1.0.0"
+description = "Framework Labs for Windows"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tiny_http = "0.12"
+mime_guess = "2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

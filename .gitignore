@@ -56,5 +56,7 @@ __pycache__/
 
 # Windows app build
 desktop/site/
+desktop/src-tauri/target/
+desktop/src-tauri/icons/
 desktop/dist/
 desktop/node_modules/
