@@ -18,6 +18,10 @@ def band(x, lo, hi, soft=0.25):
 def write(x, name, kbps):
     peak = np.abs(x).max(); x = x * min(1, 0.97 / peak); p = os.path.join(OUT, name + '.mp3')
     subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'f32le', '-ac', str(x.shape[1]), '-ar', str(SR), '-i', '-', '-c:a', 'libmp3lame', '-b:a', f'{kbps}k', p], input=x.astype(np.float32).tobytes(), check=True); return os.path.getsize(p)
+def calm(x, most=4.5):
+    """a drop that lands next to the microphone is a crack in the speakers: nothing that short may be so many times louder than what is round it"""
+    from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
+    m = np.abs(x).max(axis=1); fast = maximum_filter1d(m, int(0.003 * SR)); slow = np.sqrt(uniform_filter1d(m ** 2, int(0.12 * SR))) + 1e-5; g = np.minimum(1, most * slow / np.maximum(fast, 1e-6)); g = uniform_filter1d(minimum_filter1d(g, int(0.003 * SR)), int(0.002 * SR)); return x * g[:, None]
 MARGIN = 0.12
 def loop(x, start, secs, fade, db, name, kbps):
     s, n, k = int(start * SR), int(secs * SR), int(fade * SR); seg = x[s:s + n + k]; assert len(seg) == n + k, (name, len(seg), n + k)
@@ -28,7 +32,7 @@ loops = {}
 loops['wind'] = loop(band(load(A('wind'), 2), 35, None), 0.1, 12.4, 2.2, -20, 'wind', 80)
 loops['rain'] = loop(band(load(A('rain'), 2), 90, None), 4, 13, 1.2, -23, 'rain', 96)
 loops['fire'] = loop(band(load(A('fireplace')), 60, None), 1, 21, 1.5, -25, 'fire', 72)
-loops['surf'] = loop(band(load(A('waves'), 2), 40, None), 26, 38, 3.5, -22, 'surf', 80)
+loops['surf'] = loop(calm(band(load(A('waves'), 2), 40, None), 2.3), 26, 38, 3.5, -22, 'surf', 80)
 loops['stream'] = loop(band(load(A('stream')), 80, None), 40, 14, 1.2, -23, 'stream', 72)
 loops['birds'] = loop(band(load(A('birds')), 350, None), 10, 44, 2.5, -27, 'birds', 64)
 loops['night'] = loop(band(load(A('summer-night')), 300, None), 2, 20, 1.5, -27, 'night', 56)

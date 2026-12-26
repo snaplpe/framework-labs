@@ -13,7 +13,7 @@ const build = () => { const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS
 // name: [disaster, strength, seconds, where, and what else happens]
 const RUNS = {
   quiet: [null, 0, 5, null], drop: [null, 0, 9, null, 'drop'], walk: [null, 0, 9, null, 'walk'], quake2: ['earthquake', 2, 16], quake4: ['earthquake', 4, 16], wind1: ['wind', 1, 14], wind3: ['wind', 3, 14], storm: ['storm', 2, 16], tornado0: ['tornado', 0, 18], tornado3: ['tornado', 3, 18], flash: ['flood', 1, 18], tsunami: ['flood', 4, 18], cars: ['cars', 3, 14], slide: ['landslide', 2, 16], crane: ['crane', 1, 24], crane3: ['crane', 3, 40],
-  beach: [null, 0, 10, { id: 'beach', hour: 14, wind: 4.5, sea: 0.4 }], hill: [null, 0, 10, { id: 'hill', hour: 14, wind: 3, sea: 0 }], night: [null, 0, 10, { id: 'garden', hour: 23, wind: 1.5, sea: 0 }], iceland: [null, 0, 10, { id: 'fire', hour: 14, wind: 6, sea: 0 }], fire: ['fire', 1, 70], cars0: ['cars', 0, 12],
+  beach: [null, 0, 40, { id: 'beach', hour: 14, wind: 4.5, sea: 0.4 }], hill: [null, 0, 40, { id: 'hill', hour: 14, wind: 3, sea: 0 }], night: [null, 0, 40, { id: 'garden', hour: 23, wind: 1.5, sea: 0 }], iceland: [null, 0, 40, { id: 'fire', hour: 14, wind: 6, sea: 0 }], fire: ['fire', 1, 70], cars0: ['cars', 0, 12],
 };
 for (const [name, [kind, level, secs, place, does]] of Object.entries(RUNS)) {
   if (only.length && !only.includes(name)) continue; const sim = build(), t0 = performance.now(), log = [], cam = { x: 2.6, y: 6.2, z: 16.5 }, f = Math.SQRT1_2, camera = { position: cam, matrixWorld: { elements: [f, 0, -f, 0, 0, 1, 0, 0, f, 0, f, 0, 0, 0, 0, 1] } }; let now = 0;
