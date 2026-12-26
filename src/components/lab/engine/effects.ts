@@ -86,6 +86,13 @@ export function createEffects(THREE: T3, env: Env) {
       for (let i = due('quake', Math.min(60, quakeV * 90)); i > 0; i--) { const o = sim.objects.length && R() < 0.7 ? sim.objects[Math.floor(R() * sim.objects.length)] : null; if (o) dust.puff(corners(o, true), 0.10, 0.6, env.hueOf(o.mat)); else dust.puff([c[0] + rr(-13, 13), env.floorY + 0.1, c[2] + rr(-11, 11)], 0.07, 1.1, 0, [0, 0.3, 0]); }
     }
     if (run?.kind === 'wind' && !run.done && run.air) { const w = run.air([c[0], env.floorY + 3, c[2]]), sp = Math.hypot(w[0], w[2]); for (let i = due('grit', Math.min(40, sp * 0.7)); i > 0; i--) { const a = rr(-12, 12), b = rr(-13, 8); dust.puff([c[0] + w[0] / (sp || 1) * b - w[2] / (sp || 1) * a, env.floorY + 0.15, c[2] + w[2] / (sp || 1) * b + w[0] / (sp || 1) * a], Math.min(0.13, sp * 0.0022), rr(0.6, 1.3), 2, [0, 0.8, 0]); } }
+    // a crane has let go: the platform drives the air out from under it as it lands, and the dust with it
+    const cr = run?.crane; if (cr && cr.thud > 0) {
+      const v = Math.min(24, cr.thud), at = cr.deck ?? { p: [c[0], env.floorY + 0.35, c[2]] as Vec3, q: { x: 0, y: 0, z: 0, w: 1 }, a: cr.frame.a, b: cr.frame.b }, round = 2 * (at.a + at.b) * 2, n = Math.min(90, Math.round(round / 0.55)); cr.thud = 0;
+      for (let i = 0; i < n; i++) { let s = round * (i + R()) / n; const { a, b } = at; let x = 0, z = 0, ox = 0, oz = 0; if (s < 2 * a) { x = s - a; z = b; oz = 1; } else if ((s -= 2 * a) < 2 * b) { x = a; z = b - s; ox = 1; } else if ((s -= 2 * b) < 2 * a) { x = a - s; z = -b; oz = -1; } else { x = -a; z = s - 2 * a - b; ox = -1; }
+        const cs = 1 - 2 * at.q.y * at.q.y, sn = 2 * at.q.w * at.q.y, turn2 = (p: number, q: number): [number, number] => [cs * p + sn * q, -sn * p + cs * q], [px, pz] = turn2(x + 0.3 * ox, z + 0.3 * oz), [vx, vz] = turn2(ox + 0.35 * rr(-1, 1), oz + 0.35 * rr(-1, 1)), go = v * rr(0.35, 0.75);
+        dust.puff([at.p[0] + px, env.floorY + 0.2, at.p[2] + pz], Math.min(0.62, 0.05 + 0.032 * v) * rr(0.6, 1.2), rr(0.7, 1.2), env.open() ? 2 : 0, [vx * go, 0.05 * v * rr(0.5, 1.5), vz * go]); }
+    }
     if (run) { prevG[0] = run.ground[0]; prevG[1] = run.ground[1]; prevG[2] = run.ground[2]; }
   }
 
@@ -186,6 +193,9 @@ export function createEffects(THREE: T3, env: Env) {
     }
     lamp.intensity += ((hot ? Math.min(46, 10 + Math.sqrt(hot) * 5) * (0.85 + 0.3 * R()) * see.lab : 0) - lamp.intensity) * 0.25;
     if (hot) lamp.position.set(fx / hot, fy / hot + 1.2, fz / hot);
+
+    // ---- a crane's exhausts: a shimmer while it stands, black when it has to pull
+    if (run?.crane && !run.done) { const k = run.crane, S = k.size, cy = Math.cos(k.yaw), sy = Math.sin(k.yaw); for (let n = due('diesel', 5 + 34 * k.smoke); n > 0; n--) { const x = (R() < 0.5 ? -4.82 : -4.42) * S, y = 5.24 * S, z = 1.7 * S, g = 0.30 - 0.20 * k.smoke; haze.add(puff(k.at[0] + cy * x + sy * z, k.at[1] + y, k.at[2] - sy * x + cy * z, { vx: rr(-0.25, 0.25) - 0.5 * cy, vy: rr(1.4, 2.6), vz: rr(-0.25, 0.25) + 0.5 * sy, life: rr(1.0, 2.2), s0: 0.16 * S, s1: rr(0.9, 1.7) * S, c0: [g, g, g * 1.03], c1: [0.42, 0.42, 0.43], a: 0.05 + 0.15 * k.smoke, lift: 0.3, wind: 0.8 })); } }
 
     haze.mat.uniforms.scale.value = glow.mat.uniforms.scale.value = 0.5 * window.innerHeight / Math.tan(camera.fov * Math.PI / 360);
     haze.step(dt, air); glow.step(dt, air);
