@@ -7,15 +7,22 @@ import type { Hit, Sound, Tread, Voice } from './sound';
 
 export interface Where { id: string; hour: number; wind: number; sea: number }      // sea: how high its waves go, 0 to 1
 interface Deps { sound: Sound; sim: Sim; camera: THREE_NS.PerspectiveCamera; keyOf(mat: unknown): string; where(): Where | null }
-const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x), LOUD: Voice[] = ['wind', 'roar', 'rain', 'fire', 'surf', 'wave', 'flood', 'brook', 'birds', 'night', 'rumble', 'diesel'];
+const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x), LOUD: Voice[] = ['wind', 'roar', 'rain', 'fire', 'surf', 'wave', 'flood', 'brook', 'birds', 'night', 'rumble', 'diesel', 'motor'];
 const METAL = /steel|alu|iron|copper|brass|galv|stainless|lead|s355/, SOFT = /foam|cloth|leather|rubber|paper|leaf|soil|xps/, PLASTIC = /pvc|gfrp|cfrp|polycarb|acrylic/, TREAD: Record<string, Tread> = { hill: 'grass', lake: 'grass', garden: 'grass', beach: 'snow', alps: 'snow', canyon: 'grass', fire: 'snow' };
 
 export function createListener(d: Deps) {
-  const { sound, sim, camera } = d, falling = new WeakMap<Part, [number, number]>(); let tick = 0, burning = 0, gx = 0, gy = 0, gz = 0, shake = 0, was: Part | null = null, trod = 0, foot: Vec3 | null = null;
+  const { sound, sim, camera } = d, falling = new WeakMap<Part, [number, number]>(), going = new WeakMap<Part, { v: Vec3; sum: number; rest: number }>(); let motor = 0, revs = 1, tick = 0, burning = 0, gx = 0, gy = 0, gz = 0, shake = 0, was: Part | null = null, trod = 0, foot: Vec3 | null = null;
   // which of the recordings a thing of this stuff and this weight sounds like
   function kindOf(mat: unknown, kg: number): Hit {
     const key = d.keyOf(mat), b = METAL.test(key) ? 'metal' : SOFT.test(key) ? 'foam' : PLASTIC.test(key) ? 'plastic' : bitOf(key); if (b === 'glass' || b === 'dice') return kg > 25 ? 'glassL' : kg > 4 ? 'glassM' : 'glassS'; if (b === 'metal') return kg > 90 ? 'metalL' : kg > 15 ? 'metalM' : 'metalS'; if (b === 'foam') return 'soft'; if (b === 'plastic') return 'plank';
     if (b === 'wood' || b === 'board') return kg > 55 ? 'woodL' : kg > 7 ? 'woodM' : 'woodS'; return kg > 400 ? 'punch' : 'stone';
+  }
+  // a car has run into something: the body folds, the glass goes, and under it all the weight of it
+  function crash(o: Part, lost: number) { const p = clamp(0.32 + 0.085 * lost, 0.3, 1.25); sound.hit('punch', o.wp, 1.1 * p, 0.6 * o.mass); sound.hit('metalL', o.wp, p, 0.12 * o.mass); sound.hit('metalM', o.wp, 0.7 * p, 40); sound.hit('thud', o.wp, 0.9 * p, o.mass); if (lost > 5) { sound.hit('glassL', o.wp, 0.6 * p, 12); sound.hit('metalL', o.wp, 0.8 * p, 20); } }
+  // how loud moving water or mud is here: the deeper, the faster and the rougher it is and the nearer
+  function roar(f: NonNullable<HazardRun['flow']>, c: Vec3): number {
+    let top = 0; const go = (x: number, z: number) => { const q = f.at(x, z); if (q.h < 0.05) return; const v = Math.hypot(q.u, q.v); top = Math.max(top, Math.min(1, q.h / 1.5) * Math.pow(v / 6, 1.2) * (0.4 + Math.min(1, q.foam)) / (1 + Math.hypot(x - c[0], z - c[2], 0.5 * c[1]) / 18)); };
+    for (let k = 0; k <= 4; k++) go(c[0] + (f.centre[0] - c[0]) * k / 4, c[2] + (f.centre[2] - c[2]) * k / 4); for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5, r = k & 1 ? 9 : 17; go(f.centre[0] + r * Math.cos(a), f.centre[2] + r * Math.sin(a)); } return top;
   }
   const mass = (o: Part) => o.mass, hz = (r: HazardRun | null) => (r && !r.done ? r : null);
   return {
@@ -38,7 +45,11 @@ export function createListener(d: Deps) {
     /** After every step of the physics: what has come down on something. */
     stepped() {
       if (!sound.on) return; const held = sim.held; if (was && !held && sim.objects.includes(was)) sound.hit(kindOf(was.mat, was.mass), was.wp, clamp(0.2 + 0.04 * Math.log(1 + was.mass), 0.2, 0.5), was.mass); was = held;
-      for (const o of sim.objects) {
+      motor = 0; for (const o of sim.objects) {
+        const auto = (o as { car?: { way: unknown } }).car; if (auto) {
+          const u = o.cl.parts.length > 1 ? { x: o.cl.v[0], y: o.cl.v[1], z: o.cl.v[2] } : o.body.linvel(), g = going.get(o) ?? { v: [u.x, u.y, u.z] as Vec3, sum: 0, rest: 0 }, d = Math.hypot(u.x - g.v[0], u.y - g.v[1], u.z - g.v[2]); g.sum = 0.82 * g.sum + (d > 0.35 ? d : 0); g.rest--; if (g.sum > 1.3 && g.rest < 0 && d < 0.6 * g.sum) { crash(o, g.sum); g.sum = 0; g.rest = 9; } g.v = [u.x, u.y, u.z]; going.set(o, g);
+          const v = Math.hypot(u.x, u.z), n = auto.way && v > 1.5 ? Math.min(1.6, (o.mass / 1500) ** 0.4) / (1 + Math.hypot(o.wp[0] - camera.position.x, o.wp[1] - camera.position.y, o.wp[2] - camera.position.z) / 15) : 0; if (n > motor) { motor = n; revs = 0.95 + v / 38; } continue;
+        }
         if (o.cl.anchored || o.held || (o.cl.asleep && !falling.has(o))) continue; const v = o.cl.parts.length > 1 ? o.cl.v : o.body.linvel(), y = Array.isArray(v) ? v[1] : v.y, s = Array.isArray(v) ? Math.hypot(v[0], v[2]) : Math.hypot(v.x, v.z), f = falling.get(o); if (!f) { if (y < -0.7 || s > 1.5) falling.set(o, [y, s]); continue; }
         const lost = Math.max(y - f[0], f[1] - s - 0.5); if ((f[0] < -0.7 && y > 0.45 * f[0]) || (f[1] > 2.5 && s < 0.5 * f[1])) { if (o.mass > 0.25 && lost > 0.6) { const E = 0.5 * o.mass * lost * lost, p = clamp(0.1 + 0.055 * Math.log(1 + 4 * E), 0.05, 0.95); sound.hit(kindOf(o.mat, o.mass), o.wp, p, o.mass); if (o.mass > 60 && lost > 1.5) sound.hit('thud', o.wp, 0.8 * p, o.mass); } falling.delete(o); } else { f[0] = Math.min(f[0], y); f[1] = Math.max(f[1] * 0.98, s); }
       }
@@ -51,8 +62,10 @@ export function createListener(d: Deps) {
       if (run && run.rain > 0.02) W.set('rain', [0.75 * run.rain, 1, 16000]);
       // the ground
       if (run) { const g = run.ground, u = Math.hypot(g[0] - gx, g[1] - gy, g[2] - gz) / Math.max(dt * Math.max(tempo, 0.1), 1e-3); gx = g[0]; gy = g[1]; gz = g[2]; shake += (Math.min(u, 4) - shake) * Math.min(1, dt * 4); if (run.kind === 'earthquake') W.set('rumble', [clamp(0.18 + 0.85 * shake, 0, 1.2), 0.95 + 0.12 * shake]); } else shake = 0;
-      if (run?.flow) { if (run.kind === 'landslide') W.set('rumble', [0.95, 1.25]); else { W.set('flood', [0.8, 0.62, 5200]); W.set('wave', [0.55, 0.7, 2600]); W.set('rumble', [0.35, 1]); } }
-      if (run?.crane) { const q = run.crane.at, far = Math.hypot(c.x - q[0], c.z - q[2]); W.set('diesel', [0.55 / (1 + far / 26), 0.92 + 0.42 * run.crane.smoke]); }
+      if (run?.flow) { const n = roar(run.flow, ear); if (run.kind === 'landslide') { W.set('rumble', [clamp(0.25 + 1.1 * n, 0, 1.2), 1.25]); W.set('flood', [clamp(0.7 * n, 0, 0.7), 0.5, 900]); } else { W.set('flood', [clamp(0.16 + 1.1 * n, 0, 1.2), 0.62, 5200]); W.set('wave', [clamp(1.5 * n - 0.08, 0, 1.4), 0.7, 3200]); W.set('rumble', [clamp(1.1 * n - 0.1, 0, 1), 1]); } }
+      if (run?.kind === 'cars' && motor > 0.02) W.set('motor', [0.75 * motor, revs, 5200]);
+      if (run?.crane) { const q = run.crane.at, far = Math.hypot(c.x - q[0], c.z - q[2]); W.set('diesel', [0.55 / (1 + far / 26), 0.92 + 0.42 * run.crane.smoke]);
+        if (run.crane.bang > 0) { const v = run.crane.bang, p = clamp(0.5 + 0.07 * v, 0.5, 1.45), at0 = run.crane.deck?.p ?? run.crane.hook; run.crane.bang = 0; sound.hit('punch', at0, 1.6 * p, 9000); sound.hit('thud', at0, 1.5 * p, 9000); sound.hit('punch', at0, 1.2 * p, 500); sound.hit('woodL', at0, 1.2 * p, 90); if (v > 5) sound.clap(at0, 0.75 * p); } }
       if (tick++ % 12 === 0) { burning = 0; for (const o of sim.objects) if (o.fire?.burning && !o.fire.out) burning += 1 / (1 + (Math.hypot(o.wp[0] - c.x, o.wp[1] - c.y, o.wp[2] - c.z) / 7) ** 1.4); } if (burning > 0.02) W.set('fire', [clamp(0.42 * Math.sqrt(burning), 0, 1), 0.92]);
       // where the lab stands
       if (at) {

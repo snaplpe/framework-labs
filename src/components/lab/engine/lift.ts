@@ -13,7 +13,7 @@ export interface Crane {
   luff: number; bays: number; boom: number;                            // how steep the boom is, of how many lengths, and how long from its foot to the wheels at its head
   tip: Vec3; hook: Vec3; tilt: Quat;                                   // the wheels at the head of the boom; the hook, and how far out of plumb what hangs from the one to the other is
   pad: Vec3 | null;                                                    // the middle of the upper side of what it stands on, where the ground is rough
-  thud: number;                                                        // how fast the platform was going when it met the ground, m/s: until somebody has seen to the dust
+  thud: number; bang: number;                                          // how fast the platform was going when it met the ground, m/s: until somebody has seen to the dust, and to the noise
   frame: { p: Vec3; q: Quat; a: number; b: number; cross: number };   // the lifting frame: its middle, half its length and width, how many bars go across
   deck: { p: Vec3; q: Quat; a: number; b: number; beams: number } | null;      // the platform: the middle of its upper side
   slings: { from: Vec3; to: Vec3; on: boolean }[];                     // from the frame to the ends of the beams; on: they carry
@@ -83,7 +83,7 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
   const COME = 3.6, LOWER = 2.3, HITCH = 0.8, T3 = 0.3 + Math.sqrt(5.77 * H / 1.5), HANG = w.how === 'flat' ? 1.3 : 1.7, t1 = COME, t2 = t1 + LOWER, t3 = t2 + HITCH, t4 = t3 + T3, t5 = t4 + HANG;
   let t = 0, clock = 0, freed = false, let2 = false, quiet = 0, hit = 0, fastest = 0, swing: [number, number, number, number] = [0, 0, 0, 0], spin = 0, about = 0, jerk = 0, seen = 0, unhooked = 0, still = false; const gone = Array.from({ length: 2 * beams }, () => false);
   const crane3 = qaxis([0, 1, 0], facing), spinning = w.how === 'turn' ? 0.2 * (w.rand() < 0.5 ? -1 : 1) : 0, side = w.rand() < 0.5 ? 1 : -1;      // (which of its long sides lets go first)
-  const crane: Crane = { at: C, yaw: facing, size, run: 0, luff: luff0, bays, boom, tip: [0, 0, 0], hook: [0, 0, 0], tilt: QI, pad: w.rough ? C : null, thud: 0, frame: { p: [0, 0, 0], q: yawQ, a, b: b + 0.25, cross: Math.max(2, Math.round(2 * a / 6) + 1) }, deck: null, slings: [], smoke: 0, high: H, sees: [], all: [] };
+  const crane: Crane = { at: C, yaw: facing, size, run: 0, luff: luff0, bays, boom, tip: [0, 0, 0], hook: [0, 0, 0], tilt: QI, pad: w.rough ? C : null, thud: 0, bang: 0, frame: { p: [0, 0, 0], q: yawQ, a, b: b + 0.25, cross: Math.max(2, Math.round(2 * a / 6) + 1) }, deck: null, slings: [], smoke: 0, high: H, sees: [], all: [] };
   sim.setDeck([a, (PLATE + BEAM) / 2, b], [S[0], S[1] - 0.004, S[2]], yawQ); let moored = false;
   const lift = (x: number) => H * ease((x - t3) / T3);
   // Everything that hangs: a pendulum in two directions from the wheels at the head of the boom, set off by the way the crane drives and by the first pull on the load.
@@ -156,9 +156,9 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
       const low = up[1] > 0.05 ? under(next.p, next.q) : Math.min(under(next.p, next.q), ...Array.from(lifted, (o) => (sim.objects.includes(o) ? middleOf(o)[1] - spread(o)[1] + F.v[1] * dt - w.floor : 9e9)));
       if (up[1] > 0.985 && w.how === 'flat' && low < 0.04 && vacant()) {      // flat on the ground: the beams give and press into it, and in a few hundredths of a second it is over
         const v0 = Math.max(0.5, -F.v[1]), ahead = qrot(F.q, [1, 0, 0]), yaw1 = Math.atan2(-ahead[2], ahead[0]), sink = Math.min(0.05, 0.004 * v0), to = { p: [next.p[0], w.floor + w.land(next.p[0], next.p[2]) + PLATE + BEAM - sink, next.p[2]] as Vec3, q: qaxis([0, 1, 0], yaw1) }, way1 = Math.max(0.02, pose.p[1] - to.p[1]);
-        fall = { k: 'land', from: pose, to, t: 0, T: Math.max(dt, 2 * way1 / v0) }; sim.jolt(v0); crane.thud = v0; tumble(dt); return;
+        fall = { k: 'land', from: pose, to, t: 0, T: Math.max(dt, 2 * way1 / v0) }; sim.jolt(v0); crane.thud = crane.bang = v0; tumble(dt); return;
       }
-      if (low < 0.03) { crane.thud = -F.v[1]; pose = next; sim.moveDeck(pose.p, pose.q); loosen(null); return; }
+      if (low < 0.03) { crane.thud = crane.bang = -F.v[1]; pose = next; sim.moveDeck(pose.p, pose.q); loosen(null); return; }
       pose = next; sim.moveDeck(pose.p, pose.q); return;
     }
     if (fall.k === 'land') { const F = fall; F.t = Math.min(F.T, F.t + dt); const x = F.t / F.T, k = 1 - (1 - x) * (1 - x); pose = { p: add(scale(F.from.p, 1 - k), scale(F.to.p, k)), q: qnorm(blend(F.from.q, F.to.q, k)) }; sim.moveDeck(pose.p, pose.q); if (x >= 1) fall = { k: 'down' }; }

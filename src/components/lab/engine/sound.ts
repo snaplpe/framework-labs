@@ -7,7 +7,7 @@ type Vec3 = [number, number, number];
 export type Hit = keyof typeof HITS;
 export type Tread = keyof typeof STEPS;
 // every loop that can be heard by itself, and the recording it is made from
-const VOICES = { wind: 'wind', roar: 'wind', rain: 'rain', fire: 'fire', surf: 'surf', wave: 'surf', flood: 'stream', brook: 'stream', birds: 'birds', night: 'night', rumble: 'rumble', diesel: 'diesel' } as const satisfies Record<string, keyof typeof LOOPS>;
+const VOICES = { wind: 'wind', roar: 'wind', rain: 'rain', fire: 'fire', surf: 'surf', wave: 'surf', flood: 'stream', brook: 'stream', birds: 'birds', night: 'night', rumble: 'rumble', diesel: 'diesel', motor: 'diesel' } as const satisfies Record<string, keyof typeof LOOPS>;
 export type Voice = keyof typeof VOICES;
 interface Channel { src: AudioBufferSourceNode; low: BiquadFilterNode; gain: GainNode; idle: number }
 type Bits = readonly (readonly number[])[]; const hits = HITS as Record<Hit, Bits>, steps = STEPS as Record<Tread, Bits>;
@@ -26,7 +26,8 @@ export function createSound(base: string) {
   /** One short sound out of a strip. */
   function play(strip: string, at: readonly number[], p: Vec3 | null, power: number, rate: number, dull = 1, late = 0) {
     if (!ctx || !out || ctx.state !== 'running' || loud <= 0 || !time) return; const b = buffers.get(strip); if (!b) { fetchIn(strip); return; }
-    const d = p ? Math.hypot(p[0] - ear[0], p[1] - ear[1], p[2] - ear[2]) : 0, g = power / (1 + (d / 9) ** 1.15) / (1 + 0.35 * din); if (g < 0.006 || playing >= MOST) return; din += Math.min(1.5, power); playing++;
+    const d = p ? Math.hypot(p[0] - ear[0], p[1] - ear[1], p[2] - ear[2]) : 0, g = power / (1 + (d / 12) ** 1.15) / (1 + 0.09 * din); if (g < 0.006 || playing >= MOST * clamp(0.3 + 2.4 * g, 0.3, 1.5)) return; din +=      // (in a din the taps are not heard, but the bangs are)
+      Math.min(1.5, power); playing++;
     const src = ctx.createBufferSource(), low = ctx.createBiquadFilter(), gain = ctx.createGain(), side = ctx.createStereoPanner?.(); src.buffer = b; src.playbackRate.value = clamp(rate, 0.25, 3) * Math.pow(time, 0.6); low.type = 'lowpass'; low.frequency.value = clamp(19000 * dull / (1 + d / 28), 180, 20000); low.Q.value = 0.3; gain.gain.value = g;
     src.connect(low); low.connect(gain); if (side) { side.pan.value = p && d > 0.5 ? clamp(0.85 * ((p[0] - ear[0]) * right[0] + (p[1] - ear[1]) * right[1] + (p[2] - ear[2]) * right[2]) / d, -0.85, 0.85) : 0; gain.connect(side); side.connect(out); } else gain.connect(out);
     src.onended = () => { playing--; src.disconnect(); low.disconnect(); gain.disconnect(); side?.disconnect(); }; src.start(ctx.currentTime + late + (p ? Math.min(0.5, d / 343) : 0), at[0], at[1]);
