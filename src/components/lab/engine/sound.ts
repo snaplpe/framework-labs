@@ -24,9 +24,10 @@ export function createSound(base: string) {
   const EVENTS = ['pointerdown', 'keydown', 'touchend'] as const, seen = () => { if (!ctx) return; if (document.hidden) void ctx.suspend().catch(() => {}); else if (loud > 0) void ctx.resume().catch(() => {}); };
   for (const e of EVENTS) window.addEventListener(e, wake, { capture: true, passive: true }); document.addEventListener('visibilitychange', seen);
   /** One short sound out of a strip. */
-  function play(strip: string, at: readonly number[], p: Vec3 | null, power: number, rate: number, dull = 1, late = 0) {
+  function play(strip: string, at: readonly number[], p: Vec3 | null, power: number, rate: number, dull = 1, late = 0, near = 12) {      // near: at this distance it is half as loud
+   
     if (!ctx || !out || ctx.state !== 'running' || loud <= 0 || !time) return; const b = buffers.get(strip); if (!b) { fetchIn(strip); return; }
-    const d = p ? Math.hypot(p[0] - ear[0], p[1] - ear[1], p[2] - ear[2]) : 0, g = power / (1 + (d / 12) ** 1.15) / (1 + 0.09 * din); if (g < 0.006 || playing >= MOST * clamp(0.3 + 2.4 * g, 0.3, 1.5)) return; din +=      // (in a din the taps are not heard, but the bangs are)
+    const d = p ? Math.hypot(p[0] - ear[0], p[1] - ear[1], p[2] - ear[2]) : 0, g = power / (1 + (d / near) ** 1.15) / (1 + 0.09 * din); if (g < 0.006 || playing >= MOST * clamp(0.3 + 2.4 * g, 0.3, 1.5)) return; din +=      // (in a din the taps are not heard, but the bangs are)
       Math.min(1.5, power); playing++;
     const src = ctx.createBufferSource(), low = ctx.createBiquadFilter(), gain = ctx.createGain(), side = ctx.createStereoPanner?.(); src.buffer = b; src.playbackRate.value = clamp(rate, 0.25, 3) * Math.pow(time, 0.6); low.type = 'lowpass'; low.frequency.value = clamp(19000 * dull / (1 + d / 28), 180, 20000); low.Q.value = 0.3; gain.gain.value = g;
     src.connect(low); low.connect(gain); if (side) { side.pan.value = p && d > 0.5 ? clamp(0.85 * ((p[0] - ear[0]) * right[0] + (p[1] - ear[1]) * right[1] + (p[2] - ear[2]) * right[2]) / d, -0.85, 0.85) : 0; gain.connect(side); side.connect(out); } else gain.connect(out);
@@ -40,9 +41,10 @@ export function createSound(base: string) {
     ears(p: Vec3, r: Vec3) { ear = p; right = r; },
     /** Something is struck or breaks. power: 0.1 a tap, 1 as hard as things get; kg: what it weighs: the heavier, the lower. */
     hit(kind: Hit, p: Vec3, power: number, kg = 10, dull = 1) {
-      if (!ctx) return; const now = ctx.currentTime, was = lately.get(kind) ?? -9; if (now - was < 0.028 && power < 0.7) return; lately.set(kind, now); play('hits', pick(hits[kind]), p, clamp(power, 0, 1.4), clamp(1.22 - 0.13 * Math.log(Math.max(0.05, kg) / 6), 0.5, 1.7) * (0.93 + 0.14 * Math.random()), dull);
+      if (!ctx) return; const now = ctx.currentTime, was = lately.get(kind) ?? -9; if (now - was < 0.028 && power < 0.7) return; lately.set(kind, now); play('hits', pick(hits[kind]), p, clamp(power, 0, 1.4), clamp(1.22 - 0.13 * Math.log(Math.max(0.05, kg) / 6), 0.5, 1.7) * (0.93 + 0.14 * Math.random()), dull, 0, clamp(9 + 4 * Math.log10(Math.max(1, kg)), 9, 26));      // (what is heavy carries further)
+     
     },
-    clap(p: Vec3 | null, power: number, late = 0) { play('thunder', pick(CLAPS), p, power, 0.85 + 0.3 * Math.random(), p ? 1 : 0.14 + 0.2 * Math.random(), late); },
+    clap(p: Vec3 | null, power: number, late = 0) { play('thunder', pick(CLAPS), p, power, 0.85 + 0.3 * Math.random(), p ? 1 : 0.14 + 0.2 * Math.random(), late, 40); },
     step(t: Tread, power: number) { play('steps', pick(steps[t]), null, power, 0.92 + 0.16 * Math.random()); },
     /** How loud one of the lasting sounds is to be from now on, how fast it runs and how much of its highs is left (Hz). */
     want(v: Voice, g: number, rate = 1, cut = 20000) { if (g > 0.003) want.set(v, { g, rate, cut }); else want.delete(v); },
