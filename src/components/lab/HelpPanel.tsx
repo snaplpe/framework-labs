@@ -37,6 +37,7 @@ export default function HelpPanel({ close }: { close(): void }) {
         <header><h2 id="lab-help-title">{touch ? 'Controls' : 'Keys and controls'}</h2><button type="button" className="lab-x" aria-label="Close" onClick={close}>×</button></header>
         <div className="lab-help-cols">
           {(touch ? fingers() : list()).map((g) => <section key={g.name}><h3>{g.name}</h3><dl>{g.rows.map(([keys, what]) => <div key={what}><dt>{keys.map((k) => (k === '–' ? <span key={k}>to</span> : <kbd key={k}>{k}</kbd>))}</dt><dd>{what}</dd></div>)}</dl></section>)}
+          {navigator.userAgent.includes('FrameworkLabsDesktop') && <section className="lab-help-credits"><h3>Windows app</h3><p>Updates come from the website when you press the button. <button type="button" className="lab-help-update" onClick={() => window.dispatchEvent(new Event('fl-check-update'))}>Check for updates</button></p></section>}
           {!navigator.userAgent.includes('FrameworkLabsDesktop') && <section className="lab-help-credits"><h3>Windows app</h3><p>Want the whole lab on your own computer, no browser and no internet needed? <a href="/download">Download Framework Labs for Windows</a>.</p></section>}
           <section className="lab-help-credits"><h3>Sounds</h3><p>All of them are recordings, not synthesised: {SOUNDS.map(([what, who, url, how], i) => <span key={what}>{i ? ', ' : ''}{what.toLowerCase()} by <a href={url} target="_blank" rel="noreferrer">{who}</a> ({how})</span>)}. They were cut and blended for the lab.</p></section>
         </div>

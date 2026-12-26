@@ -23,6 +23,7 @@ import { CRACK, RULES, type Bond, type Cell, type Way } from './fracture.ts';
 import { cutMesh, isHollow, noise, rod, roughMesh, stub, zonesOf, type Bar, type Dress, type Patchwork, type Source } from './shards';
 import { bitOf, BITS, createDebris } from './debris';
 import { createTorrent } from './torrent';
+import { load as dustLoad } from './dust';
 import { createSkyLight } from './sky';
 import { BOARDS, FORMS } from './forms';
 import { BONDS, laid } from './laid';
@@ -531,6 +532,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   interface PartView {
+    sg?: unknown[]; calm?: boolean;                                  // what it was last made to look like from, and whether nothing is on its way to change that (see syncViews)
     o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
     twin?: boolean; off?: boolean;                                   // drawn together with others that look the same (twins.ts); not there yet, while a building goes up
     now?: Float64Array; was?: Float64Array; to?: Float64Array | null;      // where it is drawn; and in slow motion, between where and where (place and turn, see `poses`)
@@ -848,6 +850,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       { const p = v.at ??= new Float64Array(7).fill(9e9), t = o.wp, q = o.wr; if (Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) + Math.abs(t[2] - p[2]) + Math.abs(q.x - p[3]) + Math.abs(q.y - p[4]) + Math.abs(q.z - p[5]) + Math.abs(q.w - p[6]) > 2e-4) { p[0] = t[0]; p[1] = t[1]; p[2] = t[2]; p[3] = q.x; p[4] = q.y; p[5] = q.z; p[6] = q.w; shaken = 2; } }
       seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
       lay(o, v);
+      // What a part looks like only depends on a few things. While none of them has changed (and no model is still on its way, and it is not burning) the lookup is skipped; every 128th picture it is made again all the same.
+      const sg = (v.sg ??= []), ob = o as { dims?: number[]; broken?: boolean }, d = ob.dims, calm = kits.coming === 0 && v.calm === true && !o.fire && ((tick + o.id) & 127) !== 0 && sg[0] === o.ghost && sg[1] === ob.broken && sg[2] === o.coats && sg[3] === o.ck && sg[4] === viewMode && sg[5] === (d ? d[0] : 0) && sg[6] === (d ? d[1] : 0) && sg[7] === (d ? d[2] : 0) && sg[8] === o.kind;
+      if (!calm) {
       let mats: THREE.Material | THREE.Material[];
       if (isMember(o)) mats = lookOf(o.kind, o.coats, o.ck)[o.ghost ? 'ghost' : 'mats']; else if (isChunk(o)) mats = v.mats!;
       else {
@@ -865,6 +870,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         const black = Math.min(1, fs.char / 0.004), heat = Math.min(1, Math.max(0, (fs.T - 520) / 430)), glowing = fs.burning ? 0.1 + 0.14 * heat : fs.char > 0 ? 0.04 * heat : 0.9 * heat * heat;
         for (const m of v.burnt) { const b = m.userData.base as THREE.Color | null; if (b) m.color.copy(b).multiplyScalar(1 - 0.93 * black); if (m.emissive) { m.emissive.setRGB(1, 0.16 + 0.3 * heat, 0.02); m.emissiveIntensity = glowing * (stage!.on ? 0.8 / stage!.exposure : 1); } }
         v.mesh.material = v.burntOne ? v.burnt[0] : v.burnt;
+      }
+      sg[0] = o.ghost; sg[1] = ob.broken; sg[2] = o.coats; sg[3] = o.ck; sg[4] = viewMode; sg[5] = d ? d[0] : 0; sg[6] = d ? d[1] : 0; sg[7] = d ? d[2] : 0; sg[8] = o.kind; v.calm = kits.coming === 0 && !o.fire;
       }
       const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if ((v.caster ?? v.mesh).castShadow !== cast) shaken = 2; if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
       if (!isMember(o) && !isChunk(o)) { if (viewMode === 'material' && !v.rig && !o.ghost && !v.burnt && Array.isArray(v.mesh.material)) alike.push(v); else if (v.twin) { v.twin = false; v.mesh.visible = !v.off; } }
@@ -1567,7 +1574,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     let dt = Math.max(0, Math.min(gap / 1000, 0.1));       // (the first frame may carry a time from before the lab was there)
     // The physics gets 22 ms of a frame, and where the drawing takes long as much as that does, or a wreck of a thousand pieces would come down at a crawl. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
     // catch up: all of it, weather and dust included, goes on smoothly in slower motion. And when a single step takes longer than that, it is spread over as many pictures as it needs.
-    const eye = dt; pace(gap - sums, now); if (gap < 400) others += (gap - sums - others) * 0.12; const share = clamp(Math.max(34 - others, 0.9 * others), 12, 45); if (!sim.midway && !ripe) { const w = toll / 60, was = slow; slow = (tempo > 0 && tempo < 1) || (slow ? w > 0.7 * share : w > 1.2 * share); if (slow && !was) { spread = clamp(w / share, 1, 12); taken4 = waited = 0; } }
+    if (gap < 400) gapAvg += (gap - gapAvg) * 0.05; dustLoad.heavy = gapAvg > 19; const eye = dt; pace(gap - sums, now); if (gap < 400) others += (gap - sums - others) * 0.12; const share = clamp(Math.max(34 - others, 0.9 * others), 12, 45); if (!sim.midway && !ripe) { const w = toll / 60, was = slow; slow = (tempo > 0 && tempo < 1) || (slow ? w > 0.7 * share : w > 1.2 * share); if (slow && !was) { spread = clamp(w / share, 1, 12); taken4 = waited = 0; } }
     try {
       if (!tempo) { sums = 0; advance(0, 0, 0, eye); return; }
       const one = Math.max(1 / 60, sim.pace); lasts = tempo < 1 ? clamp(one / Math.max(1e-3, dt * tempo), 1, 60) : 0;
@@ -1575,7 +1582,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, Math.max(22, share) / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
     } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
   }
-  const under: Vec3 = [0, 0, 0]; let others = 12;          // what a picture takes without the physics, ms
+  const under: Vec3 = [0, 0, 0]; let others = 12, gapAvg = 16;          // what a picture takes without the physics, ms
   let spread = 3, taken4 = 0, spent = 0;      // how many pictures one step has been taking, how many this one has taken so far, and how much time
   // One frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion). ms: the physics may take no longer than that of
   // this picture, and goes on with the same step of a sixtieth of a second in the next; dt is then how much of it this picture stands for.
@@ -1622,7 +1629,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (stage!.on) { stage!.point(hand.on && !hand.busy() ? hand.at : null, hand.down, fx); stage!.update(fx, shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held); } evening(shaken > 0 || !!sim.hazard || !!debris.busy || !!sim.held);
     seeRooms(eye); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
-    { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if ((shaken > 0 && !(slow && tick & 1)) || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
+    { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if ((shaken > 0 && !((slow || gapAvg > 19) && tick & 1)) || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
     debris.flush(); warmer.step(slow ? 2 : 6); twins.move(); const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
     renderer.toneMappingExposure = open;
   }

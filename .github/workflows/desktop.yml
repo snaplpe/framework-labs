@@ -62,10 +62,20 @@ jobs:
       - name: Build the app
         working-directory: desktop
         shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          # each build is a newer version than the last, which is how installed apps know there is an update
+          node -e "const f='src-tauri/tauri.conf.json',c=JSON.parse(require('fs').readFileSync(f));c.version='1.0.${{ github.run_number }}';require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
           npm install --no-audit --no-fund
           npx tauri icon src-tauri/app-icon.png
-          npx tauri build --bundles nsis
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --bundles nsis
+          else
+            echo "No signing key in this repository yet: building without update files."
+            npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
 
       - name: Check the installer
         shell: bash
@@ -113,3 +123,12 @@ jobs:
           fi
           # Replaces the file in place, so the download link never goes dead while a new build is published.
           gh release upload windows-latest Framework-Labs-Setup.exe --clobber
+          sig=$(ls desktop/src-tauri/target/release/bundle/nsis/*-setup.exe.sig 2>/dev/null | head -1 || true)
+          if [ -n "$sig" ]; then
+            node -e "
+              const fs=require('fs');
+              const version=JSON.parse(fs.readFileSync('desktop/src-tauri/tauri.conf.json')).version;
+              const j={version,notes:'',pub_date:new Date().toISOString(),platforms:{'windows-x86_64':{signature:fs.readFileSync(process.argv[1],'utf8').trim(),url:'https://github.com/snaplpe/framework-labs/releases/download/windows-latest/Framework-Labs-Setup.exe'}}};
+              fs.writeFileSync('latest.json',JSON.stringify(j,null,2));" "$sig"
+            gh release upload windows-latest latest.json --clobber
+          fi

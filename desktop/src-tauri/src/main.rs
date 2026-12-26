@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod site;
+mod update;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -36,10 +37,11 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let resources = app.path().resource_dir()?;
             let root = resources.join("site");
-            let port = site::start(root, FIRST_PORT).ok_or("could not start the local server")?;
+            let port = site::start(root, FIRST_PORT, app.handle().clone()).ok_or("could not start the local server")?;
             let url = format!("http://127.0.0.1:{}/create", port);
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().unwrap()))
                 .title("Framework Labs")

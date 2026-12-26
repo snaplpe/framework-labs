@@ -3,18 +3,46 @@
   "productName": "Framework Labs",
   "version": "1.0.0",
   "identifier": "com.frameworklabs.desktop",
-  "build": { "frontendDist": "../frontend" },
+  "build": {
+    "frontendDist": "../frontend"
+  },
   "app": {
     "windows": [],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
-    "resources": { "../site": "site" },
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../site": "site"
+    },
     "windows": {
-      "nsis": { "installMode": "currentUser", "compression": "zlib" }
+      "nsis": {
+        "installMode": "currentUser",
+        "compression": "zlib"
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/snaplpe/framework-labs/releases/download/windows-latest/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlBMDg2MDAxNUQzRTYxNzcKUldSM1lUNWRBV0FJbXNaTDV0MUhRMG5sbC9TbW5lN2kwUHZkWVBYRzNyZDdhR2Z0SkRIK09WUzIK",
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

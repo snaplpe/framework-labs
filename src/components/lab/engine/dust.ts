@@ -8,6 +8,8 @@ import type { Mist } from './post';
 export type Hue = 0 | 1 | 2;                                 // grey-white of concrete, plaster and stone; red of brick and tile; brown of wood and earth
 interface Kernel { memory: WebAssembly.Memory; init(a: number, b: number, c: number, h: number): void; where(i: number): number; step(dt: number, pull: number, sink: number, fade: number): number }
 const NX = 60, NY = 22, NZ = 52, H = 0.5, clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
+/** Set by the view: pictures are coming slowly, so the dust is stepped less often (the same air, in coarser steps). */
+export const load = { heavy: false };
 export interface Dust { puff(p: Vec3, amount: number, radius: number, hue: Hue, v?: Vec3): void; update(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, centre: Vec3, floor: number, rain?: number): void; mist: Mist | null; clear(): void; dispose(): void; readonly amount: number; thick: number }      // amount: how much of it hangs in the air, all told; thick: from how much on it settles faster
 
 export function createDust(THREE: typeof THREE_NS): Dust {
@@ -41,7 +43,7 @@ export function createDust(THREE: typeof THREE_NS): Dust {
     puff(p, a, r, hue, v = [0, 0, 0]) { if (queue.length < 500) queue.push({ p: [...p], a, r, hue, v }); },
     update(dt, sim, air, centre, floor, rain = 0) {
       if (!queue.length && amount < 0.4) { self.mist = null; if (live && amount < 0.4) live = false; return; } if (!live) start(centre, floor);
-      owed = Math.min(0.1, owed + dt); let n = 0; while (owed >= 1 / 30 && n++ < 2) { owed -= 1 / 30; tick(1 / 30, sim, air, floor, rain); } self.mist = amount > 0.4 && tex ? { tex, min: [min[0], min[1], min[2]], size: [NX * H, NY * H, NZ * H], drift } : null;
+      const STEP = load.heavy ? 1 / 18 : 1 / 30; owed = Math.min(0.12, owed + dt); let n = 0; while (owed >= STEP && n++ < 2) { owed -= STEP; tick(STEP, sim, air, floor, rain); } self.mist = amount > 0.4 && tex ? { tex, min: [min[0], min[1], min[2]], size: [NX * H, NY * H, NZ * H], drift } : null;
     },
     clear() { queue.length = 0; amount = 0; live = false; self.mist = null; }, dispose() { tex?.dispose(); },
   };

@@ -537,3 +537,11 @@ li[data-state='done'] .lab-fix-row small { color: var(--blue); font-weight: 600;
   .lab-sim-kinds { grid-template-columns: repeat(6, 1fr); }
   .lab-sim dl { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 14px; }
 }
+
+/* Windows app updates */
+.lab-upd { gap: 12px; }
+.lab-upd-bar { display: block; width: 160px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.lab-upd-bar i { display: block; height: 100%; background: #2563eb; transition: width 0.4s ease; }
+.lab-upd-note { padding: 8px 14px; font-weight: 500; text-align: center; }
+.lab-help-update { margin-left: 4px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.lab-help-update:hover { background: var(--soft); }

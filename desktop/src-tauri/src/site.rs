@@ -7,18 +7,23 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+use crate::update;
 
 /// Starts the server on the first free port at or after `first` and returns that port.
 /// A fixed first port keeps the lab's saved projects (browser storage) in the same place every time.
-pub fn start(root: PathBuf, first: u16) -> Option<u16> {
+pub fn start(root: PathBuf, first: u16, app: tauri::AppHandle) -> Option<u16> {
     for port in first..first.saturating_add(40) {
         if let Ok(server) = Server::http(("127.0.0.1", port)) {
             let server = Arc::new(server);
             let root = Arc::new(root);
             for _ in 0..4 {
-                let (server, root) = (server.clone(), root.clone());
+                let (server, root, app) = (server.clone(), root.clone(), app.clone());
                 thread::spawn(move || {
                     for request in server.incoming_requests() {
+                        if request.url().starts_with("/__app/") {
+                            update::answer(request, &app);
+                            continue;
+                        }
                         handle(request, &root);
                     }
                 });
@@ -29,7 +34,7 @@ pub fn start(root: PathBuf, first: u16) -> Option<u16> {
     None
 }
 
-fn header(name: &str, value: &str) -> Header {
+pub fn header(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).unwrap()
 }
 

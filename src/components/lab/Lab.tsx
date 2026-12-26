@@ -15,6 +15,7 @@ import PlacePanel from './PlacePanel';
 import ProjectPanel, { ago, keepScene, openScene, type Current } from './ProjectPanel';
 import QuickBar, { TimeBar, ctrl } from './QuickBar';
 import HelpPanel from './HelpPanel';
+import AppUpdate from './AppUpdate';
 import { NOW, LAST, turnOver, type Card } from './store';
 import './lab.css';
 
@@ -494,6 +495,7 @@ export default function Lab() {
 
         {/* all that comes up from the bottom edge, one above the other */}
         <div className="lab-foot">
+          <AppUpdate />
           <div className="lab-toasts" role="status" aria-live="polite">
             {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
           </div>
