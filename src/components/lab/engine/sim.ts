@@ -278,6 +278,7 @@ export interface Sim {
   setDeck(half: Vec3 | null, p?: Vec3, q?: Quat): void;
   moveDeck(p: Vec3, q: Quat): void;                       // where it should be after the next physics step
   freeDeck(mass: number, hinge?: { at: Vec3; axis: Vec3 } | null): void;      // it is let go: from now on it falls like anything else, or hangs by one edge. Called again without a hinge, that lets go too
+  beach(mass: number): void;                              // it has come down and stays where it lies, a part like any other, and what is still made fast to it is fixed to it
   deckAt(): { p: Vec3; q: Quat; v: Vec3 } | null;
   jolt(v: number): void;                                  // the platform has met the ground at this speed, and stops: all that stands on it is struck from below
   unmoor(parts: Part[]): number;                          // undo everything that holds these to the ground, or to the platform
@@ -344,10 +345,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(p[0], p[1], p[2]).setRotation(q)), col = world.createCollider(R.ColliderDesc.cuboid(half[0], half[1], half[2]).setTranslation(0, -half[1], 0).setFriction(0.9).setRestitution(0).setActiveEvents(R.ActiveEvents.COLLISION_EVENTS), body);
     deck = { body, col, half, p, q, v: [0, 0, 0], w: [0, 0, 0], a: [0, 0, 0], al: [0, 0, 0], to: null };
   }
+  function asRaft({ half: h, p, q }: { half: Vec3; p: Vec3; q: Quat }, mass: number): Block { const o = addBlock(sub(p, qrot(q, [0, h[1], 0])), q, 'raft', [2 * h[0] / SOLIDS.raft.dims[0], 2 * h[1] / SOLIDS.raft.dims[1], 2 * h[2] / SOLIDS.raft.dims[2]]); o.mass = mass; o.J = boxI(mass, 2 * h[0], 2 * h[1], 2 * h[2]); weigh(o.cl); return o; }
+  // It has come down and stays where it lies: a thing among things, too heavy to shift, and what is still made fast to it is fixed to it from now on.
+  function beach(mass: number) {
+    if (!deck) return; const D = deck, tied = links.filter((l) => l.deck), o = asRaft(D, mass); for (const l of tied) l.deck = undefined; takeDeck(); raft = { o, half: D.half, hook: null };
+    for (const l of tied) { l.b = o; o.links.push(l); touched.add(l.a.cl); } const l = makeLink(o, null, sub(D.p, qrot(D.q, [0, 2 * D.half[1], 0])), [0, -1, 0], 1.8 * D.half[0], qrot(D.q, [1, 0, 0]), 1.8 * D.half[2]); l.Tcap = l.Vcap = 6e6; touched.add(o.cl);
+  }
   function freeDeck(mass: number, hinge: { at: Vec3; axis: Vec3 } | null = null) {
     if (raft?.hook) { world.removeRigidBody(raft.hook); raft.hook = null; raft.o.cl.body.setAngularDamping(0.05); stir(raft.o.cl); }
     if (deck) {
-      const D = deck, h = D.half, c = sub(D.p, qrot(D.q, [0, h[1], 0])), o = addBlock(c, D.q, 'raft', [2 * h[0] / SOLIDS.raft.dims[0], 2 * h[1] / SOLIDS.raft.dims[1], 2 * h[2] / SOLIDS.raft.dims[2]]); o.mass = mass; o.J = boxI(mass, 2 * h[0], 2 * h[1], 2 * h[2]); weigh(o.cl);
+      const D = deck, h = D.half, o = asRaft(D, mass), c = o.wp;
       o.cl.v = add(D.v, cross(D.w, sub(c, D.p))); o.cl.w = D.w; o.cl.body.setLinvel(xyz(o.cl.v), true); o.cl.body.setAngvel(xyz(D.w), true); takeDeck(); raft = { o, half: h, hook: null };
     } if (!raft || !objects.includes(raft.o)) return; const o = raft.o;
     // (the axis is told in the frame the two have in common: so what it hangs from is turned the way it is)
@@ -1991,7 +1998,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     if (!sim.frozen) clusters.forEach((cl) => { if (cl.asleep && (!cl.calm || moving || (sim.hazard && cl.parts.some((o) => o.ext.length > 0)))) wake(cl); });
     if (moving) { ground.setNextKinematicTranslation(xyz(to)); clusters.forEach((cl) => { if (cl.anchored && !cl.rides) { cl.body.setNextKinematicTranslation(xyz(add(cl.home, to))); cl.calm = false; } }); }
     if (deck) {
-      const D = deck, vb = D.v, wb = D.w, t = D.to ?? { p: D.p, q: D.q }, d = qmul(t.q, qinv(D.q)), k = d.w < 0 ? -2 : 2; D.v = scale(sub(t.p, D.p), 1 / DT); D.w = [d.x * k / DT, d.y * k / DT, d.z * k / DT]; D.to = null;
+      const D = deck, vb = D.v, wb = D.w; if (!D.to && len(vb) + len(wb) > 1e-4) { const lv = len(vb), lw = len(wb), a = Math.max(0, 1 - 1.8 * DT / Math.max(lv, 1e-9)), b = Math.max(0, 1 - 0.8 * DT / Math.max(lw, 1e-9)); D.to = { p: add(D.p, scale(vb, a * DT)), q: qnorm(qmul(qturn(scale(wb, b * DT)), D.q)) }; }      // (nobody is driving any more: it does not stop dead, it comes to rest)
+      const t = D.to ?? { p: D.p, q: D.q }, d = qmul(t.q, qinv(D.q)), k = d.w < 0 ? -2 : 2; D.v = scale(sub(t.p, D.p), 1 / DT); D.w = [d.x * k / DT, d.y * k / DT, d.z * k / DT]; D.to = null;
       D.a = scale(sub(D.v, vb), 1 / DT); D.al = scale(sub(D.w, wb), 1 / DT);
       if (len(D.v) + len(D.w) + len(D.a) > 1e-6) { clusters.forEach((cl) => { if (!cl.rides) return; cl.body.setNextKinematicTranslation(xyz(add(t.p, qrot(t.q, cl.rides.p)))); cl.body.setNextKinematicRotation(qnorm(qmul(t.q, cl.rides.q))); cl.calm = false; }); D.body.setNextKinematicTranslation(xyz(t.p)); D.body.setNextKinematicRotation(t.q); const up = (o: Part | null) => { if (!o || o.cl.rides || !clusters.has(o.cl)) return; if (o.cl.asleep) wake(o.cl); else stir(o.cl); }; crew.forEach(up); for (const p of pairs.values()) if (p.meet.deck || p.a?.cl.rides || p.b?.cl.rides) { up(p.a); up(p.b); } } D.p = t.p; D.q = t.q;
     }
@@ -2238,7 +2246,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const sim: Sim = {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
-    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; if (h) { began = sim.time; faults.length = 0; noted.clear(); for (const l of links) l.peak = 0; for (const o of objects) o.peak = 0; } }, faults, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), setDeck: own(setDeck), moveDeck: (p, q) => { if (deck) deck.to = { p, q }; }, freeDeck: own(freeDeck), deckAt, jolt: (v) => { jolted = v; }, unmoor: own(unmoor), board: own(board), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
+    world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; if (h) { began = sim.time; faults.length = 0; noted.clear(); for (const l of links) l.peak = 0; for (const o of objects) o.peak = 0; } }, faults, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), setDeck: own(setDeck), moveDeck: (p, q) => { if (deck) deck.to = { p, q }; }, freeDeck: own(freeDeck), beach: own(beach), deckAt, jolt: (v) => { jolted = v; }, unmoor: own(unmoor), board: own(board), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
     addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), linkPoint, groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; }, coarse: false, get pace() { return DT; },
     free() { world.free(); },
   };

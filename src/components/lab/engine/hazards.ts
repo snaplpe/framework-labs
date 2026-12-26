@@ -372,7 +372,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
   // ================= the crane =================
   if (opts.kind === 'crane') {
     const lift = createLift(R as never, sim, { at: opts.at ?? null, heading: opts.heading, floor, high: num('h'), how: L.how as LetGo, rand, land: (x, z) => sim.landAt(x, z), rough: !!opts.still, trees: opts.trees });
-    if (lift) { run.crane = lift.crane; run.step = (dt) => lift.step(dt); run.frame = (dt) => { run.time += dt; begin(); lift.frame(dt); if (lift.done) run.done = true; }; run.readout = () => lift.readout(); run.leave = () => lift.leave(); } else { run.step = () => undefined; run.frame = () => { run.done = true; }; }
+    if (lift) { run.crane = lift.crane; run.step = (dt) => lift.step(dt); run.frame = (dt) => { run.time += dt; begin(); lift.frame(dt); if (lift.done) run.done = true; }; run.readout = () => lift.readout(); run.leave = () => lift.leave(); const stop = run.stop; run.stop = () => { lift.halt(); stop.call(run); }; } else { run.step = () => undefined; run.frame = () => { run.done = true; }; }
   }
 
   // ================= (the second mystery) =================

@@ -20,7 +20,7 @@ export interface Crane {
   smoke: number;                                                       // how hard its engine works, 0 to 1
   sees: Vec3[]; all: Vec3[];                                           // what one wants to have in the picture just now; and the outermost points of everything there is to see of it from beginning to end
 }
-export interface Lift { crane: Crane; done: boolean; step(dt: number): void; frame(dt: number): void; readout(): [string, string][]; leave(): void }
+export interface Lift { crane: Crane; done: boolean; step(dt: number): void; frame(dt: number): void; readout(): [string, string][]; halt(): void; leave(): void }      // halt: broken off, whatever it was at
 export interface LiftSpec {
   at: Vec3 | null; heading: number;                                    // what is lifted; which way is straight away from whoever is watching, degrees: the crane stands somewhat to one side of that
   floor: number; high: number; how: LetGo; rand: () => number;
@@ -139,6 +139,7 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
   function tip1(sd: number) { const axis = unit(qrot(pose.q, [1, 0, 0])); fall = { k: 'hang', W: weighAll(), at: add(pose.p, qrot(pose.q, [0, -PLATE - BEAM / 2 + 0.72, -sd * (b + 0.02)])), axis, swung: 0, w: 0 }; }
   const under = (p: Vec3, q: Quat) => { let low = 9e9; for (const x of [a, -a]) for (const z of [b, -b]) { const c = add(p, qrot(q, [x, -PLATE - BEAM, z])); low = Math.min(low, c[1] - w.land(c[0], c[2]) - w.floor); } return low; };      // (how far its lowest corner is above the ground)
   function loosen(hinge: { at: Vec3; axis: Vec3 } | null) { if (!freed1) { freed1 = true; sim.unmoor(Array.from(lifted).filter((o) => sim.objects.includes(o))); } sim.freeDeck(deckMass, hinge); fall = { k: 'loose' }; }
+  const ashore = () => { sim.beach(deckMass); fall = { k: 'loose' }; };
   // is the place clear that it was lifted from? (if something stands there, whatever happens then is left to the general rules)
   const vacant = () => !sim.objects.some((o) => { if (lifted.has(o)) return false; const m = middleOf(o), d = qrot(qinv(pose.q), sub(m, pose.p)); return Math.abs(d[0]) < a + 0.3 && Math.abs(d[2]) < b + 0.3 && d[1] < 0 && m[1] + spread(o)[1] > w.floor + 0.05; });
   function tumble(dt: number) {
@@ -172,19 +173,20 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
       if (freed && w.how === 'turn' && !let2 && fall.k === 'hang' && jerk > 0.62) { let2 = true; undo(0); const x = fall, c = add(pose.p, qrot(pose.q, x.W.c)), spin1 = scale(x.axis, x.w); fall = { k: 'fly', W: x.W, c, v: cross(spin1, sub(c, x.at)), q: pose.q, L: mv(turned(qmat(pose.q), x.W.I), spin1) }; }
     },
     frame(dt) {
-      t += dt; ropes(); if (!freed) return; let v = 0, m = 0, moving = 0; for (const o of lifted) { if (!sim.objects.includes(o)) continue; const l = o.body.linvel(), sp = Math.hypot(l.x, l.y, l.z); v -= l.y * o.mass; m += o.mass; if (sp > 0.5) moving++; } v /= Math.max(m, 1);
+      t += dt; ropes(); if (!freed) return; let v = 0, m = 0, y = 0, moving = 0; for (const o of lifted) { if (!sim.objects.includes(o)) continue; const l = o.body.linvel(), sp = Math.hypot(l.x, l.y, l.z); v -= l.y * o.mass; y += o.wp[1] * o.mass; m += o.mass; if (sp > 0.5) moving++; } v /= Math.max(m, 1); y = m ? y / m - w.floor : 0;
       // (how fast the whole of it falls, not the odd piece that whips round)
-      if (!hit) { fastest = Math.max(fastest, v); if (v < 0.75 * fastest && fastest > 1.5) hit = clock; }
-      quiet = hit && !moving ? quiet + dt : 0; if ((hit && (quiet > 1.6 || clock > hit + 9)) || clock > t5 + 14) this.done = true;
+      if (!hit) { fastest = Math.max(fastest, v); if (fastest > 1.5 && ((v < 0.75 * fastest && y < 0.3 * H + 0.6 * top + 0.4) || (!m && jerk > 1))) hit = clock; }
+      quiet = hit && !moving ? quiet + dt : 0; if ((hit && (quiet > 1.6 || clock > hit + 9)) || clock > t5 + 14) { this.done = true; if (fall.k === 'down') ashore(); }
     },
     readout() {
       const D = sim.deckAt(), high = D ? Math.max(0, D.p[1] - w.floor) : 0, ton = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} t` : `${m.toFixed(0)} kg`), on = clock > t2 && !freed;
       const what = clock < t1 ? 'Driving up' : clock < t2 ? 'Lowering its frame' : clock < t3 ? 'Hooking on' : clock < t4 ? 'Lifting' : !freed ? 'Hanging' : !hit ? 'Falling' : 'Down';
       return [['The crane is', what], ['On the hook', on ? ton(mass + deckMass) : '0 kg'], ['Height under it', `${(freed ? Math.max(0, high) : high).toFixed(1)} m`], ['Boom', `${boom.toFixed(0)} m at ${(crane.luff * 180 / Math.PI).toFixed(0)}°`], ['Undone below', unhooked ? `${unhooked} fixings` : 'nothing yet'], ['Fastest fall', `${(fastest * 3.6).toFixed(0)} km/h`], ['Energy it came down with', `${(0.5 * mass * fastest * fastest / 1e6).toFixed(2)} MJ`]];
     },
+    halt() { if (fall.k === 'fly' || fall.k === 'hang' || fall.k === 'land') loosen(null); },
     leave() {
       sim.world.removeRigidBody(body); if (!moored || (!freed && lift(clock) < 0.05)) { sim.setDeck(null); return; }      // (not off the ground yet: it stands as it stood)
-      if (fall.k === 'loose') sim.freeDeck(deckMass, null); else loosen(null);
+      if (fall.k === 'down' && freed) ashore(); else if (fall.k === 'loose') { if (w.how === 'side') sim.freeDeck(deckMass, null); } else loosen(null);
     },
   };
 }
