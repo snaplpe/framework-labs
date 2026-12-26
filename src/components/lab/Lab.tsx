@@ -417,6 +417,7 @@ export default function Lab() {
                 </>
               ) : (
                 <>
+                  <div className="lab-sim-body">
                   <div className="lab-sim-kinds" role="group" aria-label="Disaster">
                     {HAZARD_ORDER.map((k) => (
                       <button key={k} type="button" data-wide={k === 'crane' || undefined} aria-pressed={hzKind === k} onClick={() => setHzKind(k)}>
@@ -439,8 +440,9 @@ export default function Lab() {
                     </label>
                   )}
                   <p className="lab-sim-note">{!!hz.reveal ? 'Reset scene afterwards puts everything back.' : hzKind === 'crane' ? 'Picks up the selected part with all that it is fixed to, or else the biggest thing you have built. Reset scene afterwards puts everything back.' : hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Aimed at the selected part, or the biggest thing you have built. Reset scene afterwards puts everything back.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
-                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); setToolsOpen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{!!hz.reveal ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
                   {snap.hazard && !snap.hazard.running && <p className="lab-sim-last">Last run: {snap.hazard.title}. {snap.hazard.damage.broken} broken, {snap.hazard.damage.loose} fixings gone, {snap.hazard.damage.burnt} burnt, {snap.hazard.damage.gone} carried off.</p>}
+                  </div>
+                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); setToolsOpen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{!!hz.reveal ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
                 </>
               )}
             </section>
@@ -469,7 +471,7 @@ export default function Lab() {
             </section>
           )}
 
-          {!painting && !fixing && <section className="lab-legend lab-panel">
+          {!painting && !fixing && !(simOpen && view === 'material') && <section className="lab-legend lab-panel">
             {view === 'tension' ? (
               <>
                 <p className="lab-eyebrow">Fibre stress vs material strength</p>

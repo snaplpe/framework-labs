@@ -11,17 +11,18 @@ const list = (): { name: string; rows: Row[] }[] => [
     [['L', 'U'], 'Attach it, or undo its fixings'], [[ctrl('D')], 'Copy the part'], [[ctrl('Shift+D')], 'Copy the whole structure'], [['Del'], 'Remove it'], [['Esc'], 'Put back what you are carrying'] ] },
   { name: 'Steps and projects', rows: [[[ctrl('Z')], 'Undo, disasters included'], [[ctrl('Y')], 'Do it again'], [[ctrl('S')], 'Save the project'], [['Z'], 'Freeze, so that nothing falls while you build'], [['P'], 'Paint and finishes']] },
   { name: 'Look round', rows: [[['Drag'], 'On empty space: turn the view'], [['Right drag'], 'Shift the view'], [['Wheel'], 'Closer or further away'], [['Double click'], 'Go up to a part, or see everything'], [['0', '–', '5'], 'Everything, front, side, above, corner, selected part'], [['W', 'A', 'S', 'D'], 'Go along (so do the arrows)'], [['V'], 'Walk around on foot'], [['H'], 'Hide the panels'], [['C'], 'Take a photo'], [['M'], 'Sound on or off']] },
-  { name: 'Disasters', rows: [[['Space'], 'Pause and go on'], [[',', '.'], 'Slower and faster; paused, . goes on by one step']] },
+  { name: 'Disasters', rows: [[['Space'], 'Pause and go on'], [[', <', '. >'], 'Slower and faster; paused, . goes on by one step']] },
   { name: 'Out in the open', rows: [[['Shift', 'drag'], 'Draw in the sand, the snow, the grass or the water']] },
 ];
 const SOUNDS: [string, string, string, string][] = [
   ['Rain', 'alex36917', 'https://freesound.org/people/alex36917/sounds/524605/', 'CC BY'], ['Thunder', 'digifishmusic', 'https://freesound.org/people/digifishmusic/sounds/41739/', 'CC BY'], ['Surf', 'Luftrum', 'https://freesound.org/people/Luftrum/sounds/48412/', 'CC BY'],
-  ['Wind', 'felix.blume', 'https://freesound.org/people/felix.blume/sounds/217506/', 'CC0'], ['Stream', 'gluckose', 'https://freesound.org/people/gluckose/sounds/333987/', 'CC0'], ['Fire', 'ezwa', 'https://soundbible.com/1543-Fireplace.html', 'public domain'], ['Things breaking, footsteps', 'Kenney', 'https://kenney.nl/assets/impact-sounds', 'CC0'],
+  ['Wind', 'felix.blume', 'https://freesound.org/people/felix.blume/sounds/217506/', 'CC0'], ['Stream', 'gluckose', 'https://freesound.org/people/gluckose/sounds/333987/', 'CC0'], ['Fire', 'ezwa', 'https://soundbible.com/1543-Fireplace.html', 'public domain'], ['Birds', 'kvgarlic', 'https://freesound.org/people/kvgarlic/sounds/156826/', 'CC0'], ['Crickets', 'Lisa Redfern', 'https://soundbible.com/2083-Crickets-Chirping-At-Night.html', 'public domain'], ['Engines', 'Falcet', 'https://freesound.org/people/Falcet/sounds/439365/', 'CC0'], ['Things breaking, footsteps', 'Kenney', 'https://kenney.nl/assets/impact-sounds', 'CC0'],
 ];
 
 export default function HelpPanel({ close }: { close(): void }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { const was = document.activeElement as HTMLElement | null; box.current?.focus(); const key = (e: KeyboardEvent) => { if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); e.stopImmediatePropagation(); close(); } }; window.addEventListener('keydown', key, true); return () => { window.removeEventListener('keydown', key, true); was?.focus?.(); }; }, [close]);
+  useEffect(() => { const was = document.activeElement as HTMLElement | null; box.current?.focus(); const key = (e: KeyboardEvent) => { if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); e.stopImmediatePropagation(); close(); } else if (!e.ctrlKey && !e.metaKey) e.stopImmediatePropagation(); };      // (nothing is built or run behind the list)
+    window.addEventListener('keydown', key, true); return () => { window.removeEventListener('keydown', key, true); was?.focus?.(); }; }, [close]);
   return (
     <div className="lab-help-back" onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div ref={box} className="lab-help lab-panel" role="dialog" aria-modal="true" aria-labelledby="lab-help-title" tabIndex={-1}>

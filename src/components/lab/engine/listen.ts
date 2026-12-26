@@ -1,6 +1,6 @@
 // What there is to hear in the scene just now: it goes over what the physics reports and what the place is like, and tells sound.ts.
 import type * as THREE_NS from 'three';
-import { bitOf } from './debris';
+import { bitOf } from './debris.ts';
 import type { HazardRun } from './hazards';
 import type { Part, Sim, SimEvent, Vec3 } from './sim';
 import type { Hit, Sound, Tread, Voice } from './sound';

@@ -178,6 +178,8 @@ export interface Member extends Common {
   sum: number; turn: number; steady: boolean; skipped: number;      // what was on it when it was last worked out; whether it had come to rest under that; steps since
 }
 export type Mode = 'bending' | 'compression' | 'shear' | 'buckling';
+/** How a member is bent: its curvature at every station, towards y and towards z, 1/m; how much of that is for good; and what it carries (N, and as a multiple of its own weight). */
+export interface Bow { z: number[]; y: number[]; pz?: number[]; py?: number[]; on: [number, number] }
 export type Part = Block | Member | Chunk;
 export const isMember = (o: Part): o is Member => 'sec' in o;
 export const isChunk = (o: Part): o is Chunk => 'cells' in o;
@@ -254,6 +256,8 @@ export interface Sim {
   assemble(parts: Part[], reach?: number, founded?: Part[]): void;                     // fix a set of parts just placed to each other wherever they touch, before anything has moved
   detach(obj: Part): number;
   unlink(l: Link): void;                                  // undo this one fixing
+  bowOf(o: Part): Bow | undefined;                        // how it is bent (undefined: it is as good as straight)
+  bow(o: Part, b: Bow): void;                             // bends one that has just been put there, all at once
   linkPoint(l: Link): Vec3;
   restOf(o: Part): { p: Vec3; q: Quat };                   // where it would be if its building did not give under its own weight: that is how it is saved, or it would sink a little more every time it is put back
   groupOf(obj: Part): Part[];                             // it and everything fixed to it, directly or through other parts
@@ -1321,6 +1325,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     }
     if (stopped) for (let k = 0; k <= NS; k++) { if (obj.kz[k] * obj.kvz[k] > 0) obj.kvz[k] *= 0.5; if (obj.ky[k] * obj.kvy[k] > 0) obj.kvy[k] *= 0.5; }       // where it slaps down on something it stops: it does not ring on
   }
+  // A bent member as plain data, and one that has just been put there bent like that: it lies in the sag it had, and what is on it does not have to sink into it all over again.
+  function bowOf(o: Part): Bow | undefined {
+    if (!isMember(o)) return undefined; const some = (f: Float32Array) => f.some((x) => x !== 0), stays = some(o.kpz) || some(o.kpy), l = (f: Float32Array) => Array.from(f, (x) => +x.toPrecision(5)); if (!stays && o.defl < 1e-3) return undefined;
+    return { z: l(o.kz), y: l(o.ky), ...(stays ? { pz: l(o.kpz), py: l(o.kpy) } : {}), on: [Math.round(o.load), +o.rides.toFixed(3)] };
+  }
+  function bow(o: Part, b: Bow) {
+    if (!isMember(o) || b.z.length !== NS + 1 || b.y.length !== NS + 1) return; o.kz.set(b.z); o.ky.set(b.y); [o.load, o.rides] = b.on; if (b.pz?.length === NS + 1 && b.py?.length === NS + 1) { o.kpz.set(b.pz); o.kpy.set(b.py); bend(o, o.kpz, o.kpy); o.set = sagOf(o); o.yielded = o.set > 0.002; } bend(o); o.defl = sagOf(o);
+    if (o.shapes.length === o.feel.length) { if (o.L <= 0.6 || o.defl <= 0.004) return; unlay(o); chain(o, clamp(Math.round(o.L / 0.25), 3, 12)); lay(o); }
+    for (const sh of o.shapes) { const s = sh.seg!, f = (s.x + o.L / 2) / o.L * NS, k = clamp(Math.floor(f), 0, NS - 1), mix = (a: Float32Array) => a[k] + (a[k + 1] - a[k]) * (f - k); s.p = [s.x + mix(o.u), mix(o.v), mix(o.w)]; s.a = mix(o.a); s.b = mix(o.b); const turn = turnAt(s.a, s.b); sh.p = add(s.p, qrot(turn, [0, s.y0, s.z0])); sh.q = qmul(turn, s.q0); } shift(o);
+  }
   // world position of station k on the bent member; (y, z) picks a point of the cross-section
   const memberPoint = (o: Member, k: number, y = 0, z = 0): Vec3 => add(o.wp, qrot(o.wr, add([o.xs[k] + o.u[k], o.v[k], o.w[k]], y || z ? qrot(turnAt(o.a[k], o.b[k]), [0, y, z]) : [0, 0, 0])));
   // stress in one fibre of the cross-section at station k (tension positive), Pa
@@ -2273,7 +2287,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     panesOf: (o) => (isMember(o) ? [] : Array.from(frames.get(o)?.panes.values() ?? [])),
     jointsOf: (o) => { if (isMember(o)) return []; const fr = frames.get(o), K = isChunk(o) ? o.from.kit : o.kit, cells = isChunk(o) ? o.cells : K?.cells; if (!fr || !K || !cells) return []; const name = (i: number) => { const z = K.zones[cells[fr.node.indexOf(i)].piece!]; return K.spec.pieces[z.piece].n; }; return fr.js.map((j) => ({ a: name(j.a), b: name(j.b), use: j.util, T: j.T })); },
     world, objects, links, events, held: null, time: 0, contacts, frozen: false, soft: false, setFrozen: own(setFrozen), get hazard() { return storm; }, set hazard(h) { finish(); storm = h; if (h) { began = sim.time; faults.length = 0; noted.clear(); for (const l of links) l.peak = 0; for (const o of objects) o.peak = 0; } }, faults, ground, shatter: own(shatter), glazed: (o) => (isMember(o) || isChunk(o) ? glassIn(o) >= 0 : !!o.breaks || glassIn(o) >= 0), burn: own(burn), link: own(link), setDeck: own(setDeck), moveDeck: (p, q) => { if (deck) deck.to = { p, q }; }, freeDeck: own(freeDeck), beach: own(beach), deckAt, jolt: (v) => { jolted = v; }, unmoor: own(unmoor), board: own(board), moveGround, settleGround, groundAt: () => gp, setLand, landAt: (x, z) => (landAt ? landAt(x, z) : 0),
-    addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), unlink: own(unlink), linkPoint, restOf: unsagged, groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; }, coarse: false, get pace() { return DT; },
+    addBlock: own(addBlock), addMember: own(addMember), addChunk: own(addChunk), remove: own(remove), attach: own(attach), assemble: own(assemble), detach: own(detach), unlink: own(unlink), linkPoint, restOf: unsagged, bowOf, bow: own(bow), groupOf, clear: own(clear), raycast, stands: standsAt, partOf: (c) => owner.get(c.handle) ?? null, ofCar: (car) => garage.get(car) ?? null, worldHalfHeight, restHeight, grab: own(grab), moveHeld: own(moveHeld), release: own(release), rotateHeld: own(rotateHeld), memberPoint, fibreStress, step, slice, finish, get midway() { return !!job; }, coarse: false, get pace() { return DT; },
     free() { world.free(); },
   };
   return sim;

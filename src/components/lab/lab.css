@@ -218,7 +218,8 @@
 .lab-simulate svg { width: 14px; height: 14px; flex: none; }
 .lab-simulate:hover { filter: brightness(1.08); }
 .lab-simulate[aria-pressed='true'] { box-shadow: 0 0 0 3px var(--soft); }
-.lab-sim { padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; }
+.lab-sim { padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.lab-sim-body { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; margin: -4px -4px 0; padding: 4px 4px 0; }      /* (what does not fit is scrolled, and the button under it stays) */
 .lab-sim h2 { font-weight: 700; font-size: 16px; line-height: 1.2; letter-spacing: -0.01em; color: var(--ink); margin: -2px 0 0; }
 .lab-sim-kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .lab-sim-kinds [data-wide] { grid-column: span 2; }

@@ -4,32 +4,33 @@ import { coatsKey, type Coats } from './coat.ts';
 import type { Link, Part, Sim } from './sim.ts';
 import { putBack, save, tieBack, type Saved, type SavedPart } from './state.ts';
 
-/** The scene at one moment. parts, links: what its parts and fixings are called; ids: which of them had which id at that moment; bent: which of the parts had been bent for good; era: between which two disasters it was; pick: the selected part. */
-export interface Shot { state: Saved; ids: { parts: Map<number, number>; links: Map<number, number> }; parts: number[]; links: number[]; bent: boolean[]; era: number; pick: number }
+/** The scene at one moment. parts, links: what its parts and fixings are called; ids: which of them had which id at that moment; era: between which two disasters it was; pick: the selected part. */
+export interface Shot { state: Saved; ids: { parts: Map<number, number>; links: Map<number, number> }; parts: number[]; links: number[]; era: number; pick: number }
 export interface Steps { undo: string | null; redo: string | null; n: number }      // n goes up with every step, either way
 interface Deps { sim: Sim; whole(s: Saved): Part[]; repaint(o: Part, coats?: Coats): void; picked(): Part | null; pick(o: Part | null): void; changed(): void }      // whole: put all of it back from scratch
 export type History = ReturnType<typeof createHistory>;
 
 const MOST = 120, HEAVY = 110000;                            // so many steps at most, and so many parts and fixings in all of them together
-const bentOf = (o: Part) => 'sec' in o && (o.kpz.some((x) => x !== 0) || o.kpy.some((x) => x !== 0));
+const off = (a: number[] | undefined, b: number[] | undefined) => { let d = 0; for (let k = 0; k < (a ?? b ?? []).length; k++) d = Math.max(d, Math.abs((a?.[k] ?? 0) - (b?.[k] ?? 0))); return d; };
 
 export function createHistory(d: Deps) {
   const { sim } = d; let past: { name: string; shot: Shot; key?: string; at: number; turn?: boolean }[] = [], future: { name: string; shot: Shot; before: Shot; turn?: boolean }[] = [], spot: Shot | null = null, era = 1, eras = 1, count = 0;      // (a step that was undone: how it was after it, and before it; spot: the moment the scene was last taken to, until something is done to it)
   // A part that is put back is a new one to the lab. Here it goes on under the name of the one it stands for.
   const partName = new Map<number, number>(), linkName = new Map<number, number>(), nameOf = (id: number) => partName.get(id) ?? id, tieOf = (id: number) => linkName.get(id) ?? id;
   function take(): Shot {
-    const { state, ids } = save(sim), o = d.picked(); return { state, ids, parts: sim.objects.map((p) => nameOf(p.id)), links: sim.links.map((l) => tieOf(l.id)), bent: sim.objects.map(bentOf), era, pick: o ? sim.objects.indexOf(o) : -1 };
+    const { state, ids } = save(sim), o = d.picked(); return { state, ids, parts: sim.objects.map((p) => nameOf(p.id)), links: sim.links.map((l) => tieOf(l.id)), era, pick: o ? sim.objects.indexOf(o) : -1 };
   }
   // is this still the part that was saved, where it was and as it was? (Things settle by a hair; that is no difference.)
-  function same(p: SavedPart, o: Part, bent: boolean): boolean {
+  function same(p: SavedPart, o: Part): boolean {
     if (o.held || o.kind !== p.kind) return false; const { p: w, q: r } = sim.restOf(o); if (Math.abs(w[0] - p.pos[0]) + Math.abs(w[1] - p.pos[1]) + Math.abs(w[2] - p.pos[2]) > 6e-3 || 1 - Math.abs(r.x * p.quat.x + r.y * p.quat.y + r.z * p.quat.z + r.w * p.quat.w) > 6e-6) return false;
-    if (o.k.s !== p.k.s || o.k.e !== p.k.e || !!o.fire || bentOf(o) !== bent || o.tough !== p.tough || o.guard !== p.guard || o.fits !== p.fits) return false;
+    if (o.k.s !== p.k.s || o.k.e !== p.k.e || !!o.fire || o.tough !== p.tough || o.guard !== p.guard || o.fits !== p.fits) return false;
+    if ('sec' in o) { const a = p.bend, b = sim.bowOf(o), l = o.L * o.L / 10; if ((a || b) && (Math.max(off(a?.z, b?.z), off(a?.y, b?.y)) * l > 2e-3 || Math.max(off(a?.pz, b?.pz), off(a?.py, b?.py)) * l > 3e-4)) return false; }      // (bent another way than it was)
     if ('sec' in o) return !p.piece && o.L === p.L && o.ends === p.ends && o.scale[0] === p.scale[0] && o.scale[1] === p.scale[1]; if ('cells' in o) return p.piece?.cells === o.cells;
     return !p.piece && !!o.broken === !!p.broken && o.scale.every((x, i) => x === p.scale[i]);
   }
   /** Only what is different is touched. null: too much is. */
   function patch(shot: Shot): Part[] | null {
-    const s = shot.state, live = new Map(sim.objects.map((o) => [nameOf(o.id), o])), keep = s.parts.map((p, i) => { const o = live.get(shot.parts[i]); return o && same(p, o, shot.bent[i]) ? o : null; }), kept = new Set(keep.filter((o): o is Part => !!o));
+    const s = shot.state, live = new Map(sim.objects.map((o) => [nameOf(o.id), o])), keep = s.parts.map((p, i) => { const o = live.get(shot.parts[i]); return o && same(p, o) ? o : null; }), kept = new Set(keep.filter((o): o is Part => !!o));
     if (kept.size < 0.35 * s.parts.length) return null; for (const o of [...sim.objects]) if (!kept.has(o)) sim.remove(o);
     const ties = new Map(sim.links.map((l) => [tieOf(l.id), l])), hold = s.links.map((l, i) => { const k = ties.get(shot.links[i]); return k && k.a === keep[l.a] && (l.b < 0 ? !k.b : k.b === keep[l.b]) && k.Tcap === l.T && k.Vcap === l.V && k.fits === l.fits ? k : null; }), stay = new Set<Link | null>(hold);
     for (const l of [...sim.links]) if (!stay.has(l)) sim.unlink(l);

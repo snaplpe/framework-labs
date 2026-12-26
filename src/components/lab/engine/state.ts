@@ -3,12 +3,12 @@
 import { isSolidKind, type MemberKind, type PartKind, type SolidKind } from './parts.ts';
 import { qrot, type Quat, type Vec3 } from './math.ts';
 import type { Coats } from './coat.ts';
-import type { Break, Fit, Link, Part, Sim, Whole } from './sim.ts';
+import type { Bow, Break, Fit, Link, Part, Sim, Whole } from './sim.ts';
 import type { Bond, Cell } from './fracture.ts';
 
 export interface SavedPart {
   kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; lot?: number; coats?: Coats; ck?: string; broken?: boolean;
-  piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null]; tough?: number; guard?: number; fits?: Fit[];
+  piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null]; tough?: number; guard?: number; fits?: Fit[]; bend?: Bow;
 }
 export interface SavedLink { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number; fits?: Fit[]; firm?: number }      // b: -1 for the ground
 export interface Saved { parts: SavedPart[]; links: SavedLink[] }
@@ -17,7 +17,7 @@ const isMember = (o: Part): o is Extract<Part, { sec: unknown }> => 'sec' in o, 
 
 const partOf = (sim: Sim, o: Part): SavedPart => {
   const { p, q } = sim.restOf(o), base = { kind: o.kind as string, pos: [p[0], p[1], p[2]] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot, coats: o.coats, ck: o.ck, tough: o.tough, guard: o.guard, fits: o.fits };
-  return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken };
+  return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends, bend: sim.bowOf(o) } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken };
 };
 /** One part by itself, as it is now. */
 export const saveOne = (sim: Sim, o: Part): SavedPart => partOf(sim, o);
@@ -37,7 +37,7 @@ export function putBack(sim: Sim, p: SavedPart): Part {
   const o = ((): Part => {
     if (p.piece) { const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat); c.k = { ...p.k }; return c; }
     if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b; }
-    const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; if (p.ends) m.ends = p.ends; return m;
+    const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; if (p.ends) m.ends = p.ends; if (p.bend) sim.bow(m, p.bend); return m;
   })();
   o.lot = p.lot; o.coats = p.coats; o.ck = p.ck; if (p.tough) o.tough = p.tough; if (p.guard) o.guard = p.guard; if (p.fits) o.fits = p.fits; return o;
 }
