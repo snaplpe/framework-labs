@@ -216,7 +216,8 @@
 .lab-simulate[aria-pressed='true'] { box-shadow: 0 0 0 3px var(--soft); }
 .lab-sim { padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; }
 .lab-sim h2 { font-weight: 700; font-size: 16px; line-height: 1.2; letter-spacing: -0.01em; color: var(--ink); margin: -2px 0 0; }
-.lab-sim-kinds { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.lab-sim-kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.lab-sim-kinds [data-wide] { grid-column: span 2; }
 .lab-sim-kinds button { display: flex; flex-direction: column; align-items: center; gap: 5px; border: 1px solid var(--line); background: transparent; border-radius: 9px; padding: 8px 1px 7px; font-weight: 600; font-size: 10.5px; line-height: 1.05; text-align: center; color: var(--quiet); cursor: pointer; }
 .lab-sim-kinds svg { width: 20px; height: 20px; }
 .lab-sim-kinds button:hover { color: var(--ink); border-color: var(--blue); }

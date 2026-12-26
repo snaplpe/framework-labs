@@ -45,6 +45,7 @@ import { createRig } from './rig';
 import { createHazard, HAZARDS, type HazardKind, type HazardRun } from './hazards';
 import { createEffects } from './effects';
 import { load as loadScene, save as saveScene, type Saved } from './state';
+import { createCraneView } from './crane';
 import { createHardware, createMarks } from './hardware';
 import { createDoctor, type FixState, type Launch } from './doctor';
 
@@ -322,6 +323,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); solidGeo.set(key, g); return g;
   }
   function solidLook(kind: SolidKind, dims: Vec3, ghost: boolean, broken = false, worn?: Coats, ck = ''): { geo: THREE.BufferGeometry; mats: THREE.Material[]; kit?: KitGeo } {
+    if (kind === 'raft') { const r = lifter.raft(dims); if (r) return { geo: r.geo, mats: kits.materials(r.mats, ghost) }; }      // (what a crane has let go of)
     if (PIECES[kind] || LOOKS[kind]) { const g = kits.geometry(kind, dims, undefined, worn, ck); if (g) return { geo: g.geo, mats: kits.materials(g.mats, ghost), kit: g }; if (PIECES[kind]) return { geo: standIn(kind, dims), mats: [plainKit(ghost)] }; }      // (until its model is here a plain load is drawn as its box)
     const K = SOLIDS[kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number };
     const names = K.shape === 'cyl' ? [sk.side ?? sk.top, sk.top, sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top];
@@ -754,7 +756,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); if (v.rig) kits.quit(v.rig); views.delete(id);
   }
   // a model has come in, or a better version of it: what was drawn without it is drawn again
-  function arrived(name: string) { views.forEach((v, id) => { if (v.home && isChunk(v.o) && v.o.from.kind === name) lose(v, id); }); }
+  function arrived(name: string) { if (name.startsWith('crane_')) views.forEach((v, id) => { if (v.o.kind === 'raft') lose(v, id); }); views.forEach((v, id) => { if (v.home && isChunk(v.o) && v.o.from.kind === name) lose(v, id); }); }
   let viewMode: ViewMode = 'material', pinsOn = true;
   // The brush. What it is over is found on the picture itself, not on the simpler bodies of the physics: between two slats of a bench it is over whatever shows there.
   let brush: { coats: Partial<Record<Stuff, Coat | null>>; reach: Reach } | null = null, over: { o: Part; s: Surface } | null = null, press: { x: number; y: number } | null = null, looked = 0;
@@ -1041,9 +1043,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const hueOf = (m: unknown): 0 | 1 | 2 => { const k = matKey.get(m) ?? ''; return /brick|clay/.test(k) && !/clt/.test(k) ? 1 : /conc|rc|precast|stone|granite|gyps|stud|fibre|plaster/.test(k) ? 0 : 2; };
   const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05,
     open: () => !!stage?.on, eye: () => { if (!stage?.on) return { scale: 1, lab: 1, dark: 0 }; const e = stage.exposure; return { scale: Math.min(1, 1.6 / e), lab: 0.8 / e, dark: Math.min(1, Math.max(0, Math.log2(e / 2.6) / 3.2)) }; }, lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
+  // a disaster that is over, or is broken off, takes away what it brought along
+  function dismiss() { if (!hazard) return; if (sim.hazard) { hazard.stop(); sim.hazard = null; } hazard.leave?.(); hazard = null; }
   function starter() {
-    if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
-    hazard = null; picked = false;
+    dismiss(); picked = false;
     sim.clear(); debris.clear(); effects.clear();
     sim.addBlock([-1.25, 0.25, 0.5]); sim.addBlock([1.25, 0.25, 0.5]);
     selected = sim.addMember('plank', [0, 0.53, 0.5]);
@@ -1101,7 +1104,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   async function putDown(list: Placed[], old: () => Part[], clear: boolean): Promise<'up' | 'full' | 'off'> {
     if (!roomFor(list, old(), clear).spot) return 'full'; await sendFor(list); if (!alive || sim.hazard) return 'off';            // (off: a disaster was started before it was here)
     const was = old(), { plan, spot } = roomFor(list, was, clear); if (!spot) return 'full';                          // (somebody may have put something there in the meantime)
-    if (clear) { doctor.forget(); sim.clear(); debris.clear(); effects.clear(); saved = null; hazard = null; drawn = null; } else if (was.length) wipe(was);
+    if (clear) { doctor.forget(); dismiss(); sim.clear(); debris.clear(); effects.clear(); saved = null; drawn = null; } else if (was.length) wipe(was);
     const parts = build(setDown(list, plan, spot, -PLATFORM.thick)); shaken = 3; measure(); selected = hovered = null; if (sim.frozen) sim.setFrozen(true); raise(parts); glideTo(parts); return 'up';
   }
   // The light models of everything the architect uses (2 MB), as soon as anybody looks at the panel.
@@ -1334,9 +1337,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     rig.walk(false); rig.reset(); controls.target.copy(v.at); camera.position.copy(v.at).addScaledVector(v.from, v.d); rig.update(0);
   }
   // where to stand, on that side and that high up, to have all of them in the free part of the window (top: how much sky there is over them, from 1 for none to -1)
-  function fitted(near: Part[], turn: number, rise: number, fill: number, top = fill < 1 ? 0.16 : 0.9): { at: THREE.Vector3; from: THREE.Vector3; d: number } | null {
-    const W = canvas.clientWidth, H = canvas.clientHeight; if (W < 50 || H < 50 || !near.length) return null; const side = W > 600 ? 316 : 0, foot = W > 600 ? 104 : 0;
-    const pts: THREE.Vector3[] = []; for (const o of near) for (let c = 0; c < 8; c++) pts.push(new THREE.Vector3((c & 1 ? 1 : -1) * o.half[0] + o.off[0], (c & 2 ? 1 : -1) * o.half[1] + o.off[1], (c & 4 ? 1 : -1) * o.half[2] + o.off[2]).applyQuaternion(qa.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w)).add(vb.set(o.wp[0], o.wp[1], o.wp[2])));
+  function fitted(near: Part[], turn: number, rise: number, fill: number, top = fill < 1 ? 0.16 : 0.9, more: Vec3[] = []): { at: THREE.Vector3; from: THREE.Vector3; d: number } | null {
+    const W = canvas.clientWidth, H = canvas.clientHeight; if (W < 50 || H < 50 || !(near.length + more.length)) return null; const side = W > 600 ? 316 : 0, foot = W > 600 ? 104 : 0;
+    const pts: THREE.Vector3[] = more.map((p) => new THREE.Vector3(...p)); for (const o of near) for (let c = 0; c < 8; c++) pts.push(new THREE.Vector3((c & 1 ? 1 : -1) * o.half[0] + o.off[0], (c & 2 ? 1 : -1) * o.half[1] + o.off[1], (c & 4 ? 1 : -1) * o.half[2] + o.off[2]).applyQuaternion(qa.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w)).add(vb.set(o.wp[0], o.wp[1], o.wp[2])));
     const a = turn * Math.PI / 180, e = rise * Math.PI / 180, from = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), right = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), up = new THREE.Vector3().crossVectors(from, right), at = new THREE.Vector3(-7, 1, 0), k = Math.tan(camera.fov * Math.PI / 360); let d = 24;
     let x0 = -0.95, x1 = 0.97 - 2 * side / W, y0 = -0.97 + 2 * foot / H, y1 = 0.9; if (fill < 1) { const m = (x0 + x1) / 2, w = (x1 - x0) / 2 * fill; x0 = m - w; x1 = m + w; y0 += 0.14; } y1 = top; for (let i = 0; i < 24; i++) {
       let l = 9, r = -9, b = 9, t = -9; for (const p of pts) { va.copy(p).sub(at); const z = d - va.dot(from), x = va.dot(right) / (z * k * camera.aspect), y = va.dot(up) / (z * k); l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y); }
@@ -1350,6 +1353,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const t = controls.target, c = camera.position, turn = Math.atan2(c.x - t.x, c.z - t.z) * 180 / Math.PI, v = fitted(parts, turn, stage!.on ? 9 : 13, 0.96, stage!.on ? 0.62 : 0.86); if (!v) return; if (rig.walking) rig.walk(false);
     glide = { p0: c.clone(), p1: v.at.clone().addScaledVector(v.from, v.d), t0: t.clone(), t1: v.at.clone(), k: 0 };
   }
+  // While a crane is at work the camera goes along with it: what hangs on the hook and the place it will come down on stay in the picture. It stops the moment anybody takes hold of it.
+  let chase: { turn: number; rise: number; v: THREE.Vector3; w: THREE.Vector3 } | null = null;
+  function follow() { const c = hazard?.crane; if (!c) return; if (rig.walking) rig.walk(false); glide = null; measure(); const t = controls.target, p = camera.position; chase = { turn: Math.atan2(p.x - t.x, p.z - t.z) * 180 / Math.PI, rise: 9, v: new THREE.Vector3(), w: new THREE.Vector3() }; }
+  function chasing(dt: number) {
+    if (!chase || !dt) return; const c = hazard?.crane; if (!c || !sim.hazard || glide || steering || rig.active || rig.walking || sim.held) { chase = null; return; }
+    const s = fitted([], chase.turn, chase.rise, 1, 0.9, c.sees); if (!s) return; const h = Math.min(dt, 0.05); if (calmly()) { camera.position.copy(s.at).addScaledVector(s.from, s.d); controls.target.copy(s.at); chase = null; return; }
+    // (a spring that does not overshoot)
+    const pull = (x: THREE.Vector3, u: THREE.Vector3, to: THREE.Vector3, w0: number) => { u.addScaledVector(vb.copy(to).sub(x), w0 * w0 * h).multiplyScalar(1 / (1 + 2 * w0 * h)); x.addScaledVector(u, h); };
+    pull(camera.position, chase.v, va.copy(s.at).addScaledVector(s.from, s.d), 2.1); pull(controls.target, chase.w, s.at, 2.6);
+  }
   function gliding(dt: number) {
     if (!glide) return; if (steering || rig.active || rig.walking || sim.held) { glide = null; return; } glide.k = Math.min(1, glide.k + dt / 1.5); const k = glide.k, e = k * k * k * (k * (6 * k - 15) + 10);
     camera.position.lerpVectors(glide.p0, glide.p1, e); controls.target.lerpVectors(glide.t0, glide.t1, e); if (k >= 1) glide = null;
@@ -1361,9 +1374,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // How high what stands here reaches, in steps of a storey and a half: shadows are read from further up then, and one can go further back to see all of it.
   const cover = { top: 16, near: 1 }; let tall = 0;
   function measure() {
-    let h = 0; for (const o of sim.objects) if (!isChunk(o) && !o.held && o.wp[1] > 9 && (o.links.length || o.cl.anchored)) h = Math.max(h, sim.worldHalfHeight(o) + o.wp[1] - (stage!.on ? lieOf(o.wp[0], o.wp[2]) : 0)); h = h > 11 ? Math.min(66, Math.ceil(h / 6) * 6) : 0;
-    if (h !== tall) { tall = h; stage!.tall = h; shaken = 3; } if (!rig.walking) controls.maxDistance = Math.max(stage!.kind?.view ? 110 : 40, tall * 2.7);
-    if (stage!.on) return; const c = sun.shadow.camera, over = Math.max(0, tall - 9), top = cover.top + over * 0.58, near = cover.near - over; if (c.top !== top || c.near !== near) { c.top = top; c.near = near; c.updateProjectionMatrix(); shaken = 3; }
+    const lifts = hazard?.crane ?? null; let h = 0; for (const o of sim.objects) if (!isChunk(o) && !o.held && o.wp[1] > 9 && (o.links.length || o.cl.anchored)) h = Math.max(h, sim.worldHalfHeight(o) + o.wp[1] - (stage!.on ? lieOf(o.wp[0], o.wp[2]) : 0)); h = h > 11 ? Math.min(66, Math.ceil(h / 6) * 6) : 0;
+    if (h !== tall) { tall = h; stage!.tall = h; shaken = 3; } if (!rig.walking) controls.maxDistance = Math.max(stage!.kind?.view ? 110 : 40, tall * 2.7, lifts ? 150 : 0);
+    stage!.wide = lifts ? Math.max(...lifts.all.map((p) => Math.hypot(p[0], p[2]))) + 3 : 0; if (stage!.on) return; const c = sun.shadow.camera, over = Math.max(0, tall - 9), k = { left: -24, right: 18, top: cover.top + over * 0.58, bottom: -13, near: cover.near - over, far: 54 };
+    // (a crane stands further off and reaches higher than anything on the slab: its shadow is wanted too)
+    if (lifts) { const z = new THREE.Vector3().copy(sun.position).sub(sun.target.position).normalize(), x = new THREE.Vector3(0, 1, 0).cross(z).normalize(), y = new THREE.Vector3().copy(z).cross(x); for (const p of lifts.all) { va.set(p[0], p[1], p[2]).sub(sun.position); const X = va.dot(x), Y = va.dot(y), Z = -va.dot(z); k.left = Math.min(k.left, X - 1.5); k.right = Math.max(k.right, X + 1.5); k.bottom = Math.min(k.bottom, Y - 1.5); k.top = Math.max(k.top, Y + 1.5); k.near = Math.min(k.near, Z - 4); k.far = Math.max(k.far, Z + p[1] / Math.max(0.2, z.y) + 4); } }
+    if (Object.entries(k).some(([q, x]) => Math.abs((c as unknown as Record<string, number>)[q] - x) > 0.01)) { Object.assign(c, k); c.updateProjectionMatrix(); shaken = 3; }
   }
   let marked = 1; const lamps = createLamps(THREE, scene, kits, () => quality === 'max');
   let dusk: { on: boolean; ok: boolean } | null = null;      // with the lamps on everything takes other shaders than without: those are made first
@@ -1390,8 +1406,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // The scene as it stood when a simulation was started, so that Reset can put it back.
   let saved: Saved | null = null;
   function restore(s: Saved): Part[] {
-    doctor.settle(); if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; }
-    hazard = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false; shaken = 3; return loadScene(sim, s);
+    doctor.settle(); dismiss(); sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false; shaken = 3; return loadScene(sim, s);
   }
   function stopSimulation() { if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} stopped. ${summary()}`, 'ok'); } }
   function simulate(kind: HazardKind, level: number, heading = 0) {
@@ -1405,13 +1420,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       for (const o of sim.objects) { if (done.has(o)) continue; const grp = sim.groupOf(o); grp.forEach((p) => done.add(p)); if (grp.length > best.length) best = grp; }
       if (best.length > 1) { at = [0, 0, 0]; for (const p of best) { const t = p.body.translation(); at[0] += t.x / best.length; at[2] += t.z / best.length; } }
     }
+    if (kind === 'crane') { if (!sim.objects.length) { opts.onToast('There is nothing here to pick up yet.', 'warn'); return; } const c = camera.position, t = controls.target; heading = Math.round(Math.atan2(t.z - c.z, t.x - c.x) * 180 / Math.PI); }      // (it stands on the far side, somewhat out of the way)
     launch({ kind, level, heading, at, seed: Math.floor(Math.random() * 1e9), title: `${HAZARDS[kind].reveal ?? HAZARDS[kind].label} · ${HAZARDS[kind].levels[level].name}` });
   }
   function launch(l: Launch) {
-    if (sim.hazard && hazard) { hazard.stop(); sim.hazard = null; } if (sim.frozen) sim.setFrozen(false);
+    dismiss(); if (sim.frozen) sim.setFrozen(false);
     damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; const now = saveScene(sim); saved = now.state; doctor.begin(l, now.state, now.ids);
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, still: stage!.place ? rest : undefined });
-    sim.hazard = hazard; effects.begin(l.at ?? [0, 0, 0]);
+    sim.hazard = hazard; effects.begin(l.at ?? [0, 0, 0]); chase = null; follow();
   }
   // ---------- Auto fix ----------
   const calmly = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1420,7 +1436,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const c = camera.position, t = controls.target, a = va.set(p[0] - from[0], 0, p[2] - from[2]); if (a.length() < 0.8) a.set(c.x - t.x, 0, c.z - t.z); a.normalize(); const b = vb.set(c.x - t.x, 0, c.z - t.z).normalize(); if (a.dot(b) > 0.2) a.lerp(b, 0.5).normalize(); const far = 6.2, up = p[1] > 2.4 ? 3.4 : 2.1;
     const to = new THREE.Vector3(p[0] + a.x * far, Math.max(p[1] + up, 1.3), p[2] + a.z * far); if (rig.walking) rig.walk(false); if (calmly()) { camera.position.copy(to); t.set(p[0], p[1], p[2]); return; } glide = { p0: c.clone(), p1: to, t0: t.clone(), t1: new THREE.Vector3(p[0], p[1], p[2]), k: 0 };
   }
-  const marks = createMarks(THREE, scene), hardware = createHardware(THREE, scene, kits, (l) => warmer.warm(l, {}));
+  const marks = createMarks(THREE, scene), hardware = createHardware(THREE, scene, kits, (l) => warmer.warm(l, {})), lifter = createCraneView(THREE, scene, kits, (l) => warmer.warm(l, {}));
   const doctor = createDoctor({ sim, marks, pins: opts.pins, place: (el, p, lift) => place(el, p, lift), restore, launch, keep: () => { saved = null; }, look: (parts) => glideTo(parts), goTo, changed: () => { tick = 0; shaken = 3; }, still: calmly });
   // where the pointer is, for grass that parts and sand that takes a line
   const hand = { at: new THREE.Vector2(), on: false, down: false, busy: () => dragging || (!controls.enabled && !onGround) };
@@ -1463,7 +1479,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (news) handleEvents();
     if (rising && rising.hold > 0) rising.hold -= fx; else if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
     if (news) { syncViews(); updateArrows(); updateStuds(); } if (slow) glideViews(1 / spread);
-    if (hardware.update(sim.objects, sim.links, (o) => views.get(o.id)?.now ?? undefined, viewMode === 'material' ? null : (l) => (viewMode === 'util' ? ramp(l.util) : ZERO), camera.position) && sim.hazard) shaken = 2; marks.update(Math.min(0.05, fx || 1 / 60), marked, canvas.height); doctor.update(sim.hazard ? 2 : 9);
+    if (hardware.update(sim.objects, sim.links, (o) => views.get(o.id)?.now ?? undefined, viewMode === 'material' ? null : (l) => (viewMode === 'util' ? ramp(l.util) : ZERO), camera.position) && sim.hazard) shaken = 2; if (lifter.update(hazard?.crane ?? null, lieOf)) shaken = 2; marks.update(Math.min(0.05, fx || 1 / 60), marked, canvas.height); doctor.update(sim.hazard ? 2 : 9);
     const h = sim.held && sim.held.ghost ? sim.held : null;
     const f = h || (hovered && sim.objects.includes(hovered) ? hovered : selected && sim.objects.includes(selected) ? selected : null);
     frameBox.visible = !!f && !(h && !landing);
@@ -1476,7 +1492,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
     if (!manual && !steering && !rig.active && !rig.moving) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
-    gliding(fx); rig.update(fx);
+    gliding(fx); chasing(fx); rig.update(fx);
     const weak = rising || doctor.busy ? [] : weakest(), tens = rising || doctor.busy ? [] : tensest(); if (news || !slow) updatePins(weak, tens);
     if (tick % 30 === 0) measure(); if (tick++ % 6 === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
@@ -1518,7 +1534,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (saved) { const was = saved; doctor.close(); doctor.returned(restore(was)); opts.onToast('Back to how it was before the simulation.', 'ok'); } else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
     restart: () => { saved = null; doctor.forget(); starter(); opts.onToast('Project restarted.', 'ok'); },
-    clear: () => { doctor.forget(); if (hazard && sim.hazard) { hazard.stop(); sim.hazard = null; } saved = null; hazard = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; },
+    clear: () => { doctor.forget(); dismiss(); saved = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; },
     autofix: { open: () => doctor.open(), mend: (id) => doctor.fix(id), undo: (id) => doctor.undo(id), point: (id, go) => doctor.point(id, go), again: () => doctor.again(), close: () => doctor.close() },
     dispose() {
       alive = false; cancelAnimationFrame(raf);
@@ -1530,7 +1546,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
       THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
-      warmer.dispose(); twins.dispose(); hardware.drop(); delete (window as unknown as { __lab?: unknown }).__lab;
+      warmer.dispose(); twins.dispose(); hardware.drop(); lifter.drop(); delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
 }

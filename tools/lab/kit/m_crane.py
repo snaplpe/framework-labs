@@ -1,6 +1,6 @@
 """The crawler crane that picks buildings up: undercarriage, superstructure, lattice boom in lengths, hook block, and the rig that goes under what is lifted. Only their looks; how it moves is worked
 out in engine/lift.ts and drawn in engine/crane.ts. Places are in metres. What turns, turns about the origin of its model:
-  crane_track, crane_base, crane_mat    on the ground, their middle over the origin, x the way the tracks run
+  crane_track, crane_base, crane_mat    (crane_shoe: one plate of the track) on the ground, their middle over the origin, x the way the tracks run
   crane_upper                           on the slewing ring, x towards the boom; the boom's foot pin at (2.35, 1.12)
   crane_foot, crane_bay, crane_tip      along +x from the end nearer the foot, y the upper side of the boom
   crane_hook                            its bowls at the origin, y up
@@ -32,19 +32,7 @@ def crane_mat(K):
 
 @kit('crane_track', **at(9.20, 1.78, 1.30))
 def crane_track(K):
-    a, r, cy, n = 3.74, 0.70, 0.85, 44; per = 4 * a + TAU * r; p = K.p('track', 'steel', 24000)
-    def on(s):                                                                      # a place along the chain, the way it runs there and which way is out
-        s %= per
-        if s < 2 * a: return (-a + s, cy + r), (1, 0), (0, 1)
-        s -= 2 * a
-        if s < math.pi * r: t = s / r; return (a + r * math.sin(t), cy + r * math.cos(t)), (math.cos(t), -math.sin(t)), (math.sin(t), math.cos(t))
-        s -= math.pi * r
-        if s < 2 * a: return (a - s, cy - r), (-1, 0), (0, -1)
-        s -= 2 * a; t = s / r; return (-a - r * math.sin(t), cy - r * math.cos(t)), (-math.cos(t), math.sin(t)), (-math.sin(t), -math.cos(t))
-    shoe = [box((0.418, 0.062, 1.24), 0.012, q(2, 0), along=2).move(0, 0.045, 0)] + [box((0.052, 0.05, 1.20), 0.012, q(2, 0), along=2).move(x, 0.092, 0) for x in q((-0.125, 0.125), (0,))]
-    if L.Q: shoe += [box((0.17, 0.15, 0.10), 0.02, 2).move(0, -0.055, z) for z in (-0.235, 0.235)] + [cyl(0.032, 1.05, n=12, along='z', bevel=0.004).move(0.209, 0.004, 0)] + [box((0.09, 0.062, 0.16), 0.012, 1).move(0.209, 0.02, z) for z in (-0.42, 0, 0.42)]
-    shoe = merge(*shoe)
-    for i in range(n): (x, y), t, o = on((i + 0.5) * per / n); p.add(shoe.mat(basis((t[0], t[1], 0), (o[0], o[1], 0), (0, 0, 1 if t[0] * o[1] - t[1] * o[0] > 0 else -1))).move(x, y, 0), T)
+    a, r, cy = 3.74, 0.70, 0.85; p = K.p('track', 'steel', 24000)      # (its plates go round it separately: crane_shoe)
     # the side frame between the wheels, its drive and its rollers
     side = [(-3.15, 0.50), (3.15, 0.50), (3.42, 0.72), (3.30, 1.12), (2.60, 1.34), (-2.60, 1.34), (-3.30, 1.12), (-3.42, 0.72)]; p.add(plate(poly_round(side, 0.08, q(4, 1)), 0.60, bevel=0.012, axis='z'), Y)
     for s in (-1, 1): p.add(plate(poly_round([(x * 0.86, 0.93 + (y - 0.93) * 0.62) for x, y in side], 0.06, q(4, 1)), 0.03, bevel=0.006, axis='z').move(0, 0, s * 0.312), Y)
@@ -56,6 +44,13 @@ def crane_track(K):
     if L.Q:                                                                         # steps up the outside, a grab rail, grease points
         for x in (-0.9, 0.9): p.add(box((0.55, 0.04, 0.24), 0.006, 1).move(x, 0.78, 0.44), S); p.add(box((0.55, 0.05, 0.012), 0.003, 1).move(x, 0.80, 0.555), S)
         p.add(tube(smooth([(-1.4, 1.33, 0.20), (-1.4, 1.62, 0.20), (1.4, 1.62, 0.20), (1.4, 1.33, 0.20)], 0.08, 5), 0.018, 10), Y)
+
+@kit('crane_shoe', **at(0.46, 0.34, 1.26))
+def crane_shoe(K):
+    # one plate of the track, on the line the chain runs along: x the way it runs, y out. How they go round is worked out where they are drawn (engine/crane.ts)
+    p = K.p('shoe', 'steel', 120); g = [box((0.418, 0.062, 1.24), 0.012, q(2, 0), along=2).move(0, 0.045, 0)] + [box((0.052, 0.05, 1.20), 0.012, q(2, 0), along=2).move(x, 0.092, 0) for x in q((-0.125, 0.125), (0,))]
+    if L.Q: g += [box((0.17, 0.15, 0.10), 0.02, 2).move(0, -0.055, z) for z in (-0.235, 0.235)] + [cyl(0.032, 1.05, n=12, along='z', bevel=0.004).move(0.209, 0.004, 0)] + [box((0.09, 0.062, 0.16), 0.012, 1).move(0.209, 0.02, z) for z in (-0.42, 0, 0.42)]
+    p.add(merge(*g), T)
 
 @kit('crane_base', **at(3.60, 2.14, 6.70))
 def crane_base(K):

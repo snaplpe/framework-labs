@@ -22,7 +22,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const MOOD: Record<string, [number, number, number, number]> = {
   earthquake: [0xb9b2a4, 0.25, 0.9, 400], wind: [0x9aa3ad, 0.7, 0.62, 300], storm: [0x4b5560, 0.92, 0.25, 190], tornado: [0x4a534d, 0.94, 0.24, 170],
   cars: [0xc9c4ba, 0.15, 1, 500], mystery: [0xbfdcf5, 0.6, 1.05, 500], mystery2: [0x1a2238, 0.9, 0.3, 320], landslide: [0x8f8674, 0.75, 0.6, 260],
-  flood: [0x8a9299, 0.8, 0.5, 300], fire: [0x2a2320, 0.86, 0.2, 260], wildfire: [0x6a4026, 0.9, 0.3, 120],
+  crane: [0xd9dde1, 0.10, 1, 700], flood: [0x8a9299, 0.8, 0.5, 300], fire: [0x2a2320, 0.86, 0.2, 260], wildfire: [0x6a4026, 0.9, 0.3, 120],
 };
 
 export function createEffects(THREE: T3, env: Env) {
@@ -132,7 +132,7 @@ export function createEffects(THREE: T3, env: Env) {
     clock += dt; step = dt;
     const key = run ? (run.kind === 'fire' && run.flames ? 'wildfire' : run.kind) : moodKey; if (run) moodKey = key;
     mood += ((run && !run.done ? 1 : 0) - mood) * (1 - Math.exp(-dt / 1.6));
-    const see = env.eye(), [col, amt1, light, far] = env.open() && key === 'fire' ? [MOOD.fire[0], 0.3 - 0.15 * see.dark, 0.6 + 0.4 * see.dark, 700] : MOOD[key], amt0 = env.open() && (key === 'cars' || key === 'earthquake' || key === 'mystery') ? 0 : amt1,      // (one house on fire does not take the sky away; the smoke does what it does by itself)
+    const see = env.eye(), [col, amt1, light, far] = env.open() && key === 'fire' ? [MOOD.fire[0], 0.3 - 0.15 * see.dark, 0.6 + 0.4 * see.dark, 700] : MOOD[key], amt0 = env.open() && (key === 'cars' || key === 'crane' || key === 'earthquake' || key === 'mystery') ? 0 : amt1,      // (one house on fire does not take the sky away; the smoke does what it does by itself)
       amt = amt0 * (run?.vortex ? 0.55 + 0.45 * Math.min(1, run.vortex.rc / 10) : 1), m = mood * amt;
     const night = 1 - 0.80 * see.dark; haze.mat.uniforms.dim.value = 1 - 0.45 * see.dark;
     sky.copy(env.base()).lerp(tmp.setHex(col), m).multiplyScalar(night); (scene.background as THREE_NS.Color).copy(sky);

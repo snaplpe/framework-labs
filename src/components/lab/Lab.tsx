@@ -115,7 +115,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
 
 const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], drawn: null, fix: null, found: 0, hazard: null };
 
-const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'mystery', 'mystery2'];
+const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'crane', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
   earthquake: 'M3 13h3l2-6 3 12 3-16 3 14 2-4h2',
   wind: 'M3 9h10a3 3 0 1 0-3-3M3 13h14a3 3 0 1 1-3 3M3 17h7',
@@ -124,6 +124,7 @@ const HAZARD_ICON: Record<HazardKind, string> = {
   flood: 'M3 15c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 19c2-2 4-2 6 0s4 2 6 0 4-2 6 0M6 11V6l6-3 6 3v5',
   fire: 'M12 3c1 3.5 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4.5.5 1.5 1 2 2 2C12 8 11 6 12 3z',
   cars: 'M3 15v-3l2.2-4.5h9.6L17 12l3.5 1v2.5M3 15.5h1.5M9.5 15.5h5M7 15.5a1.8 1.8 0 1 0 0 .1M17 15.5a1.8 1.8 0 1 0 0 .1M6 12h10',
+  crane: 'M3 20.5h11M5 20.5v-4h7v4M9.5 16.5 18 3.5M18 3.5v8.2M18 11.7a2.1 2.1 0 1 1-2.1 2.1M5 16.5 10 9.5',
   mystery: 'M9 9a3 3 0 1 1 4.2 2.8c-.8.4-1.2 1-1.2 2.2M12 17.5v.5',
   mystery2: 'M9 9a3 3 0 1 1 4.2 2.8c-.8.4-1.2 1-1.2 2.2M12 17.5v.5',
   landslide: 'M3 19 10 6l4 5 2-2 5 10zM6.5 15.5h.1M11 13.5h.1M15 16h.1M9 17.5h.1',
@@ -389,7 +390,7 @@ export default function Lab() {
                 <>
                   <div className="lab-sim-kinds" role="group" aria-label="Disaster">
                     {HAZARD_ORDER.map((k) => (
-                      <button key={k} type="button" aria-pressed={hzKind === k} onClick={() => setHzKind(k)}>
+                      <button key={k} type="button" data-wide={k === 'crane' || undefined} aria-pressed={hzKind === k} onClick={() => setHzKind(k)}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={HAZARD_ICON[k]} /></svg>
                         {HAZARDS[k].label}
                       </button>
@@ -408,7 +409,7 @@ export default function Lab() {
                       <input type="range" min={0} max={345} step={15} value={hzDir} onChange={(e) => setHzDir(+e.target.value)} aria-label="Direction of travel" />
                     </label>
                   )}
-                  <p className="lab-sim-note">{!!hz.reveal ? 'Reset scene afterwards puts everything back.' : hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Aimed at the selected part, or the biggest thing you have built. Reset scene afterwards puts everything back.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
+                  <p className="lab-sim-note">{!!hz.reveal ? 'Reset scene afterwards puts everything back.' : hzKind === 'crane' ? 'Picks up the selected part with all that it is fixed to, or else the biggest thing you have built. Reset scene afterwards puts everything back.' : hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Aimed at the selected part, or the biggest thing you have built. Reset scene afterwards puts everything back.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
                   <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); setToolsOpen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{!!hz.reveal ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
                   {snap.hazard && !snap.hazard.running && <p className="lab-sim-last">Last run: {snap.hazard.title}. {snap.hazard.damage.broken} broken, {snap.hazard.damage.loose} fixings gone, {snap.hazard.damage.burnt} burnt, {snap.hazard.damage.gone} carried off.</p>}
                 </>

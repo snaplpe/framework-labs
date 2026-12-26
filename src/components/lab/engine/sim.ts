@@ -339,6 +339,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const crew = new Set<Part>(); let jolted = 0, sprung = 0;            // all that is on it; how fast it was going when it met the ground, until that has been felt
   function takeDeck() { crew.clear(); if (!deck) return; for (const x of Array.from(pairs.values())) if (x.meet.deck) { const o = x.a; part(x); if (o) stir(o.cl); } world.removeRigidBody(deck.body); deck = null; }
   function setDeck(half: Vec3 | null, p: Vec3 = [0, 0, 0], q: Quat = QI) {
+    for (const l of links) if (l.deck) { l.deck = undefined; touched.add(l.a.cl); }      // (what was made fast to it stands on the ground again)
     takeDeck(); if (raft) { if (raft.hook) world.removeRigidBody(raft.hook); if (objects.includes(raft.o)) remove(raft.o); raft = null; } if (!half) return;
     const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(p[0], p[1], p[2]).setRotation(q)), col = world.createCollider(R.ColliderDesc.cuboid(half[0], half[1], half[2]).setTranslation(0, -half[1], 0).setFriction(0.9).setRestitution(0).setActiveEvents(R.ActiveEvents.COLLISION_EVENTS), body);
     deck = { body, col, half, p, q, v: [0, 0, 0], w: [0, 0, 0], a: [0, 0, 0], al: [0, 0, 0], to: null };
