@@ -165,7 +165,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const sim = createSim(RAPIER, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor });
 
   // ---------- renderer, camera, light ----------
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1271,6 +1271,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       status: statusOf(o), tone: isMember(o) && o.set > 0.002 ? 'bad' : tone(u), used: clamp(u, 0, 1), rows };
   }
   const members = () => sim.objects.filter(isMember);
+  const ranked: { weak: Member[]; tens: Member[]; at: number } = { weak: [], tens: [], at: -9 };
   const weakest = () => members().filter((o) => o.maxUtil > 0.03).sort((a, b) => b.maxUtil - a.maxUtil).slice(0, 3);
   const tensest = () => members().filter((o) => o.tension > 0.03 * o.mat.strength).sort((a, b) => b.tension / b.mat.strength - a.tension / a.mat.strength).slice(0, 3);
   const along = (o: Member, k: number) => `${fmt(o.xs[k] + o.L / 2, 2)} m from its end`;
@@ -1364,7 +1365,30 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function pace(gap: number, now: number) {
     if (chosen || quality === 'low' || document.hidden || gap > 600) { since = now; taken = 0; return; } if (!since) since = now; if (now - since < 5000) return;      // (the first seconds go into fetching the models)
     spans[taken++ % spans.length] = gap; if (taken < spans.length || taken % 15) return; const mid = Float32Array.from(spans).sort()[spans.length >> 1];
-    if (mid > (sim.hazard ? 55 : 42)) { chosen = true; setDetail('low'); opts.onDetail?.('low'); opts.onToast('Switched to Low detail so that it runs smoothly here. The physics is exactly the same, and Max is one click away.', 'ok'); }
+    if (mid > (sim.hazard ? 55 : 42) && !(gpu.timer && gov.gpuMs > 14 && gov.at < STEPS.length - 1)) { chosen = true; setDetail('low'); opts.onDetail?.('low'); opts.onToast('Switched to Low detail so that it runs smoothly here. The physics is exactly the same, and Max is one click away.', 'ok'); }
+  }
+
+
+  // ---------- what the graphics card can do ----------
+  // The card is read once (its name, and what it says it can do), and from then on how long it really takes to draw a picture is measured. When it cannot keep up, the picture is drawn with fewer pixels and
+  // stretched back up, sharpened (the way an upscaler does it); when it has room, it goes back to every pixel. The models, the physics and the number of things are not touched by this.
+  const gpu = (() => {
+    const g = renderer.getContext() as WebGL2RenderingContext, info = g.getExtension('WEBGL_debug_renderer_info'), name = String(info ? g.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown'), n = name.toLowerCase();
+    const weak = /intel|uhd|iris|hd graphics|mali|adreno|powervr|swiftshader|llvmpipe|microsoft basic|radeon\(tm\) graphics|radeon graphics|vega \d|apple a\d/.test(n) && !/arc|rtx|gtx/.test(n), strong = /rtx|gtx|geforce|radeon rx|radeon pro|apple m\d|arc /.test(n);
+    return { name, tier: weak ? 'light' : strong ? 'strong' : 'middle', timer: g.getExtension('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number; beginQueryEXT?: never } | null };
+  })();
+  const STEPS = [1, 0.85, 0.72, 0.6, 0.5], gov = { at: gpu.tier === 'light' ? 2 : 0, gpuMs: 0, last: 0, calm: 0, lastMove: performance.now() };
+  const asked: WebGLQuery[] = []; let timing: WebGLQuery | null = null;
+  function gpuBegin() { const e = gpu.timer; if (!e || timing || asked.length > 6) return; const g = renderer.getContext() as WebGL2RenderingContext; timing = g.createQuery(); g.beginQuery(e.TIME_ELAPSED_EXT, timing!); }
+  function gpuEnd() {
+    const e = gpu.timer, g = renderer.getContext() as WebGL2RenderingContext; if (!e) return; if (timing) { g.endQuery(e.TIME_ELAPSED_EXT); asked.push(timing); timing = null; }
+    while (asked.length && g.getQueryParameter(asked[0], g.QUERY_RESULT_AVAILABLE)) { const q = asked.shift()!, bad = g.getParameter(e.GPU_DISJOINT_EXT); if (!bad) { const ms = (g.getQueryParameter(q, g.QUERY_RESULT) as number) / 1e6; gov.gpuMs = gov.gpuMs ? gov.gpuMs + (ms - gov.gpuMs) * 0.08 : ms; } g.deleteQuery(q); }
+  }
+  function govern(now: number) {
+    if (document.hidden || posing) return; const T = 15.5, ms = gov.gpuMs;
+    if (!ms || now - gov.lastMove < 2500) return;
+    if (ms > T && gov.at < STEPS.length - 1) { gov.at++; gov.lastMove = now; gov.calm = 0; gov.gpuMs = 0; }
+    else if (ms < T * 0.52 && gov.at > 0) { if (++gov.calm > 120) { gov.at--; gov.lastMove = now; gov.calm = 0; gov.gpuMs = 0; } } else gov.calm = 0;
   }
 
   // ---------- light in rooms ----------
@@ -1614,8 +1638,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
     if (!manual && !steering && !rig.active && !rig.moving) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
     gliding(eye); chasing(eye); rig.update(eye);
-    const weak = rising || doctor.busy ? [] : weakest(), tens = rising || doctor.busy ? [] : tensest(); if (news || !slow) updatePins(weak, tens);
-    if (tick % 30 === 0) measure(); if (tick++ % 6 === 0) {
+    // (the two lists of what is most loaded change slowly: they are worked out every fourth picture, and in between the same parts are checked to still be there)
+    if (rising || doctor.busy) { ranked.weak = []; ranked.tens = []; ranked.at = -9; } else if (tick - ranked.at >= 4 || tick < ranked.at) { ranked.weak = weakest(); ranked.tens = tensest(); ranked.at = tick; }
+    const weak = ranked.weak.filter((o) => sim.objects.includes(o)), tens = ranked.tens.filter((o) => sim.objects.includes(o)); if (news || !slow) updatePins(weak, tens);
+    if (tick % 30 === 0) measure(); if (tick++ % (sim.hazard ? 10 : 6) === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
         walking: rig.walking, count: sim.objects.length, drawn: drawn && lotOf(drawn.lot).length ? drawn.drawing : null, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
@@ -1630,7 +1656,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     seeRooms(eye); const open = renderer.toneMappingExposure; renderer.toneMappingExposure = open * used;
     // The sun's view of the scene, which the shadows are read from, is as much work as the picture itself. While nothing in it moves it is kept (and checked now and then all the same).
     { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if ((shaken > 0 && !((slow || gapAvg > 19) && tick & 1)) || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
-    debris.flush(); warmer.step(slow ? 2 : 6); twins.move(); const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work();
+    govern(performance.now()); picture.set({ scale: posing ? 1 : STEPS[gov.at] }); gpuBegin();
+    debris.flush(); warmer.step(slow ? 2 : 6); twins.move(); const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work(); gpuEnd();
     renderer.toneMappingExposure = open;
   }
   raf = requestAnimationFrame(frame);
@@ -1651,7 +1678,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { packed, warmer, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {

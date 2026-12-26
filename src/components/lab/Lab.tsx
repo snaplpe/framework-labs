@@ -146,6 +146,7 @@ export default function Lab() {
   const [snap, setSnap] = useState<Snapshot>(EMPTY);
   const [view, setView] = useState<ViewMode>('material');
   const [pins, setPins] = useState(true);
+  const lastSnap = useRef('');
   const [detail, setDetail] = useState<Detail>('max');                   // which models and light: the physics is the same in both
   const [library, setLibrary] = useState<'Custom' | 'Prebuilt' | 'Location' | 'Projects'>('Custom');
   const [where, setWhere] = useState<Whereabouts>({ id: null, busy: null, hour: 12, knobs: [], acts: [] });      // where the lab stands
@@ -171,7 +172,7 @@ export default function Lab() {
       .then(({ createLab }) => createLab({
         canvas, pins: pinLayer, palette: () => paletteRef.current, detail: wanted,
         onDetail: (d) => { if (!cancelled) setDetail(d); },
-        onState: (s) => { if (!cancelled) setSnap(s); },
+        onState: (s) => { if (cancelled) return; const key = JSON.stringify(s); if (key === lastSnap.current) return; lastSnap.current = key; setSnap(s); },      // (nothing is drawn again for a report that says what the last one said)
         onAim: (a) => { if (!cancelled) setAim(a); },
         onPlace: (w) => { if (!cancelled) setWhere(w); },
         onToast: (text, tone, key) => { if (!cancelled) say(text, tone, key); },

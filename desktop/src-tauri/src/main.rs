@@ -25,7 +25,7 @@ const INIT: &str = r#"
 // The graphics card does the drawing: no blocklist, GPU rasterising, and the window keeps full speed
 // even when it is not in front. (These replace WebView2's defaults, so its own three are kept.)
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
---ignore-gpu-blocklist --enable-gpu-rasterization --enable-zero-copy --use-angle=d3d11 \
+--ignore-gpu-blocklist --force_high_performance_gpu --enable-gpu-rasterization --enable-zero-copy --use-angle=d3d11 \
 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
 --autoplay-policy=no-user-gesture-required";
 
