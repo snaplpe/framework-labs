@@ -9,7 +9,7 @@ const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stro
 const ICON = {
   undo: 'M8.500 5 4 9.500 8.500 14M4 9.500h10a5.500 5.500 0 0 1 0 11h-3', redo: 'M15.500 5 20 9.500 15.500 14M20 9.500H10a5.500 5.500 0 0 0 0 11h3', view: 'M3.500 8.500v-5h5M20.500 8.500v-5h-5M3.500 15.500v5h5M20.500 15.500v5h-5M12 7.600l4 2.200v4.400l-4 2.200-4-2.200V9.800zM8 9.800l4 2.200 4-2.200M12 12v4.400',
   photo: 'M4 7.500h3.200L9 5h6l1.800 2.500H20v11.500H4zM12 9.700a3.300 3.300 0 1 0 0 6.600 3.300 3.300 0 1 0 0-6.600', sound: 'M4 9.500v5h3.500l4.500 4V5.500l-4.500 4zM15.500 9a4.300 4.300 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11', mute: 'M4 9.500v5h3.500l4.500 4V5.500l-4.500 4zM16 9.500l5 5M21 9.500l-5 5', help: 'M9.200 9.200a2.900 2.900 0 1 1 4.200 2.600c-.9.500-1.400 1.100-1.400 2.200M12 17.200v.1',
-  pause: 'M8.500 5.500v13M15.500 5.500v13', play: 'M8 5.500v13l10.500-6.500z', step: 'M7 5.500v13l8.500-6.500zM18 5.500v13',
+  pause: 'M8.500 5.500v13M15.500 5.500v13', play: 'M8 5.500v13l10.500-6.500z', step: 'M7 5.500v13l8.500-6.500zM18 5.500v13', stop: 'M7 7h10v10H7z',
 };
 const SIGHTS: { id: Sight; label: string; key: string }[] = [
   { id: 'all', label: 'See everything', key: '0' }, { id: 'front', label: 'From the front', key: '1' }, { id: 'side', label: 'From the side', key: '2' }, { id: 'top', label: 'From above', key: '3' }, { id: 'corner', label: 'From the corner', key: '4' }, { id: 'part', label: 'Go to the selected part', key: '5' },
@@ -39,12 +39,13 @@ export default function QuickBar({ engine, snap, sound, photo, help }: { engine:
 }
 
 const SPEEDS: [number, string][] = [[1, '1×'], [0.5, '½×'], [0.25, '¼×'], [0.1, '0.1×']];
-export function TimeBar({ engine, tempo, pause }: { engine: Engine | null; tempo: number; pause(): void }) {
+export function TimeBar({ engine, tempo, pause, running }: { engine: Engine | null; tempo: number; pause(): void; running: boolean }) {
   return (
     <div className="lab-time lab-panel" role="group" aria-label="Time">
       <button type="button" className="is-main" onClick={pause} aria-pressed={!tempo} title={tempo ? 'Hold everything still and look round (Space)' : 'Let it go on (Space)'}><Icon d={tempo ? ICON.pause : ICON.play} />{tempo ? 'Pause' : 'Go on'}<kbd>Space</kbd></button>
       {!tempo && <button type="button" onClick={() => engine?.tickOnce()} title="On by a sixtieth of a second (.)"><Icon d={ICON.step} />One step</button>}
       <span className="lab-tabs">{SPEEDS.map(([x, l]) => <button key={x} type="button" aria-pressed={tempo === x} title={x === 1 ? 'As fast as it really happens' : `Slow motion, ${l} (, and . go slower and faster)`} onClick={() => engine?.setTempo(x)}>{l}</button>)}</span>
+      {running && <button type="button" onClick={() => engine?.stopSimulation()} title="End the disaster here and leave everything as it is"><Icon d={ICON.stop} />Stop</button>}
     </div>
   );
 }

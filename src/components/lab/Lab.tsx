@@ -505,7 +505,7 @@ export default function Lab() {
               <button type="button" className="lab-sim-go" onClick={() => void takeUp()}>Open</button><button type="button" className="lab-x" aria-label="No thanks" onClick={() => setOffer(null)}>×</button>
             </div>
           )}
-          {(running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} />}
+          {(running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
           {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
           {!painting && !fixing && !snap.walking && !running && snap.tempo === 1 && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
             <span>{snap.selected ?? 'Click a part to select it'}</span>

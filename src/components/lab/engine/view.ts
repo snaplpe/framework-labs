@@ -1034,8 +1034,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     canvas.setPointerCapture(e.pointerId);
   };
   let pending: { obj: Part; point: Vec3; x: number; y: number; off: [number, number] } | null = null;
-  const onTwice = (e: MouseEvent) => { if (brush || rig.walking || (touching && stage?.on)) return; const [o, d] = screenRay(e), hit = sim.raycast(o, d); if (hit?.obj) { selected = hit.obj; picked = true; lookAt('part'); } else lookAt('all'); };
+  const tap = { at: 0, x: 0, y: 0, down: 0, dx: 0, dy: 0, twice: 0 };
+  const onTwice = (e: MouseEvent) => { if (brush || rig.walking || (touching && stage?.on) || performance.now() - tap.twice < 600) return; tap.twice = performance.now(); const [o, d] = screenRay(e), hit = sim.raycast(o, d); if (hit?.obj) { selected = hit.obj; picked = true; lookAt('part'); } else lookAt('all'); };
   canvas.addEventListener('dblclick', onTwice);
+  // (not every phone says so when a finger taps twice)
+  const onTap = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch') return; const now = performance.now(); if (e.type === 'pointerdown') { tap.down = e.isPrimary ? now : 0; tap.dx = e.clientX; tap.dy = e.clientY; return; }
+    if (now - tap.down > 260 || Math.hypot(e.clientX - tap.dx, e.clientY - tap.dy) > 12) { tap.at = 0; return; } if (now - tap.at < 340 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 32) { tap.at = 0; onTwice(e); } else { tap.at = now; tap.x = e.clientX; tap.y = e.clientY; }
+  };
+  canvas.addEventListener('pointerdown', onTap); canvas.addEventListener('pointerup', onTap);
   // these two must be registered before OrbitControls adds its own listeners, so a grab never also orbits the camera
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('pointerdown', onDown);
@@ -1662,7 +1669,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel); window.removeEventListener('keydown', onKey);
       canvas.removeEventListener('pointermove', onHand); canvas.removeEventListener('pointerleave', onHand); canvas.removeEventListener('pointerdown', onHand); canvas.removeEventListener('pointerup', onHand);
-      canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('dblclick', onTwice);
+      canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('dblclick', onTwice); canvas.removeEventListener('pointerdown', onTap); canvas.removeEventListener('pointerup', onTap);
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); rig.dispose(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
