@@ -151,7 +151,7 @@ export function shadeFor(a: { kind: string; coats?: Coats }, b: { kind: string; 
   return wood(a) || wood(b) ? { shade: 'black', coat: BLACK } : pale(a) || pale(b) ? { shade: 'white', coat: WHITE } : { shade: 'zinc' };
 }
 /** The colour most of the metalwork of a building has, if it has one. */
-function livery(parts: Part[], lot?: number): Coat | undefined { const n = new Map<number, { c: Coat; n: number }>(); for (const o of parts) { if (lot !== undefined && o.lot !== lot) continue; const c = metalwork(o.kind, o.coats); if (c) { const e = n.get(c.c) ?? { c, n: 0 }; e.n++; n.set(c.c, e); } } return Array.from(n.values()).sort((a, b) => b.n - a.n)[0]?.c; }
+function livery(parts: (Part | undefined)[], lot?: number): Coat | undefined { const n = new Map<number, { c: Coat; n: number }>(); for (const o of parts) { if (!o || (lot !== undefined && o.lot !== lot)) continue; const c = metalwork(o.kind, o.coats); if (c) { const e = n.get(c.c) ?? { c, n: 0 }; e.n++; n.set(c.c, e); } } return Array.from(n.values()).sort((a, b) => b.n - a.n)[0]?.c; }
 
 /**
  * Goes over the building, fixing by fixing, and works out where the hardware sits and how much of it there is; then says what happened and what is done about it. In small steps, for on a tall building it
@@ -159,16 +159,16 @@ function livery(parts: Part[], lot?: number): Coat | undefined { const n = new M
  */
 // Where it would be stumbled over, or looks like nothing on earth, it stays out of sight: at the foot of a door, under a mat.
 const plainly = (l: Link) => { const k = [l.a.kind, l.b?.kind ?? '']; return k.includes('doormat') || (k.some((x) => /door|slider|garage/.test(x)) && Math.abs(qrot(l.a.wr, l.na)[1]) > 0.7); };
-export function* scan(sim: Sim, list: Trouble[], r: Report, saved: Saved, parts: Part[], links: Link[], run: Run): Generator<void> {
-  const F = fitter(sim), there = (o: Part | null): o is Part => !!o && sim.objects.includes(o), liv = new Map<number | undefined, Coat | undefined>(), house = (o: Part) => { if (!liv.has(o.lot)) liv.set(o.lot, livery(parts, o.lot)); return liv.get(o.lot); };
+export function* scan(sim: Sim, list: Trouble[], r: Report, saved: Saved, parts: (Part | undefined)[], links: (Link | undefined)[], run: Run): Generator<void> {
+  const F = fitter(sim), there = (o: Part | null | undefined): o is Part => !!o && sim.objects.includes(o), liv = new Map<number | undefined, Coat | undefined>(), house = (o: Part) => { if (!liv.has(o.lot)) liv.set(o.lot, livery(parts, o.lot)); return liv.get(o.lot); };
   for (const t of list) {
-    const sit = (i: number, f: ReturnType<typeof F.within>, coats?: Coats) => { if (f.length) t.on.set(i, F.inside(parts[i], f, coats)); };
+    const sit = (i: number, f: ReturnType<typeof F.within>, coats?: Coats) => { if (f.length) t.on.set(i, F.inside(parts[i]!, f, coats)); };
     for (const i of t.links) {
       const l = links[i]; if (!l) continue; const h = harder(l, t.need), key = fixingKey(l.fixing), m: Mended = { ...h, fits: [] }; t.joints.set(i, m); if (!there(l.a)) continue;
       for (const n of [saved.links[i].a, saved.links[i].b]) { const o = n < 0 ? null : parts[n]; if (o && 'sec' in o && !o.fits && !t.on.has(n)) { if (key === 'tile' && o.kind === 'pantiles') sit(n, F.hooks(o)); else if (key === 'cap' && /^ridge/.test(o.kind)) sit(n, F.caps(o, 2)); } }
       if (l.fits || key === 'tile' || key === 'cap' || key === 'flash' || plainly(l)) continue; const f = key === 'footing' ? F.piles(l, h.n) : F.onJoint(l, h.hard, h.n); if (f.length) { const c = shadeFor(l.a, l.b, f.every((x) => x.in), house(l.a)); m.shade = c.shade; m.fits = F.inside(l.a, f, c.coat && { galv: c.coat }); } yield;
     }
-    if (t.tough > 1) for (const i of t.parts) { const o = parts[i], a = o && areaOf(o.kind); if (!there(o) || o.fits || t.on.has(i)) continue; const c = shadeFor(o, null).coat; if (o.kind === 'stack') sit(i, F.bands(o)); else if (['porch', 'rail', 'stairs', 'out', 'trim', 'part'].includes(a)) sit(i, F.within(o), c && { galv: c }); yield; }
+    if (t.tough > 1) for (const i of t.parts) { const o = parts[i], a = o ? areaOf(o.kind) : ''; if (!there(o) || o.fits || t.on.has(i)) continue; const c = shadeFor(o, null).coat; if (o.kind === 'stack') sit(i, F.bands(o)); else if (['porch', 'rail', 'stairs', 'out', 'trim', 'part'].includes(a)) sit(i, F.within(o), c && { galv: c }); yield; }
     tell(t, r, saved, links, run);
   }
 }
@@ -186,7 +186,7 @@ function upright(x: number, z: number) {
 /** What was done, and how to undo it. `fits`: the hardware that went in; `made`: the parts. */
 export interface Repair { fits: { o: Part; f: Fit }[]; made: Part[]; undo(): void }
 /** Puts it right, once `scan` has been over it. */
-export function mend(sim: Sim, t: Trouble, parts: Part[], links: Link[], floor = 0): Repair {
+export function mend(sim: Sim, t: Trouble, parts: (Part | undefined)[], links: (Link | undefined)[], floor = 0): Repair {
   const back: (() => void)[] = [], fits: Repair['fits'] = [], made: Part[] = [], kept = new Set<Part>(), here = new Set(sim.objects), live = new Set(sim.links);
   const keep = (o: Part) => { if (kept.has(o)) return; kept.add(o); const { tough, guard, fits: had } = o, s = o.k.s; back.push(() => { o.tough = tough; o.guard = guard; o.fits = had; o.k.s = s; }); };
   const strong = (l: Link, m: Mended, r: number) => {

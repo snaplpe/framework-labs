@@ -12,6 +12,10 @@ import { HAZARDS, type HazardKind } from './engine/hazards';
 import MendPanel, { FixBar, Wrench } from './MendPanel';
 import PaintPanel from './PaintPanel';
 import PlacePanel from './PlacePanel';
+import ProjectPanel, { ago, keepScene, openScene, type Current } from './ProjectPanel';
+import QuickBar, { TimeBar, ctrl } from './QuickBar';
+import HelpPanel from './HelpPanel';
+import { NOW, LAST, turnOver, type Card } from './store';
 import './lab.css';
 
 // The parts list is built from the catalogue in engine/parts.ts: a new part there shows up here with no further work.
@@ -108,12 +112,12 @@ const DETAILS: { id: Detail; label: string; hint: string }[] = [
 const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: string; title: string }[] = [
   { mode: 'yaw', deg: 15, label: '↺ 15°', key: 'Q', title: 'Turn 15° anticlockwise' },
   { mode: 'yaw', deg: -15, label: '↻ 15°', key: 'E', title: 'Turn 15° clockwise' },
-  { mode: 'yaw', deg: 90, label: 'Turn 90°', key: 'R', title: 'Turn a quarter turn' },
-  { mode: 'roll', deg: 90, label: 'Flip on edge', key: 'F', title: 'Roll a quarter turn about its length' },
+  { mode: 'yaw', deg: 90, label: '90°', key: 'R', title: 'Turn a quarter turn' },
+  { mode: 'roll', deg: 90, label: 'Flip', key: 'F', title: 'Roll a quarter turn about its length' },
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], drawn: null, fix: null, found: 0, hazard: null };
+const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], drawn: null, fix: null, found: 0, last: null, steps: { undo: null, redo: null, n: 0 }, crowd: 0, tempo: 1, hazard: null };
 
 const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'crane', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
@@ -142,7 +146,7 @@ export default function Lab() {
   const [view, setView] = useState<ViewMode>('material');
   const [pins, setPins] = useState(true);
   const [detail, setDetail] = useState<Detail>('max');                   // which models and light: the physics is the same in both
-  const [library, setLibrary] = useState<'Custom' | 'Prebuilt' | 'Location'>('Custom');
+  const [library, setLibrary] = useState<'Custom' | 'Prebuilt' | 'Location' | 'Projects'>('Custom');
   const [where, setWhere] = useState<Whereabouts>({ id: null, busy: null, hour: 12, knobs: [], acts: [] });      // where the lab stands
   const [trip, setTrip] = useState<string | null>(null); useEffect(() => { if (where.busy) setTrip(where.busy); }, [where.busy]);      // (where to: it stays on the curtain while that fades)
   const [group, setGroup] = useState('All');
@@ -150,8 +154,11 @@ export default function Lab() {
   const [dock, setDock] = useState<number | null>(null);                 // width of the parts panel in px; null = a quarter of the window
   const [sizes, setSizes] = useState<Record<string, Custom>>({});        // parts resized with the gear button
   const [editing, setEditing] = useState<PartKind | null>(null);
-  const [toasts, setToasts] = useState<{ id: number; text: string; tone: Tone }[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; text: string; tone: Tone; key?: string }[]>([]);
   const toastId = useRef(0);
+  const say = useCallback((text: string, tone: Tone = 'ok', key?: string) => { const id = ++toastId.current; setToasts((t) => [...t.filter((x) => !key || x.key !== key).slice(-2), { id, text, tone, key }]); setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6000); }, []);
+  const [bare, setBare] = useState(false), [help, setHelp] = useState(false);      // (bare: nothing but the scene)
+  const [current, setCurrent] = useState<Current | null>(null), [asking, setAsking] = useState(0), [offer, setOffer] = useState<Card | null>(null);      // the project that is open; Save has asked for a name so many times; the scene of the last visit, while it is on offer
 
   useEffect(() => { setDock(load<number | null>('lab-dock', null)); setSizes(load('lab-sizes', {})); }, []);
   useEffect(() => {
@@ -166,12 +173,7 @@ export default function Lab() {
         onState: (s) => { if (!cancelled) setSnap(s); },
         onAim: (a) => { if (!cancelled) setAim(a); },
         onPlace: (w) => { if (!cancelled) setWhere(w); },
-        onToast: (text, tone) => {
-          if (cancelled) return;
-          const id = ++toastId.current;
-          setToasts((t) => [...t.slice(-2), { id, text, tone }]);
-          setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6000);
-        },
+        onToast: (text, tone, key) => { if (!cancelled) say(text, tone, key); },
       }))
       .then((lab) => {
         if (cancelled) { lab.dispose(); return; }
@@ -181,16 +183,30 @@ export default function Lab() {
       })
       .catch((e) => { console.error('3D Lab:', e); if (!cancelled) setPhase('failed'); });
     return () => { cancelled = true; engine.current?.dispose(); engine.current = null; };
-  }, []);
+  }, [say]);
 
   const chooseView = (m: ViewMode) => { setView(m); engine.current?.setView(m); };
   const chooseDetail = (d: Detail) => { setDetail(d); save('lab-detail', d); engine.current?.setDetail(d); };
   const togglePins = () => setPins((on) => !on);
+  // ---- projects: the scene of this visit is kept by itself, a moment after every step, and offered again at the next one
+  useEffect(() => { let on = true; turnOver().then((c) => { if (on && c && c.parts > 0 && Date.now() - c.at < 90 * 864e5) setOffer(c); }, () => {}); return () => { on = false; }; }, []);
+  const touched = snap.steps.undo, stamp = snap.steps.n, keepNow = useRef<() => void>(() => {}); keepNow.current = () => { const e = engine.current; if (e && touched && !snap.hazard?.running && snap.count > 0) keepScene(e, NOW, 'Your last scene').catch(() => {}); };
+  useEffect(() => { if (!touched) return; setOffer(null); const t = setTimeout(() => keepNow.current(), 2500); return () => clearTimeout(t); }, [stamp, touched]);
+  useEffect(() => { const gone = () => { if (document.visibilityState === 'hidden') keepNow.current(); }; document.addEventListener('visibilitychange', gone); return () => document.removeEventListener('visibilitychange', gone); }, []);
+  const saveProject = async () => { const e = engine.current; if (!e) return; if (!current) { setBare(false); setLibrary('Projects'); setAsking((n) => n + 1); return; } try { const r = await keepScene(e, current.id, current.name); say(r.wreck ? `Saved “${current.name}” as it stood before the disaster.` : `Saved “${current.name}”.`, 'ok', 'save'); } catch { say('It could not be saved in this browser. Download it from the Projects tab instead.', 'bad', 'save'); } };
+  const takeUp = async () => { const e = engine.current; if (!e) return; setOffer(null); try { await openScene(e, LAST); } catch (x) { say(x instanceof Error ? x.message : 'That scene could not be opened.', 'bad'); } };
+  const [flash, setFlash] = useState(0), photo = async () => {
+    const e = engine.current; if (!e) return; setFlash((n) => n + 1); const b = await e.photo(); if (!b) { say('The photo could not be taken.', 'bad'); return; } const name = `3D Lab ${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.')}.png`, f = new File([b], name, { type: 'image/png' });
+    if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (x) { if ((x as Error).name === 'AbortError') return; } } const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); say('Photo saved to your downloads.', 'ok', 'photo');
+  };
+  // ---- time
+  const was = useRef(1), hold = () => { const e = engine.current; if (!e) return; if (snap.tempo) { was.current = snap.tempo; e.setTempo(0); } else e.setTempo(was.current); }, speed = (d: number) => { const l = [0.1, 0.25, 0.5, 1], i = l.indexOf(snap.tempo); if (!snap.tempo) { if (d > 0) engine.current?.tickOnce(); return; } engine.current?.setTempo(l[Math.max(0, Math.min(3, (i < 0 ? 3 : i) + d))]); };
   // the Simulate panel
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [simOpen, setSimOpen] = useState(false), [toolsOpen, setToolsOpen] = useState(false);      // (toolsOpen: on a phone, where there is no room to have them out all the time)
   const [painting, setPainting] = useState(false);                       // the brush is out
   const [waved, setWaved] = useState(false); const running = !!snap.hazard?.running, fixing = snap.fix !== null; useEffect(() => { if (running) setWaved(false); }, [running]); useEffect(() => { if (fixing) setWaved(true); }, [fixing]);      // (waved: no thanks to the offer that comes up after a disaster)
+  const fresh = !!snap.last && (snap.steps.undo === snap.last || snap.steps.redo === snap.last);      // (the offer goes once one has gone on building; the button in the panel stays)
   const openFix = () => { setPainting(false); setToolsOpen(false); if (frozen) toggleFreeze(); if (view !== 'material') chooseView('material'); engine.current?.autofix.open(); };
   const [aim, setAim] = useState<Aim | null>(null);
   useEffect(() => { if (where.sea !== undefined) setHzDir(where.sea); }, [where.id, where.sea]);      // by the sea, waves come from the sea
@@ -202,17 +218,27 @@ export default function Lab() {
   const hz = HAZARDS[hzKind], level = Math.min(hzLevel[hzKind] ?? 1, hz.levels.length - 1);
   const [frozen, setFrozen] = useState(false);
   const walking = useRef(false); walking.current = snap.walking; const toggleWalk = useCallback(() => engine.current?.walk(!walking.current), []);
+  const doing = useRef({ saveProject, hold, speed, photo }); doing.current = { saveProject, hold, speed, photo };
+  const [noise, setNoise] = useState({ on: true, loud: 0.7 }); useEffect(() => { setNoise(load('lab-sound', { on: true, loud: 0.7 })); }, []); useEffect(() => { engine.current?.setSound(noise.on ? noise.loud : 0); }, [noise, phase]);
+  const sound = useMemo(() => ({ toggle: () => setNoise((n) => { const v = { ...n, on: !n.on }; save('lab-sound', v); return v; }), set: (loud: number) => setNoise((n) => { const v = { ...n, loud }; save('lab-sound', v); return v; }) }), []);
   const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target;
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && painting) { e.preventDefault(); engine.current?.unpaint(); return; }
-      if ((t instanceof HTMLInputElement && t.type !== 'range') || t instanceof HTMLTextAreaElement || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key.toLowerCase() === 'z') toggleFreeze(); else if (e.key.toLowerCase() === 'v') toggleWalk(); else if (e.key.toLowerCase() === 'p') togglePaint(); else if (e.key === 'Escape') { setPainting(false); if (walking.current) engine.current?.walk(false); else engine.current?.autofix.close(); }
+      const k = e.key.toLowerCase(), lab = engine.current, typing = (t instanceof HTMLInputElement && t.type !== 'range') || t instanceof HTMLTextAreaElement; if (!lab) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (k === 's') { e.preventDefault(); void doing.current.saveProject(); return; } if (typing) return;
+        if (k === 'z' && !e.shiftKey) { e.preventDefault(); lab.undo(); } else if (k === 'y' || k === 'z') { e.preventDefault(); lab.redo(); } else if (k === 'd') { e.preventDefault(); lab.duplicate(e.shiftKey); } return;
+      }
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === ' ') { if (t instanceof HTMLElement && t.matches('button:focus-visible, a:focus-visible, [role=button]:focus-visible')) return; e.preventDefault(); if (t instanceof HTMLElement) t.blur(); if (!e.repeat) doing.current.hold(); return; }      // (a button that was clicked keeps the keyboard; the space bar would press it once more)
+      if (k === 'z') toggleFreeze(); else if (k === 'v') toggleWalk(); else if (k === 'p') togglePaint(); else if (k === 'h') setBare((b) => !b); else if (k === 'c') void doing.current.photo(); else if (k === 'm') sound.toggle(); else if (k === '?') setHelp(true); else if (k === ',') doing.current.speed(-1); else if (k === '.') doing.current.speed(1);
+      else if (/^[0-5]$/.test(k)) lab.look((['all', 'front', 'side', 'top', 'corner', 'part'] as const)[+k]);
+      else if (e.key === 'Escape') { if (lab.cancel()) return; setBare(false); setPainting(false); if (walking.current) lab.walk(false); else lab.autofix.close(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleFreeze, togglePaint, toggleWalk, painting]);
+  }, [toggleFreeze, togglePaint, toggleWalk, sound]);
   const grab = useCallback((kind: PartKind, e: ReactPointerEvent<HTMLElement>, size: Custom | undefined) => {
     if (e.button !== 0 || !engine.current) return;
     e.preventDefault();
@@ -290,7 +316,7 @@ export default function Lab() {
   }, [group, query, sizes, editing, grab, resize]);
 
   return (
-    <div className="lab" style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
+    <div className="lab" data-bare={bare || undefined} data-tools={toolsOpen || undefined} style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
       <aside ref={paletteRef} className="lab-dock" aria-label="Parts">
         <header className="lab-title">
           <Link href="/" className="lab-mark" aria-label="Framework Labs start page">
@@ -303,11 +329,11 @@ export default function Lab() {
             <p>Live physics · beam-theory stress and buckling</p>
           </div>
         </header>
-        <div className="lab-pal-head"><h2>{library === 'Location' ? 'Location' : 'Parts'}</h2><span>{library === 'Custom' ? `${COUNT} models` : ''}</span></div>
+        <div className="lab-pal-head"><h2>{library === 'Location' || library === 'Projects' ? library : 'Parts'}</h2><span>{library === 'Custom' ? `${COUNT} models` : ''}</span></div>
         <div className="lab-tabs lab-tabs-top" role="group" aria-label="Library">
-          {(['Custom', 'Prebuilt', 'Location'] as const).map((n) => <button key={n} type="button" aria-pressed={library === n} onClick={() => setLibrary(n)}>{n}</button>)}
+          {(['Custom', 'Prebuilt', 'Location', 'Projects'] as const).map((n) => <button key={n} type="button" aria-pressed={library === n} onClick={() => setLibrary(n)}>{n}</button>)}
         </div>
-        {library === 'Location' ? <PlacePanel engine={engine.current} where={where} /> : library === 'Custom' ? (
+        {library === 'Location' ? <PlacePanel engine={engine.current} where={where} /> : library === 'Projects' ? <ProjectPanel engine={engine.current} current={current} setCurrent={setCurrent} busy={!!snap.hazard?.running || !!where.busy} say={say} focus={asking} /> : library === 'Custom' ? (
           <>
             <div className="lab-tabs" role="group" aria-label="Part type">
               {['All', ...CATALOGUE.map((t) => t.tab)].map((n) => <button key={n} type="button" aria-pressed={group === n} onClick={() => setGroup(n)}>{n}</button>)}
@@ -328,6 +354,10 @@ export default function Lab() {
         <canvas ref={canvasRef} className="lab-view" aria-label="3D platform. Drag parts onto it; drag empty space to orbit." />
         <div className="lab-travel" data-on={where.busy ? true : undefined} role="status">{trip && <p><b>{trip === 'lab' ? 'Back to the lab' : PLACES.find((p) => p.id === trip)?.name}</b><i /></p>}</div>
         <div ref={pinsRef} className="lab-pins" aria-hidden />
+        {flash > 0 && <div key={flash} className="lab-flash" aria-hidden />}
+        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} />}
+        {bare && <button type="button" className="lab-unbare" onClick={() => setBare(false)}>Show the panels <kbd>H</kbd></button>}
+        {help && <HelpPanel close={() => setHelp(false)} />}
       <div className="lab-side">
           <div className="lab-top">
             <Link href="/" className="lab-home">← Start page</Link>
@@ -346,7 +376,7 @@ export default function Lab() {
                 {DETAILS.map((d) => <button key={d.id} type="button" aria-pressed={detail === d.id} title={d.hint} onClick={() => chooseDetail(d.id)}>{d.label}</button>)}
               </div>
             </div>
-            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => { setPainting(false); if (!simOpen) engine.current?.expect(); setSimOpen((o) => !o); }} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
+            <button type="button" className="lab-simulate" aria-pressed={simOpen} onClick={() => { setPainting(false); if (!simOpen) engine.current?.expect(); setSimOpen((o) => !o); if (window.matchMedia('(max-width: 860px)').matches) setToolsOpen(false); }} title="Run an earthquake, wind, storm, tornado, flood or fire on everything in the scene">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
               {snap.hazard?.running ? `${snap.hazard.title} running` : 'Simulate a disaster'}
             </button>
@@ -374,6 +404,7 @@ export default function Lab() {
           {fixing && !painting && <MendPanel engine={engine.current} fix={snap.fix!} hazard={snap.hazard} />}
           {simOpen && !painting && !fixing && (
             <section className="lab-sim lab-panel" aria-label="Simulate a disaster">
+              <header className="lab-sim-head"><b>{running ? 'Under way' : 'Simulate a disaster'}</b><button type="button" className="lab-x" aria-label="Close" onClick={() => setSimOpen(false)}>×</button></header>
               {snap.hazard?.running ? (
                 <>
                   <p className="lab-eyebrow">Simulating</p>
@@ -388,6 +419,7 @@ export default function Lab() {
                 </>
               ) : (
                 <>
+                  <div className="lab-sim-body">
                   <div className="lab-sim-kinds" role="group" aria-label="Disaster">
                     {HAZARD_ORDER.map((k) => (
                       <button key={k} type="button" data-wide={k === 'crane' || undefined} aria-pressed={hzKind === k} onClick={() => setHzKind(k)}>
@@ -410,8 +442,9 @@ export default function Lab() {
                     </label>
                   )}
                   <p className="lab-sim-note">{!!hz.reveal ? 'Reset scene afterwards puts everything back.' : hzKind === 'crane' ? 'Picks up the selected part with all that it is fixed to, or else the biggest thing you have built. Reset scene afterwards puts everything back.' : hz.aim === 'point' && level !== 2 ? 'Starts at the selected part, or in the biggest thing you have built.' : hz.aim === 'path' ? 'Aimed at the selected part, or the biggest thing you have built. Reset scene afterwards puts everything back.' : 'Acts on every part in the scene. What is fixed down and braced stands; what is not, goes.'}</p>
-                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); setToolsOpen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{!!hz.reveal ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
                   {snap.hazard && !snap.hazard.running && <p className="lab-sim-last">Last run: {snap.hazard.title}. {snap.hazard.damage.broken} broken, {snap.hazard.damage.loose} fixings gone, {snap.hazard.damage.burnt} burnt, {snap.hazard.damage.gone} carried off.</p>}
+                  </div>
+                  <button type="button" className="lab-sim-go" onClick={() => { if (frozen) setFrozen(false); setToolsOpen(false); engine.current?.simulate(hzKind, level, hzDir); }}>{!!hz.reveal ? 'Press it' : `Start ${hz.label.toLowerCase()}`}</button>
                 </>
               )}
             </section>
@@ -440,7 +473,7 @@ export default function Lab() {
             </section>
           )}
 
-          {!painting && !fixing && <section className="lab-legend lab-panel">
+          {!painting && !fixing && !(simOpen && view === 'material') && <section className="lab-legend lab-panel">
             {view === 'tension' ? (
               <>
                 <p className="lab-eyebrow">Fibre stress vs material strength</p>
@@ -459,22 +492,34 @@ export default function Lab() {
           </section>}
         </div>
 
-        {snap.found > 0 && !running && !fixing && !painting && !waved && !where.busy && <FixBar title={snap.hazard?.title ?? 'The disaster'} found={snap.found} open={openFix} hide={() => setWaved(true)} />}
-        <div className="lab-toasts" role="status" aria-live="polite">
-          {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
+        {/* all that comes up from the bottom edge, one above the other */}
+        <div className="lab-foot">
+          <div className="lab-toasts" role="status" aria-live="polite">
+            {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
+          </div>
+          {snap.found > 0 && fresh && !running && !fixing && !painting && !waved && !where.busy && <FixBar title={snap.hazard?.title ?? snap.last ?? 'The disaster'} found={snap.found} open={openFix} hide={() => setWaved(true)} />}
+          {offer && phase === 'ready' && !running && !where.busy && (
+            <div className="lab-offer lab-panel" role="status">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {offer.thumb && <img src={offer.thumb} alt="" />}
+              <p><b>Go on where you left off?</b><small>{offer.parts.toLocaleString('en-US')} parts · {ago(offer.at)}</small></p>
+              <button type="button" className="lab-sim-go" onClick={() => void takeUp()}>Open</button><button type="button" className="lab-x" aria-label="No thanks" onClick={() => setOffer(null)}>×</button>
+            </div>
+          )}
+          {(running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
+          {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
+          {!painting && !fixing && !snap.walking && !running && snap.tempo === 1 && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
+            <span>{snap.selected ?? 'Click a part to select it'}</span>
+            {TURNS.map((t) => (
+              <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
+            ))}
+            <button type="button" className="is-attach" title="Fix it to every part it is touching (or, touching none, to the platform), the way it would be fixed on site" disabled={!snap.selected} onClick={() => engine.current?.attach()}>Attach <kbd>L</kbd></button>
+            <button type="button" title="Undo its fixings" disabled={!snap.fixed} onClick={() => engine.current?.detach()}>Detach{snap.fixed ? ` (${snap.fixed})` : ''} <kbd>U</kbd></button>
+            <button type="button" title={`Put another one of these beside it (${ctrl('D')}, or drag it with Alt held down)`} disabled={!snap.selected} onClick={() => engine.current?.duplicate()}>Copy</button>
+            {snap.crowd > 1 && <button type="button" title={`Put the whole structure up once more, where there is room (${ctrl('Shift+D')})`} onClick={() => engine.current?.duplicate(true)}>Copy all {snap.crowd}</button>}
+            <button type="button" className="is-remove" title="Remove this part" disabled={!snap.selected} onClick={() => engine.current?.removeSelected()}>Remove <kbd>Del</kbd></button>
+          </div>}
         </div>
-
-        {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
-
-        {!painting && !fixing && !snap.walking && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
-          <span>{snap.selected ?? 'Click a part to select it'}</span>
-          {TURNS.map((t) => (
-            <button key={t.label} type="button" title={t.title} disabled={!snap.selected} onClick={() => engine.current?.turn(t.mode, t.deg)}>{t.label} <kbd>{t.key}</kbd></button>
-          ))}
-          <button type="button" className="is-attach" title="Fix it to every part it is touching (or, touching none, to the platform), the way it would be fixed on site" disabled={!snap.selected} onClick={() => engine.current?.attach()}>Attach <kbd>L</kbd></button>
-          <button type="button" title="Undo its fixings" disabled={!snap.fixed} onClick={() => engine.current?.detach()}>Detach{snap.fixed ? ` (${snap.fixed})` : ''} <kbd>U</kbd></button>
-          <button type="button" className="is-remove" title="Remove this part" disabled={!snap.selected} onClick={() => engine.current?.removeSelected()}>Remove <kbd>Del</kbd></button>
-        </div>}
 
         {phase !== 'ready' && (
           <div className="lab-loading" role="status">
