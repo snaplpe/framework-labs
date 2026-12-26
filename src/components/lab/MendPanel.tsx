@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { FixState } from './engine/doctor';
 import type { Lab as Engine, Snapshot } from './engine/view';
 
@@ -24,7 +24,7 @@ export function FixBar({ title, found, open, hide }: { title: string; found: num
 export default function MendPanel({ engine, fix, hazard }: { engine: Engine | null; fix: FixState; hazard: Snapshot['hazard'] }) {
   const row = useRef<HTMLLIElement>(null), a = engine?.autofix;
   useEffect(() => { row.current?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }, [fix.active]);
-  const head = (title: string, sub: string) => (
+  const head = (title: string, sub: ReactNode) => (
     <header>
       <div><p className="lab-eyebrow">Auto fix</p><h2>{title}</h2><p className="lab-fix-sub">{sub}</p></div>
       <button type="button" className="lab-x" onClick={() => a?.close()} aria-label="Close Auto fix">×</button>
@@ -58,7 +58,7 @@ export default function MendPanel({ engine, fix, hazard }: { engine: Engine | nu
   const done = fix.items.length - fix.left;
   return (
     <section className="lab-fix lab-panel" aria-label="Auto fix">
-      {head(fix.items.length === 1 ? 'One weak spot' : `${fix.items.length} weak spots`, `${fix.title}: ${count(fix.before)}. The scene is back to how it stood before, and what went first is at the top.`)}
+      {head(fix.items.length === 1 ? 'One weak spot' : `${fix.items.length} weak spots`, <>{fix.title}: {count(fix.before)}. <span>The scene is back to how it stood before, and what went first is at the top.</span></>)}
       <ol>
         {fix.items.map((x) => {
           const on = fix.active === x.id; return (

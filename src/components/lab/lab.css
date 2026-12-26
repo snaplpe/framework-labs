@@ -416,7 +416,12 @@ li[data-state='done'] .lab-fix-row small { color: var(--blue); font-weight: 600;
 .lab-fault[data-state='done'] { background: #2563eb; }
 @keyframes lab-pin { from { opacity: 0; scale: 0.4; } }
 @media (max-width: 860px) {
-  .lab-fix { width: min(320px, calc(100vw - 20px)); max-height: 46vh; }
+  .lab-fix { position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: auto; height: 40%; max-height: none; z-index: 5; border-radius: 0; border-width: 1px 0 0; box-shadow: none; padding: 10px 10px 8px; gap: 7px; }      /* (in place of the parts, so that what it points at can be seen) */
+  .lab-fix-sub span { display: none; }
+  .lab-fix-foot { flex-direction: row; }
+  .lab-fix-foot > button { flex: 1; }
+  .lab-fix h2 { margin: 4px 0 2px; }
   .lab-fixbar { bottom: 10px; gap: 8px; padding-left: 12px; }
+  .lab-fixbar ~ .lab-partbar { display: none; }
   .lab-fixbar p { font-size: 12px; }
 }
