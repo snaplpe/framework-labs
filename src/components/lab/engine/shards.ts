@@ -133,18 +133,21 @@ function barIn(bar: Bar, no: number, o: Chunk, lo: Vec3, hi: Vec3, b: Patchwork)
 // ---------- pieces cut out of a mesh ----------
 export interface Source { pos: ArrayLike<number>; nor: ArrayLike<number>; uv: ArrayLike<number>; idx: ArrayLike<number>; groups: { start: number; count: number; m: number }[] }
 type Vx = [number, number, number, number, number, number, number, number];
+let MASK = new Int32Array(0), SLOT = new Int32Array(0), STAMP = new Int32Array(0), stamp = 0;      // for every corner: the planes it is outside of; and where it went in the piece being made
 export function cutMesh(src: Source, zones: Solid[], home: Vec3, dress: Dress, x = 0): Map<number, Patchwork> {
   const out = new Map<number, Patchwork>(), bucket = (m: number) => { let b = out.get(m); if (!b) out.set(m, (b = { pos: [], nor: [], uv: [], idx: [] })); return b; };
   for (const zone of zones) {
-    const planes = zone.f.map((f, q): [Vec3, number, number] => { const n = faceNormal(zone, f); return [n, dot(n, zone.v[f[0]]), zone.tag[q]]; }).filter((p) => p[2] >= CRACK), cuts: [Vec3, Vec3][][] = planes.map(() => []);
+    const planes = zone.f.map((f, q): [Vec3, number, number] => { const n = faceNormal(zone, f); return [n, dot(n, zone.v[f[0]]), zone.tag[q]]; }).filter((p) => p[2] >= CRACK).slice(0, 31), cuts: [Vec3, Vec3][][] = planes.map(() => []);
+    const { pos, nor, uv, idx } = src, nv = pos.length / 3; if (MASK.length < nv) { MASK = new Int32Array(nv); SLOT = new Int32Array(nv); STAMP = new Int32Array(nv); stamp = 0; }
+    MASK.fill(0, 0, nv); for (let q = 0; q < planes.length; q++) { const [n, d] = planes[q], n0 = n[0], n1 = n[1], n2 = n[2], e = d + 1e-7, bit = 1 << q; for (let k = 0, j = 0; k < nv; k++, j += 3) if (n0 * (pos[j] + x) + n1 * pos[j + 1] + n2 * pos[j + 2] > e) MASK[k] |= bit; }
+    const vx = (k: number): Vx => [pos[3 * k] + x, pos[3 * k + 1], pos[3 * k + 2], nor[3 * k], nor[3 * k + 1], nor[3 * k + 2], uv[2 * k], uv[2 * k + 1]];
     for (const g of src.groups) {
-      const b = bucket(g.m), put = (v: Vx) => { b.pos.push(v[0] - home[0], v[1] - home[1], v[2] - home[2]); b.nor.push(v[3], v[4], v[5]); b.uv.push(v[6], v[7]); return b.pos.length / 3 - 1; }, known = new Map<number, number>();
+      const b = bucket(g.m), put = (v: Vx) => { b.pos.push(v[0] - home[0], v[1] - home[1], v[2] - home[2]); b.nor.push(v[3], v[4], v[5]); b.uv.push(v[6], v[7]); return b.pos.length / 3 - 1; }; stamp++;
+      const whole = (k: number) => { if (STAMP[k] !== stamp) { STAMP[k] = stamp; SLOT[k] = b.pos.length / 3; b.pos.push(pos[3 * k] + x - home[0], pos[3 * k + 1] - home[1], pos[3 * k + 2] - home[2]); b.nor.push(nor[3 * k], nor[3 * k + 1], nor[3 * k + 2]); b.uv.push(uv[2 * k], uv[2 * k + 1]); } b.idx.push(SLOT[k]); };
       for (let i = g.start; i < g.start + g.count; i += 3) {
-        const ids = [src.idx[i], src.idx[i + 1], src.idx[i + 2]]; let mask = 0, dead = false;
-        for (let q = 0; q < planes.length && !dead; q++) { const [n, d] = planes[q]; let outside = 0; for (const k of ids) if (n[0] * (src.pos[3 * k] + x) + n[1] * src.pos[3 * k + 1] + n[2] * src.pos[3 * k + 2] > d + 1e-7) outside++; if (outside === 3) dead = true; else if (outside) mask |= 1 << q; }
-        if (dead) continue; const vx = (k: number): Vx => [src.pos[3 * k] + x, src.pos[3 * k + 1], src.pos[3 * k + 2], src.nor[3 * k], src.nor[3 * k + 1], src.nor[3 * k + 2], src.uv[2 * k], src.uv[2 * k + 1]];
-        if (!mask) { for (const k of ids) { let v = known.get(k); if (v === undefined) known.set(k, (v = put(vx(k)))); b.idx.push(v); } continue; }
-        let poly = ids.map(vx);
+        const k0 = idx[i], k1 = idx[i + 1], k2 = idx[i + 2], m0 = MASK[k0], m1 = MASK[k1], m2 = MASK[k2]; if (m0 & m1 & m2) continue; const mask = m0 | m1 | m2;
+        if (!mask) { whole(k0); whole(k1); whole(k2); continue; }
+        let poly = [vx(k0), vx(k1), vx(k2)];
         for (let q = 0; q < planes.length && poly.length; q++) if (mask & (1 << q)) {
           const [n, d] = planes[q], h = poly.map((v) => n[0] * v[0] + n[1] * v[1] + n[2] * v[2] - d), next: Vx[] = []; let a: Vec3 | null = null, c: Vec3 | null = null;
           for (let k = 0; k < poly.length; k++) { const l = (k + 1) % poly.length; if (h[k] <= 0) next.push(poly[k]); if ((h[k] <= 0) !== (h[l] <= 0)) { const t = h[k] / (h[k] - h[l]), v = poly[k].map((s, j) => s + (poly[l][j] - s) * t) as Vx; next.push(v); if (h[k] <= 0) a = [v[0], v[1], v[2]]; else c = [v[0], v[1], v[2]]; } }

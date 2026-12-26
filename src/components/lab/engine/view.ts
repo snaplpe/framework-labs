@@ -1556,17 +1556,18 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let ripe = false, waited = 0, lasts = 0;                   // the next step has been worked out; pictures since the last one was shown; and how many it is to stay
   function live(gap: number, now: number) {
     let dt = Math.max(0, Math.min(gap / 1000, 0.1));       // (the first frame may carry a time from before the lab was there)
-    // The physics gets 22 ms of a frame. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
+    // The physics gets 22 ms of a frame, and where the drawing takes long as much as that does, or a wreck of a thousand pieces would come down at a crawl. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
     // catch up: all of it, weather and dust included, goes on smoothly in slower motion. And when a single step takes longer than that, it is spread over as many pictures as it needs.
-    const eye = dt; pace(gap - sums, now); if (!sim.midway && !ripe) { const w = toll / 60, was = slow; slow = (tempo > 0 && tempo < 1) || (slow ? w > 15 : w > 26); if (slow && !was) { spread = clamp(w / 16, 1, 12); taken4 = waited = 0; } }
+    const eye = dt; pace(gap - sums, now); if (gap < 400) others += (gap - sums - others) * 0.12; const share = clamp(Math.max(34 - others, 0.9 * others), 12, 45); if (!sim.midway && !ripe) { const w = toll / 60, was = slow; slow = (tempo > 0 && tempo < 1) || (slow ? w > 15 : w > 26); if (slow && !was) { spread = clamp(w / share, 1, 12); taken4 = waited = 0; } }
     try {
       if (!tempo) { sums = 0; advance(0, 0, 0, eye); return; }
       const one = Math.max(1 / 60, sim.pace); lasts = tempo < 1 ? clamp(one / Math.max(1e-3, dt * tempo), 1, 60) : 0;
-      if (slow) { const d = one / Math.max(spread, lasts); advance(d, d, clamp(34 - (gap - sums), 9, 22), eye); }
-      else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, 22 / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
+      if (slow) { const d = one / Math.max(spread, lasts); advance(d, d, share, eye); }
+      else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, Math.max(22, share) / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
     } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
   }
-  const under: Vec3 = [0, 0, 0]; let spread = 3, taken4 = 0, spent = 0;      // how many pictures one step has been taking, how many this one has taken so far, and how much time
+  const under: Vec3 = [0, 0, 0]; let others = 12;          // what a picture takes without the physics, ms
+  let spread = 3, taken4 = 0, spent = 0;      // how many pictures one step has been taking, how many this one has taken so far, and how much time
   // One frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion). ms: the physics may take no longer than that of
   // this picture, and goes on with the same step of a sixtieth of a second in the next; dt is then how much of it this picture stands for.
   function advance(dt: number, fx = dt, ms = 0, eye = fx) {
