@@ -109,6 +109,7 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
   }
   // the ends of the beams, in the platform's own frame
   const lug = (i: number, sd: number): Vec3 => [-a + 0.2 + (2 * a - 0.4) * i / (beams - 1), -PLATE - BEAM / 2 + 0.72, sd * (b + 0.02)];
+  let tall = 0, seenAt = 0;
   function ropes() {
     const D = sim.deckAt(), P = D ? { p: D.p, q: D.q } : pose, F = crane.frame, l: Crane['slings'] = []; crane.deck = (clock > t2 - 0.3 || freed) && fall.k !== 'loose' ? { p: P.p, q: P.q, a, b, beams } : null;      // (let go, it is a thing among things)
     for (const sd of [1, -1]) for (let i = 0; i < beams; i++) {
@@ -117,8 +118,9 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
       l.push({ from, to, on: !gone[n] && clock > t2 });
     } crane.slings = l;
     // what there is to look at: the load, the place it comes down on, and the crane as long as that has a part in it
+    if (hit > 0 && clock > seenAt + 0.1) { let t = 0; for (const o of sim.objects) if (o.mass > 20 && Math.hypot(o.wp[0] - S[0], o.wp[2] - S[2]) < Math.hypot(a, b) + 1) t = Math.max(t, o.wp[1] + 0.6 * Math.max(...o.half) - S[1]); tall = seenAt ? tall + (t - tall) * 0.25 : t; seenAt = clock; }      // (how high what has come down still stands: a tower takes its time over it)
     const see: Vec3[] = [], down = hit > 0 && clock > hit + 0.4, wide = down ? 2.4 : 1.2; for (const x of [1, -1]) for (const z of [1, -1]) {
-      const g = add(S, qrot(yawQ, [x * (a + wide), 0, z * (b + wide)])); see.push(g, [g[0], g[1] + (down ? Math.min(3.4, 0.5 * top + 1) : 3), g[2]]); if (!down) see.push(add(P.p, qrot(P.q, [x * a, 0, z * b])), add(P.p, qrot(P.q, [x * a, top, z * b])));
+      const g = add(S, qrot(yawQ, [x * (a + wide), 0, z * (b + wide)])); see.push(g, [g[0], g[1] + (down ? Math.max(tall + 0.5, Math.min(3.4, 0.5 * top + 1)) : 3), g[2]]); if (!down) see.push(add(P.p, qrot(P.q, [x * a, 0, z * b])), add(P.p, qrot(P.q, [x * a, top, z * b])));
       if (!freed) see.push(add(crane.at, qrot(crane3, [x > 0 ? 3.4 * size : -8 * size, z > 0 ? 0 : 3.4 * size, z * 3.3 * size])));
     } if (!freed) see.push(add(crane.hook, [0, 4 * size, 0]), add(crane.at, qrot(crane3, [-4.7 * size, 11 * size, 0]))); crane.sees = see;
   }
