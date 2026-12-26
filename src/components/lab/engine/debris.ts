@@ -54,7 +54,7 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
   function put(i: number) { const p = piles[pile[i]]; m.compose(a.set(P[3 * i], P[3 * i + 1], P[3 * i + 2]), q.set(Q[4 * i], Q[4 * i + 1], Q[4 * i + 2], Q[4 * i + 3]), e.setScalar(S[i])); m.toArray(p.mesh.instanceMatrix.array, 16 * slot[i]); p.dirty = true; }
   function add(b: Bit, p: Vec3, v: Vec3, size: number, shade = 1) {
     if (count >= cap) { let old = 0; for (let k = 0; k < 24; k++) { const j = Math.floor(R() * count); if (!k || (still[j] - still[old] || born[old] - born[j]) > 0) old = j; } drop(old); }       // no room: one that has lain there a good while goes
-    const k = BITS[b], i = count++, w = pileOf(b, Math.floor(R() * FORMS)), L = piles[w]; if (L.n >= L.of.length) grow(L); pile[i] = w; slot[i] = L.n; L.of[L.n++] = i; L.mesh.count = L.n;
+    const k = BITS[b], i = count++, w = pileOf(b, Math.floor(R() * FORMS)), L = piles[w]; if (L.n >= L.of.length) grow(L); pile[i] = w; slot[i] = L.n; L.of[L.n++] = i;
     for (let j = 0; j < 3; j++) { P[3 * i + j] = p[j]; V[3 * i + j] = v[j]; W[3 * i + j] = rr(-1, 1) * Math.min(30, 4 + 0.25 * len(v) / size); } const u = [rr(-1, 1), rr(-1, 1), rr(-1, 1), rr(-1, 1)], l = Math.hypot(u[0], u[1], u[2], u[3]) || 1; for (let j = 0; j < 4; j++) Q[4 * i + j] = u[j] / l;
     S[i] = size; K[i] = 0.5 * 1.2 * 1.1 * 0.75 / (size * k.rho) * (k.shape === 'spike' || k.shape === 'sliver' || k.shape === 'flake' ? 2.2 : 1); N[4 * i] = 0; N[4 * i + 1] = 1; N[4 * i + 2] = 0; N[4 * i + 3] = 0; look[i] = 0.07 * R(); born[i] = clock; hush[i] = 0; still[i] = 0; on[i] = null; spring[i] = k.spring;
     const sh = shade * rr(0.86, 1.1); L.mesh.setColorAt(slot[i], col.setRGB(sh, sh * rr(0.97, 1.02), sh * rr(0.95, 1.02))); L.mesh.instanceColor!.needsUpdate = true; put(i); return i;
@@ -129,14 +129,16 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
       if (!still[i]) { const x = W[j] * dt / 2, y = W[j + 1] * dt / 2, z = W[j + 2] * dt / 2, a0 = Q[k], b0 = Q[k + 1], c0 = Q[k + 2], d0 = Q[k + 3]; let a1 = a0 + x * d0 + y * c0 - z * b0, b1 = b0 + y * d0 + z * a0 - x * c0, c1 = c0 + z * d0 + x * b0 - y * a0, d1 = d0 - x * a0 - y * b0 - z * c0; const l = 1 / Math.hypot(a1, b1, c1, d1); a1 *= l; b1 *= l; c1 *= l; d1 *= l; Q[k] = a1; Q[k + 1] = b1; Q[k + 2] = c1; Q[k + 3] = d1; }
       put(i); if (P[j + 1] < (land ? land(P[j], P[j + 2]) : 0) - 4 || Math.abs(P[j]) > 90 || Math.abs(P[j + 2]) > 90) drop(i);
     }
-    for (const p of piles) if (p.dirty) { busy++; p.dirty = false; p.mesh.instanceMatrix.clearUpdateRanges(); p.mesh.instanceMatrix.addUpdateRange(0, 16 * p.n); p.mesh.instanceMatrix.needsUpdate = true; }
+    busy = flush();
   }
+  // Hands the graphics card where they are now. No more of them are drawn than it has been told about: one it knows nothing of yet would show up for one picture as a boulder in the middle of the slab.
+  function flush(): number { let n = 0; for (const p of piles) if (p.dirty) { n++; p.dirty = false; p.mesh.count = p.n; p.mesh.instanceMatrix.clearUpdateRanges(); p.mesh.instanceMatrix.addUpdateRange(0, 16 * p.n); p.mesh.instanceMatrix.needsUpdate = true; } return n; }
   const up = new T.Vector3(), way = new T.Vector3(), tw = new T.Quaternion();
   function lie(i: number, nx: number, ny: number, nz: number) {      // flat things come to lie flat, with the thin way up
     q.set(Q[4 * i], Q[4 * i + 1], Q[4 * i + 2], Q[4 * i + 3]); up.set(0, 1, 0).applyQuaternion(q); way.set(nx, ny, nz); if (up.dot(way) < 0) way.negate(); tw.setFromUnitVectors(up, way); q.premultiply(tw); Q[4 * i] = q.x; Q[4 * i + 1] = q.y; Q[4 * i + 2] = q.z; Q[4 * i + 3] = q.w;
   }
   return {
-    add, crumbs, crumble, burst, step, setLand(h: ((x: number, z: number) => number) | null) { land = h; }, get count() { return count; }, get busy() { return busy; }, get room() { return cap; }, set room(n: number) { cap = Math.min(most, n); while (count > cap) drop(0); },
+    add, crumbs, crumble, burst, step, flush, setLand(h: ((x: number, z: number) => number) | null) { land = h; }, get count() { return count; }, get busy() { return busy; }, get room() { return cap; }, set room(n: number) { cap = Math.min(most, n); while (count > cap) drop(0); },
     clear() { while (count) drop(count - 1); }, dispose() { for (const p of piles) { scene.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh.dispose(); } },
   };
 }
