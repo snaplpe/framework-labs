@@ -136,6 +136,7 @@ export function diagnose(r: Report, saved: Saved, run: Run): Trouble[] {
 function pairName(k: string): string { const [a, b] = k.replace('pair:', '').split('+'); return b === undefined ? labelOf(a) : a === 'ground' ? `${labelOf(b)} to the ground` : b === 'ground' ? `${labelOf(a)} to the ground` : a === b ? `${labelOf(a)} to its like` : `${labelOf(a)} to ${labelOf(b).toLowerCase()}`; }
 
 // The colour it comes in: next to painted steel that steel's paint, on wood black, on white walls white; on brick, tiles and concrete as it leaves the zinc bath.
+const LOCK = 0.0858, RUST: Coat = { k: 'rust', c: 0x7a4225, g: 0, w: 0.6 };       // how far in front of the middle of a sheet pile its interlocks are, m; and the colour rolled steel has had time to go to
 const BLACK: Coat = { k: 'powder', c: 0x1d1e20, g: 0.3, w: 0 }, WHITE: Coat = { k: 'powder', c: 0xeceae4, g: 0.35, w: 0 }, STEELY: Area[] = ['frame', 'facade', 'rail', 'glazing', 'solar'];
 const metalwork = (kind: string, coats?: Coats): Coat | undefined => {
   const a = areaOf(kind); if (coats && STEELY.includes(a)) { const c = Object.entries(coats).find(([k, c]) => /metal|alu|steel|galv|face|trim/.test(k) && /powder|paint|enamel/.test(c.k))?.[1]; if (c) return c; }
@@ -200,7 +201,7 @@ export function mend(sim: Sim, t: Trouble, parts: Part[], links: Link[], floor =
     const { posts = [], piles = [], tall = 3, lot } = t.build, h = SOLIDS.bollard.dims[1], c = livery(parts, lot);
     for (const [x, z] of posts) { const y = floor + sim.landAt(x, z), o = sim.addBlock([x, y + h / 2, z], undefined, 'bollard'); o.lot = lot; if (c) { o.coats = { brushed: c }; o.ck = coatsKey(o.coats); } sim.link(o, null, [x, y, z], [0, -1, 0], 0.5, [1, 0, 0], 0.5); made.push(o); }
     // piles stand on end, every other one the other way about, their edges in one plane
-    for (const p of piles) { const k = p.flip ? -1 : 1, zx = k * p.e[0], zz = k * p.e[1], n: [number, number] = [-zz, zx], y = floor + sim.landAt(p.x, p.z), o = sim.addMember('sheet_pile', [p.x + 0.063 * n[0], y + tall / 2, p.z + 0.063 * n[1]], upright(zx, zz), tall); o.lot = lot; if (c) { o.coats = { face: c }; o.ck = coatsKey(o.coats); } o.tough = o.k.s = 3; const l = sim.link(o, null, [p.x, y, p.z], [0, -1, 0], 0.56, [p.e[0], 0, p.e[1]], 0.3); l.Tcap = l.Vcap = 1.4e6 * tall; made.push(o); }      // (of the heaviest rolling)
+    for (const p of piles) { const k = p.flip ? -1 : 1, zx = k * p.e[0], zz = k * p.e[1], n: [number, number] = [-zz, zx], y = floor + sim.landAt(p.x, p.z), o = sim.addMember('sheet_pile', [p.x - LOCK * n[0], y + tall / 2, p.z - LOCK * n[1]], upright(zx, zz), tall); o.lot = lot; o.coats = { face: RUST }; o.ck = coatsKey(o.coats); o.tough = o.k.s = 3; const l = sim.link(o, null, [p.x, y, p.z], [0, -1, 0], 0.56, [p.e[0], 0, p.e[1]], 0.3); l.Tcap = l.Vcap = 1.4e6 * tall; made.push(o); }      // (of the heaviest rolling)
     back.push(() => { for (const o of made) if (sim.objects.includes(o)) sim.remove(o); });
   }
   return { fits, made, undo: () => { back.reverse().forEach((f) => f()); } };

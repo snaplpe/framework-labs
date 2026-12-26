@@ -9,10 +9,10 @@ import type { Fit, Link, Member, Part, Vec3 } from './sim.ts';
 interface One { o: Part; f: Fit; l: Link | null }
 interface Bin { mesh: THREE_NS.InstancedMesh; list: One[]; cap: number; kind: string; ck: string; ready: boolean; colour: boolean }
 export interface Hardware {
-  update(objects: Part[], links: Link[], pose: (o: Part) => ArrayLike<number> | undefined, shade: ((l: Link) => THREE_NS.Color) | null): boolean;      // shade: with the stresses showing, how hard each one is working; true: something has changed
+  update(objects: Part[], links: Link[], pose: (o: Part) => ArrayLike<number> | undefined, shade: ((l: Link) => THREE_NS.Color) | null, eye: { x: number; y: number; z: number }): boolean;      // shade: with the stresses showing, how hard each one is working; true: something has changed
   drop(): void; readonly count: number;
 }
-const isMember = (o: Part): o is Member => 'sec' in o, SHADOW = /pile|band|gusset|hold/;
+const isMember = (o: Part): o is Member => 'sec' in o, SHADOW = /pile|band/, SEEN = 300;       // SEEN: how many times its own size away one of them is still drawn (some four dots high on the screen there)
 
 export function createHardware(THREE: typeof THREE_NS, scene: THREE_NS.Scene, kits: ReturnType<typeof createKitView>, warm: (list: THREE_NS.Object3D[]) => Promise<void>): Hardware {
   const bins = new Map<string, Bin>(), B = new THREE.Matrix4(), P = new THREE.Matrix4(), M = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1); let was = -1, count = 0, shaded = false;
@@ -33,7 +33,7 @@ export function createHardware(THREE: typeof THREE_NS, scene: THREE_NS.Scene, ki
   }
   return {
     get count() { return count; },
-    update(objects, links, pose, shade) {
+    update(objects, links, pose, shade, eye) {
       let sum = objects.length; for (const o of objects) if (o.fits) sum = (sum * 31 + o.id * 7 + o.fits.length) % 1e9; for (const l of links) if (l.fits) sum = (sum * 31 + l.id * 5 + l.fits.length) % 1e9;
       let news = false; if (sum !== was) { was = sum; news = true; sort(objects, links); } if (!count) return news; if (shaded !== !!shade) { shaded = !!shade; news = true; }
       bins.forEach((b) => {
@@ -42,8 +42,8 @@ export function createHardware(THREE: typeof THREE_NS, scene: THREE_NS.Scene, ki
           away(b); const cap = Math.ceil(b.list.length * 1.3) + 8, m = new THREE.InstancedMesh(l.geo, l.mats, cap); m.frustumCulled = false; m.count = 0; m.receiveShadow = true; m.castShadow = SHADOW.test(b.kind); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); b.mesh = m; b.cap = cap; b.ready = false;
           m.count = 1; m.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0)); void warm([m]).then(() => { if (b.mesh !== m) return; scene.add(m); b.ready = true; was = -1; });      // (its shaders first: a picture that has to wait for them stands still)
         }
-        if (!b.ready) return; b.mesh.material = shade ? plain : l.mats; const a = b.mesh.instanceMatrix.array as Float32Array; let n = 0, moved = false;
-        for (const x of b.list) { const at = pose(x.o); if (!at) continue; const e = put(x, at); for (let i = 0, k = 16 * n; i < 16; i++) { const f = Math.fround(e[i]); if (a[k + i] !== f) { a[k + i] = f; moved = true; } } if (shade) b.mesh.setColorAt(n, x.l ? shade(x.l) : v2); else if (b.colour) b.mesh.setColorAt(n, white); n++; }
+        if (!b.ready) return; b.mesh.material = shade ? plain : l.mats; const a = b.mesh.instanceMatrix.array as Float32Array, d = LOOKS[b.kind].dims, far = (SEEN * Math.max(d[0], d[1], d[2]) * (count > 2500 ? 0.6 : 1)) ** 2; let n = 0, moved = false;
+        for (const x of b.list) { const at = pose(x.o); if (!at) continue; const ex = at[0] - eye.x, ey = at[1] - eye.y, ez = at[2] - eye.z; if (ex * ex + ey * ey + ez * ez > far) continue; const e = put(x, at); for (let i = 0, k = 16 * n; i < 16; i++) { const f = Math.fround(e[i]); if (a[k + i] !== f) { a[k + i] = f; moved = true; } } if (shade) b.mesh.setColorAt(n, x.l ? shade(x.l) : v2); else if (b.colour) b.mesh.setColorAt(n, white); n++; }
         if (shade || b.colour) { if (b.mesh.instanceColor) b.mesh.instanceColor.needsUpdate = true; b.colour = !!shade; } if (b.mesh.count !== n) { b.mesh.count = n; moved = true; } if (moved) { b.mesh.instanceMatrix.needsUpdate = true; news = true; }
       });
       return news;

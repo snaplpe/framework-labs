@@ -1421,7 +1421,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const to = new THREE.Vector3(p[0] + a.x * far, Math.max(p[1] + up, 1.3), p[2] + a.z * far); if (rig.walking) rig.walk(false); if (calmly()) { camera.position.copy(to); t.set(p[0], p[1], p[2]); return; } glide = { p0: c.clone(), p1: to, t0: t.clone(), t1: new THREE.Vector3(p[0], p[1], p[2]), k: 0 };
   }
   const marks = createMarks(THREE, scene), hardware = createHardware(THREE, scene, kits, (l) => warmer.warm(l, {}));
-  const doctor = createDoctor({ sim, marks, pins: opts.pins, place: (el, p, lift) => place(el, p, lift), restore, launch, keep: () => { saved = null; }, look: (parts) => glideTo(parts), goTo, changed: () => { tick = 0; }, still: calmly });
+  const doctor = createDoctor({ sim, marks, pins: opts.pins, place: (el, p, lift) => place(el, p, lift), restore, launch, keep: () => { saved = null; }, look: (parts) => glideTo(parts), goTo, changed: () => { tick = 0; shaken = 3; }, still: calmly });
   // where the pointer is, for grass that parts and sand that takes a line
   const hand = { at: new THREE.Vector2(), on: false, down: false, busy: () => dragging || (!controls.enabled && !onGround) };
   const onHand = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); hand.on = e.type !== 'pointerleave' && (e.pointerType !== 'touch' || onGround); hand.down = (e.buttons & 1) > 0 && (onGround || e.type !== 'pointerup'); hand.at.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
@@ -1463,7 +1463,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (news) handleEvents();
     if (rising && rising.hold > 0) rising.hold -= fx; else if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
     if (news) { syncViews(); updateArrows(); updateStuds(); } if (slow) glideViews(1 / spread);
-    if (hardware.update(sim.objects, sim.links, (o) => views.get(o.id)?.now ?? undefined, viewMode === 'material' ? null : (l) => (viewMode === 'util' ? ramp(l.util) : ZERO))) shaken = 2; marks.update(Math.min(0.05, fx || 1 / 60), marked, canvas.height); doctor.update(sim.hazard ? 2 : 9);
+    if (hardware.update(sim.objects, sim.links, (o) => views.get(o.id)?.now ?? undefined, viewMode === 'material' ? null : (l) => (viewMode === 'util' ? ramp(l.util) : ZERO), camera.position) && sim.hazard) shaken = 2; marks.update(Math.min(0.05, fx || 1 / 60), marked, canvas.height); doctor.update(sim.hazard ? 2 : 9);
     const h = sim.held && sim.held.ghost ? sim.held : null;
     const f = h || (hovered && sim.objects.includes(hovered) ? hovered : selected && sim.objects.includes(selected) ? selected : null);
     frameBox.visible = !!f && !(h && !landing);
