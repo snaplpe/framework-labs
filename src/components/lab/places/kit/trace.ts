@@ -28,9 +28,15 @@ export function createTrace(THREE: T3, renderer: THREE_NS.WebGLRenderer, o: { sc
     fragmentShader: `#include <packing>
       varying vec2 vUv; uniform sampler2D tWas, tUnder; uniform mat4 uM; uniform vec4 uP, uQ, uS[12]; uniform int uN; uniform float uFresh; uniform vec2 uMarksAt; float washed(vec2 p) { return 0.0; }      // uQ: how much springs back this time, how much heals, how deep the ground is soft
       float under(vec2 p) { vec4 q = uM * vec4(p.x, 0.0, p.y, 1.0); float d = unpackRGBAToDepth(texture2D(tUnder, q.xy)); return d >= 0.9999 ? 20.0 : uP.x + d * uP.y; }
+      // how much of the sky is left over p: what hangs high up takes less of it than what is close overhead, and its edge is a soft one
+      float hides(float h, float d) { return h > 15.0 ? 0.0 : (1.0 - 0.9 * smoothstep(0.6, 11.0, h)) * clamp(1.7 * h / d, 0.0, 1.0); }
+      float skyOver(vec2 p, float u) {
+        float s = u > 15.0 ? 0.0 : 1.0 - 0.9 * smoothstep(0.6, 11.0, u); if (u < 0.3) return 1.0 - s; float sum = 2.0 * s;
+        for (int k = 0; k < 12; k++) { float r = k < 4 ? 0.5 : k < 8 ? 1.5 : 3.2, t = float(k) * 1.5708 + (k < 4 ? 0.0 : k < 8 ? 0.5236 : 1.0472); sum += hides(under(p + r * vec2(cos(t), sin(t))), r); }
+        return 1.0 - sum / 14.0; }
       void main() {
         vec2 p = (vUv - 0.5) * ${TRACE.toFixed(1)} + uMarksAt; vec4 w = uFresh > 0.5 ? vec4(9.0, 1.0, uQ.z, 1.0) : texture2D(tWas, vUv); float u = under(p), low = u; for (int k = 0; k < 4; k++) { vec2 d = vec2(k < 2 ? 1.0 : -1.0, k % 2 == 0 ? 1.0 : -1.0) * ${(TRACE * 0.75).toFixed(2)} / float(textureSize(tWas, 0).x); low = min(low, under(p + d)); }
-        float open = u > 15.0 ? 1.0 : 0.0, x = min(w.x + uQ.x, min(low, 9.0)), fill = uQ.y + washed(p) * uQ.w, z = w.z < uQ.z ? min(w.z + fill, uQ.z) : max(w.z - fill - uQ.y * 2.0, uQ.z); if (u < uQ.z + 0.02) z = min(z, max(0.0, u));
+        float open = skyOver(p, u), x = min(w.x + uQ.x, min(low, 9.0)), fill = uQ.y + washed(p) * uQ.w, z = w.z < uQ.z ? min(w.z + fill, uQ.z) : max(w.z - fill - uQ.y * 2.0, uQ.z); if (u < uQ.z + 0.02) z = min(z, max(0.0, u));
         for (int i = 0; i < uN; i++) { vec4 s = uS[2 * i], e = uS[2 * i + 1]; vec2 d = p - s.xy; float k; if (e.w > 0.5) { vec2 t = e.xy - s.xy; float l = dot(t, t); d -= t * clamp(dot(d, t) / max(l, 1e-6), 0.0, 1.0); k = length(d) / s.z; } else { vec2 r = vec2(d.x * e.x + d.y * e.y, -d.x * e.y + d.y * e.x); r.y /= max(e.z, 1.0); float waist = 1.0 + 0.22 * sin(clamp(r.y / s.z, -1.0, 1.0) * 2.6 + 0.6) * step(1.5, e.z); k = length(vec2(r.x * waist, r.y)) / s.z; } float dent = s.w * (1.0 - smoothstep(0.62, 1.0, k)), rim = s.w * 0.36 * smoothstep(0.94, 1.12, k) * (1.0 - smoothstep(1.15, 1.75, k)); if (rim > 0.0 && u > 1.0) z = max(z, min(z + rim * 0.5, uQ.z + rim)); if (dent > 0.0) { z = min(z, max(0.0, uQ.z - dent)); x = min(x, max(0.0, 0.10 + 0.5 * k)); } }
         gl_FragColor = vec4(x, u < 0.05 ? 0.0 : min(1.0, w.y + 0.2), z, mix(w.w, open, 0.35)); }` });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); quad.frustumCulled = false; stage.add(quad); let stirred = true, live = 1.5, waiting: Stamp[] = [], fresh = true, dead = false, washing = false;

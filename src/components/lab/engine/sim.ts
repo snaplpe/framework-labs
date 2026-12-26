@@ -1762,16 +1762,26 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     m.pairs.forEach((p) => { for (const c of p.fa) { F += c.F; for (let k = 0; k < 3; k++) { P[k] += c.p[k] * c.F; f[k] += c.f[k]; } } });
     m.F = F; if (!(F > 1e-6) || len(f) < 1e-9) return null; return { P: [P[0] / F, P[1] / F, P[2] / F], n: unit(f) };
   }
+  // Weights w of points at (X, Y), changed as little as can be so that their middle comes to lie at 0: each is multiplied by exp(a x + b y), and a and b are found by Newton's method.
+  function evenly(w: number[], X: number[], Y: number[]) {
+    const n = w.length, w0 = w.slice(); let R = 0, a = 0, b = 0; for (let i = 0; i < n; i++) R = Math.max(R, Math.abs(X[i]), Math.abs(Y[i])); if (R < 1e-4) return;
+    for (let k = 0; k < 14; k++) {
+      let s = 0, x = 0, y = 0, xx = 0, yy = 0, xy = 0; for (let i = 0; i < n; i++) { const q = w[i], u = X[i], v = Y[i]; s += q; x += q * u; y += q * v; xx += q * u * u; yy += q * v * v; xy += q * u * v; }
+      x /= s; y /= s; if (Math.hypot(x, y) < 2e-3 * R) return; const least = 1e-4 * R * R, A = xx / s - x * x + least, C = yy / s - y * y + least, B = xy / s - x * y, det = A * C - B * B; let da = (B * y - C * x) / det, db = (B * x - A * y) / det;
+      const far = R * Math.hypot(da, db); if (far > 2.5) { da *= 2.5 / far; db *= 2.5 / far; } a += da; b += db; let top = -Infinity; for (let i = 0; i < n; i++) top = Math.max(top, a * X[i] + b * Y[i]); for (let i = 0; i < n; i++) w[i] = w0[i] * Math.exp(a * X[i] + b * Y[i] - top);
+    }
+  }
   function share(m: Meet) {
     const built = (o: Part | null) => !!o && (o.cl.parts.length > 1 || o.cl.anchored || o.cl.asleep) && !o.held; let at = push(m); if (!at) { m.Fw = 0; return; }
     if (m.a?.held || m.b?.held) { cutTo(m, 0); m.Fw = 0; return; }               // still on the crane: it feels for the ground, and nothing carries it yet
     if (!built(m.a) && !built(m.b)) { m.Fw = m.F; return; }
     const speed = (P: Vec3, n: Vec3) => -dot(sub(heading(m.a, P, m), heading(m.b, P, m)), n); const light = Math.min(m.a && !m.a.cl.anchored ? m.a.cl.m : Infinity, m.b && !m.b.cl.anchored ? m.b.cl.m : Infinity), fast = speed(at.P, at.n);
     if (fast > 0.25 || m.F > 1.5 * m.Fw + 4 * light * G + 200) m.live = fast > 0.25 ? 24 : 6; if (m.live <= 0) { m.Fw = m.F; return; } m.live--;
-    // Over the patch where they meet, a rigid-body solver may put the push anywhere; really it is spread by how far each point is pressed in.
+    // Over the patch where they meet, a rigid-body solver may put the push anywhere; really it is spread by how far each point is pressed in. But its middle is where the two were
+    // stopped, and stays there: a sofa stands on its four feet, not on the one that is pressed in deepest, however crooked it came down.
     const list: [Contact, Contact | undefined][] = []; m.pairs.forEach((p) => p.fa.forEach((c, i) => list.push([c, p.fb[i]])));
     if (list.length > 1) {
-      let top = -Infinity, sum = 0; for (const [x] of list) top = Math.max(top, x.deep ?? 0); const w = list.map(([x]) => clamp(1 + ((x.deep ?? 0) - top) / 1e-3, 0.03, 1)); for (const x of w) sum += x;
+      let top = -Infinity, sum = 0; for (const [x] of list) top = Math.max(top, x.deep ?? 0); const w = list.map(([x]) => clamp(1 + ((x.deep ?? 0) - top) / 1e-3, 0.03, 1)), e1 = unit(Math.abs(at.n[1]) < 0.8 ? cross([0, 1, 0], at.n) : cross([1, 0, 0], at.n)), e2 = cross(at.n, e1), mid = at.P, off = list.map(([x]) => sub(x.p, mid)); if (list.length > 2) evenly(w, off.map((d) => dot(d, e1)), off.map((d) => dot(d, e2))); for (const x of w) sum += x;
       const F = m.F; list.forEach(([x, y], i) => { const k = x.F > 0 ? F * w[i] / sum / x.F : 0; for (const c of [x, y]) if (c) { c.f = [c.f[0] * k, c.f[1] * k, c.f[2] * k]; c.F *= k; } }); at = push(m); if (!at) { m.Fw = 0; return; }
     }
     const { P, n } = at, back: Vec3 = [-n[0], -n[1], -n[2]], A = m.a ? behind(m.a, P, n, m, 0) : null, B = m.b ? behind(m.b, P, back, m, 0) : null;
