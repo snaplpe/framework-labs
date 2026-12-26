@@ -65,10 +65,10 @@ export const HAZARDS: Record<HazardKind, { label: string; reveal?: string; blurb
     { name: 'Large debris flow', note: '3 m deep · 10 m/s · boulders', depth: 3, u: 10, n: 12, size: 1.3 },
     { name: 'Rock avalanche', note: '4 m deep · 15 m/s · boulders the size of cars', depth: 4, u: 15, n: 16, size: 2.2 }] },
   crane: { label: 'Crane drop', aim: 'none', blurb: 'A crawler crane puts a platform of steel beams under whatever you have picked, undoes it from its foundations, lifts it with everything that is in it, and lets go. A structure is made to be stood on, not to be picked up, and least of all to land.', levels: [
-    { name: 'It slips', note: 'from 3 m, flat · 28 km/h', h: 3, how: 'flat' },
+    { name: 'It slips', note: 'from 1.5 m, flat · 17 km/h', h: 1.5, how: 'flat' },
     { name: 'Dropped', note: 'from 10 m, flat · 50 km/h', h: 10, how: 'flat' },
     { name: 'One side lets go', note: 'from 14 m, it slides off', h: 14, how: 'side' },
-    { name: 'Let go at the top', note: 'from 30 m, turning over as it falls · 87 km/h', h: 30, how: 'turn' }] },
+    { name: 'Let go at the top', note: 'from 30 m, turning over as it falls', h: 30, how: 'turn' }] },
   mystery2: { label: '???', reveal: 'Alien abduction', aim: 'none', blurb: 'Nobody knows what this one does either. The last person to press it has not been seen since.', levels: [
     { name: 'Hmm', note: '?', n: 1, r: 3.2, pull: 1, h: 16, speed: 3 },
     { name: 'Uh oh', note: '??', n: 3, r: 4, pull: 2, h: 18, speed: 3.5 },
