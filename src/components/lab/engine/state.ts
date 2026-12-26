@@ -3,7 +3,7 @@
 import { isSolidKind, type MemberKind, type PartKind, type SolidKind } from './parts.ts';
 import { qrot, type Quat, type Vec3 } from './math.ts';
 import type { Coats } from './coat.ts';
-import type { Break, Fit, Part, Sim, Whole } from './sim.ts';
+import type { Break, Fit, Link, Part, Sim, Whole } from './sim.ts';
 import type { Bond, Cell } from './fracture.ts';
 
 export interface SavedPart {
@@ -15,25 +15,36 @@ export interface Saved { parts: SavedPart[]; links: SavedLink[] }
 
 const isMember = (o: Part): o is Extract<Part, { sec: unknown }> => 'sec' in o, isChunk = (o: Part): o is Extract<Part, { cells: Cell[] }> => 'cells' in o;
 
+const partOf = (o: Part): SavedPart => {
+  const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot, coats: o.coats, ck: o.ck, tough: o.tough, guard: o.guard, fits: o.fits };
+  return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken };
+};
+/** One part by itself, as it is now. */
+export const saveOne = (_: Sim, o: Part): SavedPart => partOf(o);
+
 /** The scene as it is now. `ids`: which saved part and which saved fixing are the ones that have these ids at present. */
 export function save(sim: Sim): { state: Saved; ids: { parts: Map<number, number>; links: Map<number, number> } } {
   const index = new Map<Part, number>(), ids = { parts: new Map<number, number>(), links: new Map<number, number>() };
   const parts = sim.objects.map((o, i): SavedPart => {
-    index.set(o, i); ids.parts.set(o.id, i); const t = o.body.translation(), q = o.body.rotation(), base = { kind: o.kind as string, pos: [t.x, t.y, t.z] as Vec3, quat: { x: q.x, y: q.y, z: q.z, w: q.w }, k: { ...o.k }, lot: o.lot, coats: o.coats, ck: o.ck, tough: o.tough, guard: o.guard, fits: o.fits };
-    return isMember(o) ? { ...base, L: o.L, uo: o.uo, scale: [...o.scale], fullL: o.fullL, ends: o.ends } : isChunk(o) ? { ...base, scale: [1, 1, 1], piece: { from: o.from, cells: o.cells, bonds: o.bonds } } : { ...base, scale: [...o.scale], broken: o.broken };
+    index.set(o, i); ids.parts.set(o.id, i); return partOf(o);
   });
   const links = sim.links.map((l, i): SavedLink => { ids.links.set(l.id, i); const q = l.a.body.rotation(), r = { x: q.x, y: q.y, z: q.z, w: q.w }; return { a: index.get(l.a)!, b: l.b ? index.get(l.b)! : -1, at: sim.linkPoint(l), n: qrot(r, l.na), t: qrot(r, l.ta), len: l.len, wide: l.wide, T: l.Tcap, V: l.Vcap, fits: l.fits, firm: l.firm }; });
   return { state: { parts, links }, ids };
 }
 
-/** Puts it there. Nothing is taken away first. Gives back the parts, in the order they were saved in. */
-export function load(sim: Sim, s: Saved): Part[] {
-  const made = s.parts.map((p): Part => {
+/** Puts one part there. */
+export function putBack(sim: Sim, p: SavedPart): Part {
+  const o = ((): Part => {
     if (p.piece) { const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat); c.k = { ...p.k }; return c; }
     if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b; }
     const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; if (p.ends) m.ends = p.ends; return m;
-  });
-  made.forEach((o, i) => { const p = s.parts[i]; o.lot = p.lot; o.coats = p.coats; o.ck = p.ck; if (p.tough) o.tough = p.tough; if (p.guard) o.guard = p.guard; if (p.fits) o.fits = p.fits; });
-  for (const l of s.links) { const k = sim.link(made[l.a], l.b < 0 ? null : made[l.b], l.at, l.n, l.len, l.t, l.wide); k.Tcap = l.T; k.Vcap = l.V; if (l.fits) k.fits = l.fits; if (l.firm) k.firm = l.firm; }
-  return made;
+  })();
+  o.lot = p.lot; o.coats = p.coats; o.ck = p.ck; if (p.tough) o.tough = p.tough; if (p.guard) o.guard = p.guard; if (p.fits) o.fits = p.fits; return o;
+}
+/** And one fixing, between a and b (null: the ground). */
+export function tieBack(sim: Sim, l: SavedLink, a: Part, b: Part | null): Link { const k = sim.link(a, b, l.at, l.n, l.len, l.t, l.wide); k.Tcap = l.T; k.Vcap = l.V; if (l.fits) k.fits = l.fits; if (l.firm) k.firm = l.firm; return k; }
+
+/** Puts it there. Nothing is taken away first. Gives back the parts, in the order they were saved in. */
+export function load(sim: Sim, s: Saved): Part[] {
+  const made = s.parts.map((p) => putBack(sim, p)); for (const l of s.links) tieBack(sim, l, made[l.a], l.b < 0 ? null : made[l.b]); return made;
 }
