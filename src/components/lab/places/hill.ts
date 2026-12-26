@@ -12,7 +12,7 @@ const MOSS = { look: 'float ms = smoothstep(0.35, 0.8, N.y * 0.6 + vnoise(vP.xz 
 const WALL: [number, number][] = [[-86, 6], [-62, -14], [-36, -33], [-8, -41], [16, -44], [44, -41], [74, -30], [104, -10]], TRACK: [number, number][] = [[-9.2, 16], [-4.8, 22], [1.0, 28.5], [6.0, 37], [8.2, 47], [5.5, 58], [-2, 70]];
 const kind: PlaceKind = {
   air: { lat: 47, north: -33, tilt: 19, moon: 12.4, haze: 1.1, cover: 0.26, base: 1.25, top: 2.7, lumps: 14, wisps: 0.55, ground: [0.075, 0.095, 0.032], wind: [0.85, 0.45, 3.6], mist: [0, -50, 30] },
-  hour: 16.6, open: 1.35, soft: [0.03, 0.01, 0.30], view: { turn: -35, up: 7, fill: 0.62 },
+  dust: [0.37, 0.29, 0.20], hour: 16.6, open: 1.35, soft: [0.03, 0.01, 0.30], view: { turn: -35, up: 7, fill: 0.62 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max;
     const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, soak: 0.5, reach: 1000,

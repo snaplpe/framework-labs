@@ -15,7 +15,7 @@ const DRIFT = 'float drift(vec2 p) { return 0.60 * vnoise(p * 0.19 + vec2(3.0, 8
 const HUTS: [number, number, number, number][] = [[47, -47, -0.75, 1.0], [-49, -58, 0.35, 1.05], [96, -20, -1.2, 0.95]], LAMPS: P2[] = [[-8.4, 15.6], [4.2, 20.6], [16.4, 24.6], [30.4, 24.4]];
 const kind: PlaceKind = {
   air: { lat: 46.5, north: -40, tilt: -15, moon: 12.4, haze: 0.55, cover: 0.17, base: 3.1, top: 4.3, lumps: 9, wisps: 0.7, ground: [0.62, 0.65, 0.70], wind: [0.8, 0.5, 1.6], mist: [0.00035, -215, 38] },
-  hour: 14.9, open: 1.02, snow: 0.85, soft: [0.16, 0.0006, 0.5], view: { turn: -35, up: 6, fill: 0.56 },
+  dust: [0.84, 0.87, 0.92], hour: 14.9, open: 1.02, snow: 0.85, soft: [0.16, 0.0006, 0.5], view: { turn: -35, up: 6, fill: 0.56 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max;
     const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, soak: 0, reach: 1000, uniforms: { ...trace.uniforms }, head: `${MARKS} ${DRIFT}`,

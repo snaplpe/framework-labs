@@ -13,7 +13,7 @@ import { along, bow } from './kit/lines';
 const LEVEL = -2.2, s = [0.5736, -0.8192], T = [0.8192, 0.5736], at0 = (q: number, t: number): [number, number] => [q * s[0] + t * T[0], q * s[1] + t * T[1]], MOSS = { look: 'float m1 = smoothstep(0.45, 0.85, N.y + 0.5 * (vnoise(vP.xz * 3.1 + vP.y * 2.0) - 0.5)) * 0.7; c = mix(c, vec3(0.10, 0.12, 0.030) * (0.7 + 0.6 * vnoise(vP.xz * 23.0)), m1); float w1 = smoothstep(0.10, -0.02, vP.y + 2.2); c *= 1.0 - 0.45 * w1; rough = mix(rough, 0.25, w1);' };
 const kind: PlaceKind = {
   air: { lat: 45, north: 4, tilt: -9, moon: 13.2, haze: 0.8, cover: 0.24, base: 2.3, top: 3.6, lumps: 12, wisps: 0.6, ground: [0.13, 0.10, 0.045], wind: [0.8, 0.55, 1.2], mist: [0.0022, LEVEL, 5.5] },
-  hour: 8.9, open: 1.45, soft: [0.012, 0.004, 0.3], view: { turn: -35, up: 6.5, fill: 0.56 },
+  dust: [0.36, 0.28, 0.19], hour: 8.9, open: 1.45, soft: [0.012, 0.004, 0.3], view: { turn: -35, up: 6.5, fill: 0.56 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max;
     const pond = createPond(THREE, renderer, { air, max, level: LEVEL, half: 1400, lens: g.lens, clear: [0.62, 0.30, 0.38], tint: [0.010, 0.022, 0.016], rings: { x: at0(44, 13)[0], z: at0(44, 13)[1], size: 56 }, ruffle: 0.30, far: 220 }); near.add(pond.mesh); g.back.add(pond.anchor);

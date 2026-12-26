@@ -17,7 +17,7 @@ const JOINTS = 'float id1 = floor(vUv.y / 8.0), h1 = hash11(id1 * 7.31 + vOwn * 
 const COAT = { look: 'float q1 = vnoise(vP.xz * 0.35 + vP.y * 0.12), q2 = vnoise(vec2(vP.x * 1.9 + vP.z * 1.3, vP.y * 0.55)); c *= 1.9 * (0.72 + 0.6 * q2); rough = max(rough, 0.78); c = mix(c, vec3(0.115, 0.078, 0.042), smoothstep(0.55, 0.85, q1) * 0.45); c = mix(c, vec3(0.150, 0.165, 0.070) * (0.7 + 0.6 * vnoise(vP.xz * 9.0)), smoothstep(0.55, 0.88, N.y + 0.25 * (q2 - 0.5))); float wet1 = smoothstep(16.0, 6.0, distance(vP.xz, uFall)); c *= 1.0 - 0.45 * wet1; rough = mix(rough, 0.28, wet1);' };
 const kind: PlaceKind = {
   air: { lat: 64, north: -52, tilt: -1, moon: 8.2, aurora: 0.75, haze: 0.6, cover: 0.20, base: 1.7, top: 2.7, lumps: 13, wisps: 0.75, ground: [0.09, 0.09, 0.05], wind: [0.85, -0.35, 2.4], mist: [0.00012, 0, 40] },
-  hour: 19.0, open: 1.12, soft: [0.045, 0.0004, 0.35], view: { turn: -35, up: 6.5, fill: 0.56 },
+  dust: [0.17, 0.155, 0.145], hour: 19.0, open: 1.12, soft: [0.045, 0.0004, 0.35], view: { turn: -35, up: 6.5, fill: 0.56 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]>; stream: [number, number, number][] }; let max = g.max;
     const pond = createPond(THREE, renderer, { air, max, level: LEVEL, half: 12, at: [31.5, -5.5], lens: g.lens, clear: [1.5, 0.34, 0.26], tint: [0.060, 0.235, 0.285], rings: { x: 31.5, z: -5.5, size: 22 }, ruffle: 0.14, far: 90 }); near.add(pond.mesh); g.back.add(pond.anchor);

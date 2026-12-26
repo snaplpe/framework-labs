@@ -14,7 +14,7 @@ const S = [0.5736, -0.8192], R = 420, FAR = 40, bay: Bay = { cx: S[0] * (FAR + R
 const CLEAR: [number, number, number] = [0.36, 0.062, 0.040], TINT: [number, number, number] = [0.010, 0.105, 0.115];      // how fast the water takes red, green and blue out of the light, per metre; what it gives back
 const kind: PlaceKind = {
   air: { lat: -17, north: 139, tilt: -12, moon: 12.4, haze: 1.0, cover: 0.20, base: 0.70, top: 2.1, lumps: 9, wisps: 0.35, ground: [0.10, 0.12, 0.11], wind: [-0.75, 0.55, 4.6], mist: [0, -50, 30] },
-  sea: 120, hour: 9.4, soft: [0.035, 0.0004, 0.5], marks: [6, -12], view: { turn: -35, up: 7, fill: 0.62 },
+  dust: [0.68, 0.59, 0.46], sea: 120, hour: 9.4, soft: [0.035, 0.0004, 0.5], marks: [6, -12], view: { turn: -35, up: 7, fill: 0.62 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max, rough = 0.95;
     const sea = createSea(THREE, renderer, { bay, air, max, base: g.base, height: rough, lens: g.lens, reach: 1000, clear: CLEAR, tint: TINT });

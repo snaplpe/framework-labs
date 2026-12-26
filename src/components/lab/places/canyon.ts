@@ -16,7 +16,7 @@ const STONE = `
 const LINES = 'float y1 = vP.y + 0.9 * (vnoise(vP.xz * 0.16) - 0.5) + 0.10 * vP.x, l1 = vnoise(vec2(y1 * 1.5, 3.0)), l2 = vnoise(vec2(y1 * 5.5, 7.0)), wash1 = smoothstep(0.55, 0.85, vnoise(vec2(vP.x * 0.8 + vP.z * 0.7, vP.y * 0.05))) * smoothstep(0.8, 0.2, abs(N.y)); c *= mix(vec3(0.80, 0.70, 0.62), vec3(1.16, 1.12, 1.06), smoothstep(0.2, 0.8, l1)) * (0.88 + 0.24 * l2); c *= mix(vec3(1.0), vec3(0.62, 0.50, 0.46), wash1 * 0.55); gloss *= 0.5; float foot1 = smoothstep(1.4, 0.0, vP.y - uFoot) * smoothstep(0.2, 0.7, N.y); c = mix(c, vec3(0.47, 0.225, 0.115), foot1);';
 const kind: PlaceKind = {
   air: { lat: 37, north: -128, tilt: 14, moon: 15.5, haze: 0.75, cover: 0.07, base: 3.5, top: 5.0, lumps: 7, wisps: 0.8, ground: [0.40, 0.21, 0.12], wind: [0.7, -0.7, 2.6], mist: [0.00004, -40, 60] },
-  hour: 17.4, open: 1.15, soft: [0.055, 0.0008, 0.4], view: { turn: -35, up: 6, fill: 0.56 },
+  dust: [0.60, 0.35, 0.21], hour: 17.4, open: 1.15, soft: [0.055, 0.0008, 0.4], view: { turn: -35, up: 6, fill: 0.56 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max;
     const land = await createLand(THREE, renderer, { info, dir, grounds: `${g.base}/ground`, max, air, soak: 0.7, reach: 1000, uniforms: { ...trace.uniforms }, head: `${MARKS} ${STONE}`,

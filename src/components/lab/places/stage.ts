@@ -26,7 +26,7 @@ export interface Place {
   snow?(): number;                                           // how much snow there is to lie on things now
   detail?(max: boolean): void; dispose(): void;
 }
-export interface PlaceKind { sea?: number; air: AirSpec; hour: number; soft: [number, number, number]; marks?: [number, number]; open?: number; snow?: number; view: { turn: number; up: number; fill: number }; build(g: Ground): Promise<Place> }      // soft: how deep the ground gives, how fast marks fill in again (m/s), how fast grass stands up again; snow: how much of it lies on whatever stands in the open; sea: which way a wave from the sea runs, degrees; open: how far the eye opens here against elsewhere (dark ground wants more light than pale sand); marks: the middle of the stretch of ground that keeps marks; view: from where the house is first seen, and how much of the picture it takes
+export interface PlaceKind { dust: [number, number, number]; sea?: number; air: AirSpec; hour: number; soft: [number, number, number]; marks?: [number, number]; open?: number; snow?: number; view: { turn: number; up: number; fill: number }; build(g: Ground): Promise<Place> }      // dust: the colour of what is thrown up from the ground; soft: how deep the ground gives, how fast marks fill in again (m/s), how fast grass stands up again; snow: how much of it lies on whatever stands in the open; sea: which way a wave from the sea runs, degrees; open: how far the eye opens here against elsewhere (dark ground wants more light than pale sand); marks: the middle of the stretch of ground that keeps marks; view: from where the house is first seen, and how much of the picture it takes
 export interface Vista { back: THREE_NS.Scene; eye(camera: THREE_NS.PerspectiveCamera): THREE_NS.PerspectiveCamera; veil: THREE_NS.ShaderMaterial; lens: { color: THREE_NS.Texture | null; depth: THREE_NS.Texture | null; resolve: (() => void) | null } }      // lens: the picture as far as it has got, for water to look through
 export interface StageEnv { THREE: T3; scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; renderer: THREE_NS.WebGLRenderer; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; hide: THREE_NS.Object3D[]; base: string; load(id: string): Promise<PlaceKind>; max: boolean; blocked?(x: number, z: number): boolean; dome?: THREE_NS.Object3D }      // dome: the sky of a storm, which has to be behind the hills
 export interface Stage {
@@ -34,6 +34,7 @@ export interface Stage {
   go(id: string | null): Promise<boolean>;
   light: { sun: number; hemi: number; env: number };         // how bright the lab's own lights are to be, before a disaster dims them
   exposure: number;                                         // how far the eye has opened
+  readonly dust: { sun: V3; sky: V3; ground: V3; far: V3; earth: V3; reach: number } | undefined;      // the light that dust hangs in out there, and what it is made of
   tall: number;                                             // how high what has been built stands, m: how far up shadows and lying snow have to reach
   wide: number;                                             // how far out something stands that throws one of those shadows, when that is further than usual
   update(dt: number, stirred: boolean): void;               // before the picture is drawn
@@ -105,7 +106,11 @@ export function createStage(env: StageEnv): Stage {
     const a = air!, p = place!; key.copy(a.key); aimSun(); const over = p.land.sunny() * a.shaded, m = Math.max(a.keyCol.r, a.keyCol.g, a.keyCol.b, 1e-6); sun.color.setRGB(a.keyCol.r / m, a.keyCol.g / m, a.keyCol.b / m); light.sun = m * Math.PI * over; light.hemi = 0; light.env = 1; exposure = a.exposure * (kind!.open ?? 1); const U = a.uniforms; U.uNear.value = sun.shadow.map?.texture ?? white; U.uNearM.value = sun.shadow.matrix; (U.uNearP.value as THREE_NS.Vector4).set(1 / sun.shadow.mapSize.x, 1 / sun.shadow.mapSize.y, 0.0005, sun.shadow.map ? 1 : 0);
   }
   return {
-    get id() { return id; }, get on() { return !!place; }, get busy() { return busy; }, get vista() { return place ? vista : null; }, get place() { return place; }, get kind() { return kind; }, get air() { return air; }, light, get exposure() { return exposure; }, get wide() { return breadth; }, set wide(v) { breadth = v; }, get tall() { return tall; }, set tall(v) { if (v !== tall) { tall = v; lain.due = 1; } }, go,
+    get id() { return id; }, get on() { return !!place; }, get busy() { return busy; }, get vista() { return place ? vista : null; }, get place() { return place; }, get kind() { return kind; }, get air() { return air; }, light, get exposure() { return exposure; },
+    get dust(): Stage['dust'] {
+      if (!place) return undefined; const U = air!.uniforms, s = U.uSh.value as THREE_NS.Vector3[], k = U.uSunCol.value as THREE_NS.Color, f = U.uMistCol.value as THREE_NS.Color, m = U.uMist.value as THREE_NS.Vector4, over = place.land.sunny() * air!.shaded, half = (way: number): V3 => [s[0].x + way * s[1].x, s[0].y + way * s[1].y, s[0].z + way * s[1].z].map((v) => 0.5 * Math.max(0, v)) as V3;
+      return { sun: [k.r * over, k.g * over, k.b * over], sky: half(0.6), ground: half(-0.6), far: [f.r, f.g, f.b], earth: kind!.dust, reach: 1 / Math.max(m.x * Math.exp(-Math.max(-1, (2 - m.y) / m.z)), 1 / 1500) };
+    }, get wide() { return breadth; }, set wide(v) { breadth = v; }, get tall() { return tall; }, set tall(v) { if (v !== tall) { tall = v; lain.due = 1; } }, go,
     update(dt, stirred) {
       if (!place || !air || !trace) return; const moved = air.update(dt, camera.position); if (stirred) trace.stir(); trace.update(dt); show();
       if (moved || first) { place.land.sunMoved(); due = Math.max(due, 2); again = 14; if (first || midKey.angleTo(key) > 0.006) midDue = true; }

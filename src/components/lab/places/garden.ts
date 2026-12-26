@@ -14,7 +14,7 @@ const LEVEL = -0.45, TEA = [44.0, -41.5, -0.86] as const, MOSS = { look: 'float 
 const RAKE = 'vec3 rake(vec2 p, float soft) { vec2 q = abs(p - vec2(-10.6, -0.45)) - vec2(5.25, 3.95), a = max(q, 0.0); float d = length(a) + min(max(q.x, q.y), 0.0), ring = smoothstep(1.62, 1.56, d); vec2 g = d > 0.0 ? a / max(length(a), 1e-3) * sign(p - vec2(-10.6, -0.45)) : vec2(0.0, 1.0); float bend = 0.22 * sin(p.x * 0.21 + 0.7), ph = mix(p.y + bend, d, ring) * 6.2832 / 0.118; vec2 n = mix(vec2(0.22 * 0.21 * cos(p.x * 0.21 + 0.7), 1.0), g, step(0.5, ring)); float gap = smoothstep(0.0, 0.05, abs(d - 1.59)); return vec3(0.5 + 0.5 * cos(ph), n * -sin(ph) * 0.5 * 6.2832 / 0.118 * 0.016) * vec3(1.0, gap, gap) * soft; }';
 const kind: PlaceKind = {
   air: { lat: 35.4, north: -126, tilt: 8, moon: 14.2, haze: 1.05, cover: 0.16, base: 2.2, top: 3.3, lumps: 10, wisps: 0.7, ground: [0.11, 0.12, 0.05], wind: [0.75, 0.6, 1.4], mist: [0.00025, 0, 30] },
-  hour: 15.6, open: 1.28, soft: [0.032, 0.0002, 0.3], view: { turn: -35, up: 6.5, fill: 0.56 },
+  dust: [0.54, 0.52, 0.47], hour: 15.6, open: 1.28, soft: [0.032, 0.0002, 0.3], view: { turn: -35, up: 6.5, fill: 0.56 },
   async build(g: Ground): Promise<Place> {
     const { THREE, renderer, air, trace, near, dir } = g, info = (await (await fetch(`${dir}/place.json`)).json()) as LandInfo & { things: Record<string, [number, number]> }; let max = g.max;
     const pond = createPond(THREE, renderer, { air, max, level: LEVEL, half: 24, at: [31, -18], lens: g.lens, clear: [0.60, 0.34, 0.46], tint: [0.016, 0.030, 0.016], rings: { x: 31, z: -19, size: 40 }, ruffle: 0.16, far: 45 }); near.add(pond.mesh); g.back.add(pond.anchor);

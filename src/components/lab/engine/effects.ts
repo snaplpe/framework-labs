@@ -5,13 +5,13 @@ import type { Part, Sim, SimEvent } from './sim';
 import type { HazardRun } from './hazards';
 import { createDust, type Hue } from './dust';
 import { createWeather } from './weather';
-import { SCREEN, UNPRINT, type Air, type Post } from './post';
+import { SCREEN, UNPRINT, type Air, type Glow, type Post } from './post';
 
 type T3 = typeof THREE_NS;
 type Vec3 = [number, number, number];
 /** How wide the eye is open. In the lab it always is as wide; at night in one of the places thirty times wider, and what is given in the lab's own light would blind. `scale` keeps weather from doing so, `lab` makes a light look as
  *  strong as it does in the lab, `dark` is how much of a night it is (0..1). */
-export interface Eye { scale: number; lab: number; dark: number }
+export interface Eye { scale: number; lab: number; dark: number; dust?: Glow }      // dust: the light it hangs in, where that is not the lab's own
 interface Env { scene: THREE_NS.Scene; camera: THREE_NS.PerspectiveCamera; sun: THREE_NS.DirectionalLight; hemi: THREE_NS.HemisphereLight; base(): THREE_NS.Color; target(): THREE_NS.Vector3; floorY: number; floor: THREE_NS.MeshStandardMaterial; renderer: THREE_NS.WebGLRenderer; post: Post; maps: string; drops: number; hueOf(mat: unknown): Hue; dusty(mat: unknown): number;
   open(): boolean;                                           // are we out in the open, under a sky of its own?
   eye(): Eye;
