@@ -206,6 +206,7 @@ export default function Lab() {
   const [simOpen, setSimOpen] = useState(false), [toolsOpen, setToolsOpen] = useState(false);      // (toolsOpen: on a phone, where there is no room to have them out all the time)
   const [painting, setPainting] = useState(false);                       // the brush is out
   const [waved, setWaved] = useState(false); const running = !!snap.hazard?.running, fixing = snap.fix !== null; useEffect(() => { if (running) setWaved(false); }, [running]); useEffect(() => { if (fixing) setWaved(true); }, [fixing]);      // (waved: no thanks to the offer that comes up after a disaster)
+  const fresh = !!snap.last && (snap.steps.undo === snap.last || snap.steps.redo === snap.last);      // (the offer goes once one has gone on building; the button in the panel stays)
   const openFix = () => { setPainting(false); setToolsOpen(false); if (frozen) toggleFreeze(); if (view !== 'material') chooseView('material'); engine.current?.autofix.open(); };
   const [aim, setAim] = useState<Aim | null>(null);
   useEffect(() => { if (where.sea !== undefined) setHzDir(where.sea); }, [where.id, where.sea]);      // by the sea, waves come from the sea
@@ -496,7 +497,7 @@ export default function Lab() {
           <div className="lab-toasts" role="status" aria-live="polite">
             {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
           </div>
-          {snap.found > 0 && !running && !fixing && !painting && !waved && !where.busy && <FixBar title={snap.hazard?.title ?? snap.last ?? 'The disaster'} found={snap.found} open={openFix} hide={() => setWaved(true)} />}
+          {snap.found > 0 && fresh && !running && !fixing && !painting && !waved && !where.busy && <FixBar title={snap.hazard?.title ?? snap.last ?? 'The disaster'} found={snap.found} open={openFix} hide={() => setWaved(true)} />}
           {offer && phase === 'ready' && !running && !where.busy && (
             <div className="lab-offer lab-panel" role="status">
               {/* eslint-disable-next-line @next/next/no-img-element */}
