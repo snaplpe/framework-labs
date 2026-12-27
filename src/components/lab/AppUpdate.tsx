@@ -6,8 +6,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 // checks the header below); on the website there is no such thing, so nothing here shows.
 const inApp = () => typeof navigator !== 'undefined' && navigator.userAgent.includes('FrameworkLabsDesktop');
 const H = { 'X-FL-App': '1' };
-type Info = { current: string; available: boolean; version?: string; error?: string };
-type Prog = { state: string; done: number; total: number; message?: string };
+type Info = { current: string; available: boolean; version?: string; bytes?: number; error?: string };
+type Prog = { state: string; done: number; total: number; speed?: number; message?: string };
+
+const mb = (n: number) => (n < 1e5 ? 'under 0.1 MB' : n < 1e7 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e6)} MB`);
+const left = (s: number) => (s < 5 ? 'a few seconds left' : s < 90 ? `about ${Math.ceil(s / 5) * 5} s left` : `about ${Math.round(s / 60)} min left`);
 
 export default function AppUpdate() {
   const [info, setInfo] = useState<Info | null>(null), [asked, setAsked] = useState(false), [prog, setProg] = useState<Prog | null>(null), [note, setNote] = useState<string | null>(null);
@@ -39,13 +42,14 @@ export default function AppUpdate() {
   };
 
   if (!inApp()) return null;
+  const going = prog?.state === 'downloading' && prog.speed && prog.total ? `${mb(prog.done)} of ${mb(prog.total)} · ${mb(prog.speed)}/s · ${left((prog.total - prog.done) / prog.speed)}. ` : '';
   const pct = prog && prog.total ? Math.min(100, Math.round(prog.done / prog.total * 100)) : 0;
   return (
     <>
       {note && <div className="lab-toast lab-panel tone-ok lab-upd-note" role="status">{note}</div>}
       {prog && prog.state !== 'error' && (
         <div className="lab-fixbar lab-panel lab-upd" role="status">
-          <p><b>{prog.state === 'installing' ? 'Installing the update…' : `Downloading the update${pct ? ` · ${pct}%` : '…'}`}</b><br />The app restarts by itself when it is done. Your projects stay as they are.</p>
+          <p><b>{prog.state === 'installing' ? 'Installing the update…' : `Downloading the update${pct ? ` · ${pct}%` : '…'}`}</b><br />{going}The app restarts by itself when it is done. Your projects stay as they are.</p>
           <span className="lab-upd-bar"><i style={{ width: `${prog.state === 'installing' ? 100 : pct}%` }} /></span>
         </div>
       )}
@@ -58,7 +62,7 @@ export default function AppUpdate() {
       )}
       {!prog && asked && info?.available && (
         <div className="lab-fixbar lab-panel lab-upd" role="status">
-          <p><b>A new version is ready</b> ({info.version}). You have {info.current}.</p>
+          <p><b>A new version is ready</b> ({info.version}{info.bytes ? `, ${mb(info.bytes)} to download` : ''}). You have {info.current}.</p>
           <button type="button" className="lab-sim-go" onClick={install}>Update now</button>
           <button type="button" className="lab-x" onClick={() => setAsked(false)} aria-label="Later">×</button>
         </div>

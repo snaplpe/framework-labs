@@ -24,12 +24,14 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../site": "site"
+      "../site": "site",
+      "../update/site.json": "site.json"
     },
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "compression": "zlib"
+        "compression": "zlib",
+        "installerHooks": "hooks.nsh"
       }
     },
     "createUpdaterArtifacts": true

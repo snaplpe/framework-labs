@@ -22,14 +22,38 @@ const INIT: &str = r#"
 })();
 "#;
 
-// The graphics card does the drawing: no blocklist, GPU rasterising, and the window keeps full speed
-// even when it is not in front. (These replace WebView2's defaults, so its own three are kept.)
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+// The graphics card does the drawing: no blocklist, GPU rasterising. What a browser carries for the web at large and the lab has no
+// use for stays off. A window that is minimised or wholly covered rests. (These replace WebView2's defaults, so its own three are kept.)
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,msEdgeShopping,msEdgeCollections \
+--disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-breakpad --no-first-run \
 --ignore-gpu-blocklist --force_high_performance_gpu --enable-gpu-rasterization --enable-zero-copy --use-angle=d3d11 \
---disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
 --autoplay-policy=no-user-gesture-required";
 
+/// Started by the one before it, after an update: it waits until that is gone, or there would be two at the same files (and on the same port).
+fn wait_for_the_last() {
+    let mut a = std::env::args().skip_while(|x| x != "--after");
+    if a.next().is_some() {
+        if let Some(id) = a.next().and_then(|x| x.parse::<u32>().ok()) {
+            gone(id);
+        }
+    }
+}
+#[cfg(windows)]
+fn gone(id: u32) {
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE}};
+    unsafe {
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
+        if !h.is_null() {
+            WaitForSingleObject(h, 15_000);
+            CloseHandle(h);
+        }
+    }
+}
+#[cfg(not(windows))]
+fn gone(_: u32) {}
+
 fn main() {
+    wait_for_the_last();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
@@ -40,6 +64,14 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let resources = app.path().resource_dir()?;
+            let resources = std::path::PathBuf::from(resources.to_string_lossy().trim_start_matches(r"\\?\"));
+            *update::ROOT.lock().unwrap() = resources.clone();
+            // An update that has been fetched is put in place now, while nothing reads the files yet.
+            let stage = resources.join("update");
+            if fl_patch::finish(&resources, &stage, &update::key(app.handle())).is_err() {
+                let _ = std::fs::remove_dir_all(&stage);
+            }
+            update::tidy_later(app.handle().clone());
             let root = resources.join("site");
             let port = site::start(root, FIRST_PORT, app.handle().clone()).ok_or("could not start the local server")?;
             let url = format!("http://127.0.0.1:{}/create", port);

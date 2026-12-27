@@ -5,7 +5,7 @@ name: Windows app
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, app-test]
     paths:
       - 'desktop/**'
       - 'src/**'
@@ -42,7 +42,13 @@ jobs:
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: desktop/src-tauri
+          workspaces: |
+            desktop/src-tauri
+            desktop/patch
+
+      - name: Try the updater against bad lines
+        working-directory: desktop/patch
+        run: cargo test
 
       - name: Install the site
         run: npm ci
@@ -58,6 +64,16 @@ jobs:
           npx next build
           test -f out/create.html
           mv out desktop/site
+
+      - name: List the files, and pack those the release page does not have yet
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p last && gh release download windows-latest -p update.json -D last || echo "No update list there yet: everything is packed."
+          [ -f last/update.json ] && node -e "const l=JSON.parse(JSON.parse(require('fs').readFileSync('last/update.json')).body);require('fs').writeFileSync('last/packs.txt',[...new Set([...Object.values(l.files).map(f=>f.p),l.app&&l.app.p].filter(Boolean))].join('\\n')+'\\n')" || true
+          node desktop/make-update.mjs files desktop/site "1.0.${{ github.run_number }}" last/update.json desktop/update
+          echo "FL_APP_SRC=$(node desktop/make-update.mjs source)" >> "$GITHUB_ENV"
 
       - name: Build the app
         working-directory: desktop
@@ -110,8 +126,30 @@ jobs:
           if (-not (Get-Process | Where-Object { $_.ProcessName -eq $exe.BaseName })) { throw 'The app window is not running.' }
           Write-Host 'The app started and serves the lab and its sounds.'
           Stop-Process -Name $exe.BaseName -Force
+          "FL_DIR=$dir" >> $env:GITHUB_ENV
+          "FL_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+
+      - name: Finish and sign the update
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node desktop/make-update.mjs program "$FL_EXE" "$FL_APP_SRC" last/update.json desktop/update
+          (cd desktop && npx tauri signer sign ../desktop/update/site.json)
+          node desktop/make-update.mjs letter desktop/update/site.json.sig desktop/update
+          ls -la desktop/update; cat desktop/update/packs.txt
+
+      - name: Have the installed app update itself
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./desktop/try-update.ps1 -Dir $env:FL_DIR -Exe $env:FL_EXE -Next "1.0.${{ github.run_number }}000"
 
       - name: Publish to the windows-latest release
+        if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -132,3 +170,10 @@ jobs:
               fs.writeFileSync('latest.json',JSON.stringify(j,null,2));" "$sig"
             gh release upload windows-latest latest.json --clobber
           fi
+          # The packs first, and the list that names them last: nobody is ever sent for something that is not there.
+          for p in desktop/update/*.pack; do [ -s "$p" ] && gh release upload windows-latest "$p" --clobber; done
+          gh release upload windows-latest desktop/update/update.json --clobber
+          # Packs that neither this list nor the one before it names are not needed by anybody.
+          gh release view windows-latest --json assets --jq '.assets[].name' | grep '\.pack$' | while read -r p; do
+            grep -qxF "$p" desktop/update/packs.txt || { [ -f last/packs.txt ] && grep -qxF "$p" last/packs.txt; } || gh release delete-asset windows-latest "$p" -y
+          done

@@ -1,0 +1,4 @@
+// Serves a folder the way the release page does, stretches of files included. Only for trying updates out in CI.
+import { createServer } from 'node:http'; import { readFileSync, statSync, createReadStream } from 'node:fs'; import { basename, join } from 'node:path';
+const [dir, port] = process.argv.slice(2);
+createServer((q, r) => { const f = join(dir, basename(new URL(q.url, 'http://x').pathname)); let n; try { n = statSync(f).size; } catch { r.writeHead(404).end(); return; } const m = /bytes=(\d+)-(\d+)/.exec(q.headers.range ?? ''); if (!m) { r.writeHead(200, { 'Content-Length': n }).end(readFileSync(f)); return; } const a = +m[1], b = Math.min(+m[2], n - 1); r.writeHead(206, { 'Content-Length': b - a + 1, 'Content-Range': `bytes ${a}-${b}/${n}` }); createReadStream(f, { start: a, end: b }).pipe(r); }).listen(+port, '127.0.0.1');

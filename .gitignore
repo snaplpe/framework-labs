@@ -59,4 +59,7 @@ desktop/site/
 desktop/src-tauri/target/
 desktop/src-tauri/icons/
 desktop/dist/
+desktop/update/
+desktop/patch/target/
+desktop/src-tauri/gen/
 desktop/node_modules/

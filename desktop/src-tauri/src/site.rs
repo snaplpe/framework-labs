@@ -12,6 +12,13 @@ use crate::update;
 /// Starts the server on the first free port at or after `first` and returns that port.
 /// A fixed first port keeps the lab's saved projects (browser storage) in the same place every time.
 pub fn start(root: PathBuf, first: u16, app: tauri::AppHandle) -> Option<u16> {
+    // (right after an update the last one may still be letting go of the port: it is worth a wait, or the projects would seem to be gone)
+    for _ in 0..40 {
+        if std::net::TcpListener::bind(("127.0.0.1", first)).is_ok() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(100));
+    }
     for port in first..first.saturating_add(40) {
         if let Ok(server) = Server::http(("127.0.0.1", port)) {
             let server = Arc::new(server);
@@ -112,8 +119,9 @@ fn handle(request: Request, root: &Path) {
     };
     let total = file.metadata().map(|m| m.len()).unwrap_or(0);
     let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
+    // (the rest is not kept a second time in the browser's own store: it lies on this disk already, hundreds of megabytes of it)
     let immutable = url.starts_with("/_next/static/");
-    let cache = if immutable { "public, max-age=31536000, immutable" } else { "public, max-age=3600" };
+    let cache = if immutable { "public, max-age=31536000, immutable" } else { "no-store" };
 
     // A byte range (sounds and big models are read in pieces).
     let range = request
