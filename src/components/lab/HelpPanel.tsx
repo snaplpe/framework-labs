@@ -11,7 +11,7 @@ const list = (): { name: string; rows: Row[] }[] => [
     [['L', 'U'], 'Attach it, or undo its fixings'], [[ctrl('D')], 'Copy the part'], [[ctrl('Shift+D')], 'Copy the whole structure'], [['Del'], 'Remove it'], [['Esc'], 'Put back what you are carrying'] ] },
   { name: 'Steps and projects', rows: [[[ctrl('Z')], 'Undo, disasters included'], [[ctrl('Y')], 'Do it again'], [[ctrl('S')], 'Save the project'], [['Z'], 'Freeze, so that nothing falls while you build'], [['P'], 'Paint and finishes']] },
   { name: 'Look round', rows: [[['Drag'], 'On empty space: turn the view'], [['Right drag'], 'Shift the view'], [['Wheel'], 'Closer or further away'], [['Double click'], 'Go up to a part, or see everything'], [['0', '–', '5'], 'Everything, front, side, above, corner, selected part'], [['W', 'A', 'S', 'D'], 'Go along (so do the arrows)'], [['V'], 'Walk around on foot'], [['H'], 'Hide the panels'], [['C'], 'Take a photo'], [['M'], 'Sound on or off']] },
-  { name: 'Disasters', rows: [[['Space'], 'Pause and go on'], [[', <', '. >'], 'Slower and faster; paused, . goes on by one step']] },
+  { name: 'Disasters', rows: [[['Space'], 'Pause and play'], [['←'], 'Go back 5 seconds'], [[', <', '. >'], 'Slower and faster; paused, . goes on by one step']] },
   { name: 'Out in the open', rows: [[['Shift', 'drag'], 'Draw in the sand, the snow, the grass or the water']] },
 ];
 // The same for a phone or a tablet, where there is nothing to press but the screen.

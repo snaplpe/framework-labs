@@ -14,6 +14,8 @@ import PaintPanel from './PaintPanel';
 import PlacePanel from './PlacePanel';
 import ProjectPanel, { ago, keepScene, openScene, type Current } from './ProjectPanel';
 import QuickBar, { TimeBar, ctrl } from './QuickBar';
+import { EndBar, ShowBar, ShowLoading } from './ShowBar';
+import type { ShowInfo } from './engine/replay';
 import HelpPanel from './HelpPanel';
 import AppUpdate from './AppUpdate';
 import { NOW, LAST, turnOver, type Card } from './store';
@@ -144,6 +146,7 @@ export default function Lab() {
   const engine = useRef<Engine | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [snap, setSnap] = useState<Snapshot>(EMPTY);
+  const [show, setShow] = useState<ShowInfo | null>(null), [ended, setEnded] = useState<string | null>(null), showing = useRef(false); showing.current = show?.state === 'playing';      // a disaster that is worked out ahead of the picture; and the one that has just been watched to its end
   const [view, setView] = useState<ViewMode>('material');
   const [pins, setPins] = useState(true);
   const lastSnap = useRef('');
@@ -172,6 +175,7 @@ export default function Lab() {
       .then(({ createLab }) => createLab({
         canvas, pins: pinLayer, palette: () => paletteRef.current, detail: wanted,
         onDetail: (d) => { if (!cancelled) setDetail(d); },
+        onShow: (i, over) => { if (cancelled) return; setShow(i); setEnded(over ?? null); },
         onState: (s) => { if (cancelled) return; const key = JSON.stringify(s); if (key === lastSnap.current) return; lastSnap.current = key; setSnap(s); },      // (nothing is drawn again for a report that says what the last one said)
         onAim: (a) => { if (!cancelled) setAim(a); },
         onPlace: (w) => { if (!cancelled) setWhere(w); },
@@ -221,6 +225,7 @@ export default function Lab() {
   const [frozen, setFrozen] = useState(false);
   const walking = useRef(false); walking.current = snap.walking; const toggleWalk = useCallback(() => engine.current?.walk(!walking.current), []);
   const doing = useRef({ saveProject, hold, speed, photo }); doing.current = { saveProject, hold, speed, photo };
+  const [preload, setPreload] = useState(30); useEffect(() => { const v = load('lab-preload', 30); setPreload(typeof v === 'number' && v >= 5 && v <= 90 ? v : 30); }, []); useEffect(() => { engine.current?.setAhead(true, preload); }, [preload, phase]);      // how many seconds of a disaster are worked out before it is shown
   const [noise, setNoise] = useState({ on: true, loud: 0.7 }); useEffect(() => { setNoise(load('lab-sound', { on: true, loud: 0.7 })); }, []); useEffect(() => { engine.current?.setSound(noise.on ? noise.loud : 0); }, [noise, phase]);
   const sound = useMemo(() => ({ toggle: () => setNoise((n) => { const v = { ...n, on: !n.on }; save('lab-sound', v); return v; }), set: (loud: number) => setNoise((n) => { const v = { ...n, loud }; save('lab-sound', v); return v; }) }), []);
   const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
@@ -234,6 +239,7 @@ export default function Lab() {
       }
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === ' ') { if (t instanceof HTMLElement && t.matches('button:focus-visible, a:focus-visible, [role=button]:focus-visible')) return; e.preventDefault(); if (t instanceof HTMLElement) t.blur(); if (!e.repeat) doing.current.hold(); return; }      // (a button that was clicked keeps the keyboard; the space bar would press it once more)
+      if (e.key === 'ArrowLeft' && showing.current) { e.preventDefault(); lab.showBack(5); return; }
       if (k === 'z') toggleFreeze(); else if (k === 'v') toggleWalk(); else if (k === 'p') togglePaint(); else if (k === 'h') setBare((b) => !b); else if (k === 'c') void doing.current.photo(); else if (k === 'm') sound.toggle(); else if (k === '?') setHelp(true); else if (k === ',') doing.current.speed(-1); else if (k === '.') doing.current.speed(1);
       else if (/^[0-5]$/.test(k)) lab.look((['all', 'front', 'side', 'top', 'corner', 'part'] as const)[+k]);
       else if (e.key === 'Escape') { if (lab.cancel()) return; setBare(false); setPainting(false); if (walking.current) lab.walk(false); else lab.autofix.close(); }
@@ -354,10 +360,11 @@ export default function Lab() {
 
       <div className="lab-stage">
         <canvas ref={canvasRef} className="lab-view" aria-label="3D platform. Drag parts onto it; drag empty space to orbit." />
+        {show && show.state !== 'playing' && <ShowLoading info={show} cancel={() => engine.current?.showClose()} />}
         <div className="lab-travel" data-on={where.busy ? true : undefined} role="status">{trip && <p><b>{trip === 'lab' ? 'Back to the lab' : PLACES.find((p) => p.id === trip)?.name}</b><i /></p>}</div>
         <div ref={pinsRef} className="lab-pins" aria-hidden />
         {flash > 0 && <div key={flash} className="lab-flash" aria-hidden />}
-        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} />}
+        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} preload={preload} setPreload={(v) => { setPreload(v); save('lab-preload', v); }} />}
         {bare && <button type="button" className="lab-unbare" onClick={() => setBare(false)}>Show the panels <kbd>H</kbd></button>}
         {help && <HelpPanel close={() => setHelp(false)} />}
       <div className="lab-side">
@@ -417,7 +424,7 @@ export default function Lab() {
                       <span key={k} data-on={snap.hazard!.damage[k] > 0 || undefined}><b>{snap.hazard!.damage[k]}</b>{label}</span>
                     ))}
                   </div>
-                  <button type="button" className="lab-sim-go is-stop" onClick={() => engine.current?.stopSimulation()}>Stop</button>
+                  {!show && <button type="button" className="lab-sim-go is-stop" onClick={() => engine.current?.stopSimulation()}>Stop</button>}
                 </>
               ) : (
                 <>
@@ -509,7 +516,8 @@ export default function Lab() {
               <button type="button" className="lab-sim-go" onClick={() => void takeUp()}>Open</button><button type="button" className="lab-x" aria-label="No thanks" onClick={() => setOffer(null)}>×</button>
             </div>
           )}
-          {(running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
+          {ended && !show && !running && !fixing && !painting && snap.tempo === 1 && snap.hazard?.canReset && <EndBar engine={engine.current} title={ended} hide={() => setEnded(null)} />}
+          {show ? show.state === 'playing' && !fixing && !painting && <ShowBar engine={engine.current} tempo={snap.tempo} pause={hold} info={show} /> : (running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
           {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
           {!painting && !fixing && !snap.walking && !running && snap.tempo === 1 && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
             <span>{snap.selected ?? 'Click a part to select it'}</span>

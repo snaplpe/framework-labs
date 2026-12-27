@@ -9,14 +9,16 @@ const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stro
 const ICON = {
   undo: 'M8.500 5 4 9.500 8.500 14M4 9.500h10a5.500 5.500 0 0 1 0 11h-3', redo: 'M15.500 5 20 9.500 15.500 14M20 9.500H10a5.500 5.500 0 0 0 0 11h3', view: 'M3.500 8.500v-5h5M20.500 8.500v-5h-5M3.500 15.500v5h5M20.500 15.500v5h-5M12 7.600l4 2.200v4.400l-4 2.200-4-2.200V9.800zM8 9.800l4 2.200 4-2.200M12 12v4.400',
   photo: 'M4 7.500h3.200L9 5h6l1.800 2.500H20v11.500H4zM12 9.700a3.300 3.300 0 1 0 0 6.600 3.300 3.300 0 1 0 0-6.600', sound: 'M4 9.500v5h3.500l4.500 4V5.500l-4.500 4zM15.500 9a4.300 4.300 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11', mute: 'M4 9.500v5h3.500l4.500 4V5.500l-4.500 4zM16 9.500l5 5M21 9.500l-5 5', help: 'M9.200 9.200a2.900 2.900 0 1 1 4.200 2.600c-.9.500-1.400 1.100-1.400 2.200M12 17.200v.1',
+  gear: 'M4 7h8.500M16.500 7H20M4 12h3.500M11.500 12H20M4 17h10.500M18.500 17H20M14.500 5v4M9.500 10v4M16.500 15v4',
   pause: 'M8.500 5.500v13M15.500 5.500v13', play: 'M8 5.500v13l10.500-6.500z', step: 'M7 5.500v13l8.500-6.500zM18 5.500v13', stop: 'M7 7h10v10H7z',
 };
 const SIGHTS: { id: Sight; label: string; key: string }[] = [
   { id: 'all', label: 'See everything', key: '0' }, { id: 'front', label: 'From the front', key: '1' }, { id: 'side', label: 'From the side', key: '2' }, { id: 'top', label: 'From above', key: '3' }, { id: 'corner', label: 'From the corner', key: '4' }, { id: 'part', label: 'Go to the selected part', key: '5' },
 ];
 
-export default function QuickBar({ engine, snap, sound, photo, help }: { engine: Engine | null; snap: Snapshot; sound: { on: boolean; loud: number; toggle(): void; set(v: number): void }; photo(): void; help(): void }) {
-  const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null);
+export default function QuickBar({ engine, snap, sound, photo, help, preload, setPreload }: { engine: Engine | null; snap: Snapshot; sound: { on: boolean; loud: number; toggle(): void; set(v: number): void }; photo(): void; help(): void; preload: number; setPreload(s: number): void }) {
+  const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null), [sets, setSets] = useState(false), setBox = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!sets) return; const shut = (e: Event) => { if (!(e instanceof KeyboardEvent ? e.key === 'Escape' : !setBox.current?.contains(e.target as Node))) return; setSets(false); if (e instanceof KeyboardEvent && document.activeElement instanceof HTMLElement && setBox.current?.contains(document.activeElement)) document.activeElement.blur(); }; window.addEventListener('pointerdown', shut, true); window.addEventListener('keydown', shut); return () => { window.removeEventListener('pointerdown', shut, true); window.removeEventListener('keydown', shut); }; }, [sets]);
   useEffect(() => { if (!open) return; const shut = (e: Event) => { if (!(e instanceof KeyboardEvent ? e.key === 'Escape' : !box.current?.contains(e.target as Node))) return; setOpen(false); }; window.addEventListener('pointerdown', shut, true); window.addEventListener('keydown', shut); return () => { window.removeEventListener('pointerdown', shut, true); window.removeEventListener('keydown', shut); }; }, [open]);
   const { undo, redo } = snap.steps, b = (name: keyof typeof ICON, label: string, act: () => void, more: { off?: boolean; on?: boolean; pop?: boolean } = {}): ReactNode => <button type="button" title={label} aria-label={label} disabled={more.off} aria-pressed={more.on} aria-expanded={more.pop} onClick={act}><Icon d={ICON[name]} /></button>;
   return (
@@ -34,6 +36,14 @@ export default function QuickBar({ engine, snap, sound, photo, help }: { engine:
         {sound.on && <input type="range" min={0} max={1} step={0.05} value={sound.loud} aria-label="How loud" onChange={(e) => sound.set(+e.target.value)} />}
       </div>
       {b('help', 'Keys and controls (?)', help)}
+      <div ref={setBox} className="lab-sights">
+        {b('gear', 'Settings', () => setSets((o) => !o), { pop: sets })}
+        {sets && <div className="lab-pop lab-panel lab-settings" role="dialog" aria-label="Settings">
+          <b>Settings</b>
+          <label htmlFor="lab-preload">Disaster loading<small>Seconds of a disaster that are loaded before it starts</small></label>
+          <div className="lab-settings-row"><input id="lab-preload" type="range" min={5} max={90} step={5} value={preload} onChange={(e) => setPreload(+e.target.value)} /><output>{preload} s</output></div>
+        </div>}
+      </div>
     </div>
   );
 }

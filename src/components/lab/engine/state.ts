@@ -5,10 +5,13 @@ import { qrot, type Quat, type Vec3 } from './math.ts';
 import type { Coats } from './coat.ts';
 import type { Bow, Break, Fit, Link, Part, Sim, Whole } from './sim.ts';
 import type { Bond, Cell } from './fracture.ts';
+import { newCar, shiftAt, type Car, type Dent } from './cars.ts';
+import { PIECES } from './pieces.ts';
 
 export interface SavedPart {
   kind: string; pos: Vec3; quat: Quat; L?: number; uo?: number; scale: number[]; fullL?: number; k: { s: number; e: number }; lot?: number; coats?: Coats; ck?: string; broken?: boolean;
   piece?: { from: Whole; cells: Cell[]; bonds: Bond[] }; ends?: [Break | null, Break | null]; tough?: number; guard?: number; fits?: Fit[]; bend?: Bow;
+  car?: Car; dent?: Dent;      // a vehicle as it has been crumpled, or a piece that came off one (only where a scene is handed over whole: a step back does without)
 }
 export interface SavedLink { a: number; b: number; at: Vec3; n: Vec3; t: Vec3; len: number; wide: number; T: number; V: number; fits?: Fit[]; firm?: number }      // b: -1 for the ground
 export interface Saved { parts: SavedPart[]; links: SavedLink[] }
@@ -32,11 +35,16 @@ export function save(sim: Sim): { state: Saved; ids: { parts: Map<number, number
   return { state: { parts, links }, ids };
 }
 
+// a vehicle made anew takes on the state of the one that was handed over (what it is made to, the catalogue's own, stays its own)
+function adopt(to: Car, from: Car): Car { const { spec: _s, base: _b, kind: _k, ...rest } = from; void _s; void _b; void _k; Object.assign(to, rest); return to; }
 /** Puts one part there. */
 export function putBack(sim: Sim, p: SavedPart): Part {
   const o = ((): Part => {
-    if (p.piece) { const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat); c.k = { ...p.k }; return c; }
-    if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; return b; }
+    if (p.piece) {
+      const d = p.dent, car = p.car && PIECES[p.car.kind] ? adopt(newCar(p.car.kind, PIECES[p.car.kind], p.car.seed, [0, 0, 0]), p.car) : null;
+      const c = sim.addChunk(p.piece.from, p.piece.cells, p.piece.bonds, p.pos, p.quat, car, d && d.ver && !car ? (q) => shiftAt(d, q) : null, !!d && !car); if (d && !car) c.dent = d; c.k = { ...p.k }; return c;
+    }
+    if (isSolidKind(p.kind as PartKind)) { const b = sim.addBlock(p.pos, p.quat, p.kind as SolidKind, p.scale as Vec3); b.broken = !!p.broken; b.k = { ...p.k }; if (p.car && b.car) { adopt(b.car, p.car); sim.dented(b); } return b; }
     const m = sim.addMember(p.kind as MemberKind, p.pos, p.quat, p.L, null, p.uo, p.scale as [number, number], p.fullL); m.k = { ...p.k }; if (p.ends) m.ends = p.ends; if (p.bend) sim.bow(m, p.bend); return m;
   })();
   o.lot = p.lot; o.coats = p.coats; o.ck = p.ck; if (p.tough) o.tough = p.tough; if (p.guard) o.guard = p.guard; if (p.fits) o.fits = p.fits; return o;
