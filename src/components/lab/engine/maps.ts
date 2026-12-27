@@ -19,7 +19,7 @@ export interface Maps {
 }
 interface Want { t: THREE_NS.Texture; url: string; ready?: () => void }
 interface Raw { w: number; h: number; d: Uint8Array }
-interface Come extends Want { raw: Raw | null; img: HTMLImageElement | null; into?: THREE_NS.Texture; job?: Job | null; level: number; row: number; at: number }
+interface Come extends Want { raw: Raw | null; img: HTMLImageElement | null; into?: THREE_NS.Texture; job?: Job | null; laid?: boolean; level: number; row: number; at: number }
 
 export function createMaps(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRenderer): Maps {
   const wants: Want[] = [], here: Come[] = [], last = new Map<THREE_NS.Texture, string>(), shown = new Map<THREE_NS.Texture, string>(), dabs = new Map<number, HTMLCanvasElement>(), gl = renderer.getContext() as WebGL2RenderingContext, STRIP = 1 << 21; let busy = 0, off = false, healed = 0;
@@ -61,16 +61,17 @@ export function createMaps(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRende
     const all = c.into.mipmaps as unknown as { width: number; height: number }[]; let left = STRIP; while (left > 0 && c.level < all.length) {      // (the small ones go in one)
       const { width: w, height: h } = all[c.level], rows = Math.min(h - c.row, Math.max(1, Math.floor(left / (4 * w)))), n = 4 * w * rows; gl.texSubImage2D(gl.TEXTURE_2D, c.level, 0, c.row, w, rows, gl.RGBA, gl.UNSIGNED_BYTE, raw.d, c.at); left -= n; c.at += n; c.row += rows; if (c.row >= h) { c.row = 0; c.level++; }
     } renderer.state.unbindTexture(); if (c.level < all.length) return false;
-    if (c.job) { renderer.state.bindTexture(gl.TEXTURE_2D, name); packerOf(renderer)!.finish(c.job); c.job = null; renderer.state.unbindTexture(); }      // (big ones are packed small: pack.ts)
+    // (big ones are packed small: pack.ts. In a picture of its own, when the card is through with what it has been given)
+    if (c.job && !c.laid) { c.laid = pause = true; return false; } if (c.job) { pause = true; renderer.state.bindTexture(gl.TEXTURE_2D, name); packerOf(renderer)!.finish(c.job); c.job = null; renderer.state.unbindTexture(); }
     // all there: the texture takes over what its double has on the card
     t.dispose(); t.flipY = t.generateMipmaps = false; t.mipmaps = c.into.mipmaps; t.source = c.into.source; t.needsUpdate = false; if (!t.version) t.version = 1; renderer.initTexture(t); c.into.dispose(); done(c); return true;
   }
-  const done = (c: Come) => { shown.set(c.t, c.url); c.ready?.(); };
-  function step(ms: number) { if (!here.length) return false; const until = performance.now() + ms; do if (some(here[0])) here.shift(); while (here.length && performance.now() < until); next(); return true; }
+  let pause = false; const done = (c: Come) => { shown.set(c.t, c.url); c.ready?.(); };
+  function step(ms: number) { if (!here.length) return false; const until = performance.now() + ms; pause = false; do if (some(here[0])) here.shift(); while (here.length && !pause && performance.now() < until); next(); return true; }
   const ask = (t: THREE_NS.Texture, url: string, ready?: () => void) => { last.set(t, url); wants.push({ t, url, ready }); next(); };
   const dab = (t: THREE_NS.Texture, c: number) => { t.source = new THREE.Source(dabOf(c)); t.flipY = t.generateMipmaps = true; t.mipmaps = []; t.needsUpdate = true; };
   // The card has lost everything it had (the driver was restarted, say): what is not kept here is fetched again.
-  const again = () => { here.forEach((c) => { c.into = undefined; c.job = null; c.level = c.row = c.at = 0; }); shown.forEach((url, t) => { dab(t, 0x999999); ask(t, url); }); }; renderer.domElement.addEventListener('webglcontextrestored', again);
+  const again = () => { here.forEach((c) => { c.into = undefined; c.job = null; c.laid = undefined; c.level = c.row = c.at = 0; }); shown.forEach((url, t) => { dab(t, 0x999999); ask(t, url); }); }; renderer.domElement.addEventListener('webglcontextrestored', again);
   return {
     load(url, c, ready) { const t = new THREE.Texture(); if (c !== null) dab(t, c); ask(t, url, ready); return t; },
     change(t, url) { if (last.get(t) !== url) ask(t, url); }, step,
