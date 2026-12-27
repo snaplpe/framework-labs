@@ -38,7 +38,7 @@ export function createWarmer(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRen
   }
   return {
     get busy() { return jobs.length; },
-    warm(list, look) { return new Promise((done) => { jobs.push({ list: list ? kinds(list) : [], at: list ? 0 : -1, look, wait: new Set(), done, all: !list }); }); },
+    warm(list, look) { return new Promise((done) => { const j: Job = { list: list ? kinds(list) : [], at: list ? 0 : -1, look, wait: new Set(), done, all: !list }, i = list ? jobs.findIndex((q) => q.all) : -1; if (i >= 0) jobs.splice(i, 0, j); else jobs.push(j); }); },      // (somebody is waiting for what is asked for by name; everything there is can wait)
     step(ms) {
       const until = performance.now() + ms; while (jobs.length) {
         const j = jobs[0]; if (j.at < 0) { j.list = kinds(scene.children); j.at = 0; } if (j.at < j.list.length && j.wait.size < FEW) ask(j, until);
