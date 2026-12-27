@@ -4,6 +4,7 @@
 //
 // The same few lines of shader dress the structural parts (view.ts) and the detailed models (kitview.ts). They read two small maps (tools/lab/plaster.py): what a brush, a roller or a spray
 // gun leaves behind, and how unevenly a coat lies and wears.
+import type { Maps } from './maps';
 import type * as THREE_NS from 'three';
 
 export type CoatKind = 'paint' | 'stain' | 'wash' | 'oil' | 'charred' | 'weathered' | 'powder' | 'enamel' | 'hammer' | 'brushed' | 'rust' | 'galv' | 'masonry' | 'limewash' | 'smear' | 'tint' | 'sealed' | 'engobe' | 'glaze' | 'moss' | 'dye' | 'plastic' | 'film';
@@ -111,9 +112,9 @@ export function coatShader(sh: Shader, t: Treat) {
 }
 let NORMAL_MAPS = '#include <normal_fragment_maps>';
 /** The maps and numbers behind it. */
-export function createCoats(THREE: typeof THREE_NS, aniso: number) {
-  NORMAL_MAPS = THREE.ShaderChunk.normal_fragment_maps; const loader = new THREE.TextureLoader(), had = new Map<string, THREE_NS.Texture>();
-  const tex = (url: string) => { let t = had.get(url); if (!t) { t = loader.load(url); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; had.set(url, t); } return t; };
+export function createCoats(THREE: typeof THREE_NS, aniso: number, pics: Maps) {
+  NORMAL_MAPS = THREE.ShaderChunk.normal_fragment_maps; const had = new Map<string, THREE_NS.Texture>();
+  const tex = (url: string) => { let t = had.get(url); if (!t) { t = pics.load(url, null); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; had.set(url, t); } return t; };
   return {
     uniforms(sh: Shader, t: Treat, size: { w: number; h: number }, bare: THREE_NS.Color, coat?: Coat | null, rm: [number, number] = [1, 0]) {
       const u = sh.uniforms; u.uMetre = { value: new THREE.Vector2(size.w, size.h) }; if (t.grain) { u.uGrain = { value: tex(`/textures/lab/max/detail_${t.grain}.webp`) }; u.uGrainK = { value: t.grain === 'fibre' ? new THREE.Vector2(0.30, 0.55) : new THREE.Vector2(0.34, 0.62) }; }

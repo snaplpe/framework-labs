@@ -118,6 +118,8 @@ export function createCrowd(THREE: typeof THREE_NS, scene: THREE_NS.Scene, warm:
       if (moved) { tex.needsUpdate = true; moved = false; }
       halls.forEach((h) => h.faces.forEach((f) => { if (f.stale) table(f); else if (news && !f.shade) for (let i = 0; i < f.list.length; i++) { f.some[i] = look[f.list[i].slot] ? f.all[i] : 0; } if (f.mesh.visible !== f.list.length > 0) f.mesh.visible = f.list.length > 0; }));
     },
+    /** Materials that nobody here wears any more. */
+    trim() { halls.forEach((h) => h.faces.forEach((f, m) => { if (f.list.length || f.shade || !f.ready) return; scene.remove(f.mesh); f.mesh._indirectTexture.dispose(); h.faces.delete(m); })); },
     drop() { Array.from(seated).forEach(leave); halls.forEach((h) => { h.faces.forEach((f) => { scene.remove(f.mesh); f.mesh._indirectTexture.dispose(); if (f.shade) (f.mesh.material as M).dispose(); }); h.geo.dispose(); }); halls.clear(); freeSlots = []; places = 0; },
     dispose() { this.drop(); tex.dispose(); hidden.dispose(); depths.forEach((d) => d.dispose()); },
   };

@@ -2,6 +2,7 @@
 // detailed one after it, dressed in the finishes of finishes.ts. Everything that shares a map is drawn in one go: the colour, the polish and the wear travel with the points.
 //
 // What has come apart is drawn from the same buffers, piece by piece; only a piece that is itself broken gets a mesh of its own, cut along its cracks.
+import type { Maps } from './maps';
 import type * as THREE_NS from 'three';
 import { ShapeUtils, Vector2 } from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -38,7 +39,7 @@ const CORE: Record<string, Finish> = {
   oak: { t: 'wood_broken', c: 0xd9b88c, r: 1 }, timber: { t: 'wood_broken', c: 0xffffff, r: 1 }, plywood: { t: 'wood_broken', c: 0xe6cfa4, r: 1 }, chipboard: { t: 'wood_broken', c: 0xc7a878, r: 1.1 }, mdf: { c: 0xb08a5e, r: 0.95 }, foam: { t: 'foam_broken', c: 0xefe2b4, r: 1 }, ceramic: { t: 'gypsum_broken', c: 0xfffdf8, r: 0.9 }, brick: { t: 'brick_broken', c: 0xffffff, r: 1 }, clay: { t: 'clay_broken', c: 0xffffff, r: 1 }, precast: { t: 'concrete_broken', c: 0xffffff, r: 1 }, concrete: { t: 'concrete_broken', c: 0xffffff, r: 1 }, granite: { t: 'granite_broken', c: 0xffffff, r: 1 }, gypsum: { t: 'gypsum_broken', c: 0xffffff, r: 1 }, castiron: { t: 'ironcast', c: 0x7b7d80, r: 1, m: 0.7 }, glass: { c: 0x8fc9b8, r: 0.08, m: 0.62, k: 'glass' }, float: { c: 0x7fc0ac, r: 0.06, m: 0.66, k: 'glass' }, acrylic: { c: 0xe8f1f4, r: 0.12, m: 0.5, k: 'glass' }, paper: { t: 'paper', c: 0xffffff, r: 1 }, soil: { t: 'soil', c: 0xffffff, r: 1 }, pvc: { c: 0x3a3c3f, r: 0.6 } };
 const RAGGED: Record<string, [number, number]> = { oak: [0.022, 26], timber: [0.026, 24], plywood: [0.012, 34], chipboard: [0.008, 40], mdf: [0.004, 40], foam: [0.012, 20], paper: [0.008, 30] };        // how far a break wanders, m, and how quickly
 
-export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; ready: (name: string) => void; light: (sh: { uniforms: Record<string, unknown>; fragmentShader: string }) => void; coats: CoatMaker }) {
+export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; ready: (name: string) => void; light: (sh: { uniforms: Record<string, unknown>; fragmentShader: string }) => void; coats: CoatMaker; pics: Maps }) {
   let quality: Quality = 'max'; const models = new Map<string, Model>(), raws = new Map<string, ArrayBuffer>(), asked = new Set<string>(), geos = new Map<string, KitGeo>(), mats = new Map<string, THREE_NS.Material>(), clock = { value: 0 };
 
   // ---------- models ----------
@@ -105,10 +106,8 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
   function group(g: THREE_NS.BufferGeometry, runs: Run[]) { g.clearGroups(); let a = -1, n = 0, m = -1; for (const r of runs) { if (r.m === m && r.start === a + n) { n += r.count; continue; } if (n) g.addGroup(a, n, m); a = r.start; n = r.count; m = r.m; } if (n) g.addGroup(a, n, m); }
 
   // ---------- finishes ----------
-  const loader = new THREE.TextureLoader(), maps = new Map<string, THREE_NS.Texture>();
-  // (until a map has come in there is a dab of its average colour in its place)
-  const dab = (c: number) => { const e = document.createElement('canvas'); e.width = e.height = 1; const g = e.getContext('2d')!; g.fillStyle = `#${c.toString(16).padStart(6, '0')}`; g.fillRect(0, 0, 1, 1); return e; };
-  const map = (name: string, kind: 'color' | 'normal' | 'orm', use: (t: THREE_NS.Texture) => void) => { const url = `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${kind}.webp`; let t = maps.get(url); if (!t) { const made = (t = new THREE.Texture(dab(kind === 'color' ? TEXTURES[name]?.tint ?? 0xcccccc : kind === 'normal' ? 0x8080ff : 0xffd000))); made.needsUpdate = true; under++; loader.load(url, (n) => { under--; made.dispose(); made.image = n.image; made.needsUpdate = true; }, undefined, () => { under--; }); t.wrapS = t.wrapT = TEXTURES[name]?.once ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.anisotropy = env.aniso; if (kind === 'color') t.colorSpace = THREE.SRGBColorSpace; maps.set(url, t); } use(t); };
+  const maps = new Map<string, THREE_NS.Texture>();
+  const map = (name: string, kind: 'color' | 'normal' | 'orm', use: (t: THREE_NS.Texture) => void) => { const url = `/textures/lab/${quality === 'max' && TEXTURES[name]?.max ? 'max/' : ''}${name}_${kind}.webp`; let t = maps.get(url); if (!t) { t = env.pics.load(url, kind === 'color' ? TEXTURES[name]?.tint ?? 0xcccccc : kind === 'normal' ? 0x8080ff : 0xffd000); t.wrapS = t.wrapT = TEXTURES[name]?.once ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.anisotropy = env.aniso; if (kind === 'color') t.colorSpace = THREE.SRGBColorSpace; maps.set(url, t); } use(t); };
   const HEAD = 'varying vec4 vTint; varying vec4 vSurf; uniform float uClock, uShine, uGlare;\n', shine = { value: 3.2 }, glare = { value: 1 };       // how brightly lamps shine, and screens: less when the eye has opened to the dark
   const SEEN = `float seen = mix( 0.42, 1.0, pow( clamp( vTint.a, 0.0, 1.0 ), 0.85 ) ); reflectedLight.indirectDiffuse *= seen;
         #if defined( USE_ENVMAP ) && defined( STANDARD )
@@ -336,9 +335,9 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
     shed() {
       const other = quality === 'max' ? 'low' : 'max'; geos.forEach((g, k) => { if (other === 'max' && g.q === other) { g.geo.dispose(); geos.delete(k); } }); if (other === 'max') { models.forEach((_, k) => { if (k.split('|')[1] === 'max') { models.delete(k); asked.delete(k); } }); raws.forEach((_, k) => { if (k.endsWith('|max')) raws.delete(k); }); }
       mats.forEach((m, k) => { if (k.split('|').slice(-2)[0] === other) { m.dispose(); mats.delete(k); } }); sets.forEach((_, k) => { if (k.startsWith(other)) sets.delete(k); });
-      maps.forEach((t, k) => { const n = k.slice(k.lastIndexOf('/') + 1).replace(/_(color|normal|orm)\.webp$/, ''); if (TEXTURES[n]?.max && k.includes('/max/') === (other === 'max')) { t.dispose(); maps.delete(k); } });
+      maps.forEach((t, k) => { const n = k.slice(k.lastIndexOf('/') + 1).replace(/_(color|normal|orm)\.webp$/, ''); if (TEXTURES[n]?.max && k.includes('/max/') === (other === 'max')) { env.pics.drop(t); maps.delete(k); } });
     },
-    dispose() { geos.forEach((g) => g.geo.dispose()); mats.forEach((m) => m.dispose()); maps.forEach((t) => t.dispose()); rigs.forEach((r) => { r.u.uDent.value?.dispose(); r.mats.forEach((m) => m.dispose()); r.depth.dispose(); }); rigs.clear(); },
+    dispose() { geos.forEach((g) => g.geo.dispose()); mats.forEach((m) => m.dispose()); maps.forEach((t) => env.pics.drop(t)); rigs.forEach((r) => { r.u.uDent.value?.dispose(); r.mats.forEach((m) => m.dispose()); r.depth.dispose(); }); rigs.clear(); },
   };
 }
 export type KitView = ReturnType<typeof createKitView>;
