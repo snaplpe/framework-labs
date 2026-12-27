@@ -58,7 +58,12 @@ void main() {
   o = uvec4(64u | a.r << 7 | b.r << 14 | a.g << 21 | b.g << 28, b.g >> 4 | a.b << 3 | b.b << 10 | a.a << 17 | b.a << 24 | uint(p0) << 31, w2, w3);
 }`;
 
-export interface Packer { format(srgb: boolean): number; layer(image: TexImageSource, size: number, levels: number, srgb: boolean, into: WebGLTexture, k: number): void }
+/** A picture on its way: P is the table it is laid out on, T where it goes when it is packed. */
+export interface Job { P: WebGLTexture; T: WebGLTexture; w: number; h: number; levels: number; srgb: boolean }
+export interface Packer {
+  /** Takes the picture that room has just been asked for out of the renderer's hands: whoever does lays it out on its table bit by bit, every size of it, and says when it may be packed. */
+  take(): Job | null; finish(j: Job): void; leave(j: Job): void;
+  format(srgb: boolean): number; layer(image: TexImageSource, size: number, levels: number, srgb: boolean, into: WebGLTexture, k: number): void }
 const packers = new WeakMap<object, Packer>();
 export const packerOf = (renderer: THREE_NS.WebGLRenderer): Packer | undefined => packers.get(renderer.getContext());
 /** How much the pictures take up as they are, and what they would have taken, bytes. */
@@ -96,7 +101,6 @@ export function createPacker(renderer: THREE_NS.WebGLRenderer): void {
     gl.bindFramebuffer(gl.FRAMEBUFFER, was); gl.useProgram(pr); gl.bindVertexArray(va); gl.viewport(vw[0], vw[1], vw[2], vw[3]); gl.bindTexture(gl.TEXTURE_2D, flat); [P, T, R].forEach((x) => gl.deleteTexture(x)); gl.deleteFramebuffer(F); gl.deleteProgram(look); gl.deleteShader(a); gl.deleteShader(b); packed.is = packed.was = packed.count = 0; return far < 16 && gl.getError() === gl.NO_ERROR;
   }
   // ---------- what the renderer asks for ----------
-  interface Job { P: WebGLTexture; T: WebGLTexture; w: number; h: number; levels: number; srgb: boolean }
   try { if (!proven()) { console.warn('3D Lab: pictures stay unpacked on this graphics card'); return; } } catch { return; }
   let job: Job | null = null; const done = new WeakMap<WebGLTexture, Omit<Job, 'P' | 'T'>>(), G = gl as unknown as Record<string, unknown>;
   G.texStorage2D = function (target: number, levels: number, format: number, w: number, h: number) {
@@ -111,7 +115,9 @@ export function createPacker(renderer: THREE_NS.WebGLRenderer): void {
   G.generateMipmap = function (target: number) {
     raw.mips.call(gl, target); if (!job || target !== gl.TEXTURE_2D) return; const j = job; job = null; gl.bindTexture(gl.TEXTURE_2D, j.T); pack(j.P, j.T, j.w, j.h, j.levels, j.srgb); gl.deleteTexture(j.P); gl.bindTexture(gl.TEXTURE_2D, j.T);
   };
-  packers.set(gl, { format: (srgb) => (srgb ? SRGB : PLAIN), layer(image, size, levels, srgb, into, k) {
+  packers.set(gl, {
+    take() { const j = job; job = null; return j; }, finish(j) { gl.bindTexture(gl.TEXTURE_2D, j.T); pack(j.P, j.T, j.w, j.h, j.levels, j.srgb); gl.deleteTexture(j.P); }, leave(j) { gl.deleteTexture(j.P); },
+    format: (srgb) => (srgb ? SRGB : PLAIN), layer(image, size, levels, srgb, into, k) {
     const was = gl.getParameter(gl.TEXTURE_BINDING_2D), P = table(size, size, levels, srgb); (raw.sub as (...x: unknown[]) => void).call(gl, gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image); raw.mips.call(gl, gl.TEXTURE_2D); pack(P, into, size, size, levels, srgb, k); gl.deleteTexture(P); gl.bindTexture(gl.TEXTURE_2D, was);
   } });
 }

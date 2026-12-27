@@ -1687,7 +1687,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // How much of a picture the physics may have, when a step takes it `w` ms. drawing: what everything else takes, measured by the clock and not by when the next picture came: some of that is waiting.
   function shareOf(w: number): number {
     const card = busyCard() ? Math.max(drawing, gov.gpuMs) : drawing; let best = 0; for (let k = 1; k * beat4 < 27; k++) { const T = Math.max(k * beat4, card), left = T - drawing - 2.6; if (left < 3) continue; best = left; if (left / Math.max(w, 0.1) * 16.7 / T >= 0.5) return clamp(left, 3, 24); }
-    return clamp(Math.max(best, 26 - others, 0.8 * others), 7, 30);
+    return clamp(Math.max(best, 26 - others, 0.55 * others), 7, 20);
   }
   const under: Vec3 = [0, 0, 0]; let others = 12, gapAvg = 16;          // what a picture takes without the physics, ms
   let spread = 3, taken4 = 0, spent = 0;      // how many pictures one step has been taking, how many this one has taken so far, and how much time
