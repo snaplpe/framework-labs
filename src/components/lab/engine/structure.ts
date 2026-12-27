@@ -15,6 +15,7 @@
 // WebAssembly SIMD uses; what is written out here is what it does, and what the others run. The tests hold the two against each other.
 
 import { FRAME_WASM } from './kernels.ts';
+import { hyp2, hyp3 } from './math.ts';
 
 export type Vec3 = [number, number, number];
 
@@ -134,8 +135,8 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
   const pa = new Int32Array(m), pb = new Int32Array(m), off = new Int32Array(m);
   joints.forEach((j, e) => {
     const [nx, ny, nz] = j.n; let [tx, ty, tz] = j.t;
-    const d = nx * tx + ny * ty + nz * tz; tx -= d * nx; ty -= d * ny; tz -= d * nz; let l = Math.hypot(tx, ty, tz);
-    if (l < 1e-6) { if (Math.abs(nx) < 0.8) { tx = 0; ty = nz; tz = -ny; } else { tx = -nz; ty = 0; tz = nx; } l = Math.hypot(tx, ty, tz); }
+    const d = nx * tx + ny * ty + nz * tz; tx -= d * nx; ty -= d * ny; tz -= d * nz; let l = hyp3(tx, ty, tz);
+    if (l < 1e-6) { if (Math.abs(nx) < 0.8) { tx = 0; ty = nz; tz = -ny; } else { tx = -nz; ty = 0; tz = nx; } l = hyp3(tx, ty, tz); }
     tx /= l; ty /= l; tz /= l;
     const ax = [nx, ny, nz, tx, ty, tz, ny * tz - nz * ty, nz * tx - nx * tz, nx * ty - ny * tx];
     R.set(ax, 9 * e);
@@ -151,7 +152,7 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
     D.set(j.foot ? [j.kn, j.ks, j.ks, 0, 0, 0] : [j.kn, j.ks, j.ks, j.ks * (L2 + W2), j.kn * W2, j.kn * L2], 6 * e);
     // levered along its length, across its width, or twisted. It turns about the edge that is pressed together, and the fasteners yield one
     // after another until all of them are pulling: a lever arm of nearly half the patch.
-    cap.set([j.V * Math.max(Math.hypot(j.len, j.wide) / 3, 0.03), j.T * Math.max(LEVER * j.wide, 0.02), j.T * Math.max(LEVER * j.len, 0.04)], 3 * e);
+    cap.set([j.V * Math.max(hyp2(j.len, j.wide) / 3, 0.03), j.T * Math.max(LEVER * j.wide, 0.02), j.T * Math.max(LEVER * j.len, 0.04)], 3 * e);
     pa[e] = place[j.a]; pb[e] = j.b >= 0 ? place[j.b] : -1;
     off[e] = j.b >= 0 ? (pa[e] > pb[e] ? at.get(pa[e] * n + pb[e])! : at.get(pb[e] * n + pa[e])!) : -1;
   });
@@ -261,15 +262,15 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
         // standing on the ground: it can only press, and it slides when pushed across harder than it grips
         soft[e] = 0; drag[e] = 0; for (let r = 0; r < 6; r++) set[o + r] = 0;
         if (f0 >= 0) { set[o + 1] = f1 / D[o + 1]; set[o + 2] = f2 / D[o + 2]; f0 = f1 = f2 = 0; soft[e] = 2; }
-        else { const sh = Math.hypot(f1, f2), most = j.press * j.grip; if (sh > most) { const k = most / sh; set[o + 1] = f1 * (1 - k) / D[o + 1]; set[o + 2] = f2 * (1 - k) / D[o + 2]; gd.fill(0); gd[1] = f1 / sh; gd[2] = f2 / sh; sc.fill(0); sc[0] = 1; sc[1] = sc[2] = k; tangent(e); f1 *= k; f2 *= k; soft[e] = 3; } }
+        else { const sh = hyp2(f1, f2), most = j.press * j.grip; if (sh > most) { const k = most / sh; set[o + 1] = f1 * (1 - k) / D[o + 1]; set[o + 2] = f2 * (1 - k) / D[o + 2]; gd.fill(0); gd[1] = f1 / sh; gd[2] = f2 / sh; sc.fill(0); sc[0] = 1; sc[1] = sc[2] = k; tangent(e); f1 *= k; f2 *= k; soft[e] = 3; } }
         loc[o] = f0; loc[o + 1] = f1; loc[o + 2] = f2; loc[o + 3] = loc[o + 4] = loc[o + 5] = 0; continue;
       }
       // Pressed together, the two parts bear on each other and grip: friction takes shear first, and the pressure can shift
       // towards one edge to resist a moment before any fastener is pulled. What is left over falls to the fasteners.
-      const press = j.press, sh = Math.hypot(f1, f2), hold = j.grip * press, e3 = hold * (j.len + j.wide) / 4, e4 = EASE * j.wide * press, e5 = EASE * j.len * press;
+      const press = j.press, sh = hyp2(f1, f2), hold = j.grip * press, e3 = hold * (j.len + j.wide) / 4, e4 = EASE * j.wide * press, e5 = EASE * j.len * press;
       const a3 = Math.abs(f3), a4 = Math.abs(f4), a5 = Math.abs(f5), te = f0 > 0 ? f0 : 0, ve = sh > hold ? sh - hold : 0, m3 = a3 > e3 ? a3 - e3 : 0, m4 = a4 > e4 ? a4 - e4 : 0, m5 = a5 > e5 ? a5 - e5 : 0;
       const worn = j.left * (1 - 0.5 * Math.min(1, j.slip / j.give) ** 2);       // a fastener that has been dragged holds less
-      const u = (Math.hypot(te / j.T, ve / j.V) + m3 / cap[3 * e] + m4 / cap[3 * e + 1] + m5 / cap[3 * e + 2]) / Math.max(worn, 1e-3);
+      const u = (hyp2(te / j.T, ve / j.V) + m3 / cap[3 * e] + m4 / cap[3 * e + 1] + m5 / cap[3 * e + 2]) / Math.max(worn, 1e-3);
       j.util = u; soft[e] = 0; drag[e] = 0; for (let r = 0; r < 6; r++) set[o + r] = 0;
       let t1 = te, v1 = ve, x3 = m3, x4 = m4, x5 = m5;
       if (u > 1 && give) {
@@ -278,7 +279,7 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
         const d0 = D[o], d1 = D[o + 1], d3 = D[o + 3], d4 = D[o + 4], d5 = D[o + 5], w = Math.max(worn, 1e-3), c3 = cap[3 * e], c4 = cap[3 * e + 1], c5 = cap[3 * e + 2];
         let g0 = 0, gv = 0, g3 = 0, g4 = 0, g5 = 0, dd = 1;
         for (let it = 0; it < 12; it++) {
-          const h = Math.hypot(t1 / j.T, v1 / j.V), over = (h + x3 / c3 + x4 / c4 + x5 / c5) / w - 1; if (it && over < 1e-6) break;
+          const h = hyp2(t1 / j.T, v1 / j.V), over = (h + x3 / c3 + x4 / c4 + x5 / c5) / w - 1; if (it && over < 1e-6) break;
           g0 = h > 0 ? t1 / (j.T * j.T * h) / w : 0; gv = h > 0 ? v1 / (j.V * j.V * h) / w : 0; g3 = x3 > 0 ? 1 / c3 / w : 0; g4 = x4 > 0 ? 1 / c4 / w : 0; g5 = x5 > 0 ? 1 / c5 / w : 0;
           dd = d0 * g0 * g0 + d1 * gv * gv + d3 * g3 * g3 + d4 * g4 * g4 + d5 * g5 * g5; const l = over / dd;
           t1 = Math.max(0, t1 - l * d0 * g0); v1 = Math.max(0, v1 - l * d1 * gv); x3 = Math.max(0, x3 - l * d3 * g3); x4 = Math.max(0, x4 - l * d4 * g4); x5 = Math.max(0, x5 - l * d5 * g5);
@@ -288,9 +289,9 @@ export function createStructure(nodes: Node[], joints: Joint[], dt: number): Str
         gd[0] = g0; gd[1] = sh > 0 ? gv * f1 / sh : 0; gd[2] = sh > 0 ? gv * f2 / sh : 0; gd[3] = g3 * Math.sign(f3); gd[4] = g4 * Math.sign(f4); gd[5] = g5 * Math.sign(f5);
         sc[0] = sc[3] = sc[4] = sc[5] = 1; sc[1] = sc[2] = ks; tangent(e);
         f0 = n0; f1 = n1; f2 = n2; f3 = n3; f4 = n4; f5 = n5; soft[e] = 1;
-        drag[e] = Math.hypot(set[o], set[o + 1], set[o + 2]) + Math.hypot(set[o + 3] * j.len / 2, set[o + 4] * j.wide / 2, set[o + 5] * j.len / 2);
+        drag[e] = hyp3(set[o], set[o + 1], set[o + 2]) + hyp3(set[o + 3] * j.len / 2, set[o + 4] * j.wide / 2, set[o + 5] * j.len / 2);
       }
-      j.tension = t1; j.shear = v1; j.moment = Math.hypot(x3, x4, x5); j.pull = t1 / j.T; j.push = v1 / j.V;
+      j.tension = t1; j.shear = v1; j.moment = hyp3(x3, x4, x5); j.pull = t1 / j.T; j.push = v1 / j.V;
       loc[o] = f0; loc[o + 1] = f1; loc[o + 2] = f2; loc[o + 3] = f3; loc[o + 4] = f4; loc[o + 5] = f5;
     }
   }

@@ -3,6 +3,7 @@
 // through walls; and the sheet of light that goes up through a building while it is being looked over.
 import type * as THREE_NS from 'three';
 import { LOOKS } from './pieces';
+import { alias, shaded as shadeCopies } from './alias.ts';
 import type { createKitView } from './kitview';
 import type { Fit, Link, Member, Part, Vec3 } from './sim.ts';
 
@@ -18,7 +19,7 @@ export function createHardware(THREE: typeof THREE_NS, scene: THREE_NS.Scene, ki
   const bins = new Map<string, Bin>(), B = new THREE.Matrix4(), P = new THREE.Matrix4(), M = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1); let was = -1, count = 0, shaded = false;
   const plain = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.05 });
   const look = (kind: string, ck: string, f: Fit, n: number) => { const d = LOOKS[kind]?.dims as Vec3 | undefined, g = d && kits.geometry(kind, d, n > 420 ? 'low' : undefined, f.coats, ck);      // (by the hundred, as in a tall building, they are the light ones)
-    return g ? { geo: g.geo, mats: kits.materials(g.mats) } : null; };
+    return g ? { geo: g.geo, mats: alias(kits.materials(g.mats), 'copies') } : null; };
   const away = (b: Bin) => { scene.remove(b.mesh); b.mesh.dispose(); };
   function sort(objects: Part[], links: Link[]) {
     bins.forEach((b) => { b.list.length = 0; }); count = 0; const put = (o: Part, l: Link | null, f: Fit) => {
@@ -39,7 +40,7 @@ export function createHardware(THREE: typeof THREE_NS, scene: THREE_NS.Scene, ki
       bins.forEach((b) => {
         const l = look(b.kind, b.ck, b.list[0].f, b.list.length); if (!l) return;      // (its model is still on its way)
         if (b.cap < b.list.length || b.mesh.geometry !== l.geo) {
-          away(b); const cap = Math.ceil(b.list.length * 1.3) + 8, m = new THREE.InstancedMesh(l.geo, l.mats, cap); m.frustumCulled = false; m.count = 0; m.receiveShadow = true; m.castShadow = SHADOW.test(b.kind); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); b.mesh = m; b.cap = cap; b.ready = false;
+          away(b); const cap = Math.ceil(b.list.length * 1.3) + 8, m = new THREE.InstancedMesh(l.geo, l.mats, cap); m.frustumCulled = false; m.count = 0; m.receiveShadow = true; m.castShadow = SHADOW.test(b.kind); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); shadeCopies(THREE, m, 'copies'); b.mesh = m; b.cap = cap; b.ready = false;
           m.count = 1; m.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0)); void warm([m]).then(() => { if (b.mesh !== m) return; scene.add(m); b.ready = true; was = -1; });      // (its shaders first: a picture that has to wait for them stands still)
         }
         if (!b.ready) return; b.mesh.material = shade ? plain : l.mats; const a = b.mesh.instanceMatrix.array as Float32Array, d = LOOKS[b.kind].dims, far = (SEEN * Math.max(d[0], d[1], d[2]) * (count > 2500 ? 0.6 : 1)) ** 2; let n = 0, moved = false;

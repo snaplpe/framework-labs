@@ -1,6 +1,6 @@
 // Convex solids: a box, a prism, whatever is left when one is cut by a plane, and what it weighs and how it turns.
 // Used to find the patch two parts touch over, and to break things into pieces (fracture.ts).
-import { cross, sub, unit, type Vec3 } from './math.ts';
+import { cross, sub, unit, type Vec3, hyp2, hyp3 } from './math.ts';
 
 // Corners, and faces as lists of corners going anticlockwise seen from outside. `tag` says what each face is: the caller's own number for
 // a face of the original, or whatever it was told to call the cut.
@@ -69,7 +69,7 @@ export function weigh(s: Solid): { vol: number; c: Vec3; I: number[] } {
 export const faceNormal = (s: Solid, f: number[]): Vec3 => unit(cross(sub(s.v[f[1]], s.v[f[0]]), sub(s.v[f[2]], s.v[f[1]])));
 export function faceArea(s: Solid, f: number[]): { A: number; c: Vec3 } {
   let A = 0; const c: Vec3 = [0, 0, 0], a = s.v[f[0]];
-  for (let i = 1; i + 1 < f.length; i++) { const b = s.v[f[i]], d = s.v[f[i + 1]], n = cross(sub(b, a), sub(d, a)), w = Math.hypot(n[0], n[1], n[2]) / 2; A += w; for (let k = 0; k < 3; k++) c[k] += w * (a[k] + b[k] + d[k]) / 3; }
+  for (let i = 1; i + 1 < f.length; i++) { const b = s.v[f[i]], d = s.v[f[i + 1]], n = cross(sub(b, a), sub(d, a)), w = hyp3(n[0], n[1], n[2]) / 2; A += w; for (let k = 0; k < 3; k++) c[k] += w * (a[k] + b[k] + d[k]) / 3; }
   return { A, c: A ? [c[0] / A, c[1] / A, c[2] / A] : [a[0], a[1], a[2]] };
 }
 
@@ -127,7 +127,7 @@ export function facePatch(A: Vec3[], B: Vec3[], n: Vec3, reach: number): Patch |
   // the smallest rectangle round it: how long and how wide, and which way it runs
   let best = Infinity, len = 0, wide = 0, dir: P2 = [1, 0];
   for (let i = 0; i < poly.length; i++) {
-    const p = poly[i], q = poly[(i + 1) % poly.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l < 1e-6) continue; const u: P2 = [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    const p = poly[i], q = poly[(i + 1) % poly.length], l = hyp2(q[0] - p[0], q[1] - p[1]); if (l < 1e-6) continue; const u: P2 = [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const r of poly) { const x = r[0] * u[0] + r[1] * u[1], y = r[1] * u[0] - r[0] * u[1]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     const w = x1 - x0, h = y1 - y0; if (w * h < best - 1e-9) { best = w * h; if (w >= h) { len = w; wide = h; dir = u; } else { len = h; wide = w; dir = [-u[1], u[0]]; } }
   }

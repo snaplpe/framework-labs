@@ -11,8 +11,12 @@ export const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2
 export const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 export const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
-export const len = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
-export const unit = (a: Vec3): Vec3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+// Lengths, to the last bit what Math.hypot gives (the largest is divided out, and what rounding loses is carried along), without the price of calling it: the physics asks for some hundred thousand of them a second.
+export const hyp2 = (a: number, b: number) => { if (a < 0) a = -a; if (b < 0) b = -b; const m = a > b ? a : b; if (!(m > 0 && m < Infinity)) return a + b + 0; const x = a / m, y = b / m; return Math.sqrt(x * x + y * y) * m; };
+export const hyp3 = (a: number, b: number, c: number) => { if (a < 0) a = -a; if (b < 0) b = -b; if (c < 0) c = -c; const n = a > b ? a : b, m = n > c ? n : c; if (!(m > 0 && m < Infinity)) return a + b + c + 0; const x = a / m, y = b / m, z = c / m, u = x * x, v = y * y, p = u + v, k = (p - u) - v; return Math.sqrt(p + (z * z - k)) * m; };
+export const hyp4 = (a: number, b: number, c: number, d: number) => { if (a < 0) a = -a; if (b < 0) b = -b; if (c < 0) c = -c; if (d < 0) d = -d; const n = a > b ? a : b, o = c > d ? c : d, m = n > o ? n : o; if (!(m > 0 && m < Infinity)) return a + b + c + d + 0; const x = a / m, y = b / m, z = c / m, w = d / m, u = x * x, v = y * y, p = u + v, k = (p - u) - v, s = z * z - k, q = p + s, l = (q - p) - s; return Math.sqrt(q + (w * w - l)) * m; };
+export const len = (a: Vec3) => hyp3(a[0], a[1], a[2]);
+export const unit = (a: Vec3): Vec3 => { const l = hyp3(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 export const xyz = (a: Vec3): XYZ => ({ x: a[0], y: a[1], z: a[2] });
 
 export function qrot(q: Quat, v: Vec3): Vec3 {
@@ -26,9 +30,9 @@ export function qmul(a: Quat, b: Quat): Quat {
            z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z };
 }
 export const qaxis = (ax: Vec3, ang: number): Quat => { const s = Math.sin(ang / 2); return { x: ax[0] * s, y: ax[1] * s, z: ax[2] * s, w: Math.cos(ang / 2) }; };
-export const qnorm = (q: Quat): Quat => { const l = Math.hypot(q.x, q.y, q.z, q.w) || 1; return { x: q.x / l, y: q.y / l, z: q.z / l, w: q.w / l }; };
+export const qnorm = (q: Quat): Quat => { const l = hyp4(q.x, q.y, q.z, q.w) || 1; return { x: q.x / l, y: q.y / l, z: q.z / l, w: q.w / l }; };
 // a small turn given as a vector: its direction is the axis, its length the angle
-export const qturn = (r: Vec3): Quat => { const a = Math.hypot(r[0], r[1], r[2]); if (a < 1e-9) return QI; const s = Math.sin(a / 2) / a; return { x: r[0] * s, y: r[1] * s, z: r[2] * s, w: Math.cos(a / 2) }; };
+export const qturn = (r: Vec3): Quat => { const a = hyp3(r[0], r[1], r[2]); if (a < 1e-9) return QI; const s = Math.sin(a / 2) / a; return { x: r[0] * s, y: r[1] * s, z: r[2] * s, w: Math.cos(a / 2) }; };
 
 // 3 x 3 matrices, row by row
 export type Mat3 = Float64Array | number[];

@@ -3,8 +3,9 @@
 import type * as THREE_NS from 'three';
 import { LOOKS } from './pieces';
 import type { createKitView } from './kitview';
+import { alias, shaded } from './alias.ts';
 import { BEAM, PLATE, type Crane } from './lift.ts';
-import { add, qaxis, qmul, qrot, sub, unit, type Quat, type Vec3 } from './math.ts';
+import { add, qaxis, qmul, qrot, sub, unit, type Quat, type Vec3, hyp3 } from './math.ts';
 
 type T3 = typeof THREE_NS;
 interface Lot { mesh: THREE_NS.InstancedMesh; cap: number; ready: boolean; list: Float32Array; n: number; geo: THREE_NS.BufferGeometry | null }
@@ -40,7 +41,7 @@ export function createCraneView(THREE: T3, scene: THREE_NS.Scene, kits: ReturnTy
   const quat = (o: Quat) => q.set(o.x, o.y, o.z, o.w), at = (p: Vec3, r: Quat, sx: number, sy = sx, sz = sx) => M.compose(v.set(p[0], p[1], p[2]), quat(r), w.set(sx, sy, sz));
   const Y: Vec3 = [0, 1, 0], X0: Vec3 = [0, 1, 0]; void X0;
   function rope(a: Vec3, b: Vec3, r: number) {
-    const d = sub(b, a), L = Math.hypot(d[0], d[1], d[2]); if (L < 1e-3) return; const u = unit(d), c = 1 + u[1]; if (c < 1e-6) q.set(1, 0, 0, 0); else q.set(u[2], 0, -u[0], c).normalize();
+    const d = sub(b, a), L = hyp3(d[0], d[1], d[2]); if (L < 1e-3) return; const u = unit(d), c = 1 + u[1]; if (c < 1e-6) q.set(1, 0, 0, 0); else q.set(u[2], 0, -u[0], c).normalize();
     M.compose(v.set(a[0], a[1], a[2]), q, w.set(r, L, r)); put('rope', M);
   }
 
@@ -87,7 +88,7 @@ export function createCraneView(THREE: T3, scene: THREE_NS.Scene, kits: ReturnTy
     let geo: THREE_NS.BufferGeometry = cord, mats: THREE_NS.Material | THREE_NS.Material[] = wire;
     if (key !== 'rope') { const name = `crane_${key.replace('~', '')}`, g = kits.geometry(name, LOOKS[name].dims); if (!g) return false; geo = g.geo; mats = kits.materials(g.mats); }
     if (l.cap < l.n || l.geo !== geo) {
-      if (l.ready) scene.remove(l.mesh); l.mesh.dispose(); const cap = Math.max(1, Math.ceil(l.n * 1.2)), m = new THREE.InstancedMesh(geo, mats, cap); l.mesh = m; l.cap = cap; l.geo = geo; l.ready = false; m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (key.endsWith('~')) { m.matrixAutoUpdate = false; m.matrix.copy(F); }
+      if (l.ready) scene.remove(l.mesh); l.mesh.dispose(); const cap = Math.max(1, Math.ceil(l.n * 1.2)), m = new THREE.InstancedMesh(geo, alias(mats, 'copies'), cap); shaded(THREE, m, 'copies'); l.mesh = m; l.cap = cap; l.geo = geo; l.ready = false; m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (key.endsWith('~')) { m.matrixAutoUpdate = false; m.matrix.copy(F); }
       m.count = 1; m.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0)); void warm([m]).then(() => { if (l.mesh !== m) return; scene.add(m); l.ready = true; sign = ''; });      // (its shaders first: a picture that has to wait for them stands still)
     }
     if (!l.ready) return false; const a = l.mesh.instanceMatrix.array as Float32Array; a.set(l.list.subarray(0, 16 * l.n)); l.mesh.count = l.n; l.mesh.visible = l.n > 0; l.mesh.instanceMatrix.needsUpdate = true; return true;

@@ -10,7 +10,7 @@
 //   rubble      broken pieces only drag, and lie still until the wind can shift them
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Block, Part, Sim } from './sim';
-import { clamp, cross, dot, len, qrot, unit, type Vec3 } from './math.ts';
+import { clamp, cross, dot, len, qrot, unit, type Vec3, hyp2 } from './math.ts';
 
 const G = 9.81, RHO = 1.225;
 export type Gusts = (p: Vec3, t: number, U: number, dir: Vec3) => Vec3;
@@ -48,7 +48,7 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
   // In a room whose windows are whole the air stands still, however far off the next wall is: something loose with a building over it, upwind of it and on at least one more side.
   const ofBuilding = (c: RAPIER.Collider) => { const p = sim.partOf(c); return !!p && p.cl.parts.length > 12; };
   function indoors(c: Vec3, d: Vec3): boolean {
-    const l = Math.hypot(d[0], d[2]); if (l < 1e-3) return false; const x = d[0] / l, z = d[2] / l, hit = (a: number, b: number, e: number, reach: number) => { ray.origin.x = c[0]; ray.origin.y = c[1]; ray.origin.z = c[2]; ray.dir.x = a; ray.dir.y = b; ray.dir.z = e; return !!world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, ofBuilding); };
+    const l = hyp2(d[0], d[2]); if (l < 1e-3) return false; const x = d[0] / l, z = d[2] / l, hit = (a: number, b: number, e: number, reach: number) => { ray.origin.x = c[0]; ray.origin.y = c[1]; ray.origin.z = c[2]; ray.dir.x = a; ray.dir.y = b; ray.dir.z = e; return !!world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, ofBuilding); };
     return hit(0, 1, 0, 8) && hit(-x, 0, -z, 18) && (hit(z, 0, -x, 18) ? 1 : 0) + (hit(-z, 0, x, 18) ? 1 : 0) + (hit(x, 0, z, 18) ? 1 : 0) >= 2;
   }
   // ---- one part
@@ -78,7 +78,7 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
       if (!m.lee) return; const A = 4 * (h[1] * h[2] * Math.abs(dot(d, ax[0])) + h[0] * h[2] * Math.abs(dot(d, ax[1])) + h[0] * h[1] * Math.abs(dot(d, ax[2]))), k = 0.5 * RHO * 1.1 * A * s * m.calm[0], most = 0.5 * o.mass / dt, f: Vec3 = [Math.min(k, most) * rel[0], Math.min(k, most) * rel[1], Math.min(k, most) * rel[2]];
       // lying flat, the air passing over it lifts it a little (Wills, Lee and Wyatt 2002)
       if (Math.abs(lv.y) < 0.5 && c[1] < w.floor + 0.4) { const thin = h.indexOf(Math.min(...h)) as 0 | 1 | 2, up = Math.abs(ax[thin][1]); if (up > 0.8) f[1] += 0.3 * 0.5 * RHO * s * s * m.calm[0] * 4 * h[(thin + 1) % 3] * h[(thin + 2) % 3]; }
-      if (o.cl.asleep && Math.hypot(f[0], f[2]) < 0.4 * (o.mass * G - f[1])) return; give(o, c, f); if (s > 0 && len([lv.x, lv.y, lv.z]) > 6) out.flying++; return;
+      if (o.cl.asleep && hyp2(f[0], f[2]) < 0.4 * (o.mass * G - f[1])) return; give(o, c, f); if (s > 0 && len([lv.x, lv.y, lv.z]) > 6) out.flying++; return;
     }
     const u0 = w.vel(c), s0 = len(u0); if (s0 < 1) return; const d0 = scaleTo(u0, 1 / s0); if (!m) memos.set(o, (m = { at: -99, epoch: -1, p: [1e9, 0, 0], d: d0, see: new Uint8Array(30), calm: new Float32Array(30), edge: new Float32Array(30), over: 0, lee: 1 }));
     const age = frameNo - m.at, shifted = Math.abs(o.wp[0] - m.p[0]) + Math.abs(o.wp[1] - m.p[1]) + Math.abs(o.wp[2] - m.p[2]) > 0.08; if (m.epoch < 0 || (age > 6 + (o.id % 7) && (shifted || m.epoch !== epoch || dot(m.d, d0) < 0.96)) || age > 150 + (o.id % 40)) look(o, m, c, ax, d0); if (!m.lee) return;

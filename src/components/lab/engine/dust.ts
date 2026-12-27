@@ -5,6 +5,7 @@ import type * as THREE_NS from 'three';
 import type { Sim, Vec3 } from './sim';
 import type { Mist } from './post';
 import { createAir, MOVER, NX, NY, NZ, H, PUFF } from './aircore';
+import { hyp3 } from './math.ts';
 
 export type Hue = 0 | 1 | 2;                                 // grey-white of concrete, plaster and stone; red of brick and tile; brown of wood and earth
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
@@ -31,7 +32,7 @@ export function createDust(THREE: typeof THREE_NS): Dust {
     const puffs = new Float32Array(queue.length * PUFF); queue.forEach((e, n) => puffs.set([e.p[0], e.p[1], e.p[2], e.a, e.r, e.hue, e.v[0], e.v[1], e.v[2]], n * PUFF)); queue.length = 0;
     const movers: number[] = [];
     for (const o of sim.objects) {
-      if (o.held || o.cl.asleep || o.cl.anchored) continue; const vel = o.body.linvel(), sp = Math.hypot(vel.x, vel.y, vel.z), big = o.half[0] * o.half[1] * o.half[2]; if (sp < 0.6 || Math.max(o.half[0], o.half[2]) < 0.35 || big < 2e-3) continue;
+      if (o.held || o.cl.asleep || o.cl.anchored) continue; const vel = o.body.linvel(), sp = hyp3(vel.x, vel.y, vel.z), big = o.half[0] * o.half[1] * o.half[2]; if (sp < 0.6 || Math.max(o.half[0], o.half[2]) < 0.35 || big < 2e-3) continue;
       const q = o.wr; movers.push(o.wp[0], o.wp[1], o.wp[2], q.x, q.y, q.z, q.w, o.half[0], o.half[1], o.half[2], vel.x, vel.y, vel.z);
     }
     const fade = (air ? 0.16 : 0.085) + 0.5 * rain + Math.min(1.1, 0.45 * Math.max(0, amount / self.thick - 1)), m = air ? air([min[0] + NX * H / 2, floor + 3, min[2] + NZ * H / 2]) : [0.05, 0.12, 0.03]; for (let i = 0; i < 3; i++) drift[i] += clamp(m[i], -14, 14) * dt * 0.8;

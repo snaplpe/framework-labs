@@ -2,7 +2,7 @@
 // (Water on the move, a flood or a wave, is worked out in water.ts. Both ask here how much of it a part pushes aside.)
 import type { Block, Member, Part, Sim } from './sim';
 import type { SolidSpec } from './parts';
-import { clamp, qrot, type Vec3 } from './math.ts';
+import { clamp, qrot, type Vec3, hyp3 } from './math.ts';
 
 type Cat = { MATERIALS: Record<string, { density: number }>; SOLIDS: Record<string, unknown> };
 const isMember = (o: Part): o is Member => 'sec' in o, G = 9.81;
@@ -27,7 +27,7 @@ export function createCalm(sim: Sim, displacer: Displacer) {
   return (dt: number, level: (x: number, z: number) => number, rho: number, splash?: (p: Vec3, size: number, speed: number) => void): number => {
     if (sim.frozen || dt <= 0) return wet.size; dt = Math.min(dt, 0.05);
     for (const o of sim.objects) {
-      if (o.held || o.ghost || o.cl.anchored) continue; const R = Math.hypot(o.half[0], o.half[1], o.half[2]), top = level(o.wp[0], o.wp[2]); if (top <= NONE / 2 || o.wp[1] - R > top + 0.5) { wet.delete(o); continue; }
+      if (o.held || o.ghost || o.cl.anchored) continue; const R = hyp3(o.half[0], o.half[1], o.half[2]), top = level(o.wp[0], o.wp[2]); if (top <= NONE / 2 || o.wp[1] - R > top + 0.5) { wet.delete(o); continue; }
       const ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((a, i) => { const e = qrot(o.wr, a as Vec3); return [e[0] * o.half[i], e[1] * o.half[i], e[2] * o.half[i]] as Vec3; }), mid = qrot(o.wr, o.off), c: Vec3 = [o.wp[0] + mid[0], o.wp[1] + mid[1], o.wp[2] + mid[2]], hy = (Math.abs(ax[0][1]) + Math.abs(ax[1][1]) + Math.abs(ax[2][1])) / 2; if (c[1] - 2 * hy > top + 0.3) { wet.delete(o); continue; }
       const vol = displacer.volume(o), v = o.body.linvel(), w = o.body.angvel(), m = o.mass / 8; let under = 0; if (o.cl.asleep && wet.has(o)) continue;
       for (let k = 0; k < 8; k++) {      // in eight pieces, each in its own water, so that it turns the way it floats best

@@ -11,7 +11,7 @@
 // Nothing here knows about the page. It runs the same under Node.
 import type { Block, Contact, Member, Part, Sim } from './sim';
 import { WATER_WASM } from './kernels.ts';
-import { clamp, qrot, type Vec3 } from './math.ts';
+import { clamp, qrot, type Vec3, hyp3 } from './math.ts';
 
 const G = 9.81;
 interface Kernel { memory: WebAssembly.Memory; init(nx: number, ny: number, dx: number): void; ground(n2: number, turb: number, mu: number, plastic: number): void; edges(h: number, u: number, foam: number, far: number, side: number): void; step(T: number, most: number): number; where(i: number): number; fastest(): number }
@@ -112,7 +112,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
     const m = a < 0 ? k - 1 : k + 1, q = b < 0 ? k - nx : k + nx; if ((a < 0 ? i > 0 : i < nx - 1) && lev[m] > DRY && wx[a < 0 ? k : m] < Math.max(L, lev[m])) out += Math.abs(a) * (lev[m] - L); if ((b < 0 ? j > 0 : j < ny - 1) && lev[q] > DRY && wy[b < 0 ? k : q] < Math.max(L, lev[q])) out += Math.abs(b) * (lev[q] - L); return out;
   }
   // ---- forces
-  const give = (o: Part, p: Vec3, f: Vec3) => { const S = Math.hypot(f[0], f[1], f[2]); if (S < 0.05) return; const c: Contact = { p, f, F: S, other: -3 }; o.ext.push(c); if (!o.cl.anchored) o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true); };
+  const give = (o: Part, p: Vec3, f: Vec3) => { const S = hyp3(f[0], f[1], f[2]); if (S < 0.05) return; const c: Contact = { p, f, F: S, other: -3 }; o.ext.push(c); if (!o.cl.anchored) o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true); };
   function press() {
     out.push = 0; out.hits.length = 0; let high = 0; const alive = new Set(sim.objects);
     for (const a of [0, 1] as const) bars[a].forEach((l, k) => {
@@ -129,7 +129,7 @@ export function createWater(sim: Sim, w: WaterSpec): Water {
     svk.fill(0); svx.fill(0); svy.fill(0); out.afloat = 0; levels(); many = sim.objects.length > 350;
     for (const o of sim.objects) {
       if (o.held || o.ghost) continue; const still = o.cl.anchored, bs = boxes(o); let lo = Infinity, hi = -Infinity; for (const b of bs) { lo = Math.min(lo, b.lo); hi = Math.max(hi, b.hi); }
-      const st = sOf(o.wp[0], o.wp[2]), tt = tOf(o.wp[0], o.wp[2]); if (st < -3 || st > nx * dx + 3 || tt < -3 || tt > ny * dx + 3) continue; let deep = 0; const R = Math.hypot(o.half[0], o.half[1], o.half[2]);
+      const st = sOf(o.wp[0], o.wp[2]), tt = tOf(o.wp[0], o.wp[2]); if (st < -3 || st > nx * dx + 3 || tt < -3 || tt > ny * dx + 3) continue; let deep = 0; const R = hyp3(o.half[0], o.half[1], o.half[2]);
       for (const [a, b] of [[0, 0], [R, 0], [-R, 0], [0, R], [0, -R]]) deep = Math.max(deep, mix(eta, st + a, tt + b)); if (floor + deep < lo) { wet.delete(o); continue; }
       const vol = w.volume(o), total = bs.reduce((s, b) => s + 8 * Math.hypot(...b.ax[0]) * Math.hypot(...b.ax[1]) * Math.hypot(...b.ax[2]), 0), solid = stands(o), v0 = o.body.linvel(), w0 = o.body.angvel(); let lift = 0, under = 0;
       for (const b of bs) {

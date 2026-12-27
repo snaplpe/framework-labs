@@ -10,7 +10,7 @@
 // All of it is in the frame of the part it started as, so the pieces keep their place in its surface pattern and its grain.
 // Nothing here knows about the physics library or the page.
 
-import { clamp, cross, dot, len, rng, scale, sub, unit, type Vec3 } from './math.ts';
+import { clamp, cross, dot, len, rng, scale, sub, unit, type Vec3, hyp2, hyp3 } from './math.ts';
 import { box, cut, faceArea, faceNormal, prism, weigh, type Solid } from './solid.ts';
 
 export const CRACK = 100;                 // face tags from here up are broken faces, and say which crack; below it they are the part's own surface
@@ -70,7 +70,7 @@ export function carve(base: Solid, seeds: Vec3[], k: Vec3): Solid[] {
   const id = (i: number, j: number) => { const key = i < j ? i * n + j : j * n + i; let t = ids.get(key); if (!t) ids.set(key, t = ++crackId); return t; };
   const reach = (s: Solid, a: Vec3) => { let r = 0; for (const p of s.v) r = Math.max(r, (p[0] * k[0] - a[0]) ** 2 + (p[1] * k[1] - a[1]) ** 2 + (p[2] * k[2] - a[2]) ** 2); return Math.sqrt(r); };
   for (let i = 0; i < n; i++) {
-    const a = q[i], near: [number, number][] = []; for (let j = 0; j < n; j++) if (j !== i) near.push([Math.hypot(q[j][0] - a[0], q[j][1] - a[1], q[j][2] - a[2]), j]);
+    const a = q[i], near: [number, number][] = []; for (let j = 0; j < n; j++) if (j !== i) near.push([hyp3(q[j][0] - a[0], q[j][1] - a[1], q[j][2] - a[2]), j]);
     near.sort((x, y) => x[0] - y[0]); let s: Solid | null = base, R = reach(base, a);
     for (const [d, j] of near) {
       if (d / 2 > R || d < 1e-6) { if (d < 1e-6) continue; break; }
@@ -201,7 +201,7 @@ export function lumpSeeds(s: Solid, blow: Blow, n: number, rand: () => number): 
   const e = extent(s), c = weigh(s).c, seeds: Vec3[] = [], pull = clamp(0.25 + 0.12 * Math.log(Math.max(1, blow.x)) * 2, 0.2, 0.75); let gap = 0.62 * Math.cbrt((e.hi[0] - e.lo[0]) * (e.hi[1] - e.lo[1]) * (e.hi[2] - e.lo[2]) / n);
   for (let tries = 0; seeds.length < n && tries < n * 30; tries++) {
     const p = axes.map((i) => e.lo[i] + (e.hi[i] - e.lo[i]) * rand()) as Vec3, t = pull * rand(); for (let i = 0; i < 3; i++) p[i] = p[i] + (blow.P[i] - p[i]) * t; for (let i = 0; i < 3; i++) p[i] += (c[i] - p[i]) * 0.06;
-    const near = Math.hypot(p[0] - blow.P[0], p[1] - blow.P[1], p[2] - blow.P[2]) / Math.max(1e-6, Math.hypot(e.hi[0] - e.lo[0], e.hi[1] - e.lo[1], e.hi[2] - e.lo[2]));
+    const near = hyp3(p[0] - blow.P[0], p[1] - blow.P[1], p[2] - blow.P[2]) / Math.max(1e-6, hyp3(e.hi[0] - e.lo[0], e.hi[1] - e.lo[1], e.hi[2] - e.lo[2]));
     if (seeds.every((q) => len(sub(p, q)) > gap * (0.45 + 0.9 * near))) seeds.push(p); else if (tries % n === n - 1) gap *= 0.85;
   }
   return seeds;
@@ -220,7 +220,7 @@ export function courses(e: Vec3, blow: Blow, m: Masonry, near: number, rand: () 
   for (let r = 0; r < rows; r++) {
     const y0 = -e[1] + r * hh, joints: number[] = [-e[0]]; for (let x = -e[0] + (r % 2 ? m.l / 2 : m.l); x < e[0] - 0.02; x += m.l) joints.push(x); joints.push(e[0]);
     const cuts = [0], dy = Math.max(0, Math.abs(y0 + hh / 2 - blow.P[1]) - hh / 2); let since = 0;
-    for (let i = 1; i < joints.length - 1; i++) { since++; const d = Math.hypot(joints[i] - blow.P[0], dy); if (d < near || since >= (d < 2 * near ? 2 : m.run + Math.floor(rand() * 2))) { cuts.push(i); since = 0; } } cuts.push(joints.length - 1);
+    for (let i = 1; i < joints.length - 1; i++) { since++; const d = hyp2(joints[i] - blow.P[0], dy); if (d < near || since >= (d < 2 * near ? 2 : m.run + Math.floor(rand() * 2))) { cuts.push(i); since = 0; } } cuts.push(joints.length - 1);
     let left = 1;
     for (let i = 0; i + 1 < cuts.length; i++) {
       const x0 = joints[cuts[i]], x1 = joints[cuts[i + 1]], s = box([(x1 - x0) / 2, hh / 2, e[2]], [(x0 + x1) / 2, y0 + hh / 2, 0]), end = i + 2 === cuts.length, right = end ? 0 : ++crackId;

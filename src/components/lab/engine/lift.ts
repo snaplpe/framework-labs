@@ -2,7 +2,7 @@
 // go. What is lifted stands on the platform those beams carry by nothing but its own weight, so all that is in it goes up with it, and what it has to stand on the way up and on the way down is
 // worked out like everything else. This file is the crane driver: where the crane is, how its boom, hook and platform move, and when the slings let go. Nothing here knows about the page.
 import type { Block, Member, Part, Sim } from './sim.ts';
-import { add, clamp, cross, dot, inv3, len, mv, qaxis, qinv, qmat, qmul, qnorm, qrot, qturn, scale, sub, turned, unit, QI, type Quat, type Vec3 } from './math.ts';
+import { add, clamp, cross, dot, inv3, len, mv, qaxis, qinv, qmat, qmul, qnorm, qrot, qturn, scale, sub, turned, unit, QI, type Quat, type Vec3, hyp2, hyp3 } from './math.ts';
 
 const G = 9.81;
 /** How it is let go: all at once, so that it falls as it hangs; on one side, so that it slides off; or first the one side and then the other, so that it turns over as it falls. */
@@ -37,7 +37,7 @@ function chosen(sim: Sim, at: Vec3 | null): Part[] {
   const seen = new Set<Part>(), all: { parts: Part[]; x: number; z: number; in: boolean; d: number }[] = [];
   for (const o of sim.objects) {
     if (seen.has(o) || o.held) continue; const g = sim.groupOf(o); g.forEach((p) => seen.add(p)); let x0 = 9e9, x1 = -9e9, z0 = 9e9, z1 = -9e9; for (const p of g) { const e = spread(p); x0 = Math.min(x0, p.wp[0] - e[0]); x1 = Math.max(x1, p.wp[0] + e[0]); z0 = Math.min(z0, p.wp[2] - e[2]); z1 = Math.max(z1, p.wp[2] + e[2]); }
-    const x = (x0 + x1) / 2, z = (z0 + z1) / 2; all.push({ parts: g, x, z, in: !!at && at[0] > x0 - 0.3 && at[0] < x1 + 0.3 && at[2] > z0 - 0.3 && at[2] < z1 + 0.3, d: at ? Math.hypot(x - at[0], z - at[2]) : 0 });
+    const x = (x0 + x1) / 2, z = (z0 + z1) / 2; all.push({ parts: g, x, z, in: !!at && at[0] > x0 - 0.3 && at[0] < x1 + 0.3 && at[2] > z0 - 0.3 && at[2] < z1 + 0.3, d: at ? hyp2(x - at[0], z - at[2]) : 0 });
   }
   if (!all.length) return []; const over = all.filter((g) => g.in); return (over.length ? over.sort((a, b) => b.parts.length - a.parts.length) : at ? all.sort((a, b) => a.d - b.d) : all.sort((a, b) => b.parts.length - a.parts.length))[0].parts;
 }
@@ -50,7 +50,7 @@ export interface Plan { parts: Part[]; at: Vec3; yaw: number; a: number; b: numb
 export function planLift(sim: Sim, at: Vec3 | null, floor: number): Plan | null {
   const parts = chosen(sim, at); if (!parts.length) return null; const low = Math.min(...parts.map((o) => middleOf(o)[1] - spread(o)[1]));
   // which way round it is built: by the long sides of its parts
-  let s4 = 0, c4 = 0; for (const o of parts) { const k = o.half[0] >= o.half[2] ? 0 : 2, d = qrot(o.wr, k ? [0, 0, 1] : [1, 0, 0]), l = Math.hypot(d[0], d[2]) * o.half[k] * o.mass; if (l < 1e-6) continue; const f = 4 * Math.atan2(-d[2], d[0]); s4 += l * Math.sin(f); c4 += l * Math.cos(f); }
+  let s4 = 0, c4 = 0; for (const o of parts) { const k = o.half[0] >= o.half[2] ? 0 : 2, d = qrot(o.wr, k ? [0, 0, 1] : [1, 0, 0]), l = hyp2(d[0], d[2]) * o.half[k] * o.mass; if (l < 1e-6) continue; const f = 4 * Math.atan2(-d[2], d[0]); s4 += l * Math.sin(f); c4 += l * Math.cos(f); }
   let yaw = Math.atan2(s4, c4) / 4; const box = (y: number) => { const c = Math.cos(y), s = Math.sin(y); let x0 = 9e9, x1 = -9e9, z0 = 9e9, z1 = -9e9; for (const o of parts) { const m = middleOf(o), e = spread(o); if (m[1] - e[1] > low + 0.8) continue; for (let i = 0; i < 8; i++) { const p = add(m, qrot(o.wr, [(i & 1 ? 1 : -1) * o.half[0], (i & 2 ? 1 : -1) * o.half[1], (i & 4 ? 1 : -1) * o.half[2]])), X = c * p[0] - s * p[2], Z = s * p[0] + c * p[2]; x0 = Math.min(x0, X); x1 = Math.max(x1, X); z0 = Math.min(z0, Z); z1 = Math.max(z1, Z); } } return { x0, x1, z0, z1 }; };
   let b = box(yaw); if (b.z1 - b.z0 > b.x1 - b.x0) { yaw += Math.PI / 2; b = box(yaw); }      // (its long side is x)
   const X = (b.x0 + b.x1) / 2, Z = (b.z0 + b.z1) / 2, c = Math.cos(yaw), s = Math.sin(yaw), A = clamp((b.x1 - b.x0) / 2 + 0.3, 0.9, 17), B = clamp((b.z1 - b.z0) / 2 + 0.3, 0.8, 13), P: Vec3 = [c * X + s * Z, floor, -s * X + c * Z];
@@ -69,12 +69,12 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
     const need = (reach + 1.9) / Math.max(0.12, 1 - (H + top - foot) / Math.max(1, clear - foot)), go = clamp(need, reach + (4.7 - FOOT[0] + 1.9) * size, Math.max(23, reach + 9.5 * size)), k = Math.min(0.8, (reach + 1.9) / go), height = Math.max(clear, (H + top - foot * k) / (1 - k)), stand = go + FOOT[0] * size, C = add(S, scale(out, stand));
     const spots = (back: number) => [[0, 0], [4.5, 4], [-4.5, 4], [4.5, -4], [-4.5, -4], [4.5, 0], [-4.5, 0]].map(([x, z]) => w.land(C[0] + out[0] * (back + size * x) - out[2] * size * z, C[2] + out[2] * (back + size * x) + out[0] * size * z)), under = spots(0), rough = Math.max(...under) - Math.min(...under);
     // what is in its way there, and how uneven or how wet it is
-    let bad = 6 * Math.max(0, rough - 0.35) + (Math.min(...under) < -0.7 ? 30 : 0) + 2 * Math.max(0, Math.max(...spots(way)) - Math.min(...spots(way)) - 1); for (const o of others) { const m = middleOf(o), d = sub(m, C), x = d[0] * out[0] + d[2] * out[2], z = -d[0] * out[2] + d[2] * out[0], e = spread(o), r = Math.hypot(e[0], e[2]); if (x > -6 * size - r && x < way + 5 * size + r && Math.abs(z) < 5.2 * size + r) bad += o.mass > 60 ? 4 : 0.6; }
+    let bad = 6 * Math.max(0, rough - 0.35) + (Math.min(...under) < -0.7 ? 30 : 0) + 2 * Math.max(0, Math.max(...spots(way)) - Math.min(...spots(way)) - 1); for (const o of others) { const m = middleOf(o), d = sub(m, C), x = d[0] * out[0] + d[2] * out[2], z = -d[0] * out[2] + d[2] * out[0], e = spread(o), r = hyp2(e[0], e[2]); if (x > -6 * size - r && x < way + 5 * size + r && Math.abs(z) < 5.2 * size + r) bad += o.mass > 60 ? 4 : 0.6; }
     for (const t of w.trees ?? []) { const dx = t.x - C[0], dz = t.z - C[2], x = dx * out[0] + dz * out[2], z = -dx * out[2] + dz * out[0]; if (x > -6.5 * size - 0.5 * t.r && x < way + 5 * size && Math.abs(z) < 5.2 * size + 0.5 * t.r) bad += x < 8 * size ? 2.5 : 1; else if (x < 0 && x > -go && Math.abs(z) < 1.6 * size + 0.8 * t.r && t.h > 5 + 0.9 * (-x - 4 * size)) bad += 1.5; }      // (in its way, or in the way of its boom)
     return { out, reach, go, k, height, stand, C, bad, rise: Math.max(...under), spots };
   }
   let place = site(w.heading + 55), least = place.bad; for (const [d, dear] of [[-55, 0.05], [40, 0.3], [-40, 0.3], [70, 0.4], [-70, 0.4], [90, 0.9], [-90, 0.9], [20, 1.2], [-20, 1.2], [112, 1.8], [-112, 1.8], [140, 3], [-140, 3], [180, 4]]) { if (least <= dear) break; const x = site(w.heading + d); if (x.bad + dear < least) { place = x; least = x.bad + dear; } }
-  const { out, go, height, spots } = place, bays = Math.max(1, Math.ceil((Math.hypot(go, height - foot) / size - LENGTH[0] - HEAD[0]) / LENGTH[1])), boom = (LENGTH[0] + LENGTH[1] * bays + HEAD[0]) * size, drop = HEAD[1] * size;
+  const { out, go, height, spots } = place, bays = Math.max(1, Math.ceil((hyp2(go, height - foot) / size - LENGTH[0] - HEAD[0]) / LENGTH[1])), boom = (LENGTH[0] + LENGTH[1] * bays + HEAD[0]) * size, drop = HEAD[1] * size;
   const C: Vec3 = [place.C[0], w.floor + place.rise + (w.rough ? 0.275 * size : 0), place.C[2]], facing = Math.atan2(out[2], -out[0]);
   // the boom is as steep as it has to be for its head to stand over the middle of the load: found by trying
   const steep = (reachTo: number) => { let lo = 0.35, hi = 1.5; for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (boom * Math.cos(m) - drop * Math.sin(m) > reachTo) lo = m; else hi = m; } return (lo + hi) / 2; }, give = 0.012 * Math.min(1, load / 60000 + 0.35), luff0 = steep(go) + give;      // (it gives under the load, and the driver allows for that)
@@ -118,7 +118,7 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
       l.push({ from, to, on: !gone[n] && clock > t2 });
     } crane.slings = l;
     // what there is to look at: the load, the place it comes down on, and the crane as long as that has a part in it
-    if (hit > 0 && clock > seenAt + 0.1) { let t = 0; for (const o of sim.objects) if (o.mass > 20 && Math.hypot(o.wp[0] - S[0], o.wp[2] - S[2]) < Math.hypot(a, b) + 1) t = Math.max(t, o.wp[1] + 0.6 * Math.max(...o.half) - S[1]); tall = seenAt ? tall + (t - tall) * 0.25 : t; seenAt = clock; }      // (how high what has come down still stands: a tower takes its time over it)
+    if (hit > 0 && clock > seenAt + 0.1) { let t = 0; for (const o of sim.objects) if (o.mass > 20 && hyp2(o.wp[0] - S[0], o.wp[2] - S[2]) < hyp2(a, b) + 1) t = Math.max(t, o.wp[1] + 0.6 * Math.max(...o.half) - S[1]); tall = seenAt ? tall + (t - tall) * 0.25 : t; seenAt = clock; }      // (how high what has come down still stands: a tower takes its time over it)
     const see: Vec3[] = [], down = hit > 0 && clock > hit + 0.4, wide = down ? 2.4 : 1.2; for (const x of [1, -1]) for (const z of [1, -1]) {
       const g = add(S, qrot(yawQ, [x * (a + wide), 0, z * (b + wide)])); see.push(g, [g[0], g[1] + (down ? Math.max(tall + 0.5, Math.min(3.4, 0.5 * top + 1)) : 3), g[2]]); if (!down) see.push(add(P.p, qrot(P.q, [x * a, 0, z * b])), add(P.p, qrot(P.q, [x * a, top, z * b])));
       if (!freed) see.push(add(crane.at, qrot(crane3, [x > 0 ? 3.4 * size : -8 * size, z > 0 ? 0 : 3.4 * size, z * 3.3 * size])));
@@ -175,7 +175,7 @@ export function createLift(R: typeof import('@dimforge/rapier3d-compat'), sim: S
       if (freed && w.how === 'turn' && !let2 && fall.k === 'hang' && jerk > 0.62) { let2 = true; undo(0); const x = fall, c = add(pose.p, qrot(pose.q, x.W.c)), spin1 = scale(x.axis, x.w); fall = { k: 'fly', W: x.W, c, v: cross(spin1, sub(c, x.at)), q: pose.q, L: mv(turned(qmat(pose.q), x.W.I), spin1) }; }
     },
     frame(dt) {
-      t += dt; ropes(); if (!freed) return; let v = 0, m = 0, y = 0, moving = 0; for (const o of lifted) { if (!sim.objects.includes(o)) continue; const l = o.body.linvel(), sp = Math.hypot(l.x, l.y, l.z); v -= l.y * o.mass; y += o.wp[1] * o.mass; m += o.mass; if (sp > 0.5) moving++; } v /= Math.max(m, 1); y = m ? y / m - w.floor : 0;
+      t += dt; ropes(); if (!freed) return; let v = 0, m = 0, y = 0, moving = 0; for (const o of lifted) { if (!sim.objects.includes(o)) continue; const l = o.body.linvel(), sp = hyp3(l.x, l.y, l.z); v -= l.y * o.mass; y += o.wp[1] * o.mass; m += o.mass; if (sp > 0.5) moving++; } v /= Math.max(m, 1); y = m ? y / m - w.floor : 0;
       // (how fast the whole of it falls, not the odd piece that whips round)
       if (!hit) { fastest = Math.max(fastest, v); if (fastest > 1.5 && ((v < 0.75 * fastest && y < 0.3 * H + 0.6 * top + 0.4) || (!m && jerk > 1))) hit = clock; }
       quiet = hit && !moving ? quiet + dt : 0; if ((hit && (quiet > 1.6 || clock > hit + 9)) || clock > t5 + 14) { this.done = true; if (fall.k === 'down') ashore(); }

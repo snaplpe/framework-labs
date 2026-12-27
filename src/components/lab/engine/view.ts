@@ -29,7 +29,7 @@ import { BOARDS, FORMS } from './forms';
 import { BONDS, laid } from './laid';
 import { createPacker, packed } from './pack';
 import { STYLES, design, type Style } from './architect';
-import { qrot } from './math';
+import { qrot, hyp2, hyp3 } from './math';
 import { createSwatches } from './swatch';
 import { coatKey, coatsKey, coatShader, createCoats, grainOf, stuffOf, type Coat, type Coats, type Stuff, type Treat } from './coat';
 import { createPost } from './post';
@@ -467,15 +467,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (isSolidKind(w.kind)) {
       const K = SOLIDS[w.kind], sk = K.skin as { top: string; side?: string; end?: string; tint?: number; relief?: number; shine?: number }, names = K.shape === 'cyl' ? [sk.top, sk.top, sk.side ?? sk.top] : [sk.end ?? sk.side ?? sk.top, sk.end ?? sk.side ?? sk.top, sk.top, sk.top, sk.side ?? sk.top, sk.side ?? sk.top], bare = (n: string) => n.replace(/[!^]/g, ''), dims = w.dims;
       mats = names.map((n) => pbr(bare(n), { relief: sk.relief, shine: sk.shine, tint: sk.tint, own, coat: w.coats?.face })); const size = (n: string) => TEXTURES[bare(n)] ?? { w: 1, h: 1 };
-      skin = K.shape === 'cyl' ? (tag, p) => { const r = dims[0] / 2; if (tag < 2) { const t = size(names[0]); return { m: 0, uv: [p[0] / t.w, p[2] / t.h] }; } const n = names[2], t = size(n), a = Math.atan2(p[0], p[2]) / (2 * Math.PI) + 0.5, l = Math.hypot(p[0], p[2]) || 1; return { m: 2, uv: n.endsWith('!') ? [a, p[1] / dims[1] + 0.5] : [a * 2 * Math.PI * r / t.w, (p[1] + dims[1] / 2) / t.h], n: [p[0] / l, 0, p[2] / l] }; }
+      skin = K.shape === 'cyl' ? (tag, p) => { const r = dims[0] / 2; if (tag < 2) { const t = size(names[0]); return { m: 0, uv: [p[0] / t.w, p[2] / t.h] }; } const n = names[2], t = size(n), a = Math.atan2(p[0], p[2]) / (2 * Math.PI) + 0.5, l = hyp2(p[0], p[2]) || 1; return { m: 2, uv: n.endsWith('!') ? [a, p[1] / dims[1] + 0.5] : [a * 2 * Math.PI * r / t.w, (p[1] + dims[1] / 2) / t.h], n: [p[0] / l, 0, p[2] / l] }; }
         : (face, p) => { const a = face < 2 ? p[2] : p[0], b = face === 2 || face === 3 ? p[2] : p[1], da = face < 2 ? dims[2] : dims[0], db = face === 2 || face === 3 ? dims[2] : dims[1], n = names[face], t = size(n); return { m: face, uv: n.endsWith('!') ? [a / da + 0.5, b / db + 0.5] : n.endsWith('^') ? [(b + db / 2) / t.w, (a + da / 2) / t.h] : [(a + da / 2) / t.w + face * 0.37, (b + db / 2) / t.h + face * 0.23] }; };
     } else {
       const kind = w.kind as MemberKind, style = lookOf(kind, w.coats, w.ck), sec = scaleSection(MEMBERS[kind].section, w.scale[0], w.scale[1]), [sy, sz] = w.scale, hull = sec.hull, outer = sec.outer; mats = style.shards;
-      const runs = [0]; for (let j = 0; j < outer.length; j++) { const a = outer[j], b = outer[(j + 1) % outer.length]; runs.push(runs[j] + Math.hypot((b[0] - a[0]) / sy, (b[1] - a[1]) / sz)); } const P = runs[outer.length], rawAt = rawOf(kind, sy, sz), clt = size2('clt');
+      const runs = [0]; for (let j = 0; j < outer.length; j++) { const a = outer[j], b = outer[(j + 1) % outer.length]; runs.push(runs[j] + hyp2((b[0] - a[0]) / sy, (b[1] - a[1]) / sz)); } const P = runs[outer.length], rawAt = rawOf(kind, sy, sz), clt = size2('clt');
       skin = (tag, p) => {
         const x = w.uo + p[0] + w.L / 2, raw = rawAt([p[1], p[2]]); if (tag < 2) return tag === INNER && faced(kind) ? { m: 3, uv: [raw[0] / clt.w, raw[1] / clt.h + 0.5] } : { m: style.cap.m, uv: style.cap.uv(raw) };
         const i = Math.min(hull.length - 1, tag - 2), a = hull[i], b = hull[(i + 1) % hull.length], ua = [a[0] / sy, a[1] / sz], ub = [b[0] / sy, b[1] / sz], e = style.edge(ua, ub, P); let run = 0, best = Infinity;
-        for (let j = 0; j < outer.length; j++) { const c = outer[j], d = outer[(j + 1) % outer.length], ex = d[0] - c[0], ey = d[1] - c[1], l2 = ex * ex + ey * ey || 1, t = Math.max(0, Math.min(1, ((p[1] - c[0]) * ex + (p[2] - c[1]) * ey) / l2)), q = Math.hypot(p[1] - c[0] - t * ex, p[2] - c[1] - t * ey); if (q < best - 1e-7) { best = q; run = runs[j] + t * (runs[j + 1] - runs[j]); } }
+        for (let j = 0; j < outer.length; j++) { const c = outer[j], d = outer[(j + 1) % outer.length], ex = d[0] - c[0], ey = d[1] - c[1], l2 = ex * ex + ey * ey || 1, t = Math.max(0, Math.min(1, ((p[1] - c[0]) * ex + (p[2] - c[1]) * ey) / l2)), q = hyp2(p[1] - c[0] - t * ex, p[2] - c[1] - t * ey); if (q < best - 1e-7) { best = q; run = runs[j] + t * (runs[j + 1] - runs[j]); } }
         return { m: e.m, uv: e.uv(raw, run, x) };
       };
     }
@@ -559,12 +559,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const size2 = (n: string) => TEXTURES[n] ?? { w: 1, h: 1 }, INNER = 1;
   // The outside of a gable in Max: bricks in their bond, or boards with a gap between them, each cut off along the slope of the roof.
   function gableFace(o: Member, tri: number[][], deep: number, put: (p: number[], n: number[], h: number) => number, fan: (i0: number, n: number) => void) {
-    const y0 = Math.min(...tri.map((p) => p[0])), y1 = Math.max(...tri.map((p) => p[0])), z1 = Math.max(...tri.map((p) => p[1])), turn = tri.reduce((s, a, i) => { const b = tri[(i + 1) % 3]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) > 0 ? 1 : -1, sides = tri.map((a, i) => { const b = tri[(i + 1) % 3], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [turn * (b[1] - a[1]) / l, -turn * (b[0] - a[0]) / l]; return { n, d: n[0] * a[0] + n[1] * a[1] }; });
+    const y0 = Math.min(...tri.map((p) => p[0])), y1 = Math.max(...tri.map((p) => p[0])), z1 = Math.max(...tri.map((p) => p[1])), turn = tri.reduce((s, a, i) => { const b = tri[(i + 1) % 3]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) > 0 ? 1 : -1, sides = tri.map((a, i) => { const b = tri[(i + 1) % 3], l = hyp2(b[0] - a[0], b[1] - a[1]), n = [turn * (b[1] - a[1]) / l, -turn * (b[0] - a[0]) / l]; return { n, d: n[0] * a[0] + n[1] * a[1] }; });
     // a convex outline cut down to what lies inside a line
     const clip = (P: number[][], n: number[], d: number) => { const out: number[][] = []; P.forEach((a, i) => { const b = P[(i + 1) % P.length], da = n[0] * a[0] + n[1] * a[1] - d, db = n[0] * b[0] + n[1] * b[1] - d; if (da <= 0) out.push(a); if ((da < 0 && db > 0) || (da > 0 && db < 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } }); return out; };
     const block = (a: number, b: number, c: number, d: number, h: number) => {                 // from a to b across, c to d up, standing h out
       let P: number[][] = [[c, a], [d, a], [d, b], [c, b]]; for (const s of sides) P = clip(P, s.n, s.d); if (P.length < 3) return; let A = 0; P.forEach((p, i) => { const q = P[(i + 1) % P.length]; A += p[0] * q[1] - q[0] * p[1]; }); if (Math.abs(A) < 8e-5) return; if (A < 0) P.reverse();
-      const e = 0.0013, E = P.map((p, i) => { const q = P[(i + 1) % P.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [(q[1] - p[1]) / l, -(q[0] - p[0]) / l]; }), top = P.map((p, i) => { const m = E[(i + P.length - 1) % P.length], n = E[i], k = Math.max(0.35, 1 + m[0] * n[0] + m[1] * n[1]); return [p[0] - (m[0] + n[0]) / k * e, p[1] - (m[1] + n[1]) / k * e]; });
+      const e = 0.0013, E = P.map((p, i) => { const q = P[(i + 1) % P.length], l = hyp2(q[0] - p[0], q[1] - p[1]) || 1; return [(q[1] - p[1]) / l, -(q[0] - p[0]) / l]; }), top = P.map((p, i) => { const m = E[(i + P.length - 1) % P.length], n = E[i], k = Math.max(0.35, 1 + m[0] * n[0] + m[1] * n[1]); return [p[0] - (m[0] + n[0]) / k * e, p[1] - (m[1] + n[1]) / k * e]; });
       let i0 = -1; top.forEach((p, i) => { const v = put(p, [1, 0, 0], h); if (!i) i0 = v; }); fan(i0, P.length);
       P.forEach((p, i) => { const j = (i + 1) % P.length, q = P[j], n = [0.626, E[i][0] * 0.78, E[i][1] * 0.78], a0 = put(p, n, -deep); put(q, n, -deep); put(top[j], n, h); put(top[i], n, h); fan(a0, 4); });
     };
@@ -585,28 +585,28 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // Where it has snapped off, the end is as ragged as its material leaves it: the regular rings of points stop short of that, at `from` and `to`.
     const torn = o.ends.map((e) => (e ? raggedness(o, e) : null)), dx = o.L / NS, from = torn[0] ? Math.min(NS >> 1, Math.ceil(torn[0].most / dx + 0.2)) : 0, to = torn[1] ? NS - Math.min((NS >> 1) - 1, Math.ceil(torn[1].most / dx + 0.2)) : NS;
     // ---- parts with a shape of their own along their length: rings of points where it changes, joined to the two stations each lies between
-    const X0 = o.uo + o.L / 2, Lw = o.fullL, r0 = Math.hypot(o.sec.outer[0][0], o.sec.outer[0][1]);
-    const stand = (X: number, y: number, z: number, side = 0): [number, number] => { if (form?.out) { const l = Math.hypot(y, z) || 1, d = form.out(X, (Math.atan2(z, y) / (2 * Math.PI) + 1) % 1, Lw, r0, side); return [y + y / l * d, z + z / l * d]; } return form?.lift ? [y + form.lift(X, y, side), z] : [y, z]; };
+    const X0 = o.uo + o.L / 2, Lw = o.fullL, r0 = hyp2(o.sec.outer[0][0], o.sec.outer[0][1]);
+    const stand = (X: number, y: number, z: number, side = 0): [number, number] => { if (form?.out) { const l = hyp2(y, z) || 1, d = form.out(X, (Math.atan2(z, y) / (2 * Math.PI) + 1) % 1, Lw, r0, side); return [y + y / l * d, z + z / l * d]; } return form?.lift ? [y + form.lift(X, y, side), z] : [y, z]; };
     interface Ring { X: number; k: number; x: number; f: number; side: number }
     function ringsOf(): Ring[] {
       const a = X0 + o.xs[from], b = X0 + o.xs[to], at: [number, number][] = []; for (let k = from; k <= to; k++) at.push([X0 + o.xs[k], 0]); for (const X of form!.rings?.(Lw) ?? []) if (X > a + 1e-6 && X < b - 1e-6) at.push([X, 0]); for (const X of form!.steps?.(Lw) ?? []) if (X > a + 1e-6 && X < b - 1e-6) at.push([X, -1], [X, 1]);
       at.sort((p, q) => p[0] - q[0] || p[1] - q[1]); const jumps = at.filter((p) => p[1]); return at.filter(([X, s], i) => s || (!jumps.some((p) => Math.abs(p[0] - X) < 2e-4) && (!i || X - at[i - 1][0] > 2e-4))).map(([X, s]): [number, number] => [X, s || (X < 1e-5 ? 1 : X > Lw - 1e-5 ? -1 : 0)]).map(([X, side]) => { const t = (X - X0 - o.xs[0]) / dx, k = Math.min(NS - 1, Math.max(0, Math.floor(t + 1e-6))), f = Math.min(1, Math.max(0, t - k)); return f > 0.9999 ? { X, k: k + 1, x: 0, f: 0, side } : { X, k, x: f * dx, f, side }; });
     }
     function shaped(pts: number[][]) {
-      const E = pts.length, base = pts.map(raw), runs = [0]; for (let j = 0; j < E; j++) { const a = base[j], b = base[(j + 1) % E]; runs.push(runs[j] + Math.hypot(b[0] - a[0], b[1] - a[1])); } const P = runs[E], rs = ringsOf(), h = 4e-4;
+      const E = pts.length, base = pts.map(raw), runs = [0]; for (let j = 0; j < E; j++) { const a = base[j], b = base[(j + 1) % E]; runs.push(runs[j] + hyp2(b[0] - a[0], b[1] - a[1])); } const P = runs[E], rs = ringsOf(), h = 4e-4;
       if (form!.out) {                                       // round ones: one skin, its slopes taken from the shape itself
         const st = style.edge(base[0], base[1], P); let prev = -1; for (const q of rs) {
           let first = -1; for (let j = 0; j <= E; j++) {
-            const p = pts[j % E], l = Math.hypot(p[0], p[1]) || 1, c = p[0] / l, s = p[1] / l, at = stand(q.X, p[0], p[1]), u = stand(q.X + h, p[0], p[1]), v = stand(q.X - h, p[0], p[1]), w1 = stand(q.X, p[0] - s * h, p[1] + c * h), w0 = stand(q.X, p[0] + s * h, p[1] - c * h);
-            const R = Math.hypot(at[0], at[1]), sx = (Math.hypot(u[0], u[1]) - Math.hypot(v[0], v[1])) / (2 * h), sa = (Math.hypot(w1[0], w1[1]) - Math.hypot(w0[0], w0[1])) / (2 * h) * l / R, m = Math.hypot(1, sx, sa);
+            const p = pts[j % E], l = hyp2(p[0], p[1]) || 1, c = p[0] / l, s = p[1] / l, at = stand(q.X, p[0], p[1]), u = stand(q.X + h, p[0], p[1]), v = stand(q.X - h, p[0], p[1]), w1 = stand(q.X, p[0] - s * h, p[1] + c * h), w0 = stand(q.X, p[0] + s * h, p[1] - c * h);
+            const R = hyp2(at[0], at[1]), sx = (hyp2(u[0], u[1]) - hyp2(v[0], v[1])) / (2 * h), sa = (hyp2(w1[0], w1[1]) - hyp2(w0[0], w0[1])) / (2 * h) * l / R, m = hyp3(1, sx, sa);
             const i = push(q.k, at[0], at[1], -sx / m, (c + s * sa) / m, (s - c * sa) / m, st.uv(base[j % E], runs[j], q.X), q.x, q.f); if (!j) first = i; else if (prev >= 0) idx[st.m].push(prev + j - 1, prev + j, first + j - 1, prev + j, first + j, first + j - 1);
           } prev = first;
         } return;
       }
       for (let j = 0; j < E; j++) {                          // flat ones: side by side, with a riser at every step
-        const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], st = style.edge(ua, ub, P), dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz), ny = dz / l, nz = -dy / l; let prev = -1, was: Ring | null = null;
+        const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], st = style.edge(ua, ub, P), dy = b[0] - a[0], dz = b[1] - a[1], l = hyp2(dy, dz), ny = dz / l, nz = -dy / l; let prev = -1, was: Ring | null = null;
         for (const q of rs) {
-          const pa = stand(q.X, a[0], a[1], q.side), pb = stand(q.X, b[0], b[1], q.side), X1 = q.X + (q.side < 0 ? -h : h), sl = (stand(X1, a[0], a[1], q.side)[0] - pa[0]) / (X1 - q.X), up = ny > 0.7 ? sl : 0, m = Math.hypot(1, up);
+          const pa = stand(q.X, a[0], a[1], q.side), pb = stand(q.X, b[0], b[1], q.side), X1 = q.X + (q.side < 0 ? -h : h), sl = (stand(X1, a[0], a[1], q.side)[0] - pa[0]) / (X1 - q.X), up = ny > 0.7 ? sl : 0, m = hyp2(1, up);
           if (was && q.side > 0 && was.side < 0) { const oa = stand(was.X, a[0], a[1], -1), ob = stand(was.X, b[0], b[1], -1); if (Math.abs(oa[0] - pa[0]) + Math.abs(ob[0] - pb[0]) > 1e-5 && Math.abs(dz) > 1e-4) { const e = 0.004, i = push(q.k, oa[0], oa[1], 1, 0, 0, st.uv(ua, runs[j], q.X - e), q.x, q.f); push(q.k, ob[0], ob[1], 1, 0, 0, st.uv(ub, runs[j + 1], q.X - e), q.x, q.f); push(q.k, pa[0], pa[1], 1, 0, 0, st.uv(ua, runs[j], q.X + e), q.x, q.f); push(q.k, pb[0], pb[1], 1, 0, 0, st.uv(ub, runs[j + 1], q.X + e), q.x, q.f); idx[st.m].push(i, i + 1, i + 2, i + 1, i + 3, i + 2); } prev = -1; }
           const i = push(q.k, pa[0], pa[1], -up / m, ny / m, nz / m, st.uv(ua, runs[j], q.X), q.x, q.f); push(q.k, pb[0], pb[1], -up / m, ny / m, nz / m, st.uv(ub, runs[j + 1], q.X), q.x, q.f); if (prev >= 0) idx[st.m].push(prev, prev + 1, i, prev + 1, i + 1, i); prev = i; was = q;
         }
@@ -614,13 +614,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     // rings standing out from the outline: sockets, clips, hoops
     function banded(pts: number[][]) {
-      const E = pts.length, en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz) || 1; return [dz / l, -dy / l]; }), mit = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j], d = 1 + p[0] * q[0] + p[1] * q[1]; return d < 0.3 ? q : [(p[0] + q[0]) / d, (p[1] + q[1]) / d]; }), base = pts.map(raw);
+      const E = pts.length, en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = hyp2(dy, dz) || 1; return [dz / l, -dy / l]; }), mit = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j], d = 1 + p[0] * q[0] + p[1] * q[1]; return d < 0.3 ? q : [(p[0] + q[0]) / d, (p[1] + q[1]) / d]; }), base = pts.map(raw);
       for (const bd of form!.bands!(Lw)) {
         const x0 = bd.at - X0; if (x0 + bd.shape[0][0] < o.xs[from] || x0 + bd.shape[bd.shape.length - 1][0] > o.xs[to]) continue; let run = 0;
         for (let j = 0; j < E; j++) {
-          const a = pts[j], b = pts[(j + 1) % E], na = mit[j], nb = mit[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, 1), smooth = (n: number[], e: number[]) => (n[0] * e[0] + n[1] * e[1] > 0.95 ? n : e);
+          const a = pts[j], b = pts[(j + 1) % E], na = mit[j], nb = mit[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = hyp2(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, 1), smooth = (n: number[], e: number[]) => (n[0] * e[0] + n[1] * e[1] > 0.95 ? n : e);
           for (let s = 1; s < bd.shape.length; s++) {
-            const [xa, da] = bd.shape[s - 1], [xb, db] = bd.shape[s], l = Math.hypot(xb - xa, db - da) || 1, nx = -(db - da) / l, nr = (xb - xa) / l, i0 = pos.length / 3; for (const [x, d] of [[xa, da], [xb, db]]) { const t = (x0 + x - o.xs[0]) / dx, k = Math.min(NS - 1, Math.max(0, Math.floor(t))), f = t - k, X = bd.at + x; for (const [p, n, u, r] of [[a, na, ua, run], [b, nb, ub, run + len]] as [number[], number[], number[], number][]) { const m = smooth(n, en[j]); push(k, p[0] + n[0] * d, p[1] + n[1] * d, nx, m[0] * nr, m[1] * nr, bd.trim ? [X * 4, r * 4] : st.uv(u, r, X), f * dx, f); } }
+            const [xa, da] = bd.shape[s - 1], [xb, db] = bd.shape[s], l = hyp2(xb - xa, db - da) || 1, nx = -(db - da) / l, nr = (xb - xa) / l, i0 = pos.length / 3; for (const [x, d] of [[xa, da], [xb, db]]) { const t = (x0 + x - o.xs[0]) / dx, k = Math.min(NS - 1, Math.max(0, Math.floor(t))), f = t - k, X = bd.at + x; for (const [p, n, u, r] of [[a, na, ua, run], [b, nb, ub, run + len]] as [number[], number[], number[], number][]) { const m = smooth(n, en[j]); push(k, p[0] + n[0] * d, p[1] + n[1] * d, nx, m[0] * nr, m[1] * nr, bd.trim ? [X * 4, r * 4] : st.uv(u, r, X), f * dx, f); } }
             idx[bd.trim ? 4 : st.m].push(i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2);
           } run += len;
         }
@@ -628,7 +628,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     if (form?.bands) banded(loops[0]);
     if (form?.bed && o.fullL > 1.2) for (const s of [-1, 1]) for (let i = 1; i < form.bed.length; i++) {
-      const [z0, y0] = form.bed[i - 1], [z1, y1] = form.bed[i], l = Math.hypot(z1 - z0, y1 - y0), ny = (z1 - z0) / l, nz = s * (y0 - y1) / l, M = TEXTURES.mortar; let prev = -1;
+      const [z0, y0] = form.bed[i - 1], [z1, y1] = form.bed[i], l = hyp2(z1 - z0, y1 - y0), ny = (z1 - z0) / l, nz = s * (y0 - y1) / l, M = TEXTURES.mortar; let prev = -1;
       for (let k = from; k <= to; k += every) { const X = o.uo + o.xs[k] + o.L / 2, a = push(k, y0 * sy, s * z0 * sz, 0, ny, nz, [X / M.w, y0 / M.h]); push(k, y1 * sy, s * z1 * sz, 0, ny, nz, [X / M.w, y1 / M.h]); if (prev >= 0) idx[4].push(...(s > 0 ? [prev, prev + 1, a, prev + 1, a + 1, a] : [prev, a, prev + 1, prev + 1, a, a + 1])); prev = a; }
     }
     if (form?.bond) {                                        // brick by brick: up a panel, or along a wall
@@ -638,14 +638,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     for (const pts of loops) {
       const E = pts.length, own = pts === loops[0] && !!(form?.out || form?.lift); if (own) shaped(pts);
-      const en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dy, dz); return [dz / l, -dy / l]; });   // outward normal of each edge
+      const en = pts.map((a, j) => { const b = pts[(j + 1) % E], dy = b[0] - a[0], dz = b[1] - a[1], l = hyp2(dy, dz); return [dz / l, -dy / l]; });   // outward normal of each edge
       // corners gentler than about 50 degrees are shaded as one rounded surface (fillets, eased arrises)
-      const vn = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j]; if (p[0] * q[0] + p[1] * q[1] < 0.64) return null; const l = Math.hypot(p[0] + q[0], p[1] + q[1]); return [(p[0] + q[0]) / l, (p[1] + q[1]) / l]; });
+      const vn = pts.map((_, j) => { const p = en[(j + E - 1) % E], q = en[j]; if (p[0] * q[0] + p[1] * q[1] < 0.64) return null; const l = hyp2(p[0] + q[0], p[1] + q[1]); return [(p[0] + q[0]) / l, (p[1] + q[1]) / l]; });
       let run = 0, perimeter = 0;
       const base = pts.map(raw);
-      for (let j = 0; j < E; j++) { const a = base[j], b = base[(j + 1) % E]; perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+      for (let j = 0; j < E; j++) { const a = base[j], b = base[(j + 1) % E]; perimeter += hyp2(b[0] - a[0], b[1] - a[1]); }
       for (let j = 0; j < E; j++) {
-        const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, perimeter);
+        const a = pts[j], b = pts[(j + 1) % E], ua = base[j], ub = base[(j + 1) % E], len = hyp2(ub[0] - ua[0], ub[1] - ua[1]), st = style.edge(ua, ub, perimeter);
         const na = vn[j] ?? en[j], nb = vn[(j + 1) % E] ?? en[j];
         let prev = -1;
         if (!own) for (let k = from; k <= to; k += every) {
@@ -656,7 +656,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         }
         // the last stretch up to a broken end, its edge following the break
         for (const side of [0, 1]) {
-          const h = torn[side]; if (!h) continue; const l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.round(l / h.step)), k0 = side ? to : from, ke = side ? NS : 0; let p0 = -1, p1 = -1;
+          const h = torn[side]; if (!h) continue; const l = hyp2(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.round(l / h.step)), k0 = side ? to : from, ke = side ? NS : 0; let p0 = -1, p1 = -1;
           for (let i = 0; i <= m; i++) {
             const t = i / m, y = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, r = raw([y, z]), ny = na[0] + (nb[0] - na[0]) * t, nz = na[1] + (nb[1] - na[1]) * t, off = h.at(y, z), s0 = own ? stand(X0 + o.xs[k0], y, z) : [y, z], q0 = push(k0, s0[0], s0[1], 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[k0] + o.L / 2)), q1 = push(ke, y, z, 0, ny, nz, st.uv(r, run + len * t, o.uo + o.xs[ke] + o.L / 2 + off), off);
             if (i) { if (side) idx[st.m].push(p0, q0, p1, q0, q1, p1); else idx[st.m].push(p1, q1, p0, q1, q0, p0); } p0 = q0; p1 = q1;
@@ -668,7 +668,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // a broken end: the section covered with a surface that follows the break, rings of points from its outline inwards (or just its outline, for thin walls)
     function brokenEnd(h: Ragged, k: number, nx: number) {
       const solid = loops.length === 1 && o.sec.A > 0.6 * 4 * o.sec.box[2] * o.sec.box[3], pts: [number, number][] = [], tri: number[] = [], rings: number[][] = [];
-      for (const lp of loops) { const ring: number[] = []; lp.forEach((a, j) => { const b = lp[(j + 1) % lp.length], m = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / h.step)); for (let i = 0; i < m; i++) { ring.push(pts.length); pts.push([a[0] + (b[0] - a[0]) * i / m, a[1] + (b[1] - a[1]) * i / m]); } }); rings.push(ring); }
+      for (const lp of loops) { const ring: number[] = []; lp.forEach((a, j) => { const b = lp[(j + 1) % lp.length], m = Math.max(1, Math.round(hyp2(b[0] - a[0], b[1] - a[1]) / h.step)); for (let i = 0; i < m; i++) { ring.push(pts.length); pts.push([a[0] + (b[0] - a[0]) * i / m, a[1] + (b[1] - a[1]) * i / m]); } }); rings.push(ring); }
       if (solid) {
         let cy = 0, cz = 0; for (const p of pts) { cy += p[0] / pts.length; cz += p[1] / pts.length; } const outer = pts.slice(), m = outer.length, far = Math.min(o.sec.box[2], o.sec.box[3]), depth = Math.max(1, Math.min(9, Math.round(far / h.step))); let prev = rings[0];
         for (let r = 1; r < depth; r++) {
@@ -682,7 +682,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
         let [a, b, c] = [tri[i], tri[i + 1], tri[i + 2]]; const s0 = (pts[b][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[b][1] - pts[a][1]) * (pts[c][0] - pts[a][0]); if (Math.abs(s0) < 1e-13) continue; if ((s0 > 0) !== (nx > 0)) [b, c] = [c, b]; keep.push(a, b, c);
         const e = [off[b] - off[a], pts[b][0] - pts[a][0], pts[b][1] - pts[a][1]], f = [off[c] - off[a], pts[c][0] - pts[a][0], pts[c][1] - pts[a][1]], g = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]; for (const q of [a, b, c]) for (let d = 0; d < 3; d++) nn[q][d] += g[d];
       }
-      const base = pos.length / 3; pts.forEach((p, i) => { const l = Math.hypot(nn[i][0], nn[i][1], nn[i][2]) || 1, r = raw(p); push(k, p[0], p[1], nn[i][0] / l, nn[i][1] / l, nn[i][2] / l, h.wood ? [(o.uo + o.xs[k] + o.L / 2 + off[i]) / h.map.w, (r[0] + r[1]) / h.map.h] : style.cap.uv(r), off[i]); }); for (const q of keep) idx[h.wood ? 0 : style.cap.m].push(base + q);
+      const base = pos.length / 3; pts.forEach((p, i) => { const l = hyp3(nn[i][0], nn[i][1], nn[i][2]) || 1, r = raw(p); push(k, p[0], p[1], nn[i][0] / l, nn[i][1] / l, nn[i][2] / l, h.wood ? [(o.uo + o.xs[k] + o.L / 2 + off[i]) / h.map.w, (r[0] + r[1]) / h.map.h] : style.cap.uv(r), off[i]); }); for (const q of keep) idx[h.wood ? 0 : style.cap.m].push(base + q);
     }
     // the two cut ends
     const flat = loops.flat();
@@ -719,7 +719,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const ft = o.mat.strength, fc = o.mat.comp ?? ft, nor = geo.attributes.normal.array as Float32Array, n0 = v.n0!, turned = o.defl > 0.012 || v.turned; v.turned = o.defl > 0.012;
     // which way the member runs at each station: the turn that takes its own x axis there, as three columns
     for (let k = 0; k <= NS; k++) {
-      const a = o.a[k], b = o.b[k], th = Math.hypot(a, b), c = Math.cos(th), s = th > 1e-5 ? Math.sin(th) / th : 1, e = th > 1e-3 ? (1 - c) / (th * th) : 0.5, r = 9 * k;
+      const a = o.a[k], b = o.b[k], th = hyp2(a, b), c = Math.cos(th), s = th > 1e-5 ? Math.sin(th) / th : 1, e = th > 1e-3 ? (1 - c) / (th * th) : 0.5, r = 9 * k;
       rot[r] = c; rot[r + 1] = s * a; rot[r + 2] = s * b; rot[r + 3] = -s * a; rot[r + 4] = 1 - e * a * a; rot[r + 5] = -e * a * b; rot[r + 6] = -s * b; rot[r + 7] = -e * a * b; rot[r + 8] = 1 - e * b * b;
     }
     for (let i = 0, n = vk.length; i < n; i++) {
@@ -787,7 +787,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const wearsNow = (o: Part) => (isChunk(o) ? o.from.coats : o.coats), mapFor = (kind: PartKind, id: string) => { if (PIECES[kind] || LOOKS[kind]) return mapOf(id); if (isSolidKind(kind)) { const sk = SOLIDS[kind].skin as { top: string; side?: string }, n = (sk.side ?? sk.top).replace(/[!^]/g, ''); return n[0] === '#' ? 'satin' : n; } if (GABLE.test(kind)) return id === 'back' ? 'clt' : String(KINDS[kind].skin.cap); const sk = KINDS[kind].skin, n = id === 'back' ? sk.panel?.back ?? sk.face : id === 'trim' ? 'precast' : sk.face; return n[0] === '#' ? 'satin' : n; };
   function surfaceAt(e: { clientX: number; clientY: number }): { o: Part; s: Surface } | null {
     const [from, dir] = screenRay(e), hit = sim.raycast(from, dir), all: THREE.Object3D[] = [], of = new Map<THREE.Object3D, Part>(); views.forEach((v) => { if (!v.slots && !v.o.car) { all.push(v.mesh); of.set(v.mesh, v.o); } });
-    const q = rc.intersectObjects(all, false)[0], near = hit?.obj ? Math.hypot(hit.point[0] - from[0], hit.point[1] - from[1], hit.point[2] - from[2]) : Infinity;
+    const q = rc.intersectObjects(all, false)[0], near = hit?.obj ? hyp3(hit.point[0] - from[0], hit.point[1] - from[1], hit.point[2] - from[2]) : Infinity;
     if (!q || (hit?.obj && isChunk(hit.obj) && views.get(hit.obj.id)?.slots && near < q.distance - 0.02)) { const o = hit?.obj; if (!o || !isChunk(o) || o.from.kit) return null; const s = surfacesOf(o.kind)[0]; return s ? { o, s } : null; }
     const o = of.get(q.object)!, list = surfacesOf(o.kind); let id = 'face';
     if (PIECES[o.kind] || LOOKS[o.kind]) { const runs = isChunk(o) ? null : kits.geometry(o.kind, (o as Block).dims, undefined, o.coats, o.ck)?.runs, at = 3 * (q.faceIndex ?? 0); id = runs?.find((r) => at >= r.start && at < r.start + r.count)?.fin ?? list[0]?.id ?? ''; }
@@ -880,7 +880,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       else if (viewMode === 'tension') diverge(-o.maxUtil, v.stress.color);      // a block is only ever squeezed
     }
     twins.sort(alike); for (const v of alike) v.mesh.visible = !v.off && !v.twin;
-    kits.tick(sim.time); refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.material : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
+    kits.tick(sim.time); refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.skin : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
     views.forEach((v, id) => {
       if (seen.has(id)) return;
       lose(v, id);
@@ -1049,7 +1049,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // (not every phone says so when a finger taps twice)
   const onTap = (e: PointerEvent) => {
     if (e.pointerType !== 'touch') return; const now = performance.now(); if (e.type === 'pointerdown') { tap.down = e.isPrimary ? now : 0; tap.dx = e.clientX; tap.dy = e.clientY; return; }
-    if (now - tap.down > 260 || Math.hypot(e.clientX - tap.dx, e.clientY - tap.dy) > 12) { tap.at = 0; return; } if (now - tap.at < 340 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 32) { tap.at = 0; onTwice(e); } else { tap.at = now; tap.x = e.clientX; tap.y = e.clientY; }
+    if (now - tap.down > 260 || hyp2(e.clientX - tap.dx, e.clientY - tap.dy) > 12) { tap.at = 0; return; } if (now - tap.at < 340 && hyp2(e.clientX - tap.x, e.clientY - tap.y) < 32) { tap.at = 0; onTwice(e); } else { tap.at = now; tap.x = e.clientX; tap.y = e.clientY; }
   };
   canvas.addEventListener('pointerdown', onTap); canvas.addEventListener('pointerup', onTap);
   // these two must be registered before OrbitControls adds its own listeners, so a grab never also orbits the camera
@@ -1061,12 +1061,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // on foot, doors open by themselves
   const DOORS = /^(door|slider|inner_door|gate|garage)$/, ajar = () => new Set(sim.objects.filter((o) => DOORS.test(o.kind)));
   const rig = createRig(THREE, camera, controls, canvas, { floor: (x, z) => (stage?.place ? stage.place.land.height(x, z) : 0) + sim.groundAt()[1], near: () => (stage?.place ? 0.35 : 0.12), bound: () => (stage?.on ? 200 : 60), button: () => (touching && stage?.on ? 2 : 0), calm: !controls.enableDamping, mine: () => movable(),
-    under: (x, y, z) => { const h = sim.raycast([x, y, z], [0, -1, 0], ajar()); return h && h.normal.y > 0.3 ? h.point[1] : null; }, wall: (x, y, z, dx, dz, far) => { const h = sim.raycast([x, y, z], [dx, 0, dz], ajar()); return h && h.obj ? Math.hypot(h.point[0] - x, h.point[2] - z) : far + 9; } }); rig.update(0);
+    under: (x, y, z) => { const h = sim.raycast([x, y, z], [0, -1, 0], ajar()); return h && h.normal.y > 0.3 ? h.point[1] : null; }, wall: (x, y, z, dx, dz, far) => { const h = sim.raycast([x, y, z], [dx, 0, dz], ajar()); return h && h.obj ? hyp2(h.point[0] - x, h.point[2] - z) : far + 9; } }); rig.update(0);
   let steering = false; controls.addEventListener('start', () => { steering = true; }); controls.addEventListener('end', () => { steering = false; });
 
   const onMove = (e: PointerEvent) => {
     if (onGround) return;
-    if (pending && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 5) {
+    if (pending && hyp2(e.clientX - pending.x, e.clientY - pending.y) > 5) {
       const p = pending; pending = null;
       if (sim.objects.includes(p.obj) && !p.obj.held) {
         // (with Alt held down the part stays where it is and one takes away another one like it)
@@ -1089,9 +1089,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!dragging) return;
     dragging = false; controls.enabled = true; canvas.style.cursor = ''; paletteState(false);
     const h = sim.held, g = gest, bin = !!h && !!e && overPalette(e); gest = null; if (h && bin) sim.remove(h); else sim.release(); if (!g) return;
-    if (bin) { if (!g.fresh) hist.push(g.name.replace(/^Move/, 'Remove'), g.shot); } else if (g.fresh || g.spun || (h && lastAim && Math.hypot(lastAim[0] - g.at[0], lastAim[1] - g.at[2]) > 0.02)) hist.push(g.name, g.shot);
+    if (bin) { if (!g.fresh) hist.push(g.name.replace(/^Move/, 'Remove'), g.shot); } else if (g.fresh || g.spun || (h && lastAim && hyp2(lastAim[0] - g.at[0], lastAim[1] - g.at[2]) > 0.02)) hist.push(g.name, g.shot);
   };
-  const onUp = (e: PointerEvent) => { if (brush && press) { const p = press; press = null; if (e.target === canvas && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 6) { const a = surfaceAt(e); if (a) { stroke(a.o, a.s); over = a; opts.onAim?.({ ...aimOf(a)!, painted: clicks }); } } return; } endDrag(e); }, onCancel = () => { press = null; endDrag(null); };
+  const onUp = (e: PointerEvent) => { if (brush && press) { const p = press; press = null; if (e.target === canvas && hyp2(e.clientX - p.x, e.clientY - p.y) < 6) { const a = surfaceAt(e); if (a) { stroke(a.o, a.s); over = a; opts.onAim?.({ ...aimOf(a)!, painted: clicks }); } } return; } endDrag(e); }, onCancel = () => { press = null; endDrag(null); };
   const BRUSH = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M4 24c4 0 7-1 8-4 .8-2.4-1.800-4.600-4-3.600C5.500 17.500 6 21 4 24z" fill="#2f6fed" stroke="#fff" stroke-width="1.400"/><path d="M10.500 16.500 21.500 4.500a2.200 2.200 0 0 1 3.200 3L13 18.800z" fill="#20242a" stroke="#fff" stroke-width="1.400"/></svg>')}") 4 24, crosshair`;
   const onKey = (e: KeyboardEvent) => {
     const t = e.target;
@@ -1280,24 +1280,28 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const mkPin = () => { const d = document.createElement('div'); d.className = 'lab-pin'; d.innerHTML = '<b></b><span></span>'; opts.pins.append(d); return d; };
   const pinEls = [mkPin(), mkPin(), mkPin()];
   const proj = new THREE.Vector3();
+  // (asking the page how big something is makes it lay itself out there and then, so the size is only asked for when it may have changed; and nothing is written that says what is there already)
+  const told = new WeakMap<HTMLElement, { d: string; t: string; c: string }>(), sayOf = (el: HTMLElement) => { let x = told.get(el); if (!x) told.set(el, (x = { d: '', t: '', c: '' })); return x; };
+  const show2 = (el: HTMLElement, d: string) => { const x = sayOf(el); if (x.d !== d) { x.d = d; el.style.display = d; } }, name2 = (el: HTMLElement, c: string) => { const x = sayOf(el); if (x.c !== c) { x.c = c; el.className = c; } }, write2 = (el: HTMLElement, t: string) => { const x = sayOf(el); if (x.t !== t) { x.t = t; el.textContent = t; } };
+  const wide2 = { w: 0, h: 0, at: -1e9 };
   function place(el: HTMLElement, p: Vec3, lift = 46) {
     proj.set(p[0], p[1], p[2]).project(camera);
-    if (proj.z > 1) { el.style.display = 'none'; return; }
-    el.style.display = 'flex';
-    el.style.transform = `translate(${(proj.x * 0.5 + 0.5) * canvas.clientWidth}px,${(-proj.y * 0.5 + 0.5) * canvas.clientHeight}px) translate(-50%,-100%) translateY(-${lift - 24}px)`;
+    if (proj.z > 1) { show2(el, 'none'); return; }
+    show2(el, 'flex'); const n = performance.now(); if (n - wide2.at > 250) { wide2.at = n; wide2.w = canvas.clientWidth; wide2.h = canvas.clientHeight; }
+    const t = `translate(${((proj.x * 0.5 + 0.5) * wide2.w).toFixed(1)}px,${((-proj.y * 0.5 + 0.5) * wide2.h).toFixed(1)}px) translate(-50%,-100%) translateY(-${lift - 24}px)`, x = sayOf(el); if (x.t !== t) { x.t = t; el.style.transform = t; }
   }
   function updatePins(weak: Member[], tens: Member[]) {
     pinEls.forEach((el, i) => {
       const o = viewMode === 'tension' ? tens[i] : pinsOn ? weak[i] : undefined;
-      if (!o) { el.style.display = 'none'; return; }
+      if (!o) { show2(el, 'none'); return; }
       const b = el.firstChild as HTMLElement, s = el.lastChild as HTMLElement;
       if (viewMode === 'tension') {
-        el.className = 'lab-pin is-tension tone-' + tone(o.tension / o.mat.strength);
-        b.textContent = fmt(o.tension / 1e6, 1) + ' MPa'; s.textContent = 'tension';
+        name2(el, 'lab-pin is-tension tone-' + tone(o.tension / o.mat.strength));
+        write2(b, fmt(o.tension / 1e6, 1) + ' MPa'); write2(s, 'tension');
         place(el, sim.memberPoint(o, o.tensionK, o.tensionAt[0], o.tensionAt[1]));
       } else {
-        el.className = 'lab-pin tone-' + tone(o.maxUtil);
-        b.textContent = share(o.maxUtil); s.textContent = fmt(o.sigma / 1e6, 1) + ' MPa';
+        name2(el, 'lab-pin tone-' + tone(o.maxUtil));
+        write2(b, share(o.maxUtil)); write2(s, fmt(o.sigma / 1e6, 1) + ' MPa');
         place(el, sim.memberPoint(o, o.maxK));
       }
     });
@@ -1394,25 +1398,37 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // ---------- light in rooms ----------
   // what the light meets: every part as boxes, glass as next to nothing, leaves as half
   const SEE: Record<string, number> = { glass: 0.12, float: 0.12, acrylic: 0.12, leaf: 0.45, cloth: 0.9 };
+  // The boxes of a piece never change while the piece does not, so they are measured once and only laid out where the piece is now: this list is asked for again and again while things move.
+  interface Boxes { c: number[]; q: Quat | null; h: number[] }
+  const bodies3 = new WeakMap<object, [number, number, number, number, number, number]>(), slices3 = new WeakMap<object, Boxes[]>(); let paper = new Float32Array(16 * 512), wrote = 0;
+  const edges = (o: { v: Vec3[] }) => { let e = bodies3.get(o); if (!e) { e = [9e9, 9e9, 9e9, -9e9, -9e9, -9e9]; for (const v of o.v) for (let k = 0; k < 3; k++) { if (v[k] < e[k]) e[k] = v[k]; if (v[k] > e[3 + k]) e[3 + k] = v[k]; } bodies3.set(o, e); } return e; };
+  function gable(f: { v?: Vec3[] }): Boxes[] {           // anything that is not a box, such as a gable, goes in as a pile of slices along its middle side
+    let l = slices3.get(f); if (l) return l; l = []; const V = f.v!, a = [0, 1, 2].map((k) => Math.min(...V.map((v) => v[k]))), b = [0, 1, 2].map((k) => Math.max(...V.map((v) => v[k]))), ax = [0, 1, 2].sort((p, q) => (b[q] - a[q]) - (b[p] - a[p]))[1], n = Math.min(24, Math.ceil((b[ax] - a[ax]) / 0.12));
+    for (let i = 0; i < n; i++) {
+      const y = a[ax] + (b[ax] - a[ax]) * (i + 0.5) / n, lo = [9e9, 9e9, 9e9], hi = [-9e9, -9e9, -9e9]; for (let p = 0; p < V.length; p++) for (let q = p; q < V.length; q++) { const u = V[p][ax] - y, w = V[q][ax] - y; if (u * w > 0 || u === w) continue; const t = u / (u - w); for (let k = 0; k < 3; k++) { const x = V[p][k] + (V[q][k] - V[p][k]) * t; lo[k] = Math.min(lo[k], x); hi[k] = Math.max(hi[k], x); } }
+      if (lo[0] > hi[0]) continue; lo[ax] = y - (b[ax] - a[ax]) / n / 2; hi[ax] = y + (b[ax] - a[ax]) / n / 2; l.push({ c: [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2), q: null, h: [0, 1, 2].map((k) => (hi[k] - lo[k]) / 2) });
+    } slices3.set(f, l); return l;
+  }
+  function putBox(o: Part, cx: number, cy: number, cz: number, q: Quat | null, h0: number, h1: number, h2: number, op: number) {
+    if (wrote + 16 > paper.length) { const n = new Float32Array(paper.length * 2); n.set(paper); paper = n; } const P = paper, r = o.wr, w = wrote; wrote += 16;
+    let tx = 2 * (r.y * cz - r.z * cy), ty = 2 * (r.z * cx - r.x * cz), tz = 2 * (r.x * cy - r.y * cx); P[w] = o.wp[0] + (cx + r.w * tx + r.y * tz - r.z * ty); P[w + 1] = o.wp[1] + (cy + r.w * ty + r.z * tx - r.x * tz); P[w + 2] = o.wp[2] + (cz + r.w * tz + r.x * ty - r.y * tx);
+    let x = r.x, y = r.y, z = r.z, v = r.w; if (q) { tx = x * q.w + v * q.x + y * q.z - z * q.y; ty = y * q.w + v * q.y + z * q.x - x * q.z; tz = z * q.w + v * q.z + x * q.y - y * q.x; v = v * q.w - x * q.x - y * q.y - z * q.z; x = tx; y = ty; z = tz; }
+    P[w + 3] = 1 - 2 * (y * y + z * z); P[w + 4] = 2 * (x * y + z * v); P[w + 5] = 2 * (x * z - y * v); P[w + 6] = 2 * (x * y - z * v); P[w + 7] = 1 - 2 * (x * x + z * z); P[w + 8] = 2 * (y * z + x * v); P[w + 9] = 2 * (x * z + y * v); P[w + 10] = 2 * (y * z - x * v); P[w + 11] = 1 - 2 * (x * x + y * y);
+    P[w + 12] = h0; P[w + 13] = h1; P[w + 14] = h2; P[w + 15] = op;
+  }
+  function putCells(o: Part, cells: { s: { v: Vec3[] }; mat?: string }[], x: number, y: number, z: number) { for (const c of cells) { const e = edges(c.s); putBox(o, (e[0] + e[3]) / 2 - x, (e[1] + e[4]) / 2 - y, (e[2] + e[5]) / 2 - z, null, (e[3] - e[0]) / 2, (e[4] - e[1]) / 2, (e[5] - e[2]) / 2, SEE[c.mat ?? ''] ?? 1); } }
   function shades(): Float32Array {
-    const out: number[] = []; const put = (o: Part, c: ArrayLike<number>, q: Quat | null, h: ArrayLike<number>, op: number) => { PS.set(c[0], c[1], c[2]).applyQuaternion(QT.set(o.wr.x, o.wr.y, o.wr.z, o.wr.w)); out.push(o.wp[0] + PS.x, o.wp[1] + PS.y, o.wp[2] + PS.z); if (q) QT.multiply(qa.set(q.x, q.y, q.z, q.w)); for (let k = 0; k < 3; k++) { va.set(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(QT); out.push(va.x, va.y, va.z); } out.push(h[0], h[1], h[2], op); };
-    const cell = (o: Part, vs: Vec3[], home: Vec3, mat: string) => { const a = [9e9, 9e9, 9e9], b = [-9e9, -9e9, -9e9]; for (const v of vs) for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], v[k]); b[k] = Math.max(b[k], v[k]); } put(o, [(a[0] + b[0]) / 2 - home[0], (a[1] + b[1]) / 2 - home[1], (a[2] + b[2]) / 2 - home[2]], null, [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2], SEE[mat] ?? 1); };
-    for (const o of sim.objects) {
+    wrote = 0; for (const o of sim.objects) {
       if (o.ghost || Math.max(o.half[0], o.half[1], o.half[2]) < 0.12) continue;
-      if (isChunk(o)) for (const c of o.cells) cell(o, c.s.v, o.home, c.mat ?? '');
-      else if (!isMember(o) && o.kit && !o.car) for (const c of o.kit.cells) cell(o, c.s.v, [0, 0, 0], c.mat ?? '');
+      if (isChunk(o)) putCells(o, o.cells, o.home[0], o.home[1], o.home[2]);
+      else if (!isMember(o) && o.kit && !o.car) putCells(o, o.kit.cells, 0, 0, 0);
       else {
         const op = isMember(o) && KINDS[o.kind].skin.glass ? 0.12 : 1; for (const f of o.feel) {
-          if (!f.v || f.v.length < 5 || Math.max(f.h[0], f.h[1], f.h[2]) < 0.3) { put(o, f.c, f.q, f.h, op); continue; }
-          // anything that is not a box, such as a gable, goes in as a pile of slices along its middle side
-          const V = f.v, a = [0, 1, 2].map((k) => Math.min(...V.map((v) => v[k]))), b = [0, 1, 2].map((k) => Math.max(...V.map((v) => v[k]))), ax = [0, 1, 2].sort((p, q) => (b[q] - a[q]) - (b[p] - a[p]))[1], n = Math.min(24, Math.ceil((b[ax] - a[ax]) / 0.12));
-          for (let i = 0; i < n; i++) {
-            const y = a[ax] + (b[ax] - a[ax]) * (i + 0.5) / n, lo = [9e9, 9e9, 9e9], hi = [-9e9, -9e9, -9e9]; for (let p = 0; p < V.length; p++) for (let q = p; q < V.length; q++) { const u = V[p][ax] - y, w = V[q][ax] - y; if (u * w > 0 || u === w) continue; const t = u / (u - w); for (let k = 0; k < 3; k++) { const x = V[p][k] + (V[q][k] - V[p][k]) * t; lo[k] = Math.min(lo[k], x); hi[k] = Math.max(hi[k], x); } }
-            if (lo[0] > hi[0]) continue; lo[ax] = y - (b[ax] - a[ax]) / n / 2; hi[ax] = y + (b[ax] - a[ax]) / n / 2; put(o, [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2), null, [0, 1, 2].map((k) => (hi[k] - lo[k]) / 2), op);
-          }
+          if (!f.v || f.v.length < 5 || Math.max(f.h[0], f.h[1], f.h[2]) < 0.3) { putBox(o, f.c[0], f.c[1], f.c[2], f.q, f.h[0], f.h[1], f.h[2], op); continue; }
+          for (const b of gable(f)) putBox(o, b.c[0], b.c[1], b.c[2], b.q, b.h[0], b.h[1], b.h[2], op);
         }
       }
-    } return Float32Array.from(out);
+    } return paper.slice(0, wrote);
   }
   function stirred() { let s = sim.objects.length; for (const o of sim.objects) { if (o.ghost || Math.max(o.half[0], o.half[1], o.half[2]) < 0.2) continue; s = (s * 31 + o.id * 7 + Math.round(o.wp[0] * 14) * 3 + Math.round(o.wp[1] * 14) * 5 + Math.round(o.wp[2] * 14) * 11) % 2147483647; } return s; }
   let used = 1; const NONE = new Float32Array(0);            // how far the eye has opened to the dark of a room
@@ -1432,7 +1448,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // The opening view: the whole house from its porch side, with the loaded plank beyond it, in the part of the window that the panels leave free. In a narrow window
   // the house has it to itself.
   function overlook(turn = -35, rise = 15, fill = 1) {
-    const W = canvas.clientWidth, side = W > 600 ? 316 : 0, v = fitted(sim.objects.filter((o) => o.lot !== undefined || (W - side > 700 && Math.hypot(o.wp[0], o.wp[2]) < 1.6)), turn, rise, fill); if (!v) return;
+    const W = canvas.clientWidth, side = W > 600 ? 316 : 0, v = fitted(sim.objects.filter((o) => o.lot !== undefined || (W - side > 700 && hyp2(o.wp[0], o.wp[2]) < 1.6)), turn, rise, fill); if (!v) return;
     rig.walk(false); rig.reset(); controls.target.copy(v.at); camera.position.copy(v.at).addScaledVector(v.from, v.d); rig.update(0);
   }
   // where to stand, on that side and that high up, to have all of them in the free part of the window (top: how much sky there is over them, from 1 for none to -1)
@@ -1455,7 +1471,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // All of it from one side or from above, or one part close by.
   function lookAt(from: Sight) {
     const c = camera.position, t = controls.target, d = Math.max(0.1, c.distanceTo(t)), now = Math.atan2(c.x - t.x, c.z - t.z) * 180 / Math.PI, high = Math.asin(clamp((c.y - t.y) / d, -1, 1)) * 180 / Math.PI, one = from === 'part' ? (selected && sim.objects.includes(selected) ? selected : null) : null;
-    if (from === 'part' && !one) { opts.onToast('Click a part first, then the camera can go up to it.', 'ok'); return; } const parts = one ? [one] : sim.objects.filter((o) => Math.hypot(o.wp[0], o.wp[2]) < 42 && !o.held); if (!parts.length) return; measure();
+    if (from === 'part' && !one) { opts.onToast('Click a part first, then the camera can go up to it.', 'ok'); return; } const parts = one ? [one] : sim.objects.filter((o) => hyp2(o.wp[0], o.wp[2]) < 42 && !o.held); if (!parts.length) return; measure();
     const [turn, rise] = from === 'front' ? [0, 5] : from === 'side' ? [90, 5] : from === 'top' ? [Math.round(now / 90) * 90, 88.6] : from === 'corner' ? [-35, 15] : [now, clamp(high, one ? 4 : 8, 60)], v = fitted(parts, turn, rise, 0.97, 0.86); if (!v) return;
     if (one) v.d = Math.max(v.d, 1.5 + 1.3 * Math.max(one.half[0], one.half[1], one.half[2])); const to = v.at.clone().addScaledVector(v.from, v.d); if (stage!.on) to.y = Math.max(to.y, lieOf(to.x, to.z) + 1.1); if (rig.walking) rig.walk(false); chase = null;
     if (calmly()) { c.copy(to); t.copy(v.at); rig.update(0); } else glide = { p0: c.clone(), p1: to, t0: t.clone(), t1: v.at.clone(), k: 0 };
@@ -1470,7 +1486,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       const see = seen ?? [-1, 1].flatMap((x) => [-1, 1].flatMap((z): Vec3[] => [[at[0] + 6 * x, floor, at[2] + 6 * z], [at[0] + 6 * x, floor + high + 14, at[2] + 6 * z], [c[0] + 6 * x, floor, c[2] + 6 * z], [c[0] + 3 * x, floor + 11, c[2] + 3 * z]])), v = fitted([], turn, rise, 1, 0.9, see); if (!v) return best;
       const e = va.copy(v.at).addScaledVector(v.from, v.d), ex = e.x, ey = e.y, ez = e.z, aims: [number, number, number, number][] = [[at[0], floor + 1.5, at[2], 1], [at[0], floor + high + 3, at[2], 0.9], [at[0], floor + 0.5 * high + 2, at[2], 0.7], [c[0], floor + 3, c[2], 0.35]]; if (ey < lieOf(ex, ez) + 1.8) bad += 10;
       for (const w of woods.list) {
-        const D = Math.hypot(w.x - ex, w.z - ez), low = w.y + 0.12 * w.h, top = w.y + w.h; if (D < w.r + 3 && ey < top + 1) bad += 8 + 20 * (1 - D / (w.r + 3)); if (D > v.d + 12) continue;
+        const D = hyp2(w.x - ex, w.z - ez), low = w.y + 0.12 * w.h, top = w.y + w.h; if (D < w.r + 3 && ey < top + 1) bad += 8 + 20 * (1 - D / (w.r + 3)); if (D > v.d + 12) continue;
         for (const [x, y, z, much] of aims) { const dx = x - ex, dz = z - ez, l2 = dx * dx + dz * dz, k = ((w.x - ex) * dx + (w.z - ez) * dz) / l2; if (k <= 0.02 || k > 0.93) continue; const off = Math.abs((w.x - ex) * dz - (w.z - ez) * dx) / Math.sqrt(l2), h = ey + (y - ey) * k; if (off < w.r + 1 && h > low && h < top) bad += much * (2.4 - 1.2 * k); }
       }
       if (bad < least) { least = bad; best = { turn, rise }; }
@@ -1498,7 +1514,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function measure() {
     const lifts = hazard?.crane ?? null; let h = 0; for (const o of sim.objects) if (!isChunk(o) && !o.held && o.wp[1] > 9 && (o.links.length || o.cl.anchored)) h = Math.max(h, sim.worldHalfHeight(o) + o.wp[1] - (stage!.on ? lieOf(o.wp[0], o.wp[2]) : 0)); h = h > 11 ? Math.min(66, Math.ceil(h / 6) * 6) : 0;
     if (h !== tall) { tall = h; stage!.tall = h; shaken = 3; } if (!rig.walking) controls.maxDistance = Math.max(stage!.kind?.view ? 110 : 40, tall * 2.7, lifts ? 150 : 0);
-    stage!.wide = lifts ? Math.max(...lifts.all.map((p) => Math.hypot(p[0], p[2]))) + 3 : 0; if (stage!.on) return; const c = sun.shadow.camera, over = Math.max(0, tall - 9), k = { left: -24, right: 18, top: cover.top + over * 0.58, bottom: -13, near: cover.near - over, far: 54 };
+    stage!.wide = lifts ? Math.max(...lifts.all.map((p) => hyp2(p[0], p[2]))) + 3 : 0; if (stage!.on) return; const c = sun.shadow.camera, over = Math.max(0, tall - 9), k = { left: -24, right: 18, top: cover.top + over * 0.58, bottom: -13, near: cover.near - over, far: 54 };
     // (a crane stands further off and reaches higher than anything on the slab: its shadow is wanted too)
     if (lifts) { const z = new THREE.Vector3().copy(sun.position).sub(sun.target.position).normalize(), x = new THREE.Vector3(0, 1, 0).cross(z).normalize(), y = new THREE.Vector3().copy(z).cross(x); for (const p of lifts.all) { va.set(p[0], p[1], p[2]).sub(sun.position); const X = va.dot(x), Y = va.dot(y), Z = -va.dot(z); k.left = Math.min(k.left, X - 1.5); k.right = Math.max(k.right, X + 1.5); k.bottom = Math.min(k.bottom, Y - 1.5); k.top = Math.max(k.top, Y + 1.5); k.near = Math.min(k.near, Z - 4); k.far = Math.max(k.far, Z + p[1] / Math.max(0.2, z.y) + 4); } }
     if (Object.entries(k).some(([q, x]) => Math.abs((c as unknown as Record<string, number>)[q] - x) > 0.01)) { Object.assign(c, k); c.updateProjectionMatrix(); shaken = 3; }

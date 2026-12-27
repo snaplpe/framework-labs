@@ -2,6 +2,7 @@
 // every picture, and as many again for their shadows; drawn as copies of one it is seven. A part leaves its twins and is drawn by itself the moment anything sets it apart: a dent, a burn, being
 // carried, showing its stresses. The first time it takes a moment to get the shaders ready for this, and until then every one of them goes on being drawn by itself.
 import type * as THREE_NS from 'three';
+import { alias, shaded } from './alias.ts';
 
 export interface Lone { mesh: THREE_NS.Mesh; caster?: THREE_NS.Mesh; twin?: boolean; off?: boolean; key?: string; keyG?: unknown; keyM?: unknown }
 interface Set2 { main: THREE_NS.InstancedMesh; cast: THREE_NS.InstancedMesh | null; ready: boolean; cap: number; at: Lone[]; seen: number }
@@ -16,7 +17,7 @@ export function createTwins(THREE: typeof THREE_NS, scene: THREE_NS.Scene, warm:
   const keyOf = (v: Lone) => { const g = v.mesh.geometry, m = v.mesh.material; if (v.keyG === g && v.keyM === m && v.key) return v.key; v.keyG = g; v.keyM = m; return (v.key = `${g.id}|${Array.isArray(m) ? m.map((x) => x.id).join() : m.id}|${v.caster ? v.caster.geometry.id : v.mesh.castShadow ? 1 : 0}`); };
   const away = (s: Set2) => { for (const m of [s.main, s.cast]) if (m) { scene.remove(m); m.dispose(); } };
   function make(v: Lone, n: number): Set2 {
-    const cap = Math.max(8, Math.ceil(n * 1.25)), copy = (of: THREE_NS.Mesh) => { const m = new THREE.InstancedMesh(of.geometry, of.material as THREE_NS.Material, cap); m.count = 0; m.frustumCulled = false; m.renderOrder = of.renderOrder; m.receiveShadow = of.receiveShadow; m.castShadow = of.castShadow; m.onBeforeShadow = of.onBeforeShadow; m.onAfterShadow = of.onAfterShadow; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); return m; };
+    const cap = Math.max(8, Math.ceil(n * 1.25)), copy = (of: THREE_NS.Mesh) => { const m = new THREE.InstancedMesh(of.geometry, alias(of.material as THREE_NS.Material, 'copies'), cap); shaded(THREE, m, 'copies'); m.count = 0; m.frustumCulled = false; m.renderOrder = of.renderOrder; m.receiveShadow = of.receiveShadow; m.castShadow = of.castShadow; m.onBeforeShadow = of.onBeforeShadow; m.onAfterShadow = of.onAfterShadow; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); return m; };
     const s: Set2 = { main: copy(v.mesh), cast: v.caster ? copy(v.caster) : null, ready: false, cap, at: [], seen: turn };
     // (the shaders for copies are not those for a single one)
     const both = [s.main, s.cast].filter(Boolean) as THREE_NS.InstancedMesh[]; both.forEach((m) => { m.count = 1; m.setMatrixAt(0, hidden); });

@@ -17,6 +17,7 @@ import { QUAKES } from './quakes.ts';
 import { createDisplacer } from './calm.ts';
 import { createWater, type Water } from './water.ts';
 import { createAir, createGusts } from './wind.ts';
+import { hyp2, hyp3 } from './math.ts';
 
 type Vec3 = [number, number, number];
 type Rapier = typeof RAPIER;
@@ -167,7 +168,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
 
   const ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
   function push(o: Part, p: Vec3, f: Vec3) {
-    const F = Math.hypot(f[0], f[1], f[2]); if (F < 0.05) return;
+    const F = hyp3(f[0], f[1], f[2]); if (F < 0.05) return;
     o.ext.push({ p, f, F, other: -3 });
     o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true);
   }
@@ -195,8 +196,8 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     let t = 0, acc = 0, peak = 0, slide = 0, top = 0, tip = 0, fast = 0; const v0: Vec3 = [0, 0, 0];
     run.step = (dt) => {
       t += dt; const g: Vec3 = [at(1, t), at(2, t), at(0, t)], v: Vec3 = [(g[0] - run.ground[0]) / dt, (g[1] - run.ground[1]) / dt, (g[2] - run.ground[2]) / dt];
-      acc = Math.hypot(v[0] - v0[0], v[2] - v0[2]) / dt / G; if (t > 2 * dt) peak = Math.max(peak, acc); fast = Math.max(fast, Math.hypot(v[0], v[2]));
-      v0[0] = v[0]; v0[1] = v[1]; v0[2] = v[2]; slide = Math.max(slide, Math.hypot(g[0], g[2]));
+      acc = hyp2(v[0] - v0[0], v[2] - v0[2]) / dt / G; if (t > 2 * dt) peak = Math.max(peak, acc); fast = Math.max(fast, hyp2(v[0], v[2]));
+      v0[0] = v[0]; v0[1] = v[1]; v0[2] = v[2]; slide = Math.max(slide, hyp2(g[0], g[2]));
       run.ground = g; sim.moveGround(g);
       if (t > dur) run.done = true;
     };
@@ -204,7 +205,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     run.frame = (dt) => {
       run.time += dt; begin();
       // what somebody standing on the highest thing still fixed to the ground would feel
-      let hi: Part | null = null; for (const o of sim.objects) if (o.cl.anchored && o.el && (!hi || o.wp[1] > hi.wp[1])) hi = o; tip = 0; if (hi && hi.wp[1] > 1) { const a = hi.el!.a; tip = Math.hypot((v0[0] - was[0]) / dt + a[0], (v0[2] - was[2]) / dt + a[2]) / G; top = Math.max(top, tip); } was = [v0[0], v0[1], v0[2]];
+      let hi: Part | null = null; for (const o of sim.objects) if (o.cl.anchored && o.el && (!hi || o.wp[1] > hi.wp[1])) hi = o; tip = 0; if (hi && hi.wp[1] > 1) { const a = hi.el!.a; tip = hyp2((v0[0] - was[0]) / dt + a[0], (v0[2] - was[2]) / dt + a[2]) / G; top = Math.max(top, tip); } was = [v0[0], v0[1], v0[2]];
     }; let was: Vec3 = [0, 0, 0];
     run.readout = () => [['Recorded at', rec.name], ['Time', `${fmt(Math.min(t, dur))} of ${fmt(dur, 0)} s`], ['Ground acceleration', `${fmt(acc, 2)} g`], ['Peak so far', `${fmt(peak, 2)} g`], ['Fastest the ground has gone', `${fmt(fast * 100, 0)} cm/s`], ['Largest ground movement', `${fmt(slide * 1000, 0)} mm`], ...(top > 0 ? [['Peak at the top of the building', `${fmt(top, 1)} g`]] as [string, string][] : [])];
   }
@@ -223,19 +224,19 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       if (opts.kind !== 'tornado') {
         const s = speed * profile(p[1]), w: Vec3 = [Math.cos(bearing) * s, 0, Math.sin(bearing) * s];
         if (mb) {                                          // a downburst: air dropping out of the cloud and spreading outwards along the ground
-          const rx = p[0] - mb.x, rz = p[2] - mb.z, r = Math.hypot(rx, rz) || 1e-3, R0 = 5, e = Math.sin(Math.PI * clamp((run.time - mb.t0) / 4.5, 0, 1)), out = mb.v * e * (r / R0) * Math.exp(1 - r / R0);
+          const rx = p[0] - mb.x, rz = p[2] - mb.z, r = hyp2(rx, rz) || 1e-3, R0 = 5, e = Math.sin(Math.PI * clamp((run.time - mb.t0) / 4.5, 0, 1)), out = mb.v * e * (r / R0) * Math.exp(1 - r / R0);
           w[0] += rx / r * out; w[2] += rz / r * out; w[1] -= 0.6 * mb.v * e * Math.exp(-(r / R0) * (r / R0)) * clamp((p[1] - floor) / 2, 0, 1);
         }
         return w;
       }
-      const rx = p[0] - tx, rz = p[2] - tz, r = Math.hypot(rx, rz) || 1e-3, ramp = smooth(run.time / 2);
+      const rx = p[0] - tx, rz = p[2] - tz, r = hyp2(rx, rz) || 1e-3, ramp = smooth(run.time / 2);
       const vt = ramp * V * (r < rc ? r / rc : Math.pow(rc / r, 0.6)), vr = -0.45 * vt * Math.min(1, r / rc), k = Math.pow(clamp((p[1] - floor) / 3, 0.05, 1), 0.06);
       const up = ramp * (0.5 * V * Math.exp(-(r / (1.2 * rc)) * (r / (1.2 * rc))) + 0.12 * vt) * clamp((p[1] - floor) / 1.5, 0.3, 1);
       return [(-rz / r * vt + rx / r * vr) * k + dir[0] * travel, up, (rx / r * vt + rz / r * vr) * k + dir[2] * travel];
     };
     // the pressure in a vortex falls towards its centre (cyclostrophic balance of a Rankine vortex)
-    const drop = (p: Vec3) => { const r = Math.hypot(p[0] - tx, p[2] - tz), ramp = smooth(run.time / 2); return ramp * AIR * V * V * (r < rc ? 1 - r * r / (2 * rc * rc) : rc * rc / (2 * r * r)); };
-    const gusts = createGusts(rand), calm = windAt, turbulent = (p: Vec3): Vec3 => { const u = calm(p), U = Math.hypot(u[0], u[1], u[2]), I = opts.kind === 'tornado' ? 0.13 : 0.17, g = gusts(p, run.time, opts.kind === 'tornado' ? travel : speed, opts.kind === 'tornado' ? dir : [Math.cos(bearing), 0, Math.sin(bearing)]); return [u[0] + I * U * g[0], u[1] + I * U * g[1], u[2] + I * U * g[2]]; };
+    const drop = (p: Vec3) => { const r = hyp2(p[0] - tx, p[2] - tz), ramp = smooth(run.time / 2); return ramp * AIR * V * V * (r < rc ? 1 - r * r / (2 * rc * rc) : rc * rc / (2 * r * r)); };
+    const gusts = createGusts(rand), calm = windAt, turbulent = (p: Vec3): Vec3 => { const u = calm(p), U = hyp3(u[0], u[1], u[2]), I = opts.kind === 'tornado' ? 0.13 : 0.17, g = gusts(p, run.time, opts.kind === 'tornado' ? travel : speed, opts.kind === 'tornado' ? dir : [Math.cos(bearing), 0, Math.sin(bearing)]); return [u[0] + I * U * g[0], u[1] + I * U * g[1], u[2] + I * U * g[2]]; };
     const air = createAir(R, sim, { floor, vel: turbulent, drop: opts.kind === 'tornado' ? drop : undefined, skip: skips });
     run.air = turbulent;
     run.rain = opts.kind === 'storm' ? 1 : opts.kind === 'tornado' ? 0.35 : opts.level >= 1 ? 0.5 : 0;
@@ -246,7 +247,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       if (opts.kind === 'tornado') {
         tx += dir[0] * travel * dt; tz += dir[2] * travel * dt; run.vortex = { x: tx, z: tz, rc, vmax: V * smooth(t / 2) };
         const gone = (tx - centre[0]) * dir[0] + (tz - centre[2]) * dir[2]; if (gone > 55) run.done = true;
-        const here = windAt([centre[0], floor + 3, centre[2]]); speed = Math.hypot(here[0], here[1], here[2]);
+        const here = windAt([centre[0], floor + 3, centre[2]]); speed = hyp3(here[0], here[1], here[2]);
       } else if (opts.kind === 'storm') {
         // squalls: a burst every eight to twelve seconds, on top of a lighter wind, the direction swinging through tens of degrees
         const cyc = (t + ph[3]) % 7, burst = cyc < 3 ? Math.sin(Math.PI * cyc / 3) : 0;
@@ -259,22 +260,22 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
           // glass goes; everything close is thrown outwards.
           nextBolt = num('bolts') * (0.5 + rand());
           const x = centre[0] + (rand() - 0.5) * 26, z = centre[2] + (rand() - 0.5) * 20; let top: Part | null = null, hi = -1e9;
-          for (const o of sim.objects) { if (!loose(o)) continue; const tr = o.body.translation(), b = boxOf(o); if (Math.hypot(tr.x - x, tr.z - z) < 4.5 && b.hi > hi) { hi = b.hi; top = o; } }
+          for (const o of sim.objects) { if (!loose(o)) continue; const tr = o.body.translation(), b = boxOf(o); if (hyp2(tr.x - x, tr.z - z) < 4.5 && b.hi > hi) { hi = b.hi; top = o; } }
           const at: Vec3 = top ? [top.body.translation().x, hi, top.body.translation().z] : [x, floor, z];
           sim.events.push({ type: 'strike', point: at, label: top ? top.label : 'the ground' }); struck++;
           if (top) {
             if (isMember(top)) { top.k.s = Math.min(top.k.s, 0.1); top.k.e = Math.min(top.k.e, 0.3); } else if (sim.glazed(top)) sim.shatter(top, 'heat');
-            for (const o of sim.objects) { if (!loose(o)) continue; const tr = o.body.translation(), dx = tr.x - at[0], dy = tr.y - at[1] + 0.4, dz = tr.z - at[2], d = Math.hypot(dx, dy, dz); if (d < 3) { const J = Math.min(o.mass * 5, 1400 / (1 + d * d)) / (d || 1); o.body.applyImpulse({ x: dx * J, y: Math.abs(dy) * J, z: dz * J }, true); } }
+            for (const o of sim.objects) { if (!loose(o)) continue; const tr = o.body.translation(), dx = tr.x - at[0], dy = tr.y - at[1] + 0.4, dz = tr.z - at[2], d = hyp3(dx, dy, dz); if (d < 3) { const J = Math.min(o.mass * 5, 1400 / (1 + d * d)) / (d || 1); o.body.applyImpulse({ x: dx * J, y: Math.abs(dy) * J, z: dz * J }, true); } }
           }
         }
       } else {
         gustNow = 1 + 0.5 * num('gust') * turb; speed = V * smooth(t / 4) * gustNow; bearing = th + num('veer') * Math.PI / 180 * Math.sin(0.33 * t + ph[4]);
       }
-      const g = turbulent([centre[0], floor + 6, centre[2]]); now = Math.hypot(g[0], g[1], g[2]); peak = Math.max(peak, now); air.frame(dt);
+      const g = turbulent([centre[0], floor + 6, centre[2]]); now = hyp3(g[0], g[1], g[2]); peak = Math.max(peak, now); air.frame(dt);
     };
     const kmh = (v: number) => `${fmt(v * 3.6, 0)} km/h`;
     run.readout = () => (opts.kind === 'tornado'
-      ? [['Wind at the centre of the scene', kmh(now)], ['Peak so far', kmh(peak)], ['Wind in the core wall', kmh(V)], ['Pieces in the air', `${air.flying}`], ['Pressure drop in the core', `${fmt(AIR * V * V / 1000, 1)} kPa`], ['Distance to the vortex', `${fmt(Math.hypot(tx - centre[0], tz - centre[2]), 0)} m`]]
+      ? [['Wind at the centre of the scene', kmh(now)], ['Peak so far', kmh(peak)], ['Wind in the core wall', kmh(V)], ['Pieces in the air', `${air.flying}`], ['Pressure drop in the core', `${fmt(AIR * V * V / 1000, 1)} kPa`], ['Distance to the vortex', `${fmt(hyp2(tx - centre[0], tz - centre[2]), 0)} m`]]
       : [['Mean wind at 10 m', kmh(speed)], ['Now, at roof height', kmh(now)], ['Peak gust so far', kmh(peak)], ...(opts.kind === 'storm' ? [['Lightning strikes', `${struck}`], ['Downburst', mb ? 'now' : `in ${fmt(Math.max(0, nextBurst), 0)} s`]] as [string, string][] : []), ['Pressure on a wall facing it', `${fmt(0.5 * AIR * now * now * 0.85 / 1000, 2)} kPa`], ['Pressure inside the house', air.open > 0.5 ? 'open to the wind' : `${air.cpi >= 0 ? '+' : ''}${fmt(0.5 * AIR * now * now * air.cpi / 1000, 2)} kPa`], ['Pieces in the air', `${air.flying}`]]);
   }
 
@@ -307,7 +308,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     };
     const spot = (s: number) => flow.at(centre[0] + dir[0] * s, centre[2] + dir[2] * s);
     run.readout = () => {
-      const a = spot(-12), v = Math.hypot(a.u, a.v), kN = (x: number) => (x >= 1e6 ? `${fmt(x / 1e6, 2)} MN` : `${fmt(x / 1000, 0)} kN`), base: [string, string][] = [[mud ? 'Depth of the mud' : 'Depth of the water', `${fmt(a.h, 2)} m`], ['Speed', `${fmt(v, 1)} m/s`], ['Standing against a wall', `${fmt(flow.high, 2)} m`], ['Push on what stands in it', kN(flow.push)]];
+      const a = spot(-12), v = hyp2(a.u, a.v), kN = (x: number) => (x >= 1e6 ? `${fmt(x / 1e6, 2)} MN` : `${fmt(x / 1000, 0)} kN`), base: [string, string][] = [[mud ? 'Depth of the mud' : 'Depth of the water', `${fmt(a.h, 2)} m`], ['Speed', `${fmt(v, 1)} m/s`], ['Standing against a wall', `${fmt(flow.high, 2)} m`], ['Push on what stands in it', kN(flow.push)]];
       return mud ? [...base, ['Density', '2000 kg/m³'], ['Boulders', `${rocks.length}`], ['Biggest boulder', biggest >= 1000 ? `${fmt(biggest / 1000, 1)} t` : `${fmt(biggest, 0)} kg`], ['Parts carried off', `${flow.afloat}`]] : [...base, ['Depth inside the building', `${fmt(spot(0).h, 2)} m`], ['Parts afloat', `${flow.afloat}`]];
     };
   }
@@ -337,9 +338,9 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     run.frame = (dt) => {
       run.time += dt; t += dt; let moving = 0; last = 0;
       for (const c of cars) {
-        const o = now(c); if (!o) continue; const v = o.body.linvel(), sp = Math.hypot(v.x, v.y, v.z); last = Math.max(last, sp); if (sp > 0.6) moving++;
-        c.vs.push([v.x, v.y, v.z]); if (c.vs.length > 4) c.vs.shift(); if (c.hit && c.vs.length === 4) { const a = c.vs[0]; worstG = Math.max(worstG, Math.hypot(v.x - a[0], v.y - a[1], v.z - a[2]) / (3 * dt) / G); }        // (over a twentieth of a second, as crash tests are read)
-        else { const p = o.body.translation(); if (Math.hypot(p.x - centre[0], p.z - centre[2]) > 34 && (p.x - centre[0]) * c.car.way!.d[0] + (p.z - centre[2]) * c.car.way!.d[2] > 0) { done(c); c.car.brake = 1; } }     // missed everything: it stops
+        const o = now(c); if (!o) continue; const v = o.body.linvel(), sp = hyp3(v.x, v.y, v.z); last = Math.max(last, sp); if (sp > 0.6) moving++;
+        c.vs.push([v.x, v.y, v.z]); if (c.vs.length > 4) c.vs.shift(); if (c.hit && c.vs.length === 4) { const a = c.vs[0]; worstG = Math.max(worstG, hyp3(v.x - a[0], v.y - a[1], v.z - a[2]) / (3 * dt) / G); }        // (over a twentieth of a second, as crash tests are read)
+        else { const p = o.body.translation(); if (hyp2(p.x - centre[0], p.z - centre[2]) > 34 && (p.x - centre[0]) * c.car.way!.d[0] + (p.z - centre[2]) * c.car.way!.d[2] > 0) { done(c); c.car.brake = 1; } }     // missed everything: it stops
       }
       quiet = moving ? 0 : quiet + dt; if (quiet > 2.5 || t > 40) run.done = true;
     };
@@ -363,7 +364,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         o.body.setLinvel({ x: (rand() - 0.5) * 2, y: giant ? -4 : -6 - rand() * 6, z: (rand() - 0.5) * 2 }, true); o.body.setAngvel({ x: (rand() - 0.5) * 3, y: (rand() - 0.5) * 3, z: (rand() - 0.5) * 3 }, true);
         ducks.push(o); dropped++; heaviest = Math.max(heaviest, o.mass);
       }
-      let moving = 0; for (const o of ducks) if (sim.objects.includes(o)) { const v = o.body.linvel(); if (Math.hypot(v.x, v.y, v.z) > 0.5) moving++; }
+      let moving = 0; for (const o of ducks) if (sim.objects.includes(o)) { const v = o.body.linvel(); if (hyp3(v.x, v.y, v.z) > 0.5) moving++; }
       quiet = drops.length || moving ? 0 : quiet + dt; if (quiet > 2.5 || t > 45) run.done = true;
     };
     run.readout = () => [['Ducks', `${dropped}`], ['Still to come', `${drops.length}`], ['Heaviest duck', heaviest >= 1000 ? `${fmt(heaviest / 1000, 1)} t` : `${fmt(heaviest, 0)} kg`], ['Quacks', 'many']];
@@ -401,7 +402,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         if (!loose(o)) continue;
         const tr = o.body.translation(), v = o.body.linvel();
         for (const u of list) {
-          const dx = tr.x - u.x, dz = tr.z - u.z, d = Math.hypot(dx, dz); if (d > u.r || u.on < 0.05 || tr.y > u.y - 0.8) continue;
+          const dx = tr.x - u.x, dz = tr.z - u.z, d = hyp2(dx, dz); if (d > u.r || u.on < 0.05 || tr.y > u.y - 0.8) continue;
           // The beam pulls on everything alike, heavy or light, as gravity does but upwards and harder; it draws what it has
           // towards its middle, turns it slowly, and holds it under the hull.
           const k = u.on * (1 - 0.5 * (d / u.r) * (d / u.r)), gap = u.y - 2.2 - tr.y, up = gap > 2 ? G * (1 + pull) * k : (G + 3 * gap - 2.5 * v.y) * k;
@@ -414,7 +415,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       // whatever the beam has hold of, it works loose: screws back out, nails draw, and one fixing after another lets go
       const ease = Math.exp(-dt * (0.25 + 0.2 * pull));
       for (const l of sim.links) if (held.has(l.a) || (l.b && held.has(l.b))) { l.Tcap = Math.max(1, l.Tcap * ease); l.Vcap = Math.max(1, l.Vcap * ease); }
-      if (t > 4 && !list.length) { let moving = 0; for (const o of sim.objects) { const v = o.body.linvel(); if (Math.hypot(v.x, v.y, v.z) > 0.5) moving++; } if (!moving || t > 80) run.done = true; }
+      if (t > 4 && !list.length) { let moving = 0; for (const o of sim.objects) { const v = o.body.linvel(); if (hyp3(v.x, v.y, v.z) > 0.5) moving++; } if (!moving || t > 80) run.done = true; }
     };
     run.readout = () => [['Visitors', `${run.ufos!.length}`], ['Things taken up for a look', `${taken}`], ['Heaviest', heaviest >= 1000 ? `${fmt(heaviest / 1000, 1)} t` : `${fmt(heaviest, 0)} kg`], ['Pull of the beam', `${fmt(1 + pull, 1)} g, upwards`], ['Intentions', 'unclear']];
   }
@@ -437,8 +438,8 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     // where it starts: the things that burn nearest the chosen point, a few metres apart
     if (!wild) {
       const fuel = sim.objects.filter((o) => fireOf(o).ignites).map((o) => ({ o, t: o.body.translation() })), lit: { x: number; z: number }[] = [];
-      fuel.sort((a, b) => Math.hypot(a.t.x - centre[0], a.t.z - centre[2]) - Math.hypot(b.t.x - centre[0], b.t.z - centre[2]));
-      for (const f of fuel) { if (lit.length >= seeds) break; if (lit.every((l) => Math.hypot(l.x - f.t.x, l.z - f.t.z) > 2.5)) { light(f.o); lit.push({ x: f.t.x, z: f.t.z }); } }
+      fuel.sort((a, b) => hyp2(a.t.x - centre[0], a.t.z - centre[2]) - hyp2(b.t.x - centre[0], b.t.z - centre[2]));
+      for (const f of fuel) { if (lit.length >= seeds) break; if (lit.every((l) => hyp2(l.x - f.t.x, l.z - f.t.z) > 2.5)) { light(f.o); lit.push({ x: f.t.x, z: f.t.z }); } }
     }
     let frontS = -22, burning = 0, hottest = 20, gone = 0, idle = 0;
     run.flames = wild ? { dir, s: frontS } : null;
@@ -459,7 +460,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         if (s.burning) Tenv = Math.min(1050, ISO834(run.clock - s.since + 0.5));
         for (const q of src) {
           if (q.e === e) continue;
-          const gx = Math.max(0, Math.abs(b.c[0] - q.e.b.c[0]) - q.rx), gz = Math.max(0, Math.abs(b.c[2] - q.e.b.c[2]) - q.rz), gh = Math.max(0, Math.hypot(gx, gz) - Math.max(b.h[0], b.h[2]) * 0.5);
+          const gx = Math.max(0, Math.abs(b.c[0] - q.e.b.c[0]) - q.rx), gz = Math.max(0, Math.abs(b.c[2] - q.e.b.c[2]) - q.rz), gh = Math.max(0, hyp2(gx, gz) - Math.max(b.h[0], b.h[2]) * 0.5);
           const above = b.lo - q.e.b.hi, below = q.e.b.lo - b.hi, gv = above > 0 ? above / 3.2 : below > 0 ? below / 0.5 : 0;
           const g = Math.exp(-gh / 0.9 - gv); if (g > 0.02) Tenv = Math.max(Tenv, 20 + (q.Tf - 20) * g);
         }
@@ -478,7 +479,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
         if (!isMember(o) && s.T > (guard > 1 ? 620 : 180) && sim.glazed(o)) { sim.shatter(o, 'heat'); if (!sim.objects.includes(o)) continue; }             // ordinary glass cracks at a difference of about 150 degrees
         if (f.melt === -1 && s.T > 380) {                                                                  // a gas cylinder bursts
           const t = o.body.translation(); sim.events.push({ type: 'blast', point: [t.x, t.y, t.z], label: o.label });
-          for (const n of all) { const dx = n.b.c[0] - t.x, dy = n.b.c[1] - t.y + 0.3, dz = n.b.c[2] - t.z, d = Math.hypot(dx, dy, dz); if (d < 6 && n.o !== o) { const J = Math.min(n.o.mass * 6, 2500 / (1 + d * d)) / (d || 1); n.o.body.applyImpulse({ x: dx * J, y: dy * J, z: dz * J }, true); if (n.f.ignites && d < 3.5) light(n.o); } }
+          for (const n of all) { const dx = n.b.c[0] - t.x, dy = n.b.c[1] - t.y + 0.3, dz = n.b.c[2] - t.z, d = hyp3(dx, dy, dz); if (d < 6 && n.o !== o) { const J = Math.min(n.o.mass * 6, 2500 / (1 + d * d)) / (d || 1); n.o.body.applyImpulse({ x: dx * J, y: dy * J, z: dz * J }, true); if (n.f.ignites && d < 3.5) light(n.o); } }
           s.out = true; dead.push(o); continue;
         }
         if ((f.char && 2 * s.char >= 0.92 * thick(o)) || (f.melt && f.melt > 0 && s.T >= (guard > 1 && f.melt < 400 ? 1100 : f.melt))) { s.out = true; dead.push(o); }      // (plastic that has been changed for steel of the same shape)
