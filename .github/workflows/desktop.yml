@@ -136,7 +136,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           node desktop/make-update.mjs program "$FL_EXE" "$FL_APP_SRC" last/update.json desktop/update
-          (cd desktop && npx tauri signer sign ../desktop/update/site.json)
+          (cd desktop && TAURI_PRIVATE_KEY="$TAURI_SIGNING_PRIVATE_KEY" npx tauri signer sign -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" update/site.json < /dev/null)
           node desktop/make-update.mjs letter desktop/update/site.json.sig desktop/update
           ls -la desktop/update; cat desktop/update/packs.txt
 

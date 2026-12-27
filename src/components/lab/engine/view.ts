@@ -792,9 +792,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (!keys.some(pane)) return; const clear = keys.map(pane); m.onBeforeShadow = (_r, _o, _c, _s, _g, d, group) => { d.colorWrite = d.depthWrite = !(group && clear[(group as unknown as { materialIndex: number }).materialIndex]); }; m.onAfterShadow = (_r, _o, _c, _s, _g, d) => { d.colorWrite = d.depthWrite = true; };
   }
   function casts(v: PartView, geo: THREE.BufferGeometry, own = false, keys: string[] = []) { if (v.caster?.geometry === geo) return; shaken = 2; if (!v.caster) { v.caster = new THREE.Mesh(geo, unseen); v.caster.castShadow = true; v.caster.renderOrder = -1; v.mesh.add(v.caster); } v.caster.geometry = geo; v.caster.material = keys.some(pane) ? keys.map((k) => (pane(k) ? noShade : unseen)) : unseen; v.caster.userData.own = own; v.mesh.castShadow = false; }
+  let moved4 = 0, stormy = -1e9;                             // when something last went anywhere, by more than anybody could see; and when there was last a disaster, whose sky takes a while to clear
   let shaken = 2;                                            // for how many more frames the shadows are drawn afresh
   function lose(v: PartView, id: number) {
-    shaken = 2;
+    shaken = 2; moved4 = performance.now();
     crowd.leave(v); if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); if (v.rig) kits.quit(v.rig); views.delete(id);
   }
   // a model has come in, or a better version of it: what was drawn without it is drawn again
@@ -895,7 +896,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       let v = views.get(o.id);
       if (!v) { if (cut && !hurry && performance.now() - cutFrom > CUT && isChunk(o)) { wanting++; continue; } views.set(o.id, (v = makeView(o))); if (isChunk(o)) cut++; }
       poses(o, v);
-      { const p = v.at ??= new Float64Array(7).fill(9e9), t = o.wp, q = o.wr; if (Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) + Math.abs(t[2] - p[2]) + Math.abs(q.x - p[3]) + Math.abs(q.y - p[4]) + Math.abs(q.z - p[5]) + Math.abs(q.w - p[6]) > 2e-4) { p[0] = t[0]; p[1] = t[1]; p[2] = t[2]; p[3] = q.x; p[4] = q.y; p[5] = q.z; p[6] = q.w; shaken = 2; } }
+      { const p = v.at ??= new Float64Array(7).fill(9e9), t = o.wp, q = o.wr; if (Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) + Math.abs(t[2] - p[2]) + Math.abs(q.x - p[3]) + Math.abs(q.y - p[4]) + Math.abs(q.z - p[5]) + Math.abs(q.w - p[6]) > 2e-4) { p[0] = t[0]; p[1] = t[1]; p[2] = t[2]; p[3] = q.x; p[4] = q.y; p[5] = q.z; p[6] = q.w; shaken = 2; moved4 = performance.now(); } }
       seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
       lay(o, v);
       // What a part looks like only depends on a few things. While none of them has changed (and no model is still on its way, and it is not burning) the lookup is skipped; every 128th picture it is made again all the same.
@@ -1663,11 +1664,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const gap = now - last; last = now; resting = quiet || restedLast; restedLast = quiet; if (!manual) live(gap, now);
     raf = requestAnimationFrame(frame);
   }
-  let resting = false, restedLast = false, touched = performance.now(), moved4 = performance.now(); const touch4 = () => { touched = performance.now(); }, SIGNS = ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove', 'resize', 'focus', 'dragover'] as const;
+  let resting = false, restedLast = false, touched = performance.now(); const touch4 = () => { touched = performance.now(); }, SIGNS = ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove', 'resize', 'focus', 'dragover'] as const;
   for (const e of SIGNS) window.addEventListener(e, touch4, { passive: true, capture: true });
   function still4(now: number): boolean {
-    if (sim.hazard || hazard?.flow || sim.held || shaken > 0 || debris.busy || rising || swap || wanting || glide || chase || rig.moving || rig.active || steering || stage!.on || stage!.busy || doctor.busy || pics.coming > 0 || kits.coming > 0 || warmer.busy > 0 || (tempo > 0 && tempo < 1) || sim.midway || torrent.murk || !effects.plain()) moved4 = now;
-    return now - moved4 > 1500 && now - touched > 1500;
+    if (sim.hazard || hazard?.flow || sim.held || debris.busy || rising || swap || wanting || glide || chase || rig.moving || rig.active || steering || stage!.on || stage!.busy || doctor.busy || pics.coming > 0 || kits.coming > 0 || warmer.busy > 0 || (tempo > 0 && tempo < 1) || sim.midway || torrent.murk) moved4 = now;
+    if (sim.hazard) stormy = now; return now - stormy > 12000 && now - moved4 > 1500 && now - touched > 1500;
   }
   // How fast time goes. Slower than it really does, every step of a sixtieth of a second is spread over so many more pictures, and what is drawn glides from one to the next.
   let tempo = 1; const setTempo = (x: number) => { if (x === tempo) return; if (x > 0 && !tempo) taken4 = waited = 0; tempo = x; tick = 0; }, goOn = () => { if (tempo !== 1) setTempo(1); };

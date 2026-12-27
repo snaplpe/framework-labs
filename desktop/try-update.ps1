@@ -12,7 +12,9 @@ $bytes = [IO.File]::ReadAllBytes($Exe) + [byte[]](1..64); $exe2 = Join-Path $wor
 $last = (Resolve-Path desktop/update/update.json).Path
 node desktop/make-update.mjs files $site $Next $last $page
 node desktop/make-update.mjs program $exe2 another $last $page
-Push-Location desktop; npx tauri signer sign (Join-Path $page 'site.json') | Out-Null; Pop-Location
+$env:FL_SIGN = (Join-Path $page 'site.json') -replace '\\', '/'
+bash -c 'cd desktop && TAURI_PRIVATE_KEY="$TAURI_SIGNING_PRIVATE_KEY" npx tauri signer sign -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "$FL_SIGN" < /dev/null'
+if ($LASTEXITCODE -ne 0) { throw 'The next version could not be signed.' }
 node desktop/make-update.mjs letter (Join-Path $page 'site.json.sig') $page
 Get-ChildItem $page | Format-Table Name, Length
 
