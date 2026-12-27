@@ -4,7 +4,7 @@
 // What has come apart is drawn from the same buffers, piece by piece; only a piece that is itself broken gets a mesh of its own, cut along its cracks.
 import type { Maps } from './maps';
 import type * as THREE_NS from 'three';
-import { ShapeUtils, Vector2 } from 'three';
+import { createCutter, keyOf, linear, toSrgb, type Broken, type Cut, type Run, type Whole4 } from './cut.ts';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { FINISHES, PLAIN, type Finish } from './finishes.ts';
 import { LOOKS, PIECES, type KitSpec } from './pieces.ts';
@@ -19,14 +19,10 @@ import type { Car, Dent } from './cars.ts';
 import { coatShader, stuffOf, type CoatKind, type CoatMaker, type Coats, type Stuff } from './coat.ts';
 
 export type Quality = 'low' | 'max';
-interface Run { start: number; count: number; m: number; piece: number; fin: string }      // (fin: the finish it came with)
 // One model as it came: places from -1 to 1 across its size, and what every point looks like.
 interface Model { dims: Vec3; reach: Vec3; nv: number; pos: Int16Array; nor: Int16Array; uv: Float32Array; tint: Uint8Array; surf: Uint8Array; idx: Uint32Array; mats: string[]; runs: Run[]; tris: number }
 export interface KitGeo { geo: THREE_NS.BufferGeometry; mats: string[]; runs: Run[]; q: Quality; key: string }
 
-const toSrgb = (c: number, k: number) => ((c >> (16 - 8 * k)) & 255) / 255, linear = (x: number) => (x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4));
-// everything that shares a map and a treatment is drawn in one go; for what is painted that includes what is under the paint
-const keyOf = (n: string, f: Finish) => (f.over ? `${f.t}|c:${f.over.k}|${f.over.c.toString(16)}|${f.over.r}|${f.over.m}` : f.k === 'picture' ? `|picture|${n}` : `${f.t ?? ''}|${f.k ?? ''}`);
 // boards and bricks come in several shades so that no two are alike: to the brush they are one thing, and the mortar between bricks is painted along with them (but not stained)
 const FAMILY: Record<string, string> = { brick2: 'brick', brick3: 'brick', brick_dark: 'brick_face', brick_light: 'brick_face', deck_b: 'deck_a', deck_c: 'deck_a' };
 const wearing = (n: string, coats?: Coats): Finish => { const f = FINISHES[n] ?? PLAIN, c = coats && (coats[n] ?? coats[FAMILY[n]] ?? (n === 'mortar' ? [coats.brick, coats.brick_face].find((q) => q && q.k !== 'tint') : undefined)); if (!c) return f; if (f.k === 'glass') return { ...f, c: c.c, r: 0.02 + 0.55 * (1 - c.g), m: 0.08 + 0.8 * c.w }; return { t: f.t ?? 'satin', c: c.c, r: 1 - c.g, m: f.m, w: c.w, over: { k: c.k, c: f.over ? f.over.c : f.c, r: f.over ? f.over.r : f.r, m: f.m ?? 0 } }; };
@@ -34,10 +30,6 @@ const wearing = (n: string, coats?: Coats): Finish => { const f = FINISHES[n] ??
 export interface Skin { id: string; stuff: Stuff; share: number }
 export const mapOf = (finish: string) => FINISHES[finish]?.t ?? 'satin';
 const skinOf = (n: string): Stuff | null => { const f = FINISHES[n]; if (!f || /leaf|lit|picture|flame|mirror|paint/.test(f.k ?? '') || /^(cable|led|ember|eye|screen|soil|water|crust|orange|apple|lemon|milk)/.test(n)) return null; if (f.k === 'glass') return 'glass'; if (f.t && !/satin|powder|moulded/.test(f.t)) return f.t === 'brushed' ? 'metal' : stuffOf(f.t); return f.t === 'powder' || (f.m ?? 0) > 0.4 || /metal|char|steel|iron|chrome/.test(n) ? 'metal' : f.t === 'satin' ? 'wood' : 'plastic'; };
-// what a piece shows where it has broken through, by its material in the physics
-const CORE: Record<string, Finish> = {
-  oak: { t: 'wood_broken', c: 0xd9b88c, r: 1 }, timber: { t: 'wood_broken', c: 0xffffff, r: 1 }, plywood: { t: 'wood_broken', c: 0xe6cfa4, r: 1 }, chipboard: { t: 'wood_broken', c: 0xc7a878, r: 1.1 }, mdf: { c: 0xb08a5e, r: 0.95 }, foam: { t: 'foam_broken', c: 0xefe2b4, r: 1 }, ceramic: { t: 'gypsum_broken', c: 0xfffdf8, r: 0.9 }, brick: { t: 'brick_broken', c: 0xffffff, r: 1 }, clay: { t: 'clay_broken', c: 0xffffff, r: 1 }, precast: { t: 'concrete_broken', c: 0xffffff, r: 1 }, concrete: { t: 'concrete_broken', c: 0xffffff, r: 1 }, granite: { t: 'granite_broken', c: 0xffffff, r: 1 }, gypsum: { t: 'gypsum_broken', c: 0xffffff, r: 1 }, castiron: { t: 'ironcast', c: 0x7b7d80, r: 1, m: 0.7 }, glass: { c: 0x8fc9b8, r: 0.08, m: 0.62, k: 'glass' }, float: { c: 0x7fc0ac, r: 0.06, m: 0.66, k: 'glass' }, acrylic: { c: 0xe8f1f4, r: 0.12, m: 0.5, k: 'glass' }, paper: { t: 'paper', c: 0xffffff, r: 1 }, soil: { t: 'soil', c: 0xffffff, r: 1 }, pvc: { c: 0x3a3c3f, r: 0.6 } };
-const RAGGED: Record<string, [number, number]> = { oak: [0.022, 26], timber: [0.026, 24], plywood: [0.012, 34], chipboard: [0.008, 40], mdf: [0.004, 40], foam: [0.012, 20], paper: [0.008, 30] };        // how far a break wanders, m, and how quickly
 
 export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; ready: (name: string) => void; light: (sh: { uniforms: Record<string, unknown>; fragmentShader: string }) => void; coats: CoatMaker; pics: Maps }) {
   let quality: Quality = 'max'; const models = new Map<string, Model>(), raws = new Map<string, ArrayBuffer>(), asked = new Set<string>(), geos = new Map<string, KitGeo>(), mats = new Map<string, THREE_NS.Material>(), clock = { value: 0 };
@@ -232,90 +224,37 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
   // ---------- what has come apart ----------
   // The mesh for a group of pieces that still hang together. Its places are those of the whole model: `home` says where its own middle is in that.
   function pieces(o: Chunk, want: Quality = quality): { geo: THREE_NS.BufferGeometry; mats: string[]; own: boolean } | null {
-    const w = o.from, K = w.kit as KitBody, base = geometry(w.kind, w.dims as Vec3, want, w.coats, w.ck); if (!base) return null; const whole = new Set<number>(), broken: { piece: number; zone: Solid; key: string }[] = [], seen = new Set<Solid>(), by = new Map<number, Set<number>>();
-    for (const c of o.cells) { const z = K.zones[c.piece!], split = K.spec.pieces[z.piece].split, fresh = !K.cells.some((q) => q.zone === c.zone); if (fresh) { if (!seen.has(c.zone)) { seen.add(c.zone); broken.push({ piece: z.piece, zone: c.zone, key: c.mat! }); } } else if (split > 1) { const s = by.get(z.piece) ?? new Set(); s.add(z.part); by.set(z.piece, s); if (!seen.has(c.zone)) { seen.add(c.zone); } } else whole.add(z.piece); }
-    by.forEach((s, p) => { if (s.size === K.spec.pieces[p].split) whole.add(p); else for (const c of o.cells) { const z = K.zones[c.piece!]; if (z.piece === p && seen.has(c.zone)) { seen.delete(c.zone); broken.push({ piece: p, zone: c.zone, key: c.mat! }); } } });
+    const base = baseOf(o, want); if (!base) return null; const { whole, broken } = apart(o);
     if (!broken.length) { const g = new THREE.BufferGeometry(); for (const n of ['position', 'normal', 'uv', 'aTint', 'aSurf', 'aWheel']) if (base.geo.attributes[n]) g.setAttribute(n, base.geo.attributes[n]); g.setIndex(base.geo.index); group(g, base.runs.filter((r) => whole.has(r.piece))); bound(g, o.home, o.dims); return { geo: g, mats: base.mats, own: false }; }
-    return { ...cutUp(base, whole, broken), own: true };
+    return { ...made(cutter.cutUp(flat(base), whole, broken)), own: true };
   }
-  // The buffers a cut model is put together in, used over and over. (A lorry in Max has a hundred thousand triangles, and it is made anew every time something comes off it.)
-  const cup = { n: 0, room: 0, pos: new Float32Array(0), nor: new Float32Array(0), uv: new Float32Array(0), tint: new Uint8Array(0), surf: new Uint8Array(0), on: new Uint8Array(0) };
-  function space(n: number) {
-    if (n <= cup.room) return; const r = Math.max(65536, n, 2 * cup.room), f = (a: Float32Array, k: number) => { const b = new Float32Array(k * r); b.set(a); return b; }, u = (a: Uint8Array, k: number) => { const b = new Uint8Array(k * r); b.set(a); return b; };
-    cup.pos = f(cup.pos, 3); cup.nor = f(cup.nor, 3); cup.uv = f(cup.uv, 2); cup.tint = u(cup.tint, 4); cup.surf = u(cup.surf, 4); cup.on = u(cup.on, 1); cup.room = r;
+  const baseOf = (o: Chunk, want: Quality) => geometry(o.from.kind, o.from.dims as Vec3, want, o.from.coats, o.from.ck), cutter = createCutter();
+  // which pieces of the model it still has as they were, and which are broken themselves
+  function apart(o: Chunk): { whole: Set<number>; broken: Broken[] } {
+    const K = o.from.kit as KitBody, whole = new Set<number>(), broken: Broken[] = [], seen = new Set<Solid>(), by = new Map<number, Set<number>>();
+    for (const c of o.cells) { const z = K.zones[c.piece!], split = K.spec.pieces[z.piece].split, fresh = !K.cells.some((q) => q.zone === c.zone); if (fresh) { if (!seen.has(c.zone)) { seen.add(c.zone); broken.push({ piece: z.piece, zone: c.zone, key: c.mat! }); } } else if (split > 1) { const s = by.get(z.piece) ?? new Set(); s.add(z.part); by.set(z.piece, s); if (!seen.has(c.zone)) { seen.add(c.zone); } } else whole.add(z.piece); }
+    by.forEach((s, p) => { if (s.size === K.spec.pieces[p].split) whole.add(p); else for (const c of o.cells) { const z = K.zones[c.piece!]; if (z.piece === p && seen.has(c.zone)) { seen.delete(c.zone); broken.push({ piece: p, zone: c.zone, key: c.mat! }); } } }); return { whole, broken };
   }
-  interface Pack { n: number; idx: Uint32Array; pos: Float32Array; nor: Float32Array; uv: Float32Array; tint: Uint8Array; surf: Uint8Array; on: Uint8Array }
-  class Ints { a = new Uint32Array(4096); n = 0; want(k: number) { if (this.n + k > this.a.length) { const b = new Uint32Array(Math.max(this.n + k, 2 * this.a.length)); b.set(this.a); this.a = b; } } push(x: number) { if (this.n === this.a.length) this.want(1); this.a[this.n++] = x; } }
-  const spare: Ints[] = [], packs = new WeakMap<Run, Pack>();
-  let ASKED = new Int32Array(0), WHERE = new Int32Array(0), MARKED = new Int32Array(0), OUT = new Int32Array(0), NEAR = new Int32Array(0), seen4 = 0, mark4 = 0;
-  // the corners one run of triangles uses, each once, and the run in terms of them: worked out the first time it is asked for
-  function packOf(r: Run, I: ArrayLike<number>, take: (ids: number[]) => Omit<Pack, 'n' | 'idx'>): Pack {
-    let p = packs.get(r); if (p) return p; const idx = new Uint32Array(r.count), ids: number[] = [], at = new Map<number, number>(); seen4++;
-    for (let i = 0; i < r.count; i++) { const v = I[r.start + i]; let k: number; if (v < ASKED.length) { if (ASKED[v] !== seen4) { ASKED[v] = seen4; WHERE[v] = ids.length; ids.push(v); } k = WHERE[v]; } else { let q = at.get(v); if (q === undefined) { at.set(v, (q = ids.length)); ids.push(v); } k = q; } idx[i] = k; }
-    packs.set(r, (p = { n: ids.length, idx, ...take(ids) })); return p;
+  const flats = new WeakMap<KitGeo, Whole4>(), flat = (g: KitGeo): Whole4 => { let f = flats.get(g); if (!f) { const A = g.geo.attributes; flats.set(g, (f = { P: A.position.array, N: A.normal.array, U: A.uv.array, T: A.aTint.array, S: A.aSurf.array, O: A.aWheel?.array ?? null, I: g.geo.index!.array, mats: g.mats, runs: g.runs })); } return f; };
+  function made(c: Cut): { geo: THREE_NS.BufferGeometry; mats: string[] } {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(c.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(c.nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(c.uv, 2)); g.setAttribute('aTint', new THREE.BufferAttribute(c.tint, 4, true)); g.setAttribute('aSurf', new THREE.BufferAttribute(c.surf, 4, true)); if (c.on) g.setAttribute('aWheel', new THREE.BufferAttribute(c.on, 1));
+    for (const [at, n, m] of c.groups) g.addGroup(at, n, m); g.setIndex(new THREE.BufferAttribute(c.idx, 1)); g.boundingBox = new THREE.Box3(new THREE.Vector3(...c.lo), new THREE.Vector3(...c.hi)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(...c.c), c.r); return { geo: g, mats: c.mats };
   }
-  const VS = 17; let VB = new Float64Array(VS * 2048), nb = 0, asked4 = 0, HB = new Float64Array(0);      // corners of the triangles being cut, 17 numbers each; and how far each is from every plane, where that has been asked
-  function cutUp(base: KitGeo, whole: Set<number>, broken: { piece: number; zone: Solid; key: string }[]) {
-    const A = base.geo.attributes, P = A.position.array, N = A.normal.array, U = A.uv.array, T = A.aTint.array, S = A.aSurf.array, O = A.aWheel?.array, I = base.geo.index!.array, names = [...base.mats], idx = new Map<number, Ints>(), nv = P.length / 3; let used = 0;
-    const list = (m: number) => { let l = idx.get(m); if (!l) { l = spare[used] ??= new Ints(); used++; l.n = 0; idx.set(m, l); } return l; }; if (ASKED.length < nv) { ASKED = new Int32Array(nv); WHERE = new Int32Array(nv); MARKED = new Int32Array(nv); OUT = new Int32Array(nv); NEAR = new Int32Array(nv); seen4 = mark4 = 0; } cup.n = 0;
-    const copy = (i: number): number => { if (cup.n >= cup.room) space(cup.n + 1); const k = cup.n++; cup.pos[3 * k] = P[3 * i]; cup.pos[3 * k + 1] = P[3 * i + 1]; cup.pos[3 * k + 2] = P[3 * i + 2]; cup.nor[3 * k] = N[4 * i] / 32767; cup.nor[3 * k + 1] = N[4 * i + 1] / 32767; cup.nor[3 * k + 2] = N[4 * i + 2] / 32767; cup.uv[2 * k] = U[2 * i]; cup.uv[2 * k + 1] = U[2 * i + 1]; for (let c = 0; c < 4; c++) { cup.tint[4 * k + c] = T[4 * i + c]; cup.surf[4 * k + c] = S[4 * i + c]; } cup.on[k] = O ? O[i] : 0; return k; };
-    const take = (ids: number[]) => { const at = cup.n; space(at + ids.length); for (const i of ids) copy(i); const n = cup.n; cup.n = at; return { pos: cup.pos.slice(3 * at, 3 * n), nor: cup.nor.slice(3 * at, 3 * n), uv: cup.uv.slice(2 * at, 2 * n), tint: cup.tint.slice(4 * at, 4 * n), surf: cup.surf.slice(4 * at, 4 * n), on: cup.on.slice(at, n) }; };
-    for (const r of base.runs) if (whole.has(r.piece)) { const b = packOf(r, I, take), q = b.idx, l = list(r.m), at = cup.n; space(at + b.n); cup.pos.set(b.pos, 3 * at); cup.nor.set(b.nor, 3 * at); cup.uv.set(b.uv, 2 * at); cup.tint.set(b.tint, 4 * at); cup.surf.set(b.surf, 4 * at); cup.on.set(b.on, at); cup.n = at + b.n; l.want(q.length); const a = l.a; let n = l.n; for (let i = 0; i < q.length; i++) a[n++] = at + q[i]; l.n = n; }
-    const known = ++seen4, keep = (i: number) => { if (ASKED[i] !== known) { ASKED[i] = known; WHERE[i] = copy(i); } return WHERE[i]; };
-    const corner = () => { if (VS * (nb + 1) > VB.length) { const b = new Float64Array(2 * VB.length); b.set(VB); VB = b; } return nb++; };
-    const load = (i: number) => { const h = corner(), o = VS * h; VB[o] = P[3 * i]; VB[o + 1] = P[3 * i + 1]; VB[o + 2] = P[3 * i + 2]; VB[o + 3] = N[4 * i] / 32767; VB[o + 4] = N[4 * i + 1] / 32767; VB[o + 5] = N[4 * i + 2] / 32767; VB[o + 6] = U[2 * i]; VB[o + 7] = U[2 * i + 1]; for (let c = 0; c < 4; c++) { VB[o + 8 + c] = T[4 * i + c]; VB[o + 12 + c] = S[4 * i + c]; } VB[o + 16] = O ? O[i] : 0; return h; };
-    const mid = (a: number, b: number, t: number) => { const h = corner(), o = VS * h, p = VS * a, q = VS * b; for (let k = 0; k < VS; k++) { const x = VB[p + k]; VB[o + k] = k < 8 || k === 11 ? x + (VB[q + k] - x) * t : x; } return h; };
-    const put = (h: number) => { if (cup.n >= cup.room) space(cup.n + 1); const k = cup.n++, o = VS * h; cup.pos[3 * k] = VB[o]; cup.pos[3 * k + 1] = VB[o + 1]; cup.pos[3 * k + 2] = VB[o + 2]; cup.nor[3 * k] = VB[o + 3]; cup.nor[3 * k + 1] = VB[o + 4]; cup.nor[3 * k + 2] = VB[o + 5]; cup.uv[2 * k] = VB[o + 6]; cup.uv[2 * k + 1] = VB[o + 7]; for (let c = 0; c < 4; c++) { cup.tint[4 * k + c] = VB[o + 8 + c]; cup.surf[4 * k + c] = VB[o + 12 + c]; } cup.on[k] = VB[o + 16]; return k; };
-    const stack: number[] = []; let poly: number[] = [], next: number[] = [];
-    for (const { piece, zone, key } of broken) {
-      const [amp, wave] = RAGGED[key] ?? [0, 1], planes = zone.f.map((f, q) => { const n = faceNormal(zone, f); return { n, d: dot(n, zone.v[f[0]]), tag: zone.tag[q] }; }).filter((p) => p.tag >= CRACK), cuts: [Vec3, Vec3][][] = planes.map(() => []), np = planes.length, quick = np < 31, lim = 1.7 * amp + 1e-7;
-      const NX = planes.map((p) => p.n[0]), NY = planes.map((p) => p.n[1]), NZ = planes.map((p) => p.n[2]), ND = planes.map((p) => p.d);
-      // both sides of a break follow the same wandering line, so they still fit each other
-      const side = planes.map(({ n }) => (n[0] > 1e-6 || (Math.abs(n[0]) <= 1e-6 && (n[1] > 1e-6 || (Math.abs(n[1]) <= 1e-6 && n[2] > 0))) ? 1 : -1)), turn = planes.map(({ tag }) => (tag % 997) * 0.37);
-      // (each corner is asked about many times over, by every triangle that has it: the answer is kept)
-      const off = (h: number, q: number) => {
-        const at = np * h + q; if (at < HB.length) { const had = HB[at]; if (had === had) return had; } const o = VS * h, x = VB[o], y = VB[o + 1], z = VB[o + 2], w = NX[q] * x + NY[q] * y + NZ[q] * z - ND[q] + (amp ? side[q] * amp * (noise(x * wave + turn[q], y * wave, z * wave) + 0.6 * noise(x * wave * 3.3, y * wave * 3.3 + turn[q], z * wave * 3.3)) : 0);
-        if (at >= HB.length) { const b = new Float64Array(Math.max(4096, 2 * HB.length, at + 1)).fill(NaN); b.set(HB); HB = b; } HB[at] = w; if (at >= asked4) asked4 = at + 1; return w;
-      }, plain4 = (o: number, q: number) => NX[q] * VB[o] + NY[q] * VB[o + 1] + NZ[q] * VB[o + 2] - ND[q];
-      const now = ++mark4, look4 = (k: number) => { MARKED[k] = now; let out = 0, near = 0; const x = P[3 * k], y = P[3 * k + 1], z = P[3 * k + 2]; for (let q = 0; q < np; q++) { const h = NX[q] * x + NY[q] * y + NZ[q] * z - ND[q]; if (h > lim) out |= 1 << q; if (h > -1.7 * amp - 1e-7) near |= 1 << q; } OUT[k] = out; NEAR[k] = near; };
-      for (const r of base.runs) if (r.piece === piece) {
-        const l = list(r.m); for (let i = r.start; i < r.start + r.count; i += 3) {
-          const k0 = I[i], k1 = I[i + 1], k2 = I[i + 2]; let near = false, dead = false;
-          if (quick) { if (MARKED[k0] !== now) look4(k0); if (MARKED[k1] !== now) look4(k1); if (MARKED[k2] !== now) look4(k2); dead = (OUT[k0] & OUT[k1] & OUT[k2]) !== 0; near = (NEAR[k0] | NEAR[k1] | NEAR[k2]) !== 0; }
-          else for (let q = 0; q < np; q++) { let all = true, some = false; for (const k of [k0, k1, k2]) { const h = NX[q] * P[3 * k] + NY[q] * P[3 * k + 1] + NZ[q] * P[3 * k + 2] - ND[q]; if (!(h > lim)) all = false; if (h > -1.7 * amp - 1e-7) some = true; } if (all) { dead = true; break; } if (some) near = true; }
-          if (dead) continue; if (!near) { l.push(keep(k0)); l.push(keep(k1)); l.push(keep(k2)); continue; }
-          // close to a break the surface is divided finely first
-          if (asked4) HB.fill(NaN, 0, asked4); asked4 = nb = 0; stack.length = 0; stack.push(load(k0), load(k1), load(k2)); while (stack.length) {
-            const t2 = stack.pop()!, t1 = stack.pop()!, t0 = stack.pop()!; if (amp) {
-              const o0 = VS * t0, o1 = VS * t1, o2 = VS * t2, e0 = hyp3(VB[o0] - VB[o1], VB[o0 + 1] - VB[o1 + 1], VB[o0 + 2] - VB[o1 + 2]), e1 = hyp3(VB[o1] - VB[o2], VB[o1 + 1] - VB[o2 + 1], VB[o1 + 2] - VB[o2 + 2]), e2 = hyp3(VB[o2] - VB[o0], VB[o2 + 1] - VB[o0 + 1], VB[o2 + 2] - VB[o0 + 2]); let e = 0, far = 0; if (e0 > far) far = e0; if (e1 > far) { far = e1; e = 1; } if (e2 > far) { far = e2; e = 2; }
-              if (far > 0.018 && stack.length < 180 && 3 * cup.n < 3e5) { let use = false; for (let q = 0; q < np; q++) { const a = plain4(o0, q), b = plain4(o1, q), c = plain4(o2, q); if (Math.min(a, b, c) < 1.7 * amp && Math.max(a, b, c) > -1.7 * amp) { use = true; break; } } if (use) { const a = e === 0 ? t0 : e === 1 ? t1 : t2, b = e === 0 ? t1 : e === 1 ? t2 : t0, c = e === 0 ? t2 : e === 1 ? t0 : t1, m = mid(a, b, 0.5); stack.push(a, m, c, m, b, c); continue; } }
-            }
-            poly.length = 0; poly.push(t0, t1, t2); for (let q = 0; q < np && poly.length; q++) {
-              let clear = true; const n = poly.length; for (let k = 0; k < n; k++) if (!(off(poly[k], q) <= 0)) { clear = false; break; } if (clear) continue; next.length = 0; let a: Vec3 | null = null, c: Vec3 | null = null;
-              for (let k = 0; k < n; k++) { const j = (k + 1) % n, hk = off(poly[k], q), hj = off(poly[j], q); if (hk <= 0) next.push(poly[k]); if ((hk <= 0) !== (hj <= 0)) { const v = mid(poly[k], poly[j], hk / (hk - hj)), o = VS * v; next.push(v); if (hk <= 0) a = [VB[o], VB[o + 1], VB[o + 2]]; else c = [VB[o], VB[o + 1], VB[o + 2]]; } } const w = poly; poly = next; next = w; if (a && c) cuts[q].push([a, c]);
-            }
-            if (poly.length < 3) continue; const first = put(poly[0]); let last = put(poly[1]); for (let k = 2; k < poly.length; k++) { const v = put(poly[k]); l.push(first); l.push(last); l.push(v); last = v; }
-          }
-        }
-      }
-      // and closed along every cut with what is inside
-      const f = CORE[key] ?? PLAIN, k = keyOf('', f), T2 = f.t ? TEXTURES[f.t] ?? { w: 1, h: 1 } : { w: 1, h: 1 }; let m = names.indexOf(k); if (m < 0) m = names.push(k) - 1; const look = [...[0, 1, 2].map((q) => 255 * Math.sqrt(linear(toSrgb(f.c, q)))), 235, f.r * 127.5, 255 * (f.m ?? 0), 0, 0];
-      planes.forEach(({ n }, q) => {
-        if (cuts[q].length < 3) return; const near = cuts[q].every(([a]) => Math.abs(a[0]) < 4.9 && Math.abs(a[1]) < 4.9 && Math.abs(a[2]) < 4.9), id = (p: Vec3): number | string => (near ? (Math.round(p[0] * 2e4) + 1e5) * 4e10 + (Math.round(p[1] * 2e4) + 1e5) * 2e5 + Math.round(p[2] * 2e4) + 1e5 : `${Math.round(p[0] * 2e4)}|${Math.round(p[1] * 2e4)}|${Math.round(p[2] * 2e4)}`), next2 = new Map<number | string, [Vec3, Vec3]>(); for (const e of cuts[q]) next2.set(id(e[1]), [e[1], e[0]]); const ax = unit(Math.abs(n[1]) < 0.9 ? cross([0, 1, 0], n) : cross([1, 0, 0], n)), ay = cross(n, ax), l = list(m);
-        while (next2.size) {
-          const first = next2.keys().next().value as number | string, loop: Vec3[] = []; let g = first; for (let guard = 0; guard < 6000; guard++) { const e = next2.get(g); if (!e) break; next2.delete(g); loop.push(e[0]); g = id(e[1]); if (g === first) break; } if (loop.length < 3) continue; const flat = loop.map((p) => new Vector2(dot(p, ax), dot(p, ay))); let tris: number[][]; try { tris = ShapeUtils.triangulateShape(flat, []); } catch { continue; }
-          nb = 0; const at = loop.map((p, i) => { const h = corner(); VB.set([...p, ...n, flat[i].x / T2.w, flat[i].y / T2.h, ...look, 0], VS * h); return put(h); }); for (const [i, j, h] of tris) { const a = flat[i], c = flat[j], e = flat[h]; l.push(at[i]); if ((c.x - a.x) * (e.y - a.y) - (c.y - a.y) * (e.x - a.x) > 0) { l.push(at[j]); l.push(at[h]); } else { l.push(at[h]); l.push(at[j]); } }
-        }
-      });
-    }
-    const g = new THREE.BufferGeometry(), n = cup.n; let many = 0; idx.forEach((l) => { many += l.n; }); const all = n > 65535 ? new Uint32Array(many) : new Uint16Array(many); let at = 0;
-    g.setAttribute('position', new THREE.BufferAttribute(cup.pos.slice(0, 3 * n), 3)); g.setAttribute('normal', new THREE.BufferAttribute(cup.nor.slice(0, 3 * n), 3)); g.setAttribute('uv', new THREE.BufferAttribute(cup.uv.slice(0, 2 * n), 2)); g.setAttribute('aTint', new THREE.BufferAttribute(cup.tint.slice(0, 4 * n), 4, true)); g.setAttribute('aSurf', new THREE.BufferAttribute(cup.surf.slice(0, 4 * n), 4, true)); if (A.aWheel) g.setAttribute('aWheel', new THREE.BufferAttribute(cup.on.slice(0, n), 1));
-    idx.forEach((l, m) => { if (l.n) { g.addGroup(at, l.n, m); all.set(l.a.subarray(0, l.n), at); at += l.n; } }); g.setIndex(new THREE.BufferAttribute(all, 1)); round4(g, n); return { geo: g, mats: names };
+  // The same by a helper beside the page. false: it cannot be had that way, or is not worth the trouble.
+  interface Order { o: Chunk; base: KitGeo; still: () => boolean; done: (g: { geo: THREE_NS.BufferGeometry; mats: string[] }) => void; whole: Set<number>; broken: Broken[] }
+  const orders: Order[] = [], out4 = new Map<number, Order>(), given = new Set<string>(); let hand: Worker | null | undefined, order4 = 0;
+  function helper(): Worker | null {
+    if (hand !== undefined) return hand; if (typeof Worker === 'undefined' || typeof window === 'undefined') return (hand = null);
+    try {
+      hand = new Worker(new URL('./cut.worker.ts', import.meta.url), { type: 'module' }); hand.onerror = () => { hand?.terminate(); hand = null; orders.length = 0; out4.clear(); };      // (then they stay as they are: the light ones)
+      hand.onmessage = (e: MessageEvent) => { const { id, cut } = e.data as { id: number; cut: Cut | null }, q = out4.get(id); out4.delete(id); if (q && cut && q.still()) q.done(made(cut)); pass(); };
+    } catch { hand = null; } return hand;
   }
-  // the box and the ball round it, as three.js would work them out
-  function round4(g: THREE_NS.BufferGeometry, n: number) {
-    const p = cup.pos, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < 3 * n; i += 3) for (let k = 0; k < 3; k++) { const x = p[i + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
-    const b = (g.boundingBox = new THREE.Box3(new THREE.Vector3(lo[0], lo[1], lo[2]), new THREE.Vector3(hi[0], hi[1], hi[2]))), s = (g.boundingSphere = new THREE.Sphere()), c = b.getCenter(s.center); let r = 0; for (let i = 0; i < 3 * n; i += 3) { const x = p[i] - c.x, y = p[i + 1] - c.y, z = p[i + 2] - c.z, d = x * x + y * y + z * z; if (d > r) r = d; } s.radius = Math.sqrt(r);
+  function pass() {
+    while (hand && out4.size < 2 && orders.length) { const q = orders.shift()!; if (!q.still()) continue; const id = ++order4, key = `${q.base.key}|${q.base.geo.id}`; if (!given.has(key)) { given.add(key); hand.postMessage({ key, base: flat(q.base) }); } out4.set(id, q); hand.postMessage({ id, key, whole: q.whole, broken: q.broken }); }
+  }
+  function later(o: Chunk, still: () => boolean, done: Order['done']): boolean {
+    const base = baseOf(o, 'max'); if (base?.q !== 'max' || !helper()) return false; const { whole, broken } = apart(o); if (!broken.length) return false; orders.push({ o, base, still, done, whole, broken }); pass(); return true;
   }
   // Where a thing shines, and how strongly: its glowing surfaces, those that are close together taken as one lamp.
   const LIT: Record<string, number> = { panel_light: 1, glow: 1, lamp: 1, shade_in: 0.45, shade: 0.1 }, glows = new Map<string, { p: Vec3; w: number }[]>();
@@ -329,15 +268,16 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
 
   return {
     hire, quit, turnOut: (key: Car | Dent) => { const r = rigs.get(key); if (r) turnOut(key, r); }, livery: (key: Car | Dent, keys: string[]) => { const r = rigOf(key); return keys.map((k) => material(k, false, r)); }, depth: (key: Car | Dent) => rigOf(key).depth,
-    lamps, dim(lamp: number, screen: number) { shine.value = lamp; glare.value = screen; }, geometry, pieces, drop, skins, get coming() { return under; }, fetch: (name: string) => { if (PIECES[name] || LOOKS[name]) void fetchModel(name, 'low'); }, has: (name: string) => !!PIECES[name], material, materials, tick: (t: number) => { clock.value = t; },
+    later, lamps, dim(lamp: number, screen: number) { shine.value = lamp; glare.value = screen; }, geometry, pieces, drop, skins, get coming() { return under; }, fetch: (name: string) => { if (PIECES[name] || LOOKS[name]) void fetchModel(name, 'low'); }, has: (name: string) => !!PIECES[name], material, materials, tick: (t: number) => { clock.value = t; },
     get quality() { return quality; }, set quality(q: Quality) { quality = q; },
     // what only the other level of detail needs, once nothing on the page uses it any more
     shed() {
+      if (hand) { hand.postMessage({ forget: true }); given.clear(); }
       const other = quality === 'max' ? 'low' : 'max'; geos.forEach((g, k) => { if (other === 'max' && g.q === other) { g.geo.dispose(); geos.delete(k); } }); if (other === 'max') { models.forEach((_, k) => { if (k.split('|')[1] === 'max') { models.delete(k); asked.delete(k); } }); raws.forEach((_, k) => { if (k.endsWith('|max')) raws.delete(k); }); }
       mats.forEach((m, k) => { if (k.split('|').slice(-2)[0] === other) { m.dispose(); mats.delete(k); } }); sets.forEach((_, k) => { if (k.startsWith(other)) sets.delete(k); });
       maps.forEach((t, k) => { const n = k.slice(k.lastIndexOf('/') + 1).replace(/_(color|normal|orm)\.webp$/, ''); if (TEXTURES[n]?.max && k.includes('/max/') === (other === 'max')) { env.pics.drop(t); maps.delete(k); } });
     },
-    dispose() { geos.forEach((g) => g.geo.dispose()); mats.forEach((m) => m.dispose()); maps.forEach((t) => env.pics.drop(t)); rigs.forEach((r) => { r.u.uDent.value?.dispose(); r.mats.forEach((m) => m.dispose()); r.depth.dispose(); }); rigs.clear(); },
+    dispose() { hand?.terminate(); hand = null; orders.length = 0; geos.forEach((g) => g.geo.dispose()); mats.forEach((m) => m.dispose()); maps.forEach((t) => env.pics.drop(t)); rigs.forEach((r) => { r.u.uDent.value?.dispose(); r.mats.forEach((m) => m.dispose()); r.depth.dispose(); }); rigs.clear(); },
   };
 }
 export type KitView = ReturnType<typeof createKitView>;
