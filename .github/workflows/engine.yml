@@ -1,0 +1,47 @@
+name: Physics engine
+
+# Builds the Rapier WebAssembly from its own source (the same release the npm package is made of) with link-time optimisation on and
+# without its profiler, and puts the result on the branch "engine-out" for looking at. Runs only on this branch.
+on:
+  push:
+    branches: [engine-build]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: dimforge/rapier, ref: b716d37, fetch-depth: 1, path: rapier }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: wasm32-unknown-unknown }
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Build
+        shell: bash
+        run: |
+          set -e
+          curl -sSL https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz | tar xz; export PATH=$PWD/binaryen-version_123/bin:$PATH
+          cd rapier/bindings/typescript
+          cargo run -q -p prepare_builds -- --dim dim3 --feature-set simd || cargo run -q -p prepare_builds -- -d dim3 -f simd
+          cd builds/rapier3d-simd
+          cargo install wasm-bindgen-cli --version "$(cargo metadata --format-version 1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).packages.find(p=>p.name==="wasm-bindgen").version))')" --locked
+          mkdir -p /tmp/out; T=../../target/wasm32-unknown-unknown/release/rapier_wasm3d.wasm
+          one() { # name, lto, opt, strip the profiler?, target features
+            export CARGO_PROFILE_RELEASE_LTO=$2 CARGO_PROFILE_RELEASE_OPT_LEVEL=$3 CARGO_PROFILE_RELEASE_PANIC=abort RUSTFLAGS="-C target-feature=$5"
+            cp Cargo.toml /tmp/C.toml; [ "$4" = 1 ] && sed -i '/"profiler",/d' Cargo.toml
+            if cargo build --release --target wasm32-unknown-unknown; then
+              mkdir -p /tmp/out/$1; wasm-bindgen --target bundler --out-dir /tmp/out/$1 $T
+              wasm-opt -O4 --dce --enable-bulk-memory --enable-nontrapping-float-to-int --enable-simd --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue /tmp/out/$1/rapier_wasm3d_bg.wasm -o /tmp/out/$1/rapier_wasm3d_bg.wasm; ls -la /tmp/out/$1
+            else echo "$1 did not build"; fi; cp /tmp/C.toml Cargo.toml
+          }
+          one base false 3 0 +simd128
+          one lto fat 3 0 +simd128
+          one lean fat 3 1 +simd128
+          rustc --version > /tmp/out/rustc.txt
+      - uses: actions/checkout@v4
+        with: { path: site }
+      - name: Put it on engine-out
+        run: |
+          cd site; git config user.name "engine build"; git config user.email "noreply@github.com"; git checkout --orphan engine-out; git rm -rfq . ; cp -r /tmp/out/* .; git add -A; git commit -qm "engine builds"; git push -f origin engine-out
