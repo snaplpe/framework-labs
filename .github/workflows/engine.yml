@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: { repository: dimforge/rapier, ref: b716d37, fetch-depth: 1, path: rapier }
+        with: { repository: dimforge/rapier, ref: b716d375efc0201003f0cd9ef7168eee0b62c177, fetch-depth: 1, path: rapier }
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: wasm32-unknown-unknown }
       - uses: actions/setup-node@v4
