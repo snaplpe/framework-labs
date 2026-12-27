@@ -268,6 +268,7 @@ pub async fn fetch(plan: &Plan, f: &Fetch, stage: &Path, meter: Arc<Meter>) -> R
         return Err(e);
     }
     store.file.lock().unwrap().sync_all().map_err(say("There is no room for the update"))?;
+    drop(store);
     unpack(plan, stage).inspect_err(|_| {
         let _ = fs::remove_dir_all(stage); // (something in it is wrong: next time from the beginning)
     })

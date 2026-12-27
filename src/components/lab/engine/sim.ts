@@ -1146,8 +1146,11 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   const Yp = new Float64Array(NP), Zp = new Float64Array(NP), Xp = new Float64Array(NP), dev = new Float64Array(NS + 1), dew = new Float64Array(NS + 1), back = new Uint8Array(NS + 1);
   // A thin sheet screwed down flat along something stiffer cannot bend by itself there: it takes the shape of what is under it. Which stations lie on something, and how that curves.
   const bedded = new Uint8Array(NS + 1), bed = new Float64Array(NS + 1);
+  // the point forces in order along the member (equal ones stay as they came)
+  const order = new Int32Array(NP); function inLine(m: number): Int32Array { for (let i = 0; i < m; i++) { const x = X[i]; let j = i - 1; while (j >= 0 && X[order[j]] > x) { order[j + 1] = order[j]; j--; } order[j + 1] = i; } return order; }
+  const outlines = new WeakMap<object, [Float64Array, Float64Array]>(), outlineOf = (h: readonly (readonly number[])[]) => { let o = outlines.get(h); if (!o) outlines.set(h, (o = [Float64Array.from(h, (p) => p[0]), Float64Array.from(h, (p) => p[1])])); return o; };
   function solveMember(obj: Member, alpha: number, dt: number) {
-    const { L, xs, sec, mat } = obj, t = obj.wp, q = obj.wr, ex = qrot(q, [1, 0, 0]), ey = qrot(q, [0, 1, 0]), ez = qrot(q, [0, 0, 1]), n = NS + 1, dx = L / NS;
+    const { L, xs, sec, mat } = obj, t = obj.wp, q = obj.wr, ex = qrot(q, [1, 0, 0]), ey = qrot(q, [0, 1, 0]), ez = qrot(q, [0, 0, 1]), n = NS + 1, dx = L / NS, U = obj.u, V = obj.v, W3 = obj.w;      // (what is asked for at every station is looked up once: this runs for every part in every step)
     let load = 0; np = 0;
     for (const c of obj.cs) { const r = sub(c.p, t); pt(near(obj, dot(r, ex), dot(r, ey), dot(r, ez)), dot(c.f, ex), dot(c.f, ey), dot(c.f, ez), c.other); load += c.F; }
     let side = 0; for (let i = 0; i < np; i++) side += hyp2(Py[i], Pz[i]);      // what lies on it and what it lies on, but not what is fixed to it: that is held by the assembly
@@ -1165,7 +1168,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
           for (let k = Math.max(0, Math.ceil((lap[0] - lap[1] / 2 + L / 2) / dx - 0.3)); k <= NS && xs[k] <= lap[0] + lap[1] / 2 + 0.3 * dx; k++) { bedded[k] = 1; if (along && up) { const k2 = Math.round((dot(sub(add(t, scale(ex, xs[k])), m.wp), qrot(m.wr, [1, 0, 0])) / along.L + 0.5) * NS); if (k2 >= 0 && k2 <= NS) bed[k] = up * along.kz[k2]; } }
         }
       }
-      const fk = (x + L / 2) / dx, k0 = clamp(Math.floor(fk), 0, NS - 1), fr = fk - k0, cx = x + obj.u[k0] + (obj.u[k0 + 1] - obj.u[k0]) * fr, cy = obj.v[k0] + (obj.v[k0 + 1] - obj.v[k0]) * fr, cz = obj.w[k0] + (obj.w[k0 + 1] - obj.w[k0]) * fr;
+      const fk = (x + L / 2) / dx, k0 = clamp(Math.floor(fk), 0, NS - 1), fr = fk - k0, cx = x + U[k0] + (U[k0 + 1] - U[k0]) * fr, cy = V[k0] + (V[k0 + 1] - V[k0]) * fr, cz = W3[k0] + (W3[k0 + 1] - W3[k0]) * fr;
       const m = cross([r[0] - cx * ex[0] - cy * ey[0] - cz * ez[0], r[1] - cx * ex[1] - cy * ey[1] - cz * ez[1], r[2] - cx * ex[2] - cy * ey[2] - cz * ez[2]], F), M: Vec3 = [sg * l.Mi[0] + m[0], sg * l.Mi[1] + m[1], sg * l.Mi[2] + m[2]], mz = pz * dot(M, ez) / d, my = py * dot(M, ey) / d;
       // (the force itself is spread over the length they share too: a wall standing on a slab is held all along its foot;
       // and so is the moment, pressing harder towards one end and pulling harder towards the other)
@@ -1179,16 +1182,16 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     // where on the bent member each of them acts: a load that stands to one side of the line of thrust bends it further
     const ft = mat.strength * obj.k.s, fc = (mat.comp ?? mat.strength) * obj.k.s, fv = mat.shear * obj.k.s, Pcr = obj.Pcr * obj.k.e, E = mat.E * obj.k.e;
     const bow = obj.axial < -0.02 * Pcr ? L / 750 : 0;     // nothing is quite straight: a strut starts out a fraction of a per cent off true, towards its weak side
-    for (let k = 0; k < n; k++) { const e = bow * Math.sin(Math.PI * k / NS); dev[k] = obj.v[k] - e * sec.bd[0]; dew[k] = obj.w[k] - e * sec.bd[1]; }
+    for (let k = 0; k < n; k++) { const e = bow * Math.sin(Math.PI * k / NS); dev[k] = V[k] - e * sec.bd[0]; dew[k] = W3[k] - e * sec.bd[1]; }
     let Fx = 0, Fy = 0, Fz = 0, My1 = 0, Mz1 = 0;
     for (let i = 0; i < np; i++) {
-      const f = (X[i] + L / 2) / dx, k = clamp(Math.floor(f), 0, NS - 1), r = clamp(f - k, 0, 1); Xp[i] = X[i] + obj.u[k] + (obj.u[k + 1] - obj.u[k]) * r; Yp[i] = dev[k] + (dev[k + 1] - dev[k]) * r; Zp[i] = dew[k] + (dew[k + 1] - dew[k]) * r;
+      const f = (X[i] + L / 2) / dx, k = clamp(Math.floor(f), 0, NS - 1), r = clamp(f - k, 0, 1); Xp[i] = X[i] + U[k] + (U[k + 1] - U[k]) * r; Yp[i] = dev[k] + (dev[k + 1] - dev[k]) * r; Zp[i] = dew[k] + (dew[k + 1] - dew[k]) * r;
       Fx += Px[i]; Fy += Py[i]; Fz += Pz[i]; Mz1 += Py[i] * Xp[i] - Px[i] * Yp[i] + Qz[i]; My1 += Pz[i] * Xp[i] - Px[i] * Zp[i] + Qy[i];
     }
     // weight + inertia as station loads that exactly balance the other forces on a rigid bar (d'Alembert)
-    let Sz = 0, Sy = 0; for (let k = 0; k < n; k++) { const wk = k === 0 || k === NS ? dx / 2 : dx, x = xs[k] + obj.u[k]; Sz += wk * (x * x + dev[k] * dev[k]); Sy += wk * (x * x + dew[k] * dew[k]); }
+    let Sz = 0, Sy = 0; for (let k = 0; k < n; k++) { const wk = k === 0 || k === NS ? dx / 2 : dx, x = xs[k] + U[k]; Sz += wk * (x * x + dev[k] * dev[k]); Sy += wk * (x * x + dew[k] * dew[k]); }
     const az = -Mz1 / Sz, ay = -My1 / Sy;
-    for (let k = 0; k < n; k++) { const wk = k === 0 || k === NS ? dx / 2 : dx, x = xs[k] + obj.u[k]; Wx[k] = wk * (-Fx / L - az * dev[k] - ay * dew[k]); Wy[k] = wk * (-Fy / L + az * x); Wz[k] = wk * (-Fz / L + ay * x); }
+    for (let k = 0; k < n; k++) { const wk = k === 0 || k === NS ? dx / 2 : dx, x = xs[k] + U[k]; Wx[k] = wk * (-Fx / L - az * dev[k] - ay * dew[k]); Wy[k] = wk * (-Fy / L + az * x); Wz[k] = wk * (-Fz / L + ay * x); }
     // A flat support touching the member over a length carries whatever sits directly above it straight through
     // (bearing, no bending). Rigid-body contact forces alone cannot tell where along that length the reaction acts.
     const chained = obj.shapes.length > obj.feel.length, half = L / obj.shapes.length * obj.feel.length / 2, real = np; let bodies: number[] = []; for (let i = 0; i < real; i++) if (Ps[i] > -3 && !bodies.includes(Ps[i])) bodies.push(Ps[i]); if (bodies.length > 24) bodies = bodies.slice(0, 24);
@@ -1211,8 +1214,8 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
       const couple = (T / Rr * M0 - sg * T / D * Md) / (hi - lo);       // keeps the moment balance: edge reactions
       if (P === Py) { pt(lo, 0, -couple, 0, src); pt(hi, 0, couple, 0, src); } else { pt(lo, 0, 0, -couple, src); pt(hi, 0, 0, couple, src); }
     }
-    for (let i = real; i < np; i++) { const f = (X[i] + L / 2) / dx, k = clamp(Math.floor(f), 0, NS - 1), r = clamp(f - k, 0, 1); Xp[i] = X[i] + obj.u[k] + (obj.u[k + 1] - obj.u[k]) * r; Yp[i] = dev[k]; Zp[i] = dew[k]; }
-    const turn = Array.from({ length: np }, (_, i) => i).sort((a, b) => X[a] - X[b]);      // in order along the member
+    for (let i = real; i < np; i++) { const f = (X[i] + L / 2) / dx, k = clamp(Math.floor(f), 0, NS - 1), r = clamp(f - k, 0, 1); Xp[i] = X[i] + U[k] + (U[k + 1] - U[k]) * r; Yp[i] = dev[k]; Zp[i] = dew[k]; }
+    const turn = inLine(np);      // in order along the member
 
     const kmax = foldLimit(obj); let tearK = -1;
     const Mpz = (mat.hingeAtLimit ? sec.Sz : sec.Zz) * ft, Mpy = (mat.hingeAtLimit ? sec.Sy : sec.Zy) * ft, Np = sec.A * ft;
@@ -1227,37 +1230,38 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     let lies = 0; if (chained) { let a = Infinity, b = -Infinity; for (const sh of obj.shapes) for (const e of sh.seg!.on) if (e !== -9) { a = Math.min(a, sh.seg!.x); b = Math.max(b, sh.seg!.x); lies++; } lies = lies > 1.2 * obj.shapes.length || (lies && b - a > 0.6 * L) ? 1 : 0; }
     const heft = 1 + obj.rides + 2 * Math.abs(obj.axial) / (obj.mass * G) * (4.93 * obj.defl / L) ** 2, wz = obj.om[0] ** 2 * obj.k.e / heft, wy = obj.om[1] ** 2 * obj.k.e / heft, damp = lies ? 2.2 : 0.5, cz = damp * Math.sqrt(wz), cy = damp * Math.sqrt(wy), top = mat.ductile ? Infinity : 1.3;
     // A blow lasts a step or two and is far more than what rests there: it can break the member (below), but its shape follows what bears on it.
-    const cut = Math.min(1, 4 * (obj.load + obj.mass * G) / Math.max(load, 1)), chord = hyp3(L + obj.u[NS] - obj.u[0], obj.v[NS] - obj.v[0], obj.w[NS] - obj.w[0]);
+    const cut = Math.min(1, 4 * (obj.load + obj.mass * G) / Math.max(load, 1)), chord = hyp3(L + U[NS] - U[0], V[NS] - V[0], W3[NS] - W3[0]);
+    const { kvz: KVZ, kvy: KVY, kpz: KPZ, kpy: KPY, kz: KZ, ky: KY, Mz: MZ, My: MY, Vy: VY, Vz: VZ, N: NN, util: UT, a: AA, b: BB } = obj, { Izz, Iyy, Iyz, Sz: SZ, Sy: SY, Avy: AVY, Avz: AVZ, A: AS } = sec, ductile = mat.ductile, [HY, HZ] = outlineOf(hull), nh = HY.length;
     let i = 0, sx = 0, sy0 = 0, sz0 = 0, my0 = 0, mz0 = 0;                 // everything to the left of the station: forces, and their moments about the member's middle
     for (let k = 0; k < n; k++) {
       const x = xs[k];
       for (; i < np && X[turn[i]] < x; i++) { const p = turn[i]; sx += Px[p]; sy0 += Py[p]; sz0 += Pz[p]; mz0 += Py[p] * Xp[p] - Px[p] * Yp[p] + Qz[p]; my0 += Pz[p] * Xp[p] - Px[p] * Zp[p] + Qy[p]; }
-      if (k) { const j = k - 1, xj = xs[j] + obj.u[j]; sx += Wx[j]; sy0 += Wy[j]; sz0 += Wz[j]; mz0 += Wy[j] * xj - Wx[j] * dev[j]; my0 += Wz[j] * xj - Wx[j] * dew[j]; }
-      const xk = x + obj.u[k], th = hyp2(obj.a[k], obj.b[k]), sn = th > 1e-4 ? Math.sin(th) / th : 1, tx = Math.cos(th), ty = sn * obj.a[k], tz = sn * obj.b[k];
-      const mz = thin && bedded[k] ? bed[k] * E * sec.Izz : (sy0 * xk - mz0 - sx * dev[k]) * run, my = (sz0 * xk - my0 - sx * dew[k]) * run, ax = -(sx * tx + sy0 * ty + sz0 * tz), qy = sy0 + ax * ty, qz = sz0 + ax * tz;
-      { const m = Math.abs(mz) / sec.Sz + Math.abs(my) / sec.Sy, s = ax / sec.A, b = Math.max((m + s) / ft, (m - s) / fc, Math.max(Math.abs(qy) / sec.Avy, Math.abs(qz) / sec.Avz) / fv); if (b > blow) { blow = b; blowK = k; } spring += (mz * mz / sec.Izz + my * my / sec.Iyy) * (k === 0 || k === NS ? 0.5 : 1); }     // this instant, unsmoothed
-      obj.Mz[k] += alpha * (mz - obj.Mz[k]); obj.My[k] += alpha * (my - obj.My[k]); obj.N[k] += alpha * (ax - obj.N[k]); obj.Vy[k] += alpha * (qy - obj.Vy[k]); obj.Vz[k] += alpha * (qz - obj.Vz[k]);
-      const Mz = obj.Mz[k], My = obj.My[k], sa = obj.N[k] / sec.A; nsum += obj.N[k];
+      if (k) { const j = k - 1, xj = xs[j] + U[j]; sx += Wx[j]; sy0 += Wy[j]; sz0 += Wz[j]; mz0 += Wy[j] * xj - Wx[j] * dev[j]; my0 += Wz[j] * xj - Wx[j] * dew[j]; }
+      const xk = x + U[k], th = hyp2(AA[k], BB[k]), sn = th > 1e-4 ? Math.sin(th) / th : 1, tx = Math.cos(th), ty = sn * AA[k], tz = sn * BB[k];
+      const mz = thin && bedded[k] ? bed[k] * E * Izz : (sy0 * xk - mz0 - sx * dev[k]) * run, my = (sz0 * xk - my0 - sx * dew[k]) * run, ax = -(sx * tx + sy0 * ty + sz0 * tz), qy = sy0 + ax * ty, qz = sz0 + ax * tz;
+      { const m = Math.abs(mz) / SZ + Math.abs(my) / SY, s = ax / AS, b = Math.max((m + s) / ft, (m - s) / fc, Math.max(Math.abs(qy) / AVY, Math.abs(qz) / AVZ) / fv); if (b > blow) { blow = b; blowK = k; } spring += (mz * mz / Izz + my * my / Iyy) * (k === 0 || k === NS ? 0.5 : 1); }     // this instant, unsmoothed
+      MZ[k] += alpha * (mz - MZ[k]); MY[k] += alpha * (my - MY[k]); NN[k] += alpha * (ax - NN[k]); VY[k] += alpha * (qy - VY[k]); VZ[k] += alpha * (qz - VZ[k]);
+      const Mz = MZ[k], My = MY[k], sa = NN[k] / AS; nsum += NN[k];
       // fibre stress is linear over the section, so its extremes are at corners of the convex outline
-      const ky = (Mz * sec.Iyy - My * sec.Iyz) / D, kz = (My * sec.Izz - Mz * sec.Iyz) / D; let st = -Infinity, sc = Infinity, py = 0, pz = 0;
-      for (let h = 0; h < hull.length; h++) { const s = sa - ky * hull[h][0] - kz * hull[h][1]; if (s > st) { st = s; py = hull[h][0]; pz = hull[h][1]; } if (s < sc) sc = s; }
-      const ut = st / ft, uc = -sc / fc, ub = Math.max(ut, uc), us = Math.max(Math.abs(obj.Vy[k]) / sec.Avy, Math.abs(obj.Vz[k]) / sec.Avz) / fv, u = Math.max(ub, us); obj.util[k] = u;
+      const ky = (Mz * Iyy - My * Iyz) / D, kz = (My * Izz - Mz * Iyz) / D; let st = -Infinity, sc = Infinity, py = 0, pz = 0;
+      for (let h = 0; h < nh; h++) { const s = sa - ky * HY[h] - kz * HZ[h]; if (s > st) { st = s; py = HY[h]; pz = HZ[h]; } if (s < sc) sc = s; }
+      const ut = st / ft, uc = -sc / fc, ub = Math.max(ut, uc), us = Math.max(Math.abs(VY[k]) / AVY, Math.abs(VZ[k]) / AVZ) / fv, u = Math.max(ub, us); UT[k] = u;
       if (u > maxU) { maxU = u; maxK = k; if (us > ub) { mode = 'shear'; sig = us * fv; cap = fv; } else if (uc > ut * 1.02) { mode = 'compression'; sig = -sc; cap = fc; } else { mode = 'bending'; sig = st; cap = ft; } }
       if (st > ten) { ten = st; tenK = k; const bend = st - sa > 0.02 * st; tenY = bend ? py : 0; tenZ = bend ? pz : 0; }
       // The curvature this moment asks for, and how quickly the member and what it carries get there.
-      const lim = Math.min(1, top / Math.max(1e-9, Math.abs(mz) / (sec.Sz * ft) + Math.abs(my) / (sec.Sy * ft))) * cut * run, wantZ = (mz * sec.Iyy - my * sec.Iyz) / ED * lim, wantY = (my * sec.Izz - mz * sec.Iyz) / ED * lim;
-      let elz = obj.kz[k] - obj.kpz[k], ely = obj.ky[k] - obj.kpy[k], fast = 1;
+      const lim = Math.min(1, top / Math.max(1e-9, Math.abs(mz) / (SZ * ft) + Math.abs(my) / (SY * ft))) * cut * run, wantZ = (mz * Iyy - my * Iyz) / ED * lim, wantY = (my * Izz - mz * Iyz) / ED * lim;
+      let elz = KZ[k] - KPZ[k], ely = KY[k] - KPY[k], fast = 1;
       // a section that has yielded pushes back with its plastic moment and no more: whatever the load asks beyond that goes into folding it
       // there, and with all the bending in one place it folds the faster for it
-      if (mat.ductile && settled) { const iz = E * (sec.Izz * elz + sec.Iyz * ely), iy = E * (sec.Iyy * ely + sec.Iyz * elz), r = Math.abs(iz) / Mpz + Math.abs(iy) / Mpy + Math.abs(ax) / Np; if (r > 0.99) fast = 8; }
-      const vz = (obj.kvz[k] + dt * wz * fast * (wantZ - elz)) / (1 + dt * cz + dt * dt * wz), vy = (obj.kvy[k] + dt * wy * fast * (wantY - ely)) / (1 + dt * cy + dt * dt * wy);
-      obj.kvz[k] = vz; obj.kvy[k] = vy; obj.kz[k] += dt * vz; obj.ky[k] += dt * vy; still = Math.max(still, Math.abs(vz), Math.abs(vy)); if (!mat.ductile || fast === 1) off = Math.max(off, Math.abs(wantZ - elz), Math.abs(wantY - ely));
-      if (mat.ductile && settled) {
-        elz = obj.kz[k] - obj.kpz[k]; ely = obj.ky[k] - obj.kpy[k]; const hard = 1 + 0.4 * Math.min(1, hyp2(obj.kpz[k], obj.kpy[k]) / kmax);      // it hardens as it stretches
-        const iz = E * (sec.Izz * elz + sec.Iyz * ely), iy = E * (sec.Iyy * ely + sec.Iyz * elz), rb = Math.abs(iz) / Mpz + Math.abs(iy) / Mpy, most = Math.max(0.1, 1 - Math.abs(ax) / Np) * hard;
-        if (rb > most) { const f = 1 - most / rb; obj.kpz[k] += elz * f; obj.kpy[k] += ely * f; const kp = hyp2(obj.kpz[k], obj.kpy[k]); if (kp > kmax) { obj.kpz[k] *= kmax / kp; obj.kpy[k] *= kmax / kp; } if (kp >= 0.98 * kmax && k > 0 && k < NS) tearK = k; }
+      if (ductile && settled) { const iz = E * (Izz * elz + Iyz * ely), iy = E * (Iyy * ely + Iyz * elz), r = Math.abs(iz) / Mpz + Math.abs(iy) / Mpy + Math.abs(ax) / Np; if (r > 0.99) fast = 8; }
+      const vz = (KVZ[k] + dt * wz * fast * (wantZ - elz)) / (1 + dt * cz + dt * dt * wz), vy = (KVY[k] + dt * wy * fast * (wantY - ely)) / (1 + dt * cy + dt * dt * wy);
+      KVZ[k] = vz; KVY[k] = vy; KZ[k] += dt * vz; KY[k] += dt * vy; still = Math.max(still, Math.abs(vz), Math.abs(vy)); if (!ductile || fast === 1) off = Math.max(off, Math.abs(wantZ - elz), Math.abs(wantY - ely));
+      if (ductile && settled) {
+        elz = KZ[k] - KPZ[k]; ely = KY[k] - KPY[k]; const hard = 1 + 0.4 * Math.min(1, hyp2(KPZ[k], KPY[k]) / kmax);      // it hardens as it stretches
+        const iz = E * (Izz * elz + Iyz * ely), iy = E * (Iyy * ely + Iyz * elz), rb = Math.abs(iz) / Mpz + Math.abs(iy) / Mpy, most = Math.max(0.1, 1 - Math.abs(ax) / Np) * hard;
+        if (rb > most) { const f = 1 - most / rb; KPZ[k] += elz * f; KPY[k] += ely * f; const kp = hyp2(KPZ[k], KPY[k]); if (kp > kmax) { KPZ[k] *= kmax / kp; KPY[k] *= kmax / kp; } if (kp >= 0.98 * kmax && k > 0 && k < NS) tearK = k; }
         // the stress stops where the metal gives
-        if (obj.util[k] > 1.15) obj.util[k] = 1.15;
+        if (UT[k] > 1.15) UT[k] = 1.15;
       }
     }
     // Buckling: a pin-ended strut gives way sideways at its Euler load, however strong the material is.

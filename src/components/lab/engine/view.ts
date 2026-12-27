@@ -158,7 +158,8 @@ const tone = (u: number): Tone => (u < 0.5 ? 'ok' : u < 0.85 ? 'warn' : 'bad');
 // program that uses such a sum says whether this one is among them.
 async function physics(): Promise<typeof RAPIER_NS> {
   const four = (() => { try { return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])); } catch { return false; } })();
-  const R = ((four ? await import('@dimforge/rapier3d-simd-compat') : await import('@dimforge/rapier3d-compat')) as unknown as { default: typeof RAPIER_NS }).default;
+  // (in the Windows app it always is: the other build is not even packed)
+  const R = ((process.env.NEXT_PUBLIC_FL_DESKTOP === '1' ? await import('@dimforge/rapier3d-simd-compat') : four ? await import('@dimforge/rapier3d-simd-compat') : await import('@dimforge/rapier3d-compat')) as unknown as { default: typeof RAPIER_NS }).default;
   await R.init(); return R;
 }
 
@@ -1657,8 +1658,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let owed = 0, paid: (() => void) | null = null; const drawnOnce = (n: number) => (manual ? Promise.resolve() : new Promise<void>((r) => { paid?.(); owed = n; paid = r; }));
   function frame(now: number) {
     if (!alive) return; if (paid && owed-- <= 0) { const f = paid; paid = null; f(); }
-    const gap = now - last; last = now; if (!manual) live(gap, now);
+    // Nothing has moved for a while and nobody is touching anything: some twenty pictures a second do then, and the card and the processor rest. (Whatever is still in motion, a flame, say, goes on looking right.)
+    const quiet = still4(now); if (quiet && now - last < 46) { raf = requestAnimationFrame(frame); return; }
+    const gap = now - last; last = now; resting = quiet || restedLast; restedLast = quiet; if (!manual) live(gap, now);
     raf = requestAnimationFrame(frame);
+  }
+  let resting = false, restedLast = false, touched = performance.now(), moved4 = performance.now(); const touch4 = () => { touched = performance.now(); }, SIGNS = ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove', 'resize', 'focus', 'dragover'] as const;
+  for (const e of SIGNS) window.addEventListener(e, touch4, { passive: true, capture: true });
+  function still4(now: number): boolean {
+    if (sim.hazard || hazard?.flow || sim.held || shaken > 0 || debris.busy || rising || swap || wanting || glide || chase || rig.moving || rig.active || steering || stage!.on || stage!.busy || doctor.busy || pics.coming > 0 || kits.coming > 0 || warmer.busy > 0 || (tempo > 0 && tempo < 1) || sim.midway || torrent.murk || !effects.plain()) moved4 = now;
+    return now - moved4 > 1500 && now - touched > 1500;
   }
   // How fast time goes. Slower than it really does, every step of a sixtieth of a second is spread over so many more pictures, and what is drawn glides from one to the next.
   let tempo = 1; const setTempo = (x: number) => { if (x === tempo) return; if (x > 0 && !tempo) taken4 = waited = 0; tempo = x; tick = 0; }, goOn = () => { if (tempo !== 1) setTempo(1); };
@@ -1668,7 +1677,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // A picture is due every time the screen is drawn anew. What is left of that time when everything else is done goes to the physics, and as long as that is enough all of it happens as fast as it
     // really does. When hundreds of pieces are in motion and it is not, the lab does not fall behind and then stutter to catch up: a step is spread over as many pictures as it needs and what is seen
     // glides from one to the next, so that it goes on smoothly, in slower motion if need be. Only when that would be much too slow are pictures given up for it.
-    if (gap < 400) gapAvg += (gap - gapAvg) * 0.05; dustLoad.heavy = gapAvg > 19; const eye = dt; pace(gap - sums, now); if (gap < 400) others += (gap - sums - others) * 0.12; beatOf(gap); const share = shareOf(toll / 60);
+    const eye = dt; if (!resting) { if (gap < 400) gapAvg += (gap - gapAvg) * 0.05; dustLoad.heavy = gapAvg > 19; pace(gap - sums, now); if (gap < 400) others += (gap - sums - others) * 0.12; beatOf(gap); } const share = shareOf(toll / 60);
     if (!sim.midway && !ripe) { const w = toll / 60, was = slow; slow = (tempo > 0 && tempo < 1) || (slow ? w > 0.7 * share : w > 1.2 * share); if (slow && !was) { spread = clamp(w / share, 1, 12); taken4 = waited = 0; } }
     try {
       if (!tempo) { sums = 0; advance(0, 0, 0, eye); return; }
@@ -1775,7 +1784,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1806,7 +1815,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       media.removeEventListener('change', applyTheme); themeWatch.disconnect(); sizeWatch.disconnect(); rig.dispose(); controls.dispose();
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
-      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); pics.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
+      THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); pics.dispose(); for (const e of SIGNS) window.removeEventListener(e, touch4, { capture: true }); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
       warmer.dispose(); twins.dispose(); crowd.dispose(); hardware.drop(); lifter.drop(); delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };

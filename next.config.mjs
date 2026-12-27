@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // TEMPORARY: unrelated pre-existing type errors in the auth/teams/share code
@@ -20,6 +22,11 @@ const nextConfig = {
       },
     ],
   },
+  // (the physics engine as a file of its own: tools/lab/engine-loader.cjs says why)
+  webpack(config) {
+    config.module.rules.push({ test: /@dimforge[\\/]rapier3d(-simd)?-compat[\\/]dist[\\/]rapier\.mjs$/, use: [fileURLToPath(new URL('./tools/lab/engine-loader.cjs', import.meta.url))] });
+    return config;
+  },
   async headers() {
     return [
       {
@@ -38,6 +45,7 @@ const nextConfig = {
 // so the normal website build on Vercel is unchanged.
 if (process.env.FL_DESKTOP === '1') {
   nextConfig.output = 'export';
+  nextConfig.env = { NEXT_PUBLIC_FL_DESKTOP: '1' };
   nextConfig.images = { unoptimized: true };
   delete nextConfig.headers;
   delete nextConfig.experimental;
