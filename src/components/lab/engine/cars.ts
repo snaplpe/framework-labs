@@ -105,7 +105,7 @@ export function reshape(car: Car): void {
   for (let i = 0; i < N; i++) { let x = 0, y = 0, z = 0; for (let k = at[i]; k < at[i + 1]; k++) { const w = d[key[k]]; if (w === 0) continue; x += c[3 * k] * w; y += c[3 * k + 1] * w; z += c[3 * k + 2] * w; } u[3 * i] = x; u[3 * i + 1] = y; u[3 * i + 2] = z; }
   const st = [1, n[0], n[0] * n[1]], h = [size[0] / (n[0] - 1), size[1] / (n[1] - 1), size[2] / (n[2] - 1)], g = new Float64Array(9), hurt = car.hurt;
   for (let z = 0, i = 0; z < n[2]; z++) for (let y = 0; y < n[1]; y++) for (let x = 0; x < n[0]; x++, i++) {
-    const q = [x, y, z]; for (let a = 0; a < 3; a++) { const l = q[a] > 0 ? i - st[a] : i, r = q[a] < n[a] - 1 ? i + st[a] : i, w = 1 / ((r - l) / st[a] * h[a]); for (let k = 0; k < 3; k++) g[3 * k + a] = (u[3 * r + k] - u[3 * l + k]) * w; }
+    for (let a = 0; a < 3; a++) { const at4 = a === 0 ? x : a === 1 ? y : z, l = at4 > 0 ? i - st[a] : i, r = at4 < n[a] - 1 ? i + st[a] : i, w = 1 / ((r - l) / st[a] * h[a]); for (let k = 0; k < 3; k++) g[3 * k + a] = (u[3 * r + k] - u[3 * l + k]) * w; }
     const e = Math.sqrt(g[0] * g[0] + g[4] * g[4] + g[8] * g[8] + 0.5 * ((g[1] + g[3]) ** 2 + (g[2] + g[6]) ** 2 + (g[5] + g[7]) ** 2)); hurt[i] = Math.max(hurt[i], Math.min(2, e));       // (what has been bent stays bent, however it is bent back)
   }
   const s = Math.min(h[0], h[1], h[2]), seed = car.seed % 97; for (let i = 0; i < N; i++) { const a = Math.min(0.05, 0.30 * s * Math.min(1, hurt[i])); if (a < 1e-4) continue; const j = 3 * ((i + 31 * seed) % N); for (let k = 0; k < 3; k++) u[3 * i + k] += a * jit[j + k]; }

@@ -5,7 +5,7 @@
 import type { Maps } from './maps';
 import type * as THREE_NS from 'three';
 import { createCutter, keyOf, linear, toSrgb, type Broken, type Cut, type Run, type Whole4 } from './cut.ts';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { FAMILY, headOf, places, ready as unpacker, unpack, wearing, type Model } from './model.ts';
 import { FINISHES, PLAIN, type Finish } from './finishes.ts';
 import { LOOKS, PIECES, type KitSpec } from './pieces.ts';
 import { stretch, type KitBody } from './kitbody.ts';
@@ -19,13 +19,8 @@ import type { Car, Dent } from './cars.ts';
 import { coatShader, stuffOf, type CoatKind, type CoatMaker, type Coats, type Stuff } from './coat.ts';
 
 export type Quality = 'low' | 'max';
-// One model as it came: places from -1 to 1 across its size, and what every point looks like.
-interface Model { dims: Vec3; reach: Vec3; nv: number; pos: Int16Array; nor: Int16Array; uv: Float32Array; tint: Uint8Array; surf: Uint8Array; idx: Uint32Array; mats: string[]; runs: Run[]; tris: number }
 export interface KitGeo { geo: THREE_NS.BufferGeometry; mats: string[]; runs: Run[]; q: Quality; key: string }
 
-// boards and bricks come in several shades so that no two are alike: to the brush they are one thing, and the mortar between bricks is painted along with them (but not stained)
-const FAMILY: Record<string, string> = { brick2: 'brick', brick3: 'brick', brick_dark: 'brick_face', brick_light: 'brick_face', deck_b: 'deck_a', deck_c: 'deck_a' };
-const wearing = (n: string, coats?: Coats): Finish => { const f = FINISHES[n] ?? PLAIN, c = coats && (coats[n] ?? coats[FAMILY[n]] ?? (n === 'mortar' ? [coats.brick, coats.brick_face].find((q) => q && q.k !== 'tint') : undefined)); if (!c) return f; if (f.k === 'glass') return { ...f, c: c.c, r: 0.02 + 0.55 * (1 - c.g), m: 0.08 + 0.8 * c.w }; return { t: f.t ?? 'satin', c: c.c, r: 1 - c.g, m: f.m, w: c.w, over: { k: c.k, c: f.over ? f.over.c : f.c, r: f.over ? f.over.r : f.r, m: f.m ?? 0 } }; };
 /** What of a model can be finished: the name of its finish, what it is made of, and how much of the model it is. */
 export interface Skin { id: string; stuff: Stuff; share: number }
 export const mapOf = (finish: string) => FINISHES[finish]?.t ?? 'satin';
@@ -36,20 +31,19 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
 
   // ---------- models ----------
   let under = 0; const slips = new Map<string, number>();            // how many are on their way; how often one has failed to come
+  // (unpacked beside the page, one or two at a time, where there is a helper to do it)
+  let porters: Worker[] | null = null, load4 = 0; const loads = new Map<number, (r: { raw: ArrayBuffer; model: Model } | null) => void>();
+  function byHelper(url: string): Promise<{ raw: ArrayBuffer; model: Model } | null> {
+    if (!porters) { porters = []; if (typeof Worker !== 'undefined' && typeof window !== 'undefined') try { for (let i = 0; i < ((navigator.hardwareConcurrency || 4) >= 8 ? 2 : 1); i++) { const w = new Worker(new URL('./model.worker.ts', import.meta.url), { type: 'module' }); w.onerror = () => { porters!.splice(0).forEach((x) => x.terminate()); loads.forEach((f) => f(null)); loads.clear(); }; w.onmessage = (e: MessageEvent) => { const m = e.data as { id: number; error?: string; raw: ArrayBuffer; model: Model }, f = loads.get(m.id); loads.delete(m.id); f?.(m.error ? null : m); }; porters.push(w); } } catch { porters = []; } }
+    if (!porters.length) return Promise.resolve(null); return new Promise((ok) => { const id = ++load4; loads.set(id, ok); porters![id % porters!.length].postMessage({ id, url: new URL(url, location.href).href }); });
+  }
   async function fetchModel(name: string, q: Quality) {
     const id = `${name}|${q}`; if (asked.has(id)) return; asked.add(id); under++;
     try {
-      const [raw] = await Promise.all([fetch(`/models/lab/${q}/${name}.bin`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }), MeshoptDecoder.ready]);
-      raws.set(id, raw); models.set(id, unpack(raw)); geos.forEach((g, k) => { if (k.startsWith(`${name}|`) && g.q !== q) geos.delete(k); }); env.ready(name);
+      const url = `/models/lab/${q}/${name}.bin`, got = (await byHelper(url)) ?? await (async () => { const [raw] = await Promise.all([fetch(url).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }), unpacker]); return { raw, model: unpack(raw) }; })();
+      raws.set(id, got.raw); models.set(id, got.model); geos.forEach((g, k) => { if (k.startsWith(`${name}|`) && g.q !== q) geos.delete(k); }); env.ready(name);
     } catch (e) { const n = (slips.get(id) ?? 0) + 1; slips.set(id, n); if (n < 4) setTimeout(() => { if (!models.has(id)) { asked.delete(id); void fetchModel(name, q); } }, 900 * n * n); else console.warn('3D Lab: no model', name, q, e); }      // (the connection dropped it: once more, a little later)
     finally { under--; }
-  }
-  type Head = { dims: Vec3; reach: Vec3; uv: number; nv: number; nt: number; ranges: [string, number, number, number][]; vb: number; ib: number };
-  const headOf = (raw: ArrayBuffer) => JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, new DataView(raw).getUint32(0, true)))) as Head;
-  function unpack(raw: ArrayBuffer, coats?: Coats): Model {
-    const n = new DataView(raw).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, n))) as { dims: Vec3; reach: Vec3; uv: number; nv: number; nt: number; ranges: [string, number, number, number][]; vb: number; ib: number };
-    const at = 4 + n, v = new Uint8Array(h.nv * 16), t = new Uint8Array(h.nt * 12); MeshoptDecoder.decodeVertexBuffer(v, h.nv, 16, new Uint8Array(raw, at, h.vb)); MeshoptDecoder.decodeIndexBuffer(t, h.nt * 3, 4, new Uint8Array(raw, at + h.vb + ((4 - (h.vb % 4)) % 4), h.ib));
-    return dress(h, v, new Uint32Array(t.buffer), coats);
   }
   // the model as it came, or the same one in other finishes
   function modelOf(name: string, q: Quality, coats?: Coats, ck = ''): Model | undefined {
@@ -59,36 +53,17 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
     const raw = raws.get(`${name}|max`) ?? raws.get(`${name}|low`); if (!raw) return []; const sum = new Map<string, number>(); let all = 0; for (const [m, , c] of headOf(raw).ranges) { const n = FAMILY[m] ?? m; sum.set(n, (sum.get(n) ?? 0) + c); all += c; } if (sum.has('brick') || sum.has('brick_face')) sum.delete('mortar');
     return Array.from(sum, ([id, c]) => ({ id, stuff: skinOf(id), share: c / all })).filter((s): s is Skin => !!s.stuff).sort((a, b) => b.share - a.share);
   }
-  function dress(h: { dims: Vec3; reach: Vec3; uv: number; nv: number; nt: number; ranges: [string, number, number, number][] }, v: Uint8Array, tri: Uint32Array, coats?: Coats): Model {
-    // every point belongs to one finish: the few that two of them share are doubled
-    const fin = h.ranges.map(([n]) => wearing(n, coats)), keys = h.ranges.map(([n], i) => keyOf(n, fin[i])), names = Array.from(new Set(keys)).sort((a, b) => Number(/glass/.test(a)) - Number(/glass/.test(b)) || (a < b ? -1 : 1)), order = h.ranges.map((_, i) => i).sort((a, b) => names.indexOf(keys[a]) - names.indexOf(keys[b]) || h.ranges[a][3] - h.ranges[b][3]);
-    const look = new Map<string, number>(), lookOf = h.ranges.map(([n]) => { let i = look.get(n); if (i === undefined) look.set(n, (i = look.size)); return i; }), owner = new Int32Array(h.nv).fill(-1), twin = new Map<number, number>(), from: number[] = [], idx = new Uint32Array(tri.length), runs: Run[] = []; let at = 0, nv = h.nv;
-    for (const r of order) {
-      const [, a, c, piece] = h.ranges[r], l = lookOf[r]; runs.push({ start: at, count: 3 * c, m: names.indexOf(keys[r]), piece, fin: FAMILY[h.ranges[r][0]] ?? (h.ranges[r][0] === 'mortar' && h.ranges.some(([n]) => n === 'brick') ? 'brick' : h.ranges[r][0]) });
-      for (let i = 3 * a; i < 3 * (a + c); i++) { let p = tri[i]; if (owner[p] < 0) owner[p] = l; else if (owner[p] !== l) { const k = p * 64 + l; let q = twin.get(k); if (q === undefined) { twin.set(k, (q = nv++)); from.push(p); } p = q; } idx[at++] = p; }
-    }
-    const dv = new DataView(v.buffer, v.byteOffset), pos = new Int16Array(3 * nv), nor = new Int16Array(4 * nv), uv = new Float32Array(2 * nv), tint = new Uint8Array(4 * nv), surf = new Uint8Array(4 * nv);
-    for (let i = 0; i < nv; i++) {
-      const s = 16 * (i < h.nv ? i : from[i - h.nv]); for (let k = 0; k < 3; k++) pos[3 * i + k] = dv.getInt16(s + 2 * k, true); tint[4 * i + 3] = v[s + 6]; surf[4 * i + 2] = v[s + 7];
-      let x = dv.getInt16(s + 8, true) / 32767, y = dv.getInt16(s + 10, true) / 32767; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) { const ox = x; x = (1 - Math.abs(y)) * (x >= 0 ? 1 : -1); y = (1 - Math.abs(ox)) * (y >= 0 ? 1 : -1); } const l = 32767 / Math.hypot(x, y, z); nor[4 * i] = x * l; nor[4 * i + 1] = y * l; nor[4 * i + 2] = z * l;
-      uv[2 * i] = dv.getInt16(s + 12, true) / 32767 * h.uv; uv[2 * i + 1] = dv.getInt16(s + 14, true) / 32767 * h.uv;
-    }
-    const done = new Uint8Array(nv); order.forEach((r, o) => {
-      const f = fin[r], run = runs[o], T = f.t ? TEXTURES[f.t] ?? { w: 1, h: 1 } : { w: 1, h: 1 }, whole = f.k === 'leaf' && f.t, col = [0, 1, 2].map((k) => Math.round(255 * Math.sqrt(linear(toSrgb(f.c, k))))), w = f.k === 'coat' || f.k === 'paint' ? f.cc ?? 1 : f.w ?? 0; let lo = [9e9, 9e9], hi = [-9e9, -9e9];
-      if (f.k === 'picture') for (let i = run.start; i < run.start + run.count; i++) { const p = idx[i]; for (let k = 0; k < 2; k++) { lo[k] = Math.min(lo[k], uv[2 * p + k]); hi[k] = Math.max(hi[k], uv[2 * p + k]); } } else { lo = [0, 0]; hi = whole ? [1, 1] : [T.w, T.h]; }
-      for (let i = run.start; i < run.start + run.count; i++) { const p = idx[i]; if (done[p]) continue; done[p] = 1; uv[2 * p] = (uv[2 * p] - lo[0]) / (hi[0] - lo[0]); uv[2 * p + 1] = (uv[2 * p + 1] - lo[1]) / (hi[1] - lo[1]); tint[4 * p] = col[0]; tint[4 * p + 1] = col[1]; tint[4 * p + 2] = col[2]; surf[4 * p] = Math.min(255, f.r * 127.5); surf[4 * p + 1] = 255 * (f.m ?? 0); surf[4 * p + 3] = 255 * w; }
-    });
-    return { dims: h.dims, reach: h.reach, nv, pos, nor, uv, tint, surf, idx, mats: names, runs, tris: h.nt };
-  }
   // the best version there is at the moment, at this size; asks for a better one if there should be one
   function geometry(name: string, dims: Vec3, want: Quality = quality, coats?: Coats, ck = ''): KitGeo | null {
     if (!PIECES[name] && !LOOKS[name]) return null; void fetchModel(name, 'low'); if (want === 'max') void fetchModel(name, 'max');
     const q: Quality | null = want === 'max' && models.has(`${name}|max`) ? 'max' : models.has(`${name}|low`) ? 'low' : models.has(`${name}|max`) ? 'max' : null; if (!q) return null;
-    const key = `${name}|${q}|${dims.map((d) => d.toFixed(4)).join('|')}|${ck}`; let g = geos.get(key); if (g) return g; const m = modelOf(name, q, coats, ck)!, spec = PIECES[name] ?? (LOOKS[name] as KitSpec), pos = new Float32Array(3 * m.nv); let nor: THREE_NS.BufferAttribute = new THREE.BufferAttribute(m.nor, 4, true);
-    const same = dims.every((d, k) => Math.abs(d - m.dims[k]) < 1e-4); if (same) for (let i = 0; i < m.nv; i++) for (let k = 0; k < 3; k++) pos[3 * i + k] = m.pos[3 * i + k] / 32767 * m.reach[k] / 2;
+    const key = `${name}|${q}|${dims.map((d) => d.toFixed(4)).join('|')}|${ck}`; let g = geos.get(key); if (g) return g; const m = modelOf(name, q, coats, ck)!, spec = PIECES[name] ?? (LOOKS[name] as KitSpec), same = dims.every((d, k) => Math.abs(d - m.dims[k]) < 1e-4), pos = same ? (m.flat ??= places(m)) : new Float32Array(3 * m.nv); let nor: THREE_NS.BufferAttribute = new THREE.BufferAttribute(m.nor, 4, true); if (same) { /* as it was made */ }
     else {
       const to = [0, 1, 2].map((k) => stretch(spec, k, dims[k])), tab = to.map((f, k) => Float32Array.from({ length: 1025 }, (_, i) => f((i / 512 - 1) * m.reach[k] / 2))), n = new Int16Array(4 * m.nv);
-      for (let i = 0; i < m.nv; i++) { const s = [0, 0, 0]; for (let k = 0; k < 3; k++) { const x = (m.pos[3 * i + k] / 32767 + 1) * 512, j = Math.min(1023, Math.max(0, Math.floor(x))), a = tab[k][j], b = tab[k][j + 1]; pos[3 * i + k] = a + (b - a) * (x - j); s[k] = m.nor[4 * i + k] / Math.max(1e-3, (b - a) * 1024 / m.reach[k]); } const l = 32767 / (Math.hypot(s[0], s[1], s[2]) || 1); for (let k = 0; k < 3; k++) n[4 * i + k] = s[k] * l; } nor = new THREE.BufferAttribute(n, 4, true);
+      const r = m.reach; for (let i = 0; i < m.nv; i++) {
+        let s0 = 0, s1 = 0, s2 = 0; for (let k = 0; k < 3; k++) { const x = (m.pos[3 * i + k] / 32767 + 1) * 512, j = Math.min(1023, Math.max(0, Math.floor(x))), t = tab[k], a = t[j], b = t[j + 1]; pos[3 * i + k] = a + (b - a) * (x - j); const v = m.nor[4 * i + k] / Math.max(1e-3, (b - a) * 1024 / r[k]); if (k === 0) s0 = v; else if (k === 1) s1 = v; else s2 = v; }
+        const l = 32767 / (hyp3(s0, s1, s2) || 1); n[4 * i] = s0 * l; n[4 * i + 1] = s1 * l; n[4 * i + 2] = s2 * l;
+      } nor = new THREE.BufferAttribute(n, 4, true);
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', nor); geo.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2)); geo.setAttribute('aTint', new THREE.BufferAttribute(m.tint, 4, true)); geo.setAttribute('aSurf', new THREE.BufferAttribute(m.surf, 4, true)); geo.setIndex(new THREE.BufferAttribute(m.nv < 65536 ? new Uint16Array(m.idx) : m.idx, 1));
     if (spec.car) { const on = new Uint8Array(m.nv); spec.car.wheels.forEach((w, i) => { for (const r of m.runs) if (r.piece === w[5]) for (let k = r.start; k < r.start + r.count; k++) on[m.idx[k]] = i + 1; }); geo.setAttribute('aWheel', new THREE.BufferAttribute(on, 1)); }
@@ -277,7 +252,7 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
       mats.forEach((m, k) => { if (k.split('|').slice(-2)[0] === other) { m.dispose(); mats.delete(k); } }); sets.forEach((_, k) => { if (k.startsWith(other)) sets.delete(k); });
       maps.forEach((t, k) => { const n = k.slice(k.lastIndexOf('/') + 1).replace(/_(color|normal|orm)\.webp$/, ''); if (TEXTURES[n]?.max && k.includes('/max/') === (other === 'max')) { env.pics.drop(t); maps.delete(k); } });
     },
-    dispose() { hand?.terminate(); hand = null; orders.length = 0; geos.forEach((g) => g.geo.dispose()); mats.forEach((m) => m.dispose()); maps.forEach((t) => env.pics.drop(t)); rigs.forEach((r) => { r.u.uDent.value?.dispose(); r.mats.forEach((m) => m.dispose()); r.depth.dispose(); }); rigs.clear(); },
+    dispose() { hand?.terminate(); hand = null; orders.length = 0; porters?.forEach((w) => w.terminate()); geos.forEach((g) => g.geo.dispose()); mats.forEach((m) => m.dispose()); maps.forEach((t) => env.pics.drop(t)); rigs.forEach((r) => { r.u.uDent.value?.dispose(); r.mats.forEach((m) => m.dispose()); r.depth.dispose(); }); rigs.clear(); },
   };
 }
 export type KitView = ReturnType<typeof createKitView>;
