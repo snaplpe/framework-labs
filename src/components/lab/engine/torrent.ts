@@ -7,22 +7,16 @@ import { hyp2 } from './math.ts';
 
 type Vec3 = [number, number, number];
 export interface Murk { col: number; thick: number }                      // what the camera sees when it is under water: the colour of it, and how fast it swallows things, per metre
-export interface Torrent { murk: Murk | null; surface(x: number, z: number, round: number): number; update(flow: Water | null, dt: number, mud: boolean, ground: number[], sky?: () => THREE_NS.Texture | null, ease?: number): void; room: number; dispose(): void }
+export interface Torrent { murk: Murk | null; surface(x: number, z: number, round: number): number; update(flow: Water | null, dt: number, mud: boolean, ground: number[], sky?: () => THREE_NS.Texture | null, ease?: number): void; room: number; ahead(): THREE_NS.Mesh; dispose(): void }
 export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene; camera: THREE_NS.Camera; renderer: THREE_NS.WebGLRenderer; base: string; most: number }): Torrent {
   const { scene } = o, loader = new THREE.TextureLoader(), wrap = (t: THREE_NS.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
   let skin: THREE_NS.Texture | null = null, drop: THREE_NS.Texture | null = null, mesh: THREE_NS.Mesh | null = null, mat: THREE_NS.MeshStandardMaterial | null = null, now: Water | null = null, A: THREE_NS.DataTexture | null = null, B: THREE_NS.DataTexture | null = null, clock = 0;
   const U = { tA: { value: null as THREE_NS.Texture | null }, tB: { value: null as THREE_NS.Texture | null }, tSkin: { value: null as THREE_NS.Texture | null }, grid: { value: new THREE.Vector4() }, mid: { value: new THREE.Vector2() }, along: { value: new THREE.Vector2(1, 0) }, floorY: { value: 0 }, time: { value: 0 }, mud: { value: 0 }, silt: { value: 0 }, open: { value: 0 } };
   const half = (() => { const t = THREE.DataUtils; return (x: number) => t.toHalfFloat(Math.max(-6e4, Math.min(6e4, x))); })();
   // ---- the surface
-  function build(f: Water) {
-    skin ??= wrap(loader.load(`${o.base}/water_skin.webp`)); const nx = f.nx, ny = f.ny, data = () => { const t = new THREE.DataTexture(new Uint16Array(nx * ny * 4), nx, ny, THREE.RGBAFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; };
-    A = data(); B = data(); U.tA.value = A; U.tB.value = B; U.tSkin.value = skin; U.grid.value.set(f.s0, f.t0, 1 / (nx * f.dx), 1 / (ny * f.dx)); U.mid.value.set(f.centre[0], f.centre[2]); U.along.value.set(f.dir[0], f.dir[2]);
-    // points a quarter of a metre apart where the water is worked out, and a skirt out to the horizon
-    const sx = nx * 2, sy = ny * 2, xs: number[] = [], ys: number[] = [], W = nx * f.dx, H = ny * f.dx, far = [420, 160, 70, 30, 14, 6, 2.5, 1]; for (const d of far) { xs.push(-d); ys.push(-d); } for (let i = 0; i <= sx; i++) xs.push(W * i / sx); for (let j = 0; j <= sy; j++) ys.push(H * j / sy); for (const d of [...far].reverse()) { xs.push(W + d); ys.push(H + d); }
-    const pos = new Float32Array(xs.length * ys.length * 3), idx = new Uint32Array((xs.length - 1) * (ys.length - 1) * 6); let k = 0, q = 0; for (const y of ys) for (const x of xs) { pos[k++] = x + f.s0; pos[k++] = 0; pos[k++] = y + f.t0; }
-    for (let j = 0; j + 1 < ys.length; j++) for (let i = 0; i + 1 < xs.length; i++) { const a = j * xs.length + i, b = a + 1, c = a + xs.length, d = c + 1; idx.set([a, c, b, b, c, d], q); q += 6; }
-    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
-    const lay = new Float32Array(pos.length / 3); let open = 0; for (let i = 0; i < lay.length; i++) { const s = pos[3 * i], t = pos[3 * i + 2]; lay[i] = f.still(f.centre[0] + f.dir[0] * s + f.side[0] * t, f.centre[2] + f.dir[2] * s + f.side[2] * t); if (lay[i]) open = 1; } geo.setAttribute('lay', new THREE.BufferAttribute(lay, 1)); U.open.value = open;      // where the land falls away the water lies lower
+  // (what it is drawn with is made once and kept: it takes the graphics card half a second)
+  function make(): THREE_NS.MeshStandardMaterial {
+    if (mat) return mat;
     mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.1, metalness: 0, transparent: true, side: THREE.DoubleSide, envMapIntensity: 1.15 });
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U);
@@ -53,9 +47,20 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(0.09, 0.62, mud), 0.85, gFoam);')
         .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gFlowN, 0.0)).xyz) * (gl_FrontFacing ? 1.0 : -1.0);');
     };
-    mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.renderOrder = 2; scene.add(mesh);
+    return mat;
   }
-  const clean = () => { if (!mesh) return; scene.remove(mesh); mesh.geometry.dispose(); mat!.dispose(); A!.dispose(); B!.dispose(); mesh = null; };
+  function build(f: Water) {
+    skin ??= wrap(loader.load(`${o.base}/water_skin.webp`)); const nx = f.nx, ny = f.ny, data = () => { const t = new THREE.DataTexture(new Uint16Array(nx * ny * 4), nx, ny, THREE.RGBAFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; };
+    A = data(); B = data(); U.tA.value = A; U.tB.value = B; U.tSkin.value = skin; U.grid.value.set(f.s0, f.t0, 1 / (nx * f.dx), 1 / (ny * f.dx)); U.mid.value.set(f.centre[0], f.centre[2]); U.along.value.set(f.dir[0], f.dir[2]);
+    // points a quarter of a metre apart where the water is worked out, and a skirt out to the horizon
+    const sx = nx * 2, sy = ny * 2, xs: number[] = [], ys: number[] = [], W = nx * f.dx, H = ny * f.dx, far = [420, 160, 70, 30, 14, 6, 2.5, 1]; for (const d of far) { xs.push(-d); ys.push(-d); } for (let i = 0; i <= sx; i++) xs.push(W * i / sx); for (let j = 0; j <= sy; j++) ys.push(H * j / sy); for (const d of [...far].reverse()) { xs.push(W + d); ys.push(H + d); }
+    const pos = new Float32Array(xs.length * ys.length * 3), idx = new Uint32Array((xs.length - 1) * (ys.length - 1) * 6); let k = 0, q = 0; for (const y of ys) for (const x of xs) { pos[k++] = x + f.s0; pos[k++] = 0; pos[k++] = y + f.t0; }
+    for (let j = 0; j + 1 < ys.length; j++) for (let i = 0; i + 1 < xs.length; i++) { const a = j * xs.length + i, b = a + 1, c = a + xs.length, d = c + 1; idx.set([a, c, b, b, c, d], q); q += 6; }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    const lay = new Float32Array(pos.length / 3); let open = 0; for (let i = 0; i < lay.length; i++) { const s = pos[3 * i], t = pos[3 * i + 2]; lay[i] = f.still(f.centre[0] + f.dir[0] * s + f.side[0] * t, f.centre[2] + f.dir[2] * s + f.side[2] * t); if (lay[i]) open = 1; } geo.setAttribute('lay', new THREE.BufferAttribute(lay, 1)); U.open.value = open;      // where the land falls away the water lies lower
+    mesh = new THREE.Mesh(geo, make()); mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.renderOrder = 2; scene.add(mesh);
+  }
+  const clean = () => { if (!mesh) return; scene.remove(mesh); mesh.geometry.dispose(); mat!.envMap = null; A!.dispose(); B!.dispose(); mesh = null; };
   let seen: Float32Array | null = null;      // the surface as it is drawn: on its way to where the last step has brought it, when that is drawn in several pictures
   function load(f: Water, ease: number) {
     if (!seen || seen.length !== f.eta.length || ease >= 1) (seen ??= new Float32Array(f.eta.length)).length === f.eta.length ? seen.set(f.eta) : (seen = Float32Array.from(f.eta)); else for (let k = 0; k < seen.length; k++) seen[k] += (f.eta[k] - seen[k]) * ease;
@@ -88,6 +93,8 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
   const early = setTimeout(() => { skin ??= wrap(loader.load(`${o.base}/water_skin.webp`)); drop ??= loader.load(`${o.base}/splash.webp`); }, 1500);        // there before anybody asks for a flood
   let murk: Murk | null = null;
   return {
+    /** What a flood is drawn with, to have its shaders made ahead. */
+    ahead() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(9), 3)); g.setAttribute('lay', new THREE.Float32BufferAttribute(new Float32Array(3), 1)); const m = new THREE.Mesh(g, make()); m.receiveShadow = true; return m; },
     get murk() { return murk; },
     // how high the water stands here and within so many metres (minus infinity where there is none)
     surface(x, z, round) { if (!now) return -Infinity; let top = -Infinity; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const w = now.at(x + i * round, z + j * round); if (w.h > 0.05) top = Math.max(top, now.floor + w.eta + w.lie); } return top; },
@@ -99,6 +106,6 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
       const c = o.camera.position, w = flow.at(c.x, c.z); murk = w.h > 0.05 && c.y < flow.floor + w.eta + w.lie ? (mud ? { col: 0x3b2c1c, thick: 5 } : flow.sea ? { col: 0x4d5f57, thick: 0.3 } : { col: 0x6a5636, thick: 0.75 }) : null;
       drop ??= loader.load(`${o.base}/splash.webp`); sprayMat.uniforms.tDrop.value = drop; if (mud) (sprayMat.uniforms.light.value as THREE_NS.Color).setRGB(0.24, 0.18, 0.12); else (sprayMat.uniforms.light.value as THREE_NS.Color).setRGB(0.8, 0.8, 0.79); if (dt > 0) spatter(flow, dt, mud); fly(dt);
     },
-    dispose() { clearTimeout(early); clean(); scene.remove(spray); quad.dispose(); sprayMat.dispose(); skin?.dispose(); drop?.dispose(); },
+    dispose() { clearTimeout(early); clean(); mat?.dispose(); scene.remove(spray); quad.dispose(); sprayMat.dispose(); skin?.dispose(); drop?.dispose(); },
   };
 }

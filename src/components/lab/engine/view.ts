@@ -490,6 +490,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     const bars = mk === 'rc' ? barsOf(w.kind, w.dims) : [], steel = mats.length; if (bars.length) mats = [...mats, rusty()]; outfits.set(key, (f = { mats, way, skin, core, bars, steel })); return f;
   }
+  // The shaders of the disasters: the water, the air with its dust and rain, and everything else as it is drawn when there is something in the air.
+  let shadersMade = false;
+  function shadersAhead() {
+    if (shadersMade) return; shadersMade = true; const all = new THREE.Group(), sheet = new THREE.PlaneGeometry(2, 2); all.add(torrent.ahead()); for (const m of [picture.shaders.volumes, picture.shaders.crevices]) if (m) all.add(new THREE.Mesh(sheet, m));
+    void warmer.warm([all], {}); void warmer.warm(null, {}); if (!stage!.on) void warmer.warm(null, { direct: true });
+  }
   // The cars people run into things with most, there before anybody sends one: their models (three megabytes each at Max), their pictures and what they are painted with.
   let garaged: { q: Detail; key: Car | null } | null = null;
   async function carsAhead() {
@@ -1680,7 +1686,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function beatOf(gap: number) { gaps4[gapN++ % gaps4.length] = gap; if (gapN % 30) return; const l = Float32Array.from(gaps4).sort(); beat4 = clamp(l[9], 4, 16.8); }
   // How much of a picture the physics may have, when a step takes it `w` ms. drawing: what everything else takes, measured by the clock and not by when the next picture came: some of that is waiting.
   function shareOf(w: number): number {
-    const card = busyCard() ? Math.max(drawing, gov.gpuMs) : drawing; let best = 0; for (let k = 1; k * beat4 < 27; k++) { const T = Math.max(k * beat4, card), left = T - drawing - 1.2; if (left < 3) continue; best = left; if (left / Math.max(w, 0.1) * 16.7 / T >= 0.5) return clamp(left, 3, 24); }
+    const card = busyCard() ? Math.max(drawing, gov.gpuMs) : drawing; let best = 0; for (let k = 1; k * beat4 < 27; k++) { const T = Math.max(k * beat4, card), left = T - drawing - 2.6; if (left < 3) continue; best = left; if (left / Math.max(w, 0.1) * 16.7 / T >= 0.5) return clamp(left, 3, 24); }
     return clamp(Math.max(best, 26 - others, 0.8 * others), 7, 30);
   }
   const under: Vec3 = [0, 0, 0]; let others = 12, gapAvg = 16;          // what a picture takes without the physics, ms
@@ -1776,7 +1782,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), look: lookAt, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
-    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { ahead4(); void carsAhead(); if (!stage!.on && !warmer.busy) void warmer.warm(null, { direct: true }); },
+    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { ahead4(); void carsAhead(); shadersAhead(); },
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
