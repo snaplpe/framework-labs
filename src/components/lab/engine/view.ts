@@ -37,6 +37,7 @@ import { Pool, type Slot } from './batch';
 import { KINDS, MATERIALS, MEMBERS, SOLIDS, fixingFor, isSolidKind, scaleSection, type MemberKind, type PartKind, type SolidKind } from './parts';
 import { TEXTURES } from './textures';
 import { createTwins } from './twins';
+import { createCrowd, type Seat } from './crowd';
 import { createWarmer } from './warm';
 import { PREBUILT, type Placed, type PrebuiltKind } from './prebuilt';
 import { findSpot, planOf, setDown } from './plot';
@@ -535,6 +536,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     sg?: unknown[]; calm?: boolean;                                  // what it was last made to look like from, and whether nothing is on its way to change that (see syncViews)
     o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
     twin?: boolean; off?: boolean;                                   // drawn together with others that look the same (twins.ts); not there yet, while a building goes up
+    seat?: Seat | null; sat?: boolean; reach: number; cast?: boolean; paired?: boolean;      // drawn with everything else that wears the same (crowd.ts), all of it or all but its panes; how far out it goes; whether it throws a shadow; whether it is about to be drawn with its twins
     now?: Float64Array; was?: Float64Array; to?: Float64Array | null;      // where it is drawn; and in slow motion, between where and where (place and turn, see `poses`)
     at?: Float64Array; bent?: Float32Array; shown?: ViewMode;        // where it was, how it was bent and in which colours when it was last drawn
     geo?: THREE.BufferGeometry; vk?: Uint8Array; vf?: Float32Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
@@ -776,7 +778,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let shaken = 2;                                            // for how many more frames the shadows are drawn afresh
   function lose(v: PartView, id: number) {
     shaken = 2;
-    if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); if (v.rig) kits.quit(v.rig); views.delete(id);
+    crowd.leave(v); if (v.slots) v.slots.forEach((s) => s.pool.remove(s)); else scene.remove(v.mesh); v.geo?.dispose(); if (!isMember(v.o) && !(isChunk(v.o) && !v.home)) v.stress.dispose(); if (v.home) { kits.drop(v.mesh.geometry, !!v.own); if (v.caster) kits.drop(v.caster.geometry, !!v.caster.userData.own); } v.burnt?.forEach((m) => m.dispose()); if (v.rig) kits.quit(v.rig); views.delete(id);
   }
   // a model has come in, or a better version of it: what was drawn without it is drawn again
   function arrived(name: string) { if (name.startsWith('crane_')) views.forEach((v, id) => { if (v.o.kind === 'raft') lose(v, id); }); views.forEach((v, id) => { if (v.home && isChunk(v.o) && v.o.from.kind === name) lose(v, id); }); }
@@ -807,16 +809,17 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function repaint(o: Part, coats?: Coats) { const was = isChunk(o) ? o.from : o; for (const k of Object.keys(was.coats ?? {})) if (!coats?.[k]) paintPart(o, k, null); for (const k of Object.keys(coats ?? {})) paintPart(o, k, coats![k]); }
   const aimOf = (a: typeof over): Aim | null => (a ? { part: a.o.label, surface: a.s.label, stuff: a.s.stuff, map: mapFor(a.o.kind, a.s.id), coat: wearsNow(a.o)?.[a.s.id] ?? null } : null);
   let selected: Part | null = null, hovered: Part | null = null;
-  function makeView(o: Part): PartView {
+  function makeView(o: Part): PartView { const v = makeView1(o); v.reach = hyp3(o.half[0], o.half[1], o.half[2]) + hyp3(o.off[0], o.off[1], o.off[2]) + 0.4; return v; }
+  function makeView1(o: Part): PartView {
     let v: PartView;
     if (isMember(o)) {
       const m = buildMember(o);
-      v = { o, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind, o.coats, o.ck).mats) };
+      v = { o, reach: 0, ...m, stress: stressMat, mesh: new THREE.Mesh(m.geo, lookOf(o.kind, o.coats, o.ck).mats) };
       v.mesh.frustumCulled = false;
     } else if (isChunk(o) && o.from.kit) {
-      const g = kits.pieces(o), low = g && kits.quality === 'max' ? kits.pieces(o, 'low') : null; v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(g?.geo ?? new THREE.BoxGeometry(...o.dims).translate(...o.home), g ? (o.car || o.dent ? kits.livery(o.car ?? o.dent!, g.mats) : kits.materials(g.mats)) : [plainKit(false)]), home: o.home, own: g?.own ?? true }; v.mats = v.mesh.material as THREE.Material[]; if (low) casts(v, low.geo, low.own, low.mats); else if (g) sunThrough(v.mesh, g.mats);
-    } else if (isChunk(o)) { const v2: PartView = { o, stress: stressMat, mesh: NOTHING, slots: buildChunk(o, false) }; if (!isHollow(o.from)) rough.push(v2); return v2; }
-    else { const l = solidLook(o.kind, o.dims, false, false, o.coats, o.ck); v = { o, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
+      const g = kits.pieces(o), low = g && kits.quality === 'max' ? kits.pieces(o, 'low') : null; v = { o, reach: 0, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(g?.geo ?? new THREE.BoxGeometry(...o.dims).translate(...o.home), g ? (o.car || o.dent ? kits.livery(o.car ?? o.dent!, g.mats) : kits.materials(g.mats)) : [plainKit(false)]), home: o.home, own: g?.own ?? true }; v.mats = v.mesh.material as THREE.Material[]; if (low) casts(v, low.geo, low.own, low.mats); else if (g) sunThrough(v.mesh, g.mats);
+    } else if (isChunk(o)) { const v2: PartView = { o, reach: 0, stress: stressMat, mesh: NOTHING, slots: buildChunk(o, false) }; if (!isHollow(o.from)) rough.push(v2); return v2; }
+    else { const l = solidLook(o.kind, o.dims, false, false, o.coats, o.ck); v = { o, reach: 0, stress: new THREE.MeshStandardMaterial({ roughness: 0.62 }), mesh: new THREE.Mesh(l.geo, l.mats) }; }
     v.mesh.castShadow = !v.caster; v.mesh.receiveShadow = true; const rig = isMember(o) ? null : o.car ?? o.dent; if (rig) { kits.hire(rig); v.rig = rig; v.mesh.customDepthMaterial = kits.depth(rig); v.mesh.frustumCulled = false; if (v.caster) { v.caster.customDepthMaterial = kits.depth(rig); v.caster.frustumCulled = false; } }
     scene.add(v.mesh);
     return v;
@@ -833,16 +836,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function lay(o: Part, v: PartView) {
     const n = v.now!; if (v.slots && !v.home) { MX.compose(PS.set(n[0], n[1], n[2]), QT.set(n[3], n[4], n[5], n[6]), ONE); for (const s of v.slots) s.pool.mesh.setMatrixAt(s.at, MX); return; }
     v.mesh.position.set(n[0], n[1], n[2]); v.mesh.quaternion.set(n[3], n[4], n[5], n[6]).normalize(); if (v.home) v.mesh.position.sub(PS.set(v.home[0], v.home[1], v.home[2]).applyQuaternion(v.mesh.quaternion));
-    const t = rising?.from.get(o.id), k = t === undefined ? 1 : clamp((rising!.t - t) / DOWN, 0, 1); v.off = k <= 0; v.mesh.visible = !v.off && !v.twin; if (k < 1) v.mesh.position.y += LIFT * Math.pow(1 - k, 3);
+    const t = rising?.from.get(o.id), k = t === undefined ? 1 : clamp((rising!.t - t) / DOWN, 0, 1); v.off = k <= 0; v.mesh.visible = !v.off && !v.twin && !v.sat; if (k < 1) v.mesh.position.y += LIFT * Math.pow(1 - k, 3);
   }
   function glideViews(by: number) {
     blend = Math.min(1, blend + by); views.forEach((v) => {
       const a = v.was, b = v.to, n = v.now; if (!a || !b || !n) return; let l = 0; for (let i = 0; i < 7; i++) n[i] = a[i] + (b[i] - a[i]) * blend; for (let i = 3; i < 7; i++) l += n[i] * n[i]; l = 1 / Math.sqrt(l || 1); for (let i = 3; i < 7; i++) n[i] *= l; lay(v.o, v);
     });
   }
-  const warmer = createWarmer(THREE, renderer, scene, camera, () => lamps.lights), twins = createTwins(THREE, scene, (list) => warmer.warm(list, {})), alike: PartView[] = [];
+  const warmer = createWarmer(THREE, renderer, scene, camera, () => lamps.lights), twins = createTwins(THREE, scene, (list) => warmer.warm(list, {})), alike: PartView[] = [], crowded: PartView[] = [], crowd = createCrowd(THREE, scene, (list) => warmer.warm(list, {}), camera);
   function syncViews() {
-    const seen = new Set<number>(); alike.length = 0; if (slow) blend = 0;
+    const seen = new Set<number>(); alike.length = crowded.length = 0; if (slow) blend = 0;
     for (const o of sim.objects) {
       let v = views.get(o.id);
       if (!v) views.set(o.id, (v = makeView(o)));
@@ -873,13 +876,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       }
       sg[0] = o.ghost; sg[1] = ob.broken; sg[2] = o.coats; sg[3] = o.ck; sg[4] = viewMode; sg[5] = d ? d[0] : 0; sg[6] = d ? d[1] : 0; sg[7] = d ? d[2] : 0; sg[8] = o.kind; v.calm = kits.coming === 0 && !o.fire;
       }
-      const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass); if ((v.caster ?? v.mesh).castShadow !== cast) shaken = 2; if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast;
-      if (!isMember(o) && !isChunk(o)) { if (viewMode === 'material' && !v.rig && !o.ghost && !v.burnt && Array.isArray(v.mesh.material)) alike.push(v); else if (v.twin) { v.twin = false; v.mesh.visible = !v.off; } }
+      const cast = !o.ghost && !(isMember(o) && KINDS[o.kind].skin.glass), plain = viewMode === 'material' && !o.ghost && !o.fire && !v.rig && !v.burnt; if (v.cast !== cast) { v.cast = cast; shaken = 2; } if (v.seat && !(plain && cast)) crowd.leave(v); if (!v.seat) { if (v.caster) v.caster.castShadow = cast; else v.mesh.castShadow = cast; } if (plain && cast && (isMember(o) || isChunk(o))) crowded.push(v);
+      if (!isMember(o) && !isChunk(o)) { if (viewMode === 'material' && !v.rig && !o.ghost && !v.burnt && Array.isArray(v.mesh.material)) (v.seat ? crowded : alike).push(v); else if (v.twin) { v.twin = false; v.mesh.visible = !v.off; } }
       if (isMember(o)) updateMember(o, v);
       else if (viewMode === 'util') ramp(o.maxUtil, v.stress.color);
       else if (viewMode === 'tension') diverge(-o.maxUtil, v.stress.color);      // a block is only ever squeezed
     }
-    twins.sort(alike); for (const v of alike) v.mesh.visible = !v.off && !v.twin;
+    twins.sort(alike); for (const v of alike) if (!v.twin && !v.paired) crowded.push(v); crowd.sort(crowded, sim.hazard ? 2 : 5); for (const v of alike) v.mesh.visible = !v.off && !v.twin && !v.sat; for (const v of crowded) v.mesh.visible = !v.off && !v.twin && !v.sat;
     kits.tick(sim.time); refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.skin : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
     views.forEach((v, id) => {
       if (seen.has(id)) return;
@@ -1361,7 +1364,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function setDetail(d: Detail) {
     if (d === quality) return; quality = d; settle();
     // everything is drawn afresh from the other models, and the maps are changed under the materials that use them
-    views.forEach((v, id) => { if (!v.slots) lose(v, id); }); hardware.drop(); kits.shed(); looks.clear(); outfits.clear();
+    views.forEach((v, id) => { if (!v.slots) lose(v, id); }); crowd.drop(); hardware.drop(); kits.shed(); looks.clear(); outfits.clear();
     texCache.forEach((e) => { if (TEXTURES[e.name]?.max) loader.load(mapUrl(e.name, e.map), (n) => { if (!alive || quality !== d) return; e.t.dispose(); e.t.image = n.image; e.t.needsUpdate = true; }); });
   }
   // Max on a machine that cannot keep up with it goes over to Low by itself, once, unless the visitor has said which one it is to be. What counts is the time the drawing takes: the physics is the same in both.
@@ -1700,7 +1703,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     { const s = sun.position, c = sun.shadow.camera, now = s.x + 3 * s.y + 7 * s.z + 11 * c.left + 13 * c.top + sun.target.position.x; if (now !== sunWas || sim.hazard || debris.busy || debris.count !== bitsWere) shaken = 2; sunWas = now; bitsWere = debris.count; renderer.shadowMap.autoUpdate = false; if ((shaken > 0 && !((slow || gapAvg > 19) && tick & 1)) || tick % 24 === 0) { shaken--; renderer.shadowMap.needsUpdate = true; } }
     mk('shadow/misc');
     govern(performance.now()); picture.set({ scale: posing ? 1 : STEPS[gov.at] }); gpuBegin();
-    debris.flush(); warmer.step(slow ? 2 : 6); twins.move(); const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work(); gpuEnd();
+    debris.flush(); warmer.step(slow ? 2 : 6); twins.move(); crowd.move(); const vista = stage!.vista; if (effects.plain() && !torrent.murk) { if (vista) { effects.hide(true); picture.render(scene, camera, null, null, vista); effects.hide(false); const d = picture.depth(); if (d) effects.over(d); } else { renderer.setRenderTarget(null); renderer.render(scene, camera); } } else picture.render(scene, camera, effects.air(), torrent.murk, vista); swatches.work(); gpuEnd();
     mk('render'); for (const k in cur) { prof[k] = (prof[k] ?? 0) + (cur[k] - (prof[k] ?? 0)) * 0.1; cur[k] = 0; }
     renderer.toneMappingExposure = open;
   }
@@ -1722,7 +1725,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, loading: () => kits.coming > 0 || Array.from(texCache.values()).some((e) => !e.ready), light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   return {
@@ -1754,7 +1757,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       probe.remove(); opts.pins.replaceChildren();
       scene.traverse((n) => { if (n instanceof THREE.Mesh) n.geometry.dispose(); });
       THREE.Material.prototype.onBeforeCompile = untreated; light.dispose(); swatches.dispose(); pools.forEach((p) => p.dispose()); kits.dispose(); debris.dispose(); torrent.dispose(); stage!.dispose(); effects.dispose(); picture.dispose(); pmrem.dispose(); renderer.dispose(); sim.free();
-      warmer.dispose(); twins.dispose(); hardware.drop(); lifter.drop(); delete (window as unknown as { __lab?: unknown }).__lab;
+      warmer.dispose(); twins.dispose(); crowd.dispose(); hardware.drop(); lifter.drop(); delete (window as unknown as { __lab?: unknown }).__lab;
     },
   };
 }

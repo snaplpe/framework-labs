@@ -31,7 +31,7 @@ export function createWarmer(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRen
     const seen = lit.map((l) => l.visible); if (on) { lit.forEach((l) => { l.visible = true; }); here.push(...lit); } other.children = here; other.environment = scene.environment; other.environmentIntensity = scene.environmentIntensity; other.environmentRotation.copy(scene.environmentRotation); other.fog = scene.fog; renderer.setRenderTarget(job.look.direct ? null : into);
     try {
       do {
-        const m = job.list[job.at++], up = m.parent; if (!up && !(m as THREE_NS.InstancedMesh).isInstancedMesh) continue;                    // (gone in the meantime)
+        const m = job.list[job.at++], up = m.parent; if (!up && !(m as THREE_NS.InstancedMesh).isInstancedMesh && !(m as unknown as THREE_NS.BatchedMesh).isBatchedMesh) continue;                    // (gone in the meantime)
         for (const q of renderer.compile(m, camera, other as unknown as THREE_NS.Scene) as unknown as Set<THREE_NS.Material>) { const p = (renderer.properties.get(q) as unknown) as { programs?: Map<string, Program>; lightsStateVersion: number }; p.programs?.forEach((x) => job.wait.add(x)); p.lightsStateVersion = -1; }
       } while (job.at < job.list.length && job.wait.size < FEW && performance.now() < until);
     } finally { other.children = []; lit.forEach((l, i) => { l.visible = seen[i]; }); renderer.setRenderTarget(was); }

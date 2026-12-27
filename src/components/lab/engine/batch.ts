@@ -9,6 +9,7 @@ export class Pool {
   mesh: THREE.BatchedMesh; readonly skin: THREE.Material; private count = 512; private verts = 24000; private inds = 72000; private used = 0; private usedI = 0; private live = 0; private dead = 0;
   constructor(private scene: THREE.Scene, public material: THREE.Material, shadow = true) {
     this.skin = alias(material, 'batch'); this.mesh = new THREE.BatchedMesh(this.count, this.verts, this.inds, this.skin); shaded(THREE, this.mesh, 'batch');
+    Object.defineProperty(this.mesh, 'colorTexture', { get() { return (this as { _colorsTexture: unknown })._colorsTexture; } });      // (three.js 0.170 asks for it by this name, does not find it, and looks the shader up anew every time)
     this.mesh.frustumCulled = false; this.mesh.sortObjects = material.transparent; this.mesh.castShadow = shadow; this.mesh.receiveShadow = true; scene.add(this.mesh);
   }
   add(p: Patchwork): Slot {

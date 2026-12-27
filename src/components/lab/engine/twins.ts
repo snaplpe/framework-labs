@@ -4,7 +4,7 @@
 import type * as THREE_NS from 'three';
 import { alias, shaded } from './alias.ts';
 
-export interface Lone { mesh: THREE_NS.Mesh; caster?: THREE_NS.Mesh; twin?: boolean; off?: boolean; key?: string; keyG?: unknown; keyM?: unknown }
+export interface Lone { mesh: THREE_NS.Mesh; caster?: THREE_NS.Mesh; twin?: boolean; paired?: boolean; off?: boolean; key?: string; keyG?: unknown; keyM?: unknown }
 interface Set2 { main: THREE_NS.InstancedMesh; cast: THREE_NS.InstancedMesh | null; ready: boolean; cap: number; at: Lone[]; seen: number }
 export interface Twins {
   sort(list: Lone[]): void;                // who is drawn with whom: once whenever something may have changed (only what may have twins is in the list)
@@ -28,8 +28,8 @@ export function createTwins(THREE: typeof THREE_NS, scene: THREE_NS.Scene, warm:
     sort(list) {
       turn++; const by = new Map<string, Lone[]>(); for (const v of list) { const k = keyOf(v), l = by.get(k); if (l) l.push(v); else by.set(k, [v]); } count = 0;
       by.forEach((l, k) => {
-        if (l.length < LEAST) { for (const v of l) v.twin = false; return; } let s = sets.get(k); if (!s || s.cap < l.length) { const old = s; sets.set(k, (s = make(l[0], l.length))); if (old) { old.seen = turn; sets.set(`${k}|old`, old); } }
-        s.seen = turn; s.at = l; const by2 = s.ready; for (const v of l) v.twin = by2; if (by2) count += l.length;
+        if (l.length < LEAST) { for (const v of l) v.twin = v.paired = false; return; } let s = sets.get(k); if (!s || s.cap < l.length) { const old = s; sets.set(k, (s = make(l[0], l.length))); if (old) { old.seen = turn; sets.set(`${k}|old`, old); } }
+        s.seen = turn; s.at = l; const by2 = s.ready; for (const v of l) { v.twin = by2; v.paired = true; } if (by2) count += l.length;
       });
       sets.forEach((s, k) => { if (s.seen === turn && !k.endsWith('|old')) return; for (const m of [s.main, s.cast]) if (m) m.count = 0; if (turn - s.seen > 600 || k.endsWith('|old')) { away(s); sets.delete(k); } });
     },
