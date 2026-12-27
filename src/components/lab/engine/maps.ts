@@ -3,6 +3,7 @@
 // beside the page (maps.worker.ts), and handed to the card in strips, a few in every picture. Until its own has come a texture is a single dab of about the right colour, or the picture it had before: it is
 // changed for the new one when all of that is on the card, and a material never has to change its shader for it.
 import type * as THREE_NS from 'three';
+import { sizes } from './mips';
 
 export interface Maps {
   /** A new texture with a dab of this colour on it (or nothing), which the picture replaces when it is there. */
@@ -16,8 +17,8 @@ export interface Maps {
   readonly coming: number; readonly healed: number; dispose(): void;
 }
 interface Want { t: THREE_NS.Texture; url: string; ready?: () => void }
-interface Raw { w: number; h: number; d: Uint8ClampedArray }
-interface Come extends Want { raw: Raw | null; img: HTMLImageElement | null; into?: THREE_NS.Texture; row: number }
+interface Raw { w: number; h: number; d: Uint8Array }
+interface Come extends Want { raw: Raw | null; img: HTMLImageElement | null; into?: THREE_NS.Texture; level: number; row: number; at: number }
 
 export function createMaps(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRenderer): Maps {
   const wants: Want[] = [], here: Come[] = [], last = new Map<THREE_NS.Texture, string>(), shown = new Map<THREE_NS.Texture, string>(), dabs = new Map<number, HTMLCanvasElement>(), gl = renderer.getContext() as WebGL2RenderingContext, STRIP = 1 << 21; let busy = 0, off = false, healed = 0;
@@ -35,12 +36,12 @@ export function createMaps(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRende
   } catch { alone(); }
   const MANY = Math.max(4, 2 * hands.length);
   async function read(url: string): Promise<{ raw: Raw | null; img: HTMLImageElement | null }> {
-    if (hands.length) { const id = ++ids, raw = await new Promise<Raw | null>((ok) => { waiting.set(id, ok); hands[id % hands.length].postMessage({ id, url: new URL(url, location.href).href }); }); if (raw && Math.max(raw.w, raw.h) <= renderer.capabilities.maxTextureSize) return { raw, img: null }; }
+    if (hands.length) { const id = ++ids, raw = await new Promise<Raw | null>((ok) => { waiting.set(id, ok); hands[id % hands.length].postMessage({ id, url: new URL(url, location.href).href, light: /_color\./.test(url) }); }); if (raw && Math.max(raw.w, raw.h) <= renderer.capabilities.maxTextureSize) return { raw, img: null }; }
     return { raw: null, img: await plain(url) };      // (no helpers, or it was too much for them: the old way)
   }
   function next() {
     while (!off && busy < MANY && here.length < 8 && wants.length) {
-      const w = wants.shift()!; if (last.get(w.t) !== w.url) continue; busy++; read(w.url).then((r) => { if (off) return; here.push({ ...w, ...r, row: 0 }); if (document.hidden && !timer) timer = setTimeout(unseen, 0); }, () => { console.warn('3D Lab: no picture', w.url); w.ready?.(); }).finally(() => { busy--; next(); });
+      const w = wants.shift()!; if (last.get(w.t) !== w.url) continue; busy++; read(w.url).then((r) => { if (off) return; here.push({ ...w, ...r, level: 0, row: 0, at: 0 }); if (document.hidden && !timer) timer = setTimeout(unseen, 0); }, () => { console.warn('3D Lab: no picture', w.url); w.ready?.(); }).finally(() => { busy--; next(); });
     }
   }
   // (nobody is looking, so no pictures are drawn that they could go along with)
@@ -50,22 +51,24 @@ export function createMaps(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRende
   // Goes on with the first in the row; true when that is through.
   function some(c: Come): boolean {
     const { t, raw } = c; if (last.get(t) !== c.url) { c.into?.dispose(); return true; }      // (another one has been asked for since)
-    if (!raw) { t.dispose(); t.source = new THREE.Source(c.img); t.flipY = true; t.needsUpdate = true; renderer.initTexture(t); done(c); return true; }
+    if (!raw) { t.dispose(); t.source = new THREE.Source(c.img); t.flipY = t.generateMipmaps = true; t.mipmaps = []; t.needsUpdate = true; renderer.initTexture(t); done(c); return true; }
     if (!c.into) {      // room for it first
-      const n = (c.into = t.clone()); n.flipY = false; n.source = new THREE.Source({ width: raw.w, height: raw.h }); (n.source as unknown as { dataReady: boolean }).dataReady = false; n.needsUpdate = true; renderer.initTexture(n); return false;
+      const n = (c.into = t.clone()); n.flipY = n.generateMipmaps = false; n.mipmaps = sizes(raw.w, raw.h) as never; n.source = new THREE.Source({ width: raw.w, height: raw.h }); (n.source as unknown as { dataReady: boolean }).dataReady = false; n.needsUpdate = true; renderer.initTexture(n); return false;
     }
-    const name = (renderer.properties.get(c.into) as { __webglTexture?: WebGLTexture }).__webglTexture; if (!name) { c.into = undefined; c.row = 0; return false; }
+    const name = (renderer.properties.get(c.into) as { __webglTexture?: WebGLTexture }).__webglTexture; if (!name) { c.into = undefined; c.level = c.row = c.at = 0; return false; }
     renderer.state.bindTexture(gl.TEXTURE_2D, name); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-    const rows = Math.min(raw.h - c.row, Math.max(1, Math.floor(STRIP / (4 * raw.w)))); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, c.row, raw.w, rows, gl.RGBA, gl.UNSIGNED_BYTE, raw.d, 4 * raw.w * c.row); c.row += rows; const full = c.row >= raw.h; if (full && c.into.generateMipmaps) gl.generateMipmap(gl.TEXTURE_2D); renderer.state.unbindTexture(); if (!full) return false;
+    const all = c.into.mipmaps as unknown as { width: number; height: number }[]; let left = STRIP; while (left > 0 && c.level < all.length) {      // (the small ones go in one)
+      const { width: w, height: h } = all[c.level], rows = Math.min(h - c.row, Math.max(1, Math.floor(left / (4 * w)))), n = 4 * w * rows; gl.texSubImage2D(gl.TEXTURE_2D, c.level, 0, c.row, w, rows, gl.RGBA, gl.UNSIGNED_BYTE, raw.d, c.at); left -= n; c.at += n; c.row += rows; if (c.row >= h) { c.row = 0; c.level++; }
+    } renderer.state.unbindTexture(); if (c.level < all.length) return false;
     // all there: the texture takes over what its double has on the card
-    t.dispose(); t.flipY = false; t.source = c.into.source; t.needsUpdate = false; if (!t.version) t.version = 1; renderer.initTexture(t); c.into.dispose(); done(c); return true;
+    t.dispose(); t.flipY = t.generateMipmaps = false; t.mipmaps = c.into.mipmaps; t.source = c.into.source; t.needsUpdate = false; if (!t.version) t.version = 1; renderer.initTexture(t); c.into.dispose(); done(c); return true;
   }
   const done = (c: Come) => { shown.set(c.t, c.url); c.ready?.(); };
   function step(ms: number) { if (!here.length) return false; const until = performance.now() + ms; do if (some(here[0])) here.shift(); while (here.length && performance.now() < until); next(); return true; }
   const ask = (t: THREE_NS.Texture, url: string, ready?: () => void) => { last.set(t, url); wants.push({ t, url, ready }); next(); };
-  const dab = (t: THREE_NS.Texture, c: number) => { t.source = new THREE.Source(dabOf(c)); t.flipY = true; t.needsUpdate = true; };
+  const dab = (t: THREE_NS.Texture, c: number) => { t.source = new THREE.Source(dabOf(c)); t.flipY = t.generateMipmaps = true; t.mipmaps = []; t.needsUpdate = true; };
   // The card has lost everything it had (the driver was restarted, say): what is not kept here is fetched again.
-  const again = () => { here.forEach((c) => { c.into = undefined; c.row = 0; }); shown.forEach((url, t) => { dab(t, 0x999999); ask(t, url); }); }; renderer.domElement.addEventListener('webglcontextrestored', again);
+  const again = () => { here.forEach((c) => { c.into = undefined; c.level = c.row = c.at = 0; }); shown.forEach((url, t) => { dab(t, 0x999999); ask(t, url); }); }; renderer.domElement.addEventListener('webglcontextrestored', again);
   return {
     load(url, c, ready) { const t = new THREE.Texture(); if (c !== null) dab(t, c); ask(t, url, ready); return t; },
     change(t, url) { if (last.get(t) !== url) ask(t, url); }, step,
