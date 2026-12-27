@@ -1,6 +1,7 @@
-// The pictures things are covered with. Reading one the size of two thousand pixels square takes the page some thirty milliseconds, and at the start, or when a building of forty new materials goes up, dozens
-// of them are asked for at once: everything stood still until the last had been read. Here they are fetched and unpacked beside the page, a few at a time, and handed to the graphics card one or two in a
-// picture. Until its own has come a texture is a single dab of about the right colour, so that a material never has to change its shader when the pictures arrive.
+// The pictures things are covered with. Unpacking one the size of two thousand pixels square and giving it to the graphics card takes the page some fifty milliseconds, and at the start, when a building of
+// forty new materials goes up, or on the way from Low to Max, dozens or hundreds of them are wanted at once: everything stood still until the last was there. Here they are fetched and unpacked by helpers
+// beside the page (maps.worker.ts), and handed to the card in strips, a few in every picture. Until its own has come a texture is a single dab of about the right colour, or the picture it had before: it is
+// changed for the new one when all of that is on the card, and a material never has to change its shader for it.
 import type * as THREE_NS from 'three';
 
 export interface Maps {
@@ -15,36 +16,62 @@ export interface Maps {
   readonly coming: number; readonly healed: number; dispose(): void;
 }
 interface Want { t: THREE_NS.Texture; url: string; ready?: () => void }
-interface Come extends Want { img: ImageBitmap | HTMLImageElement }
+interface Raw { w: number; h: number; d: Uint8ClampedArray }
+interface Come extends Want { raw: Raw | null; img: HTMLImageElement | null; into?: THREE_NS.Texture; row: number }
 
 export function createMaps(THREE: typeof THREE_NS, renderer: THREE_NS.WebGLRenderer): Maps {
-  const MANY = 6, wants: Want[] = [], here: Come[] = [], last = new Map<THREE_NS.Texture, string>(), shown = new Map<THREE_NS.Texture, string>(), dabs = new Map<number, HTMLCanvasElement>(); let busy = 0, off = false, healed = 0;
+  const wants: Want[] = [], here: Come[] = [], last = new Map<THREE_NS.Texture, string>(), shown = new Map<THREE_NS.Texture, string>(), dabs = new Map<number, HTMLCanvasElement>(), gl = renderer.getContext() as WebGL2RenderingContext, STRIP = 1 << 21; let busy = 0, off = false, healed = 0;
   const dabOf = (c: number) => { let e = dabs.get(c); if (!e) { e = document.createElement('canvas'); e.width = e.height = 1; const g = e.getContext('2d')!; g.fillStyle = `#${c.toString(16).padStart(6, '0')}`; g.fillRect(0, 0, 1, 1); dabs.set(c, e); } return e; };
   const plain = (url: string) => new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
-  async function read(url: string): Promise<ImageBitmap | HTMLImageElement> {
-    if (typeof createImageBitmap === 'function') try { const r = await fetch(url); if (r.ok) return await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch { /* (read the old way then) */ }
-    return plain(url);
+
+  // ---------- the helpers ----------
+  const hands: Worker[] = [], waiting = new Map<number, (r: Raw | null) => void>(); let ids = 0;
+  const alone = () => { hands.splice(0).forEach((w) => w.terminate()); waiting.forEach((f) => f(null)); waiting.clear(); };
+  if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap === 'function') try {
+    for (let i = 0, n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) >> 2)); i < n; i++) {
+      const w = new Worker(new URL('./maps.worker.ts', import.meta.url), { type: 'module' }); w.onerror = () => alone(); hands.push(w);
+      w.onmessage = (e: MessageEvent) => { const m = e.data as { id: number; error?: string } & Raw, f = waiting.get(m.id); waiting.delete(m.id); f?.(m.error ? null : m); };
+    }
+  } catch { alone(); }
+  const MANY = Math.max(4, 2 * hands.length);
+  async function read(url: string): Promise<{ raw: Raw | null; img: HTMLImageElement | null }> {
+    if (hands.length) { const id = ++ids, raw = await new Promise<Raw | null>((ok) => { waiting.set(id, ok); hands[id % hands.length].postMessage({ id, url: new URL(url, location.href).href }); }); if (raw && Math.max(raw.w, raw.h) <= renderer.capabilities.maxTextureSize) return { raw, img: null }; }
+    return { raw: null, img: await plain(url) };      // (no helpers, or it was too much for them: the old way)
   }
-  function put(c: Come) {
-    const { t, img } = c, flat = typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap; if (off || last.get(t) !== c.url) { if (flat) (img as ImageBitmap).close(); return; }      // (another one has been asked for since)
-    t.dispose(); t.flipY = !flat; t.image = img; t.needsUpdate = true; renderer.initTexture(t); shown.set(t, c.url);
-    if (flat) { const size = { width: img.width, height: img.height }; (img as ImageBitmap).close(); t.image = size; } c.ready?.();      // (it is on the card now, and need not be kept here as well)
-  }
-  const flush = () => { while (here.length) put(here.shift()!); };
   function next() {
-    while (!off && busy < MANY && wants.length) { const w = wants.shift()!; if (last.get(w.t) !== w.url) continue; busy++; read(w.url).then((img) => { here.push({ ...w, img }); if (document.hidden) flush(); }, () => { console.warn('3D Lab: no picture', w.url); w.ready?.(); }).finally(() => { busy--; next(); }); }
+    while (!off && busy < MANY && here.length < 8 && wants.length) {
+      const w = wants.shift()!; if (last.get(w.t) !== w.url) continue; busy++; read(w.url).then((r) => { if (off) return; here.push({ ...w, ...r, row: 0 }); if (document.hidden && !timer) timer = setTimeout(unseen, 0); }, () => { console.warn('3D Lab: no picture', w.url); w.ready?.(); }).finally(() => { busy--; next(); });
+    }
   }
+  // (nobody is looking, so no pictures are drawn that they could go along with)
+  let timer: ReturnType<typeof setTimeout> | null = null; const unseen = () => { timer = null; if (off || !document.hidden || !here.length) return; step(4); timer = setTimeout(unseen, 0); };
+
+  // ---------- onto the card ----------
+  // Goes on with the first in the row; true when that is through.
+  function some(c: Come): boolean {
+    const { t, raw } = c; if (last.get(t) !== c.url) { c.into?.dispose(); return true; }      // (another one has been asked for since)
+    if (!raw) { t.dispose(); t.source = new THREE.Source(c.img); t.flipY = true; t.needsUpdate = true; renderer.initTexture(t); done(c); return true; }
+    if (!c.into) {      // room for it first
+      const n = (c.into = t.clone()); n.flipY = false; n.source = new THREE.Source({ width: raw.w, height: raw.h }); (n.source as unknown as { dataReady: boolean }).dataReady = false; n.needsUpdate = true; renderer.initTexture(n); return false;
+    }
+    const name = (renderer.properties.get(c.into) as { __webglTexture?: WebGLTexture }).__webglTexture; if (!name) { c.into = undefined; c.row = 0; return false; }
+    renderer.state.bindTexture(gl.TEXTURE_2D, name); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    const rows = Math.min(raw.h - c.row, Math.max(1, Math.floor(STRIP / (4 * raw.w)))); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, c.row, raw.w, rows, gl.RGBA, gl.UNSIGNED_BYTE, raw.d, 4 * raw.w * c.row); c.row += rows; const full = c.row >= raw.h; if (full && c.into.generateMipmaps) gl.generateMipmap(gl.TEXTURE_2D); renderer.state.unbindTexture(); if (!full) return false;
+    // all there: the texture takes over what its double has on the card
+    t.dispose(); t.flipY = false; t.source = c.into.source; t.needsUpdate = false; if (!t.version) t.version = 1; renderer.initTexture(t); c.into.dispose(); done(c); return true;
+  }
+  const done = (c: Come) => { shown.set(c.t, c.url); c.ready?.(); };
+  function step(ms: number) { if (!here.length) return false; const until = performance.now() + ms; do if (some(here[0])) here.shift(); while (here.length && performance.now() < until); next(); return true; }
   const ask = (t: THREE_NS.Texture, url: string, ready?: () => void) => { last.set(t, url); wants.push({ t, url, ready }); next(); };
-  // The card has lost everything it had (the driver was restarted, say): whatever is not kept here is fetched again.
-  const again = () => { shown.forEach((url, t) => { t.flipY = true; t.image = dabOf(0x999999); t.needsUpdate = true; ask(t, url); }); }; renderer.domElement.addEventListener('webglcontextrestored', again);
+  const dab = (t: THREE_NS.Texture, c: number) => { t.source = new THREE.Source(dabOf(c)); t.flipY = true; t.needsUpdate = true; };
+  // The card has lost everything it had (the driver was restarted, say): what is not kept here is fetched again.
+  const again = () => { here.forEach((c) => { c.into = undefined; c.row = 0; }); shown.forEach((url, t) => { dab(t, 0x999999); ask(t, url); }); }; renderer.domElement.addEventListener('webglcontextrestored', again);
   return {
-    load(url, dab, ready) { const t = new THREE.Texture(); if (dab !== null) { t.image = dabOf(dab); t.needsUpdate = true; } ask(t, url, ready); return t; },
-    change(t, url) { if (last.get(t) !== url) ask(t, url); },
-    step(ms) { if (!here.length) return false; const until = performance.now() + ms; do put(here.shift()!); while (here.length && performance.now() < until); return true; },
+    load(url, c, ready) { const t = new THREE.Texture(); if (c !== null) dab(t, c); ask(t, url, ready); return t; },
+    change(t, url) { if (last.get(t) !== url) ask(t, url); }, step,
     // (should something be drawn with it after all, it is fetched once more)
-    drop(t) { const url = last.get(t), had = shown.has(t); last.delete(t); shown.delete(t); t.dispose(); if (!url || !had || off) return; t.flipY = true; t.image = dabOf(0x999999); t.onUpdate = () => { t.onUpdate = null as never; healed++; ask(t, url); }; },
-    get healed() { return healed; },
-    get coming() { return busy + wants.length + here.length; },
-    dispose() { off = true; renderer.domElement.removeEventListener('webglcontextrestored', again); flush(); wants.length = 0; last.forEach((_, t) => t.dispose()); last.clear(); shown.clear(); },
+    drop(t) { const url = last.get(t), had = shown.has(t); last.delete(t); shown.delete(t); t.dispose(); if (!url || !had || off) return; dab(t, 0x999999); t.onUpdate = () => { t.onUpdate = null as never; healed++; ask(t, url); }; },
+    get healed() { return healed; }, get coming() { return busy + wants.length + here.length; },
+    dispose() { off = true; if (timer) clearTimeout(timer); alone(); renderer.domElement.removeEventListener('webglcontextrestored', again); here.forEach((c) => c.into?.dispose()); here.length = wants.length = 0; last.forEach((_, t) => t.dispose()); last.clear(); shown.clear(); },
   };
 }

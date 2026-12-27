@@ -241,7 +241,7 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
     run.air = turbulent;
     run.rain = opts.kind === 'storm' ? 1 : opts.kind === 'tornado' ? 0.35 : opts.level >= 1 ? 0.5 : 0;
     run.step = () => undefined;
-    run.frame = (dt) => {
+    const lead = (dt: number) => {
       run.time += dt; begin(true);
       const t = run.time, turb = (Math.sin(0.9 * t + ph[0]) + 0.7 * Math.sin(2.3 * t + ph[1]) + 0.5 * Math.sin(5.1 * t + ph[2])) / 2.2;
       if (opts.kind === 'tornado') {
@@ -271,8 +271,9 @@ export function createHazard(R: Rapier, sim: Sim, cat: { MATERIALS: Record<strin
       } else {
         gustNow = 1 + 0.5 * num('gust') * turb; speed = V * smooth(t / 4) * gustNow; bearing = th + num('veer') * Math.PI / 180 * Math.sin(0.33 * t + ph[4]);
       }
-      const g = turbulent([centre[0], floor + 6, centre[2]]); now = hyp3(g[0], g[1], g[2]); peak = Math.max(peak, now); air.frame(dt);
+      const g = turbulent([centre[0], floor + 6, centre[2]]); now = hyp3(g[0], g[1], g[2]); peak = Math.max(peak, now);
     };
+    run.frame = (dt) => { lead(dt); air.frame(dt); }; run.frames = function* (dt) { lead(dt); yield* air.frames(dt); };
     const kmh = (v: number) => `${fmt(v * 3.6, 0)} km/h`;
     run.readout = () => (opts.kind === 'tornado'
       ? [['Wind at the centre of the scene', kmh(now)], ['Peak so far', kmh(peak)], ['Wind in the core wall', kmh(V)], ['Pieces in the air', `${air.flying}`], ['Pressure drop in the core', `${fmt(AIR * V * V / 1000, 1)} kPa`], ['Distance to the vortex', `${fmt(hyp2(tx - centre[0], tz - centre[2]), 0)} m`]]

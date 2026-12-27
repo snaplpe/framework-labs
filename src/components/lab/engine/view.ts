@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createKitView, mapOf, type KitGeo } from './kitview';
-import type { Car, Dent } from './cars';
+import { newCar, type Car, type Dent } from './cars';
 import { LOOKS, PIECES } from './pieces';
 import { createStage, type Knob, type Stage } from '../places/stage';
 import { loadPlace } from '../places/index';
@@ -490,6 +490,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     const bars = mk === 'rc' ? barsOf(w.kind, w.dims) : [], steel = mats.length; if (bars.length) mats = [...mats, rusty()]; outfits.set(key, (f = { mats, way, skin, core, bars, steel })); return f;
   }
+  // The cars people run into things with most, there before anybody sends one: their models (three megabytes each at Max), their pictures and what they are painted with.
+  let garaged: { q: Detail; key: Car | null } | null = null;
+  async function carsAhead() {
+    if (garaged?.q === quality) return; const mine = { q: quality, key: null as Car | null }; if (garaged?.key) kits.quit(garaged.key); garaged = mine; const list = ['car_hatch', 'car_sedan', 'car_suv'] as SolidKind[], off = () => !alive || garaged !== mine, wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    for (const k of list) { kits.geometry(k, SOLIDS[k].dims as Vec3); for (let i = 0; i < 100 && kits.coming > 0; i++) { await wait(60); if (off()) return; } }
+    mine.key = newCar(list[0], PIECES[list[0]] as never, 1, [0, 0, 0]); kits.hire(mine.key); const all = new THREE.Group(); for (const k of list) { const g = kits.geometry(k, SOLIDS[k].dims as Vec3); await wait(30); if (off()) return; if (!g) continue; all.add(new THREE.Mesh(g.geo, kits.livery(mine.key, g.mats)), new THREE.Mesh(g.geo, kits.depth(mine.key))); }
+    await warmer.warm([all], {});
+  }
   // What everything here looks like where it breaks, sent for before anything does.
   function ahead4() { const had = new Set<unknown>(); for (const o of sim.objects) { if (had.has(o.mat)) continue; had.add(o.mat); const mk = matKey.get(o.mat) ?? '', inn = INSIDE[mk]; if (inn && inn.map[0] !== '#') pbr(inn.map, { relief: inn.relief, tint: inn.tint, own: 'inside' }); if (mk === 'rc') rusty(); if (mk === 'brick') pbr('mortar_broken', { own: 'inside' }); } }
   let bar: THREE.MeshStandardMaterial | null = null;
@@ -864,12 +872,17 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     stale = null; hardware.drop(); kits.shed(); crowd.trim();
   }
   const goOnSwapping = (ms: number) => { const until = performance.now() + ms; while (swap && performance.now() < until) { if (swap.next().done) swap = null; else if (kits.coming > 0 || warmer.busy) break; } };
+  // Cutting what has broken off out of its model takes some milliseconds a piece, and a crash makes ten at once. They are cut as many in a picture as there is time for; what they came off is shown for as long
+  // as the last of them is wanting: that is for two or three pictures.
+  let wanting = 0;
+  function cutMore() { const t = performance.now(); for (const o of sim.objects) if (isChunk(o) && !views.has(o.id)) { const v = makeView(o); views.set(o.id, v); poses(o, v); if (v.home) lay(o, v); else syncChunk(o, v); shaken = 2; if (--wanting <= 0 || performance.now() - t > 5) return; } wanting = 0; }
   function syncViews() {
+    const cutFrom = performance.now(), hurry = tick < 30 || !sim.hazard, CUT = slow ? 5 : 8; let cut = 0; wanting = 0;
     if (swap) goOnSwapping(sim.hazard ? 2.5 : 5);
     const seen = new Set<number>(); alike.length = crowded.length = 0; if (slow) blend = 0;
     for (const o of sim.objects) {
       let v = views.get(o.id);
-      if (!v) views.set(o.id, (v = makeView(o)));
+      if (!v) { if (cut && !hurry && performance.now() - cutFrom > CUT && isChunk(o)) { wanting++; continue; } views.set(o.id, (v = makeView(o))); if (isChunk(o)) cut++; }
       poses(o, v);
       { const p = v.at ??= new Float64Array(7).fill(9e9), t = o.wp, q = o.wr; if (Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) + Math.abs(t[2] - p[2]) + Math.abs(q.x - p[3]) + Math.abs(q.y - p[4]) + Math.abs(q.z - p[5]) + Math.abs(q.w - p[6]) > 2e-4) { p[0] = t[0]; p[1] = t[1]; p[2] = t[2]; p[3] = q.x; p[4] = q.y; p[5] = q.z; p[6] = q.w; shaken = 2; } }
       seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
@@ -907,7 +920,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     twins.sort(alike); for (const v of alike) if (!v.twin && !v.paired) crowded.push(v); crowd.sort(crowded, sim.hazard ? 2 : 5); for (const v of alike) v.mesh.visible = !v.off && !v.twin && !v.sat; for (const v of crowded) v.mesh.visible = !v.off && !v.twin && !v.sat;
     kits.tick(sim.time); refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.skin : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
     views.forEach((v, id) => {
-      if (seen.has(id)) return;
+      if (seen.has(id)) return; if (wanting) { if (v.mesh !== NOTHING) v.mesh.visible = !v.off; return; }
       lose(v, id);
       if (selected === v.o) selected = null; if (hovered === v.o) hovered = null;
     });
@@ -1692,7 +1705,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
     if (news) { handleEvents(); if (dt > 0) listener.stepped(); } listener.frame(eye, tempo, sim.hazard ? hazard : null, rig.walking);
     if (rising && rising.hold > 0) rising.hold -= fx; else if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
-    if (news) { syncViews(); updateArrows(); updateStuds(); } if (slow) glideViews(1 / wide4);
+    if (news) { syncViews(); updateArrows(); updateStuds(); } else if (wanting) cutMore(); if (slow) glideViews(1 / wide4);
     mk('sync');
     if (hardware.update(sim.objects, sim.links, (o) => views.get(o.id)?.now ?? undefined, viewMode === 'material' ? null : (l) => (viewMode === 'util' ? ramp(l.util) : ZERO), camera.position) && sim.hazard) shaken = 2; if (lifter.update(hazard?.crane ?? null, lieOf)) shaken = 2; marks.update(Math.min(0.05, fx || 1 / 60), marked, canvas.height); doctor.update(sim.hazard ? 2 : 9);
     mk('hardware');
@@ -1759,7 +1772,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), look: lookAt, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
-    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { ahead4(); if (!stage!.on && !warmer.busy) void warmer.warm(null, { direct: true }); },
+    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { ahead4(); void carsAhead(); if (!stage!.on && !warmer.busy) void warmer.warm(null, { direct: true }); },
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },

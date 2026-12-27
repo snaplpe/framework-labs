@@ -26,7 +26,7 @@ export function createGusts(rand: () => number, L = 32, n = 26): Gusts {
 }
 
 export interface AirSpec { floor: number; vel(p: Vec3): Vec3; drop?(p: Vec3): number; skip?(o: Part): boolean }          // the wind at a point; and how far the pressure has fallen there (a tornado's core), Pa
-export interface Air { frame(dt: number): void; cpi: number; open: number; flying: number; peak: number; push: number }
+export interface Air { frame(dt: number): void; frames(dt: number): Generator<void, void>; cpi: number; open: number; flying: number; peak: number; push: number }
 // what a face sees, found with rays and kept until something near it changes: 0 covered, 1 open air, 2 a room
 interface Memo { at: number; epoch: number; p: Vec3; d: Vec3; see: Uint8Array; calm: Float32Array; edge: Float32Array; over: number; lee: number }
 interface Leaf { o: Part; p: Vec3; n: Vec3; A: number; home: Vec3 }
@@ -35,7 +35,11 @@ const FR = [-0.8, -0.4, 0, 0.4, 0.8];
 export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
   const { world } = sim, ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }), memos = new Map<Part, Memo>(); let frameNo = 0, epoch = 0, had = -1, last = -1;
   const isMember = (o: Part) => 'sec' in o, isChunk = (o: Part) => 'cells' in o;
-  function cast(o: Part, p: Vec3, d: Vec3, reach: number): { t: number; o: Part | null } | null { ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = d[0]; ray.dir.y = d[1]; ray.dir.z = d[2]; const h = world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (c) => sim.partOf(c) !== o); return h ? { t: h.timeOfImpact, o: sim.partOf(h.collider) } : null; }
+  // (asking back about every shape the ray comes near is what takes the time. The nearest of all is nearly always the one that is wanted: only where it is not are they gone through one by one)
+  function cast(o: Part, p: Vec3, d: Vec3, reach: number): { t: number; o: Part | null } | null {
+    ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = d[0]; ray.dir.y = d[1]; ray.dir.z = d[2]; const first = world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS); if (!first) return null; const f = sim.partOf(first.collider); if (f !== o) return { t: first.timeOfImpact, o: f };
+    const h = world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, (c) => sim.partOf(c) !== o); return h ? { t: h.timeOfImpact, o: sim.partOf(h.collider) } : null;
+  }
   const give = (o: Part, p: Vec3, f: Vec3) => { const F = len(f); if (F < 0.05) return; o.ext.push({ p, f, F, other: -3 }); if (!o.cl.anchored) o.body.addForceAtPoint({ x: f[0], y: f[1], z: f[2] }, { x: p[0], y: p[1], z: p[2] }, true); };      // (what is fixed to the ground feels it in its fixings: see `strain`)
   // ---- the shell of the building, as it was: whatever had weather on one side and a room on the other
   let shell: Leaf[] | null = null, cpi = 0;
@@ -48,7 +52,7 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
   // In a room whose windows are whole the air stands still, however far off the next wall is: something loose with a building over it, upwind of it and on at least one more side.
   const ofBuilding = (c: RAPIER.Collider) => { const p = sim.partOf(c); return !!p && p.cl.parts.length > 12; };
   function indoors(c: Vec3, d: Vec3): boolean {
-    const l = hyp2(d[0], d[2]); if (l < 1e-3) return false; const x = d[0] / l, z = d[2] / l, hit = (a: number, b: number, e: number, reach: number) => { ray.origin.x = c[0]; ray.origin.y = c[1]; ray.origin.z = c[2]; ray.dir.x = a; ray.dir.y = b; ray.dir.z = e; return !!world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, ofBuilding); };
+    const l = hyp2(d[0], d[2]); if (l < 1e-3) return false; const x = d[0] / l, z = d[2] / l, hit = (a: number, b: number, e: number, reach: number) => { ray.origin.x = c[0]; ray.origin.y = c[1]; ray.origin.z = c[2]; ray.dir.x = a; ray.dir.y = b; ray.dir.z = e; const first = world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS); if (!first) return false; return ofBuilding(first.collider) || !!world.castRay(ray, reach, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, ofBuilding); };
     return hit(0, 1, 0, 8) && hit(-x, 0, -z, 18) && (hit(z, 0, -x, 18) ? 1 : 0) + (hit(-z, 0, x, 18) ? 1 : 0) + (hit(x, 0, z, 18) ? 1 : 0) >= 2;
   }
   // ---- one part
@@ -101,9 +105,10 @@ export function createAir(R: typeof RAPIER, sim: Sim, w: AirSpec): Air {
   const scaleTo = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
   const out: Air = {
     cpi: 0, open: 0, flying: 0, peak: 0, push: 0,
-    frame(dt) {
+    frame(dt) { const g = out.frames(dt); while (!g.next().done); },
+    *frames(dt) {
       frameNo++; if (sim.links.length !== had || sim.objects.length !== last) { epoch++; had = sim.links.length; last = sim.objects.length; } out.flying = 0; rooms(dt); out.cpi = cpi;
-      for (const o of sim.objects) if (!o.held && !o.ghost && !(w.skip && o.ext.length && w.skip(o))) load(o, dt); if (memos.size > sim.objects.length + 200) { const alive = new Set(sim.objects); memos.forEach((_, o) => { if (!alive.has(o)) memos.delete(o); }); }
+      let rays = 0; for (const o of sim.objects) if (!o.held && !o.ghost && !(w.skip && o.ext.length && w.skip(o))) { load(o, dt); if (memos.get(o)?.at === frameNo && ++rays % 6 === 0) yield; } if (memos.size > sim.objects.length + 200) { const alive = new Set(sim.objects); memos.forEach((_, o) => { if (!alive.has(o)) memos.delete(o); }); }
     },
   };
   return out;

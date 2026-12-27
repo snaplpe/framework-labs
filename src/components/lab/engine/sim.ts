@@ -309,7 +309,7 @@ export interface Sim {
 export interface FireState { T: number; burning: boolean; since: number; char: number; out: boolean; mins?: number }
 // A simulated disaster. `step` runs before every physics step (to move the ground); `frame` runs once per frame, before the
 // physics, and puts its forces on the parts (Part.ext, and the same forces on their bodies).
-export interface Hazard { step(dt: number): void; frame(dt: number): void }
+export interface Hazard { step(dt: number): void; frame(dt: number): void; frames?(dt: number): Generator<void, void> }      // frames: the same as frame, with pauses in it
 
 export function createSim(R: Rapier, cat: Catalogue): Sim {
   const { MEMBERS, SOLIDS, MATERIALS } = cat;
@@ -2205,7 +2205,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
     for (const k of smashes) if (k.m && k.m.F > 0 && !met.has(k.m)) { met.add(k.m); if (k.x > 1.02) cutTo(k.m, 1 - Math.sqrt(1 - 1 / k.x)); }      // (breaking it took a share 1/x of the energy there was)
     if (resist.size) for (const k of knocks) for (const o of [k.m.a, k.m.b]) { const m = k.m; if (!o || !resist.has(o) || met.has(m) || !(m.F > 0)) continue; met.add(m); cutTo(m, clamp(2 * resist.get(o)! / m.F, 0, 1)); const e = hitParts.get(o)?.el; if (e && o.el) { o.el.q.set(e[0]); o.el.v.set(e[1]); } }
     if (met.size) catchUp();
-    garage.forEach((o, car) => { if (car.pressed && objects.includes(o)) crease(car, o); });
+    for (const [car, o] of garage) if (car.pressed && objects.includes(o)) { crease(car, o); yield; }
     for (const [o, l] of undone) if (objects.includes(o)) { undo(o, l); yield; }
     for (const [o, g] of popped.splice(0)) if (objects.includes(o)) { pop(o, g.cell); yield; }
     for (const k of smashes) if (objects.includes(k.o)) { smash(k.o, k.P, k.n, k.r, k.x, k.v); yield; }
@@ -2259,7 +2259,7 @@ export function createSim(R: Rapier, cat: Catalogue): Sim {
   function speeds() { for (let i = 0; i < objects.length; i++) objects[i].pv = speedOf(objects[i]); }
   function* stepping(frameDt: number): Generator<void, void> {
     flush(); acc += Math.min(frameDt, 0.05); let steps = 0;
-    if (sim.hazard && !sim.frozen && acc >= DT) { sim.hazard.frame(Math.min(frameDt, 0.05)); yield; }
+    if (sim.hazard && !sim.frozen && acc >= DT) { const h = sim.hazard, d = Math.min(frameDt, 0.05); if (h.frames) yield* h.frames(d); else h.frame(d); yield; }
     speeds(); while (acc >= DT - 1e-9 && steps < 6) { yield* tick(); acc -= DT; steps++; }
     if (!steps) return;
     tally();
