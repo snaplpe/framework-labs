@@ -39,7 +39,7 @@ interface Pile { mesh: THREE_NS.InstancedMesh; n: number; of: Int32Array; dirty:
 export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material: (b: Bit) => THREE_NS.Material, most: number) {
   let cap = most; const P = new Float32Array(3 * cap), V = new Float32Array(3 * cap), Q = new Float32Array(4 * cap), W = new Float32Array(3 * cap), S = new Float32Array(cap), K = new Float32Array(cap), N = new Float32Array(4 * cap), look = new Float32Array(cap), pile = new Int32Array(cap), slot = new Int32Array(cap), born = new Float64Array(cap), hush = new Float32Array(cap), spring = new Float32Array(cap);
   const still = new Uint8Array(cap), on: (Part | null)[] = new Array(cap).fill(null), was = new Float32Array(3 * cap); let count = 0, clock = 0, turn = 0;
-  const piles: Pile[] = [], index = new Map<string, number>(), m = new T.Matrix4(), a = new T.Vector3(), q = new T.Quaternion(), e = new T.Vector3(), col = new T.Color(), R = Math.random, rr = (x: number, y: number) => x + (y - x) * R();
+  const piles: Pile[] = [], index = new Map<string, number>(), q = new T.Quaternion(), col = new T.Color(), R = Math.random, rr = (x: number, y: number) => x + (y - x) * R();
   function pileOf(b: Bit, form: number) {
     const key = `${b}${form}`; let i = index.get(key); if (i !== undefined) return i; const k = BITS[b], size = 512, mesh = new T.InstancedMesh(shapeOf(T, k.shape, form, b === 'wood' ? 0.012 : 0.022), alias(material(b), 'copies'), size); shaded(T, mesh, 'copies'); mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = b !== 'dice' && b !== 'glass'; mesh.receiveShadow = true; mesh.instanceMatrix.setUsage(T.DynamicDrawUsage); mesh.setColorAt(0, col.set(1, 1, 1)); scene.add(mesh);
     i = piles.length; piles.push({ mesh, n: 0, of: new Int32Array(size), dirty: true }); index.set(key, i); return i;
@@ -52,7 +52,10 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
     const p = piles[pile[i]], s = slot[i], l = p.n - 1; if (s !== l) { const j = p.of[l]; p.of[s] = j; slot[j] = s; const M = p.mesh.instanceMatrix.array as Float32Array, C = p.mesh.instanceColor!.array as Float32Array; M.copyWithin(16 * s, 16 * l, 16 * l + 16); C.copyWithin(3 * s, 3 * l, 3 * l + 3); p.mesh.instanceColor!.needsUpdate = true; } p.n--; p.mesh.count = p.n; p.dirty = true;
     const z = --count; if (i === z) return; for (const [A, w] of [[P, 3], [V, 3], [Q, 4], [W, 3], [N, 4], [was, 3]] as [Float32Array, number][]) A.copyWithin(w * i, w * z, w * z + w); S[i] = S[z]; K[i] = K[z]; look[i] = look[z]; pile[i] = pile[z]; slot[i] = slot[z]; born[i] = born[z]; hush[i] = hush[z]; still[i] = still[z]; spring[i] = spring[z]; on[i] = on[z]; piles[pile[i]].of[slot[i]] = i;
   }
-  function put(i: number) { const p = piles[pile[i]]; m.compose(a.set(P[3 * i], P[3 * i + 1], P[3 * i + 2]), q.set(Q[4 * i], Q[4 * i + 1], Q[4 * i + 2], Q[4 * i + 3]), e.setScalar(S[i])); m.toArray(p.mesh.instanceMatrix.array, 16 * slot[i]); p.dirty = true; }
+  function put(i: number) {
+    const p = piles[pile[i]], M = p.mesh.instanceMatrix.array as Float32Array, o = 16 * slot[i], k = 4 * i, x = Q[k], y = Q[k + 1], z = Q[k + 2], w = Q[k + 3], s = S[i], x2 = x + x, y2 = y + y, z2 = z + z, xx = x * x2, xy = x * y2, xz = x * z2, yy = y * y2, yz = y * z2, zz = z * z2, wx = w * x2, wy = w * y2, wz = w * z2;
+    M[o] = (1 - (yy + zz)) * s; M[o + 1] = (xy + wz) * s; M[o + 2] = (xz - wy) * s; M[o + 3] = 0; M[o + 4] = (xy - wz) * s; M[o + 5] = (1 - (xx + zz)) * s; M[o + 6] = (yz + wx) * s; M[o + 7] = 0; M[o + 8] = (xz + wy) * s; M[o + 9] = (yz - wx) * s; M[o + 10] = (1 - (xx + yy)) * s; M[o + 11] = 0; M[o + 12] = P[3 * i]; M[o + 13] = P[3 * i + 1]; M[o + 14] = P[3 * i + 2]; M[o + 15] = 1; p.dirty = true;
+  }
   function add(b: Bit, p: Vec3, v: Vec3, size: number, shade = 1) {
     if (count >= cap) { let old = 0; for (let k = 0; k < 24; k++) { const j = Math.floor(R() * count); if (!k || (still[j] - still[old] || born[old] - born[j]) > 0) old = j; } drop(old); }       // no room: one that has lain there a good while goes
     const k = BITS[b], i = count++, w = pileOf(b, Math.floor(R() * FORMS)), L = piles[w]; if (L.n >= L.of.length) grow(L); pile[i] = w; slot[i] = L.n; L.of[L.n++] = i;
@@ -93,6 +96,15 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
   let land: ((x: number, z: number) => number) | null = null; const slope: Vec3 = [0, 1, 0];        // the lie of the land, where it is not level
   const ray = { origin: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 0 } };
   let busy = 0;                            // in how many of the heaps something has moved
+  // it strikes a face: how deep it got (dist) and which way that faces
+  function meetWith(i: number, j: number, nx: number, ny: number, nz: number, dist: number, r: number, h: number) {
+    P[j] -= nx * dist; P[j + 1] -= ny * dist; P[j + 2] -= nz * dist; const vn = V[j] * nx + V[j + 1] * ny + V[j + 2] * nz; if (!(vn < 0)) return;
+    const e1 = vn < -0.4 ? spring[i] * rr(0.4, 1.3) : 0, jn = -(1 + e1) * vn, tx = V[j] - vn * nx, ty = V[j + 1] - vn * ny, tz = V[j + 2] - vn * nz, vt = hyp3(tx, ty, tz), f = Math.max(0, 1 - (0.55 * jn + 0.02) / (vt + 1e-6)), rough = vn < -0.8 ? 0.18 * jn : 0;
+    V[j] = tx * f + nx * -e1 * vn + rr(-rough, rough); V[j + 1] = ty * f + ny * -e1 * vn; V[j + 2] = tz * f + nz * -e1 * vn + rr(-rough, rough);
+    // it rolls with what is left of its speed along the ground
+    const g = 0.5, inv = 1 / Math.max(r, 0.002); W[j] += g * (Math.max(-40, Math.min(40, (ny * V[j + 2] - nz * V[j + 1]) * inv)) - W[j]); W[j + 1] += g * (0 - W[j + 1]); W[j + 2] += g * (Math.max(-40, Math.min(40, (nx * V[j + 1] - ny * V[j]) * inv)) - W[j + 2]);
+    if (ny > 0.6 && hyp3(V[j], V[j + 1], V[j + 2]) < 0.14) { if ((hush[i] += h) > 0.05) { still[i] = 1; const o = on[i]; if (o) { was[j] = o.wp[0]; was[j + 1] = o.wp[1]; was[j + 2] = o.wp[2]; } lie(i, nx, ny, nz); } }
+  }
   function step(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, shift: Vec3) {
     busy = 0; if (!count) return; clock += dt; const n = Math.min(4, Math.max(1, Math.ceil(dt / 0.012))), h = dt / n, moved = Math.abs(shift[0]) + Math.abs(shift[1]) + Math.abs(shift[2]) > 1e-6; turn++; let rays = 320;
     for (let i = count - 1; i >= 0; i--) {
@@ -110,21 +122,13 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
         const hit = sim.world.castRayAndGetNormal(ray as never, far, true, undefined, undefined, undefined, undefined); look[i] = T0 * rr(0.7, 1); on[i] = null; N[k] = 0; N[k + 1] = 1; N[k + 2] = 0; N[k + 3] = 0;
         if (hit && hit.timeOfImpact > 1e-4) { const nn = hit.normal, d = hit.timeOfImpact; if (nn.x * ray.dir.x + nn.y * ray.dir.y + nn.z * ray.dir.z < 0) { N[k] = nn.x; N[k + 1] = nn.y; N[k + 2] = nn.z; N[k + 3] = nn.x * (ray.origin.x + ray.dir.x * d) + nn.y * (ray.origin.y + ray.dir.y * d) + nn.z * (ray.origin.z + ray.dir.z * d); on[i] = sim.partOf(hit.collider); } }
       }
-      const w = air ? air([P[j], P[j + 1], P[j + 2]]) : null, r = 0.62 * S[i];
+      const w = air ? air([P[j], P[j + 1], P[j + 2]]) : null, r = 0.62 * S[i], w0 = w ? w[0] : 0, w1 = w ? w[1] : 0, w2 = w ? w[2] : 0, nx = N[k], ny = N[k + 1], nz = N[k + 2], nd = N[k + 3];
       for (let s = 0; s < n; s++) {
-        const rx = V[j] - (w ? w[0] : 0), ry = V[j + 1] - (w ? w[1] : 0), rz = V[j + 2] - (w ? w[2] : 0), sp = hyp3(rx, ry, rz), d = Math.min(0.9, K[i] * sp * h); V[j] -= rx * d; V[j + 1] -= ry * d + G * h; V[j + 2] -= rz * d; P[j] += V[j] * h; P[j + 1] += V[j + 1] * h; P[j + 2] += V[j + 2] * h;
+        const rx = V[j] - w0, ry = V[j + 1] - w1, rz = V[j + 2] - w2, sp = hyp3(rx, ry, rz), d = Math.min(0.9, K[i] * sp * h); V[j] -= rx * d; V[j + 1] -= ry * d + G * h; V[j + 2] -= rz * d; P[j] += V[j] * h; P[j + 1] += V[j + 1] * h; P[j + 2] += V[j + 2] * h;
         const wild = land !== null && (Math.abs(P[j]) > 16 || Math.abs(P[j + 2]) > 10); let low = 0; if (wild) { const x = P[j], z = P[j + 2]; low = land!(x, z); if (P[j + 1] < low + 0.4) { const gx = (land!(x + 0.3, z) - low) / 0.3, gz = (land!(x, z + 0.3) - low) / 0.3, l = 1 / hyp3(gx, 1, gz); slope[0] = -gx * l; slope[1] = l; slope[2] = -gz * l; } }
-        for (const ground of [false, true]) {
-          const nx = ground ? (wild ? slope[0] : 0) : N[k], ny = ground ? (wild ? slope[1] : 1) : N[k + 1], nz = ground ? (wild ? slope[2] : 0) : N[k + 2], dist = ground ? (P[j + 1] - low) * ny - r : nx * P[j] + ny * P[j + 1] + nz * P[j + 2] - N[k + 3] - r; if (dist >= 0 || (!ground && dist < -0.05 - r)) continue;
-          if (ground) on[i] = null; P[j] -= nx * dist; P[j + 1] -= ny * dist; P[j + 2] -= nz * dist; const vn = V[j] * nx + V[j + 1] * ny + V[j + 2] * nz;
-          if (vn < 0) {
-            const e1 = vn < -0.4 ? spring[i] * rr(0.4, 1.3) : 0, jn = -(1 + e1) * vn, tx = V[j] - vn * nx, ty = V[j + 1] - vn * ny, tz = V[j + 2] - vn * nz, vt = hyp3(tx, ty, tz), f = Math.max(0, 1 - (0.55 * jn + 0.02) / (vt + 1e-6)), rough = vn < -0.8 ? 0.18 * jn : 0;
-            V[j] = tx * f + nx * -e1 * vn + rr(-rough, rough); V[j + 1] = ty * f + ny * -e1 * vn; V[j + 2] = tz * f + nz * -e1 * vn + rr(-rough, rough);
-            // it rolls with what is left of its speed along the ground
-            const g = 0.5, inv = 1 / Math.max(r, 0.002); W[j] += g * (Math.max(-40, Math.min(40, (ny * V[j + 2] - nz * V[j + 1]) * inv)) - W[j]); W[j + 1] += g * (0 - W[j + 1]); W[j + 2] += g * (Math.max(-40, Math.min(40, (nx * V[j + 1] - ny * V[j]) * inv)) - W[j + 2]);
-            if (ny > 0.6 && hyp3(V[j], V[j + 1], V[j + 2]) < 0.14) { if ((hush[i] += h) > 0.05) { still[i] = 1; const o = on[i]; if (o) { was[j] = o.wp[0]; was[j + 1] = o.wp[1]; was[j + 2] = o.wp[2]; } lie(i, nx, ny, nz); } }
-          }
-        }
+        // what it was seen to be flying at, and then the ground
+        let dist = nx * P[j] + ny * P[j + 1] + nz * P[j + 2] - nd - r; if (dist < 0 && dist >= -0.05 - r) meetWith(i, j, nx, ny, nz, dist, r, h);
+        const gy = wild ? slope[1] : 1; dist = (P[j + 1] - low) * gy - r; if (dist < 0) { on[i] = null; if (wild) meetWith(i, j, slope[0], gy, slope[2], dist, r, h); else meetWith(i, j, 0, 1, 0, dist, r, h); }
         if (still[i]) break;
       }
       if (!still[i]) { const x = W[j] * dt / 2, y = W[j + 1] * dt / 2, z = W[j + 2] * dt / 2, a0 = Q[k], b0 = Q[k + 1], c0 = Q[k + 2], d0 = Q[k + 3]; let a1 = a0 + x * d0 + y * c0 - z * b0, b1 = b0 + y * d0 + z * a0 - x * c0, c1 = c0 + z * d0 + x * b0 - y * a0, d1 = d0 - x * a0 - y * b0 - z * c0; const l = 1 / hyp4(a1, b1, c1, d1); a1 *= l; b1 *= l; c1 *= l; d1 *= l; Q[k] = a1; Q[k + 1] = b1; Q[k + 2] = c1; Q[k + 3] = d1; }

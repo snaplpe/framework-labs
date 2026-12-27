@@ -11,7 +11,7 @@ import { stretch, type KitBody } from './kitbody.ts';
 import { TEXTURES } from './textures.ts';
 import { CRACK } from './fracture.ts';
 import { faceNormal, type Solid } from './solid.ts';
-import { cross, dot, unit, type Vec3 } from './math.ts';
+import { cross, dot, hyp3, unit, type Vec3 } from './math.ts';
 import { noise } from './shards.ts';
 import type { Chunk } from './sim.ts';
 import type { Car, Dent } from './cars.ts';
@@ -239,43 +239,84 @@ export function createKitView(THREE: typeof THREE_NS, env: { aniso: number; read
     if (!broken.length) { const g = new THREE.BufferGeometry(); for (const n of ['position', 'normal', 'uv', 'aTint', 'aSurf', 'aWheel']) if (base.geo.attributes[n]) g.setAttribute(n, base.geo.attributes[n]); g.setIndex(base.geo.index); group(g, base.runs.filter((r) => whole.has(r.piece))); bound(g, o.home, o.dims); return { geo: g, mats: base.mats, own: false }; }
     return { ...cutUp(base, whole, broken), own: true };
   }
+  // The buffers a cut model is put together in, used over and over. (A lorry in Max has a hundred thousand triangles, and it is made anew every time something comes off it.)
+  const cup = { n: 0, room: 0, pos: new Float32Array(0), nor: new Float32Array(0), uv: new Float32Array(0), tint: new Uint8Array(0), surf: new Uint8Array(0), on: new Uint8Array(0) };
+  function space(n: number) {
+    if (n <= cup.room) return; const r = Math.max(65536, n, 2 * cup.room), f = (a: Float32Array, k: number) => { const b = new Float32Array(k * r); b.set(a); return b; }, u = (a: Uint8Array, k: number) => { const b = new Uint8Array(k * r); b.set(a); return b; };
+    cup.pos = f(cup.pos, 3); cup.nor = f(cup.nor, 3); cup.uv = f(cup.uv, 2); cup.tint = u(cup.tint, 4); cup.surf = u(cup.surf, 4); cup.on = u(cup.on, 1); cup.room = r;
+  }
+  interface Pack { n: number; idx: Uint32Array; pos: Float32Array; nor: Float32Array; uv: Float32Array; tint: Uint8Array; surf: Uint8Array; on: Uint8Array }
+  class Ints { a = new Uint32Array(4096); n = 0; want(k: number) { if (this.n + k > this.a.length) { const b = new Uint32Array(Math.max(this.n + k, 2 * this.a.length)); b.set(this.a); this.a = b; } } push(x: number) { if (this.n === this.a.length) this.want(1); this.a[this.n++] = x; } }
+  const spare: Ints[] = [], packs = new WeakMap<Run, Pack>();
+  let ASKED = new Int32Array(0), WHERE = new Int32Array(0), MARKED = new Int32Array(0), OUT = new Int32Array(0), NEAR = new Int32Array(0), seen4 = 0, mark4 = 0;
+  // the corners one run of triangles uses, each once, and the run in terms of them: worked out the first time it is asked for
+  function packOf(r: Run, I: ArrayLike<number>, take: (ids: number[]) => Omit<Pack, 'n' | 'idx'>): Pack {
+    let p = packs.get(r); if (p) return p; const idx = new Uint32Array(r.count), ids: number[] = [], at = new Map<number, number>(); seen4++;
+    for (let i = 0; i < r.count; i++) { const v = I[r.start + i]; let k: number; if (v < ASKED.length) { if (ASKED[v] !== seen4) { ASKED[v] = seen4; WHERE[v] = ids.length; ids.push(v); } k = WHERE[v]; } else { let q = at.get(v); if (q === undefined) { at.set(v, (q = ids.length)); ids.push(v); } k = q; } idx[i] = k; }
+    packs.set(r, (p = { n: ids.length, idx, ...take(ids) })); return p;
+  }
+  const VS = 17; let VB = new Float64Array(VS * 2048), nb = 0, asked4 = 0, HB = new Float64Array(0);      // corners of the triangles being cut, 17 numbers each; and how far each is from every plane, where that has been asked
   function cutUp(base: KitGeo, whole: Set<number>, broken: { piece: number; zone: Solid; key: string }[]) {
-    const A = base.geo.attributes, P = A.position.array, N = A.normal.array, U = A.uv.array, T = A.aTint.array, S = A.aSurf.array, I = base.geo.index!.array, names = [...base.mats], pos: number[] = [], nor: number[] = [], uv: number[] = [], tint: number[] = [], surf: number[] = [], on: number[] = [], idx = new Map<number, number[]>(), list = (m: number) => { let l = idx.get(m); if (!l) idx.set(m, (l = [])); return l; };
-    type Vx = number[]; const vx = (i: number): Vx => [P[3 * i], P[3 * i + 1], P[3 * i + 2], N[4 * i] / 32767, N[4 * i + 1] / 32767, N[4 * i + 2] / 32767, U[2 * i], U[2 * i + 1], T[4 * i], T[4 * i + 1], T[4 * i + 2], T[4 * i + 3], S[4 * i], S[4 * i + 1], S[4 * i + 2], S[4 * i + 3], A.aWheel ? A.aWheel.array[i] : 0];
-    const put = (v: Vx) => { pos.push(v[0], v[1], v[2]); nor.push(v[3], v[4], v[5]); uv.push(v[6], v[7]); tint.push(v[8], v[9], v[10], v[11]); surf.push(v[12], v[13], v[14], v[15]); on.push(v[16] ?? 0); return pos.length / 3 - 1; }, mid = (a: Vx, b: Vx, t: number): Vx => a.map((x, k) => (k >= 8 && k < 11 ? x : k > 11 ? x : x + (b[k] - x) * t));
-    const known = new Map<number, number>(), keep = (i: number) => { let k = known.get(i); if (k === undefined) known.set(i, (k = put(vx(i)))); return k; };
-    for (const r of base.runs) if (whole.has(r.piece)) { const l = list(r.m); for (let i = r.start; i < r.start + r.count; i++) l.push(keep(I[i])); }
+    const A = base.geo.attributes, P = A.position.array, N = A.normal.array, U = A.uv.array, T = A.aTint.array, S = A.aSurf.array, O = A.aWheel?.array, I = base.geo.index!.array, names = [...base.mats], idx = new Map<number, Ints>(), nv = P.length / 3; let used = 0;
+    const list = (m: number) => { let l = idx.get(m); if (!l) { l = spare[used] ??= new Ints(); used++; l.n = 0; idx.set(m, l); } return l; }; if (ASKED.length < nv) { ASKED = new Int32Array(nv); WHERE = new Int32Array(nv); MARKED = new Int32Array(nv); OUT = new Int32Array(nv); NEAR = new Int32Array(nv); seen4 = mark4 = 0; } cup.n = 0;
+    const copy = (i: number): number => { if (cup.n >= cup.room) space(cup.n + 1); const k = cup.n++; cup.pos[3 * k] = P[3 * i]; cup.pos[3 * k + 1] = P[3 * i + 1]; cup.pos[3 * k + 2] = P[3 * i + 2]; cup.nor[3 * k] = N[4 * i] / 32767; cup.nor[3 * k + 1] = N[4 * i + 1] / 32767; cup.nor[3 * k + 2] = N[4 * i + 2] / 32767; cup.uv[2 * k] = U[2 * i]; cup.uv[2 * k + 1] = U[2 * i + 1]; for (let c = 0; c < 4; c++) { cup.tint[4 * k + c] = T[4 * i + c]; cup.surf[4 * k + c] = S[4 * i + c]; } cup.on[k] = O ? O[i] : 0; return k; };
+    const take = (ids: number[]) => { const at = cup.n; space(at + ids.length); for (const i of ids) copy(i); const n = cup.n; cup.n = at; return { pos: cup.pos.slice(3 * at, 3 * n), nor: cup.nor.slice(3 * at, 3 * n), uv: cup.uv.slice(2 * at, 2 * n), tint: cup.tint.slice(4 * at, 4 * n), surf: cup.surf.slice(4 * at, 4 * n), on: cup.on.slice(at, n) }; };
+    for (const r of base.runs) if (whole.has(r.piece)) { const b = packOf(r, I, take), q = b.idx, l = list(r.m), at = cup.n; space(at + b.n); cup.pos.set(b.pos, 3 * at); cup.nor.set(b.nor, 3 * at); cup.uv.set(b.uv, 2 * at); cup.tint.set(b.tint, 4 * at); cup.surf.set(b.surf, 4 * at); cup.on.set(b.on, at); cup.n = at + b.n; l.want(q.length); const a = l.a; let n = l.n; for (let i = 0; i < q.length; i++) a[n++] = at + q[i]; l.n = n; }
+    const known = ++seen4, keep = (i: number) => { if (ASKED[i] !== known) { ASKED[i] = known; WHERE[i] = copy(i); } return WHERE[i]; };
+    const corner = () => { if (VS * (nb + 1) > VB.length) { const b = new Float64Array(2 * VB.length); b.set(VB); VB = b; } return nb++; };
+    const load = (i: number) => { const h = corner(), o = VS * h; VB[o] = P[3 * i]; VB[o + 1] = P[3 * i + 1]; VB[o + 2] = P[3 * i + 2]; VB[o + 3] = N[4 * i] / 32767; VB[o + 4] = N[4 * i + 1] / 32767; VB[o + 5] = N[4 * i + 2] / 32767; VB[o + 6] = U[2 * i]; VB[o + 7] = U[2 * i + 1]; for (let c = 0; c < 4; c++) { VB[o + 8 + c] = T[4 * i + c]; VB[o + 12 + c] = S[4 * i + c]; } VB[o + 16] = O ? O[i] : 0; return h; };
+    const mid = (a: number, b: number, t: number) => { const h = corner(), o = VS * h, p = VS * a, q = VS * b; for (let k = 0; k < VS; k++) { const x = VB[p + k]; VB[o + k] = k < 8 || k === 11 ? x + (VB[q + k] - x) * t : x; } return h; };
+    const put = (h: number) => { if (cup.n >= cup.room) space(cup.n + 1); const k = cup.n++, o = VS * h; cup.pos[3 * k] = VB[o]; cup.pos[3 * k + 1] = VB[o + 1]; cup.pos[3 * k + 2] = VB[o + 2]; cup.nor[3 * k] = VB[o + 3]; cup.nor[3 * k + 1] = VB[o + 4]; cup.nor[3 * k + 2] = VB[o + 5]; cup.uv[2 * k] = VB[o + 6]; cup.uv[2 * k + 1] = VB[o + 7]; for (let c = 0; c < 4; c++) { cup.tint[4 * k + c] = VB[o + 8 + c]; cup.surf[4 * k + c] = VB[o + 12 + c]; } cup.on[k] = VB[o + 16]; return k; };
+    const stack: number[] = []; let poly: number[] = [], next: number[] = [];
     for (const { piece, zone, key } of broken) {
-      const [amp, wave] = RAGGED[key] ?? [0, 1], planes = zone.f.map((f, q) => { const n = faceNormal(zone, f); return { n, d: dot(n, zone.v[f[0]]), tag: zone.tag[q] }; }).filter((p) => p.tag >= CRACK), cuts: [Vec3, Vec3][][] = planes.map(() => []);
+      const [amp, wave] = RAGGED[key] ?? [0, 1], planes = zone.f.map((f, q) => { const n = faceNormal(zone, f); return { n, d: dot(n, zone.v[f[0]]), tag: zone.tag[q] }; }).filter((p) => p.tag >= CRACK), cuts: [Vec3, Vec3][][] = planes.map(() => []), np = planes.length, quick = np < 31, lim = 1.7 * amp + 1e-7;
+      const NX = planes.map((p) => p.n[0]), NY = planes.map((p) => p.n[1]), NZ = planes.map((p) => p.n[2]), ND = planes.map((p) => p.d);
       // both sides of a break follow the same wandering line, so they still fit each other
-      const off = planes.map(({ n, d, tag }) => { const s = n[0] > 1e-6 || (Math.abs(n[0]) <= 1e-6 && (n[1] > 1e-6 || (Math.abs(n[1]) <= 1e-6 && n[2] > 0))) ? 1 : -1, o = (tag % 997) * 0.37; return (v: ArrayLike<number>) => n[0] * v[0] + n[1] * v[1] + n[2] * v[2] - d + (amp ? s * amp * (noise(v[0] * wave + o, v[1] * wave, v[2] * wave) + 0.6 * noise(v[0] * wave * 3.3, v[1] * wave * 3.3 + o, v[2] * wave * 3.3)) : 0); });
+      const side = planes.map(({ n }) => (n[0] > 1e-6 || (Math.abs(n[0]) <= 1e-6 && (n[1] > 1e-6 || (Math.abs(n[1]) <= 1e-6 && n[2] > 0))) ? 1 : -1)), turn = planes.map(({ tag }) => (tag % 997) * 0.37);
+      // (each corner is asked about many times over, by every triangle that has it: the answer is kept)
+      const off = (h: number, q: number) => {
+        const at = np * h + q; if (at < HB.length) { const had = HB[at]; if (had === had) return had; } const o = VS * h, x = VB[o], y = VB[o + 1], z = VB[o + 2], w = NX[q] * x + NY[q] * y + NZ[q] * z - ND[q] + (amp ? side[q] * amp * (noise(x * wave + turn[q], y * wave, z * wave) + 0.6 * noise(x * wave * 3.3, y * wave * 3.3 + turn[q], z * wave * 3.3)) : 0);
+        if (at >= HB.length) { const b = new Float64Array(Math.max(4096, 2 * HB.length, at + 1)).fill(NaN); b.set(HB); HB = b; } HB[at] = w; if (at >= asked4) asked4 = at + 1; return w;
+      }, plain4 = (o: number, q: number) => NX[q] * VB[o] + NY[q] * VB[o + 1] + NZ[q] * VB[o + 2] - ND[q];
+      const now = ++mark4, look4 = (k: number) => { MARKED[k] = now; let out = 0, near = 0; const x = P[3 * k], y = P[3 * k + 1], z = P[3 * k + 2]; for (let q = 0; q < np; q++) { const h = NX[q] * x + NY[q] * y + NZ[q] * z - ND[q]; if (h > lim) out |= 1 << q; if (h > -1.7 * amp - 1e-7) near |= 1 << q; } OUT[k] = out; NEAR[k] = near; };
       for (const r of base.runs) if (r.piece === piece) {
         const l = list(r.m); for (let i = r.start; i < r.start + r.count; i += 3) {
-          const ids = [I[i], I[i + 1], I[i + 2]], tri = ids.map((k) => [P[3 * k], P[3 * k + 1], P[3 * k + 2]]); let near = false, dead = false; for (const p of planes) { const h = tri.map((v) => p.n[0] * v[0] + p.n[1] * v[1] + p.n[2] * v[2] - p.d); if (h.every((x) => x > 1.7 * amp + 1e-7)) { dead = true; break; } if (h.some((x) => x > -1.7 * amp - 1e-7)) near = true; }
-          if (dead) continue; if (!near) { l.push(keep(ids[0]), keep(ids[1]), keep(ids[2])); continue; }
+          const k0 = I[i], k1 = I[i + 1], k2 = I[i + 2]; let near = false, dead = false;
+          if (quick) { if (MARKED[k0] !== now) look4(k0); if (MARKED[k1] !== now) look4(k1); if (MARKED[k2] !== now) look4(k2); dead = (OUT[k0] & OUT[k1] & OUT[k2]) !== 0; near = (NEAR[k0] | NEAR[k1] | NEAR[k2]) !== 0; }
+          else for (let q = 0; q < np; q++) { let all = true, some = false; for (const k of [k0, k1, k2]) { const h = NX[q] * P[3 * k] + NY[q] * P[3 * k + 1] + NZ[q] * P[3 * k + 2] - ND[q]; if (!(h > lim)) all = false; if (h > -1.7 * amp - 1e-7) some = true; } if (all) { dead = true; break; } if (some) near = true; }
+          if (dead) continue; if (!near) { l.push(keep(k0)); l.push(keep(k1)); l.push(keep(k2)); continue; }
           // close to a break the surface is divided finely first
-          const stack: Vx[][] = [ids.map(vx)]; while (stack.length) {
-            const t = stack.pop()!; if (amp) { let e = 0, far = 0; for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3], q = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); if (q > far) { far = q; e = k; } } if (far > 0.018 && stack.length < 60 && pos.length < 3e5) { const a = t[e], b = t[(e + 1) % 3], c = t[(e + 2) % 3], m = mid(a, b, 0.5); let use = false; for (const p of planes) { const h = t.map((v) => p.n[0] * v[0] + p.n[1] * v[1] + p.n[2] * v[2] - p.d); if (Math.min(...h) < 1.7 * amp && Math.max(...h) > -1.7 * amp) { use = true; break; } } if (use) { stack.push([a, m, c], [m, b, c]); continue; } } }
-            let poly = t; for (let q = 0; q < planes.length && poly.length; q++) {
-              const h = poly.map(off[q]); if (h.every((x) => x <= 0)) continue; const next: Vx[] = []; let a: Vec3 | null = null, c: Vec3 | null = null;
-              for (let k = 0; k < poly.length; k++) { const j = (k + 1) % poly.length; if (h[k] <= 0) next.push(poly[k]); if ((h[k] <= 0) !== (h[j] <= 0)) { const v = mid(poly[k], poly[j], h[k] / (h[k] - h[j])); next.push(v); if (h[k] <= 0) a = [v[0], v[1], v[2]]; else c = [v[0], v[1], v[2]]; } } poly = next; if (a && c) cuts[q].push([a, c]);
+          if (asked4) HB.fill(NaN, 0, asked4); asked4 = nb = 0; stack.length = 0; stack.push(load(k0), load(k1), load(k2)); while (stack.length) {
+            const t2 = stack.pop()!, t1 = stack.pop()!, t0 = stack.pop()!; if (amp) {
+              const o0 = VS * t0, o1 = VS * t1, o2 = VS * t2, e0 = hyp3(VB[o0] - VB[o1], VB[o0 + 1] - VB[o1 + 1], VB[o0 + 2] - VB[o1 + 2]), e1 = hyp3(VB[o1] - VB[o2], VB[o1 + 1] - VB[o2 + 1], VB[o1 + 2] - VB[o2 + 2]), e2 = hyp3(VB[o2] - VB[o0], VB[o2 + 1] - VB[o0 + 1], VB[o2 + 2] - VB[o0 + 2]); let e = 0, far = 0; if (e0 > far) far = e0; if (e1 > far) { far = e1; e = 1; } if (e2 > far) { far = e2; e = 2; }
+              if (far > 0.018 && stack.length < 180 && 3 * cup.n < 3e5) { let use = false; for (let q = 0; q < np; q++) { const a = plain4(o0, q), b = plain4(o1, q), c = plain4(o2, q); if (Math.min(a, b, c) < 1.7 * amp && Math.max(a, b, c) > -1.7 * amp) { use = true; break; } } if (use) { const a = e === 0 ? t0 : e === 1 ? t1 : t2, b = e === 0 ? t1 : e === 1 ? t2 : t0, c = e === 0 ? t2 : e === 1 ? t0 : t1, m = mid(a, b, 0.5); stack.push(a, m, c, m, b, c); continue; } }
             }
-            if (poly.length < 3) continue; const v = poly.map(put); for (let k = 1; k + 1 < v.length; k++) l.push(v[0], v[k], v[k + 1]);
+            poly.length = 0; poly.push(t0, t1, t2); for (let q = 0; q < np && poly.length; q++) {
+              let clear = true; const n = poly.length; for (let k = 0; k < n; k++) if (!(off(poly[k], q) <= 0)) { clear = false; break; } if (clear) continue; next.length = 0; let a: Vec3 | null = null, c: Vec3 | null = null;
+              for (let k = 0; k < n; k++) { const j = (k + 1) % n, hk = off(poly[k], q), hj = off(poly[j], q); if (hk <= 0) next.push(poly[k]); if ((hk <= 0) !== (hj <= 0)) { const v = mid(poly[k], poly[j], hk / (hk - hj)), o = VS * v; next.push(v); if (hk <= 0) a = [VB[o], VB[o + 1], VB[o + 2]]; else c = [VB[o], VB[o + 1], VB[o + 2]]; } } const w = poly; poly = next; next = w; if (a && c) cuts[q].push([a, c]);
+            }
+            if (poly.length < 3) continue; const first = put(poly[0]); let last = put(poly[1]); for (let k = 2; k < poly.length; k++) { const v = put(poly[k]); l.push(first); l.push(last); l.push(v); last = v; }
           }
         }
       }
       // and closed along every cut with what is inside
       const f = CORE[key] ?? PLAIN, k = keyOf('', f), T2 = f.t ? TEXTURES[f.t] ?? { w: 1, h: 1 } : { w: 1, h: 1 }; let m = names.indexOf(k); if (m < 0) m = names.push(k) - 1; const look = [...[0, 1, 2].map((q) => 255 * Math.sqrt(linear(toSrgb(f.c, q)))), 235, f.r * 127.5, 255 * (f.m ?? 0), 0, 0];
       planes.forEach(({ n }, q) => {
-        if (cuts[q].length < 3) return; const id = (p: Vec3) => `${Math.round(p[0] * 2e4)}|${Math.round(p[1] * 2e4)}|${Math.round(p[2] * 2e4)}`, next = new Map<string, [Vec3, Vec3]>(); for (const e of cuts[q]) next.set(id(e[1]), [e[1], e[0]]); const ax = unit(Math.abs(n[1]) < 0.9 ? cross([0, 1, 0], n) : cross([1, 0, 0], n)), ay = cross(n, ax), l = list(m);
-        while (next.size) {
-          const first = next.keys().next().value as string, loop: Vec3[] = []; let g = first; for (let guard = 0; guard < 6000; guard++) { const e = next.get(g); if (!e) break; next.delete(g); loop.push(e[0]); g = id(e[1]); if (g === first) break; } if (loop.length < 3) continue; const flat = loop.map((p) => new Vector2(dot(p, ax), dot(p, ay))); let tris: number[][]; try { tris = ShapeUtils.triangulateShape(flat, []); } catch { continue; }
-          const at = loop.map((p, i) => put([...p, ...n, flat[i].x / T2.w, flat[i].y / T2.h, ...look])); for (const [i, j, h] of tris) { const a = flat[i], c = flat[j], e = flat[h]; if ((c.x - a.x) * (e.y - a.y) - (c.y - a.y) * (e.x - a.x) > 0) l.push(at[i], at[j], at[h]); else l.push(at[i], at[h], at[j]); }
+        if (cuts[q].length < 3) return; const near = cuts[q].every(([a]) => Math.abs(a[0]) < 4.9 && Math.abs(a[1]) < 4.9 && Math.abs(a[2]) < 4.9), id = (p: Vec3): number | string => (near ? (Math.round(p[0] * 2e4) + 1e5) * 4e10 + (Math.round(p[1] * 2e4) + 1e5) * 2e5 + Math.round(p[2] * 2e4) + 1e5 : `${Math.round(p[0] * 2e4)}|${Math.round(p[1] * 2e4)}|${Math.round(p[2] * 2e4)}`), next2 = new Map<number | string, [Vec3, Vec3]>(); for (const e of cuts[q]) next2.set(id(e[1]), [e[1], e[0]]); const ax = unit(Math.abs(n[1]) < 0.9 ? cross([0, 1, 0], n) : cross([1, 0, 0], n)), ay = cross(n, ax), l = list(m);
+        while (next2.size) {
+          const first = next2.keys().next().value as number | string, loop: Vec3[] = []; let g = first; for (let guard = 0; guard < 6000; guard++) { const e = next2.get(g); if (!e) break; next2.delete(g); loop.push(e[0]); g = id(e[1]); if (g === first) break; } if (loop.length < 3) continue; const flat = loop.map((p) => new Vector2(dot(p, ax), dot(p, ay))); let tris: number[][]; try { tris = ShapeUtils.triangulateShape(flat, []); } catch { continue; }
+          nb = 0; const at = loop.map((p, i) => { const h = corner(); VB.set([...p, ...n, flat[i].x / T2.w, flat[i].y / T2.h, ...look, 0], VS * h); return put(h); }); for (const [i, j, h] of tris) { const a = flat[i], c = flat[j], e = flat[h]; l.push(at[i]); if ((c.x - a.x) * (e.y - a.y) - (c.y - a.y) * (e.x - a.x) > 0) { l.push(at[j]); l.push(at[h]); } else { l.push(at[h]); l.push(at[j]); } }
         }
       });
     }
-    const g = new THREE.BufferGeometry(), all: number[] = []; g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aTint', new THREE.BufferAttribute(Uint8Array.from(tint), 4, true)); g.setAttribute('aSurf', new THREE.BufferAttribute(Uint8Array.from(surf), 4, true)); if (A.aWheel) g.setAttribute('aWheel', new THREE.BufferAttribute(Uint8Array.from(on), 1));
-    idx.forEach((l, m) => { if (l.length) { g.addGroup(all.length, l.length, m); for (const x of l) all.push(x); } }); g.setIndex(all); g.computeBoundingSphere(); g.computeBoundingBox(); return { geo: g, mats: names };
+    const g = new THREE.BufferGeometry(), n = cup.n; let many = 0; idx.forEach((l) => { many += l.n; }); const all = n > 65535 ? new Uint32Array(many) : new Uint16Array(many); let at = 0;
+    g.setAttribute('position', new THREE.BufferAttribute(cup.pos.slice(0, 3 * n), 3)); g.setAttribute('normal', new THREE.BufferAttribute(cup.nor.slice(0, 3 * n), 3)); g.setAttribute('uv', new THREE.BufferAttribute(cup.uv.slice(0, 2 * n), 2)); g.setAttribute('aTint', new THREE.BufferAttribute(cup.tint.slice(0, 4 * n), 4, true)); g.setAttribute('aSurf', new THREE.BufferAttribute(cup.surf.slice(0, 4 * n), 4, true)); if (A.aWheel) g.setAttribute('aWheel', new THREE.BufferAttribute(cup.on.slice(0, n), 1));
+    idx.forEach((l, m) => { if (l.n) { g.addGroup(at, l.n, m); all.set(l.a.subarray(0, l.n), at); at += l.n; } }); g.setIndex(new THREE.BufferAttribute(all, 1)); round4(g, n); return { geo: g, mats: names };
+  }
+  // the box and the ball round it, as three.js would work them out
+  function round4(g: THREE_NS.BufferGeometry, n: number) {
+    const p = cup.pos, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < 3 * n; i += 3) for (let k = 0; k < 3; k++) { const x = p[i + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
+    const b = (g.boundingBox = new THREE.Box3(new THREE.Vector3(lo[0], lo[1], lo[2]), new THREE.Vector3(hi[0], hi[1], hi[2]))), s = (g.boundingSphere = new THREE.Sphere()), c = b.getCenter(s.center); let r = 0; for (let i = 0; i < 3 * n; i += 3) { const x = p[i] - c.x, y = p[i + 1] - c.y, z = p[i + 2] - c.z, d = x * x + y * y + z * z; if (d > r) r = d; } s.radius = Math.sqrt(r);
   }
   // Where a thing shines, and how strongly: its glowing surfaces, those that are close together taken as one lamp.
   const LIT: Record<string, number> = { panel_light: 1, glow: 1, lamp: 1, shade_in: 0.45, shade: 0.1 }, glows = new Map<string, { p: Vec3; w: number }[]>();

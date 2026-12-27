@@ -1611,16 +1611,30 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let tempo = 1; const setTempo = (x: number) => { if (x === tempo) return; if (x > 0 && !tempo) taken4 = waited = 0; tempo = x; tick = 0; }, goOn = () => { if (tempo !== 1) setTempo(1); };
   let ripe = false, waited = 0, lasts = 0;                   // the next step has been worked out; pictures since the last one was shown; and how many it is to stay
   function live(gap: number, now: number) {
-    let dt = Math.max(0, Math.min(gap / 1000, 0.1));       // (the first frame may carry a time from before the lab was there)
-    // The physics gets 22 ms of a frame, and where the drawing takes long as much as that does, or a wreck of a thousand pieces would come down at a crawl. When hundreds of pieces are in motion and that is not enough for it to keep up, the lab does not fall behind and then stutter to
-    // catch up: all of it, weather and dust included, goes on smoothly in slower motion. And when a single step takes longer than that, it is spread over as many pictures as it needs.
-    if (gap < 400) gapAvg += (gap - gapAvg) * 0.05; dustLoad.heavy = gapAvg > 19; const eye = dt; pace(gap - sums, now); if (gap < 400) others += (gap - sums - others) * 0.12; const share = clamp(Math.max(34 - others, 0.9 * others), 12, 45); if (!sim.midway && !ripe) { const w = toll / 60, was = slow; slow = (tempo > 0 && tempo < 1) || (slow ? w > 0.7 * share : w > 1.2 * share); if (slow && !was) { spread = clamp(w / share, 1, 12); taken4 = waited = 0; } }
+    const began = performance.now(); let dt = Math.max(0, Math.min(gap / 1000, 0.1));       // (the first frame may carry a time from before the lab was there)
+    // A picture is due every time the screen is drawn anew. What is left of that time when everything else is done goes to the physics, and as long as that is enough all of it happens as fast as it
+    // really does. When hundreds of pieces are in motion and it is not, the lab does not fall behind and then stutter to catch up: a step is spread over as many pictures as it needs and what is seen
+    // glides from one to the next, so that it goes on smoothly, in slower motion if need be. Only when that would be much too slow are pictures given up for it.
+    if (gap < 400) gapAvg += (gap - gapAvg) * 0.05; dustLoad.heavy = gapAvg > 19; const eye = dt; pace(gap - sums, now); if (gap < 400) others += (gap - sums - others) * 0.12; beatOf(gap); const share = shareOf(toll / 60);
+    if (!sim.midway && !ripe) { const w = toll / 60, was = slow; slow = (tempo > 0 && tempo < 1) || (slow ? w > 0.7 * share : w > 1.2 * share); if (slow && !was) { spread = clamp(w / share, 1, 12); taken4 = waited = 0; } }
     try {
       if (!tempo) { sums = 0; advance(0, 0, 0, eye); return; }
       const one = Math.max(1 / 60, sim.pace); lasts = tempo < 1 ? clamp(one / Math.max(1e-3, dt * tempo), 1, 60) : 0;
-      if (slow) { const d = one / Math.max(spread, lasts); advance(d, d, share, eye); }
-      else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, Math.max(22, share) / toll)); advance(dt); if (dt > 0) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
-    } catch (e) { if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
+      if (slow) {
+        const d = one / Math.max(spread, lasts); fresh4 = false; advance(d, d, share, eye);
+        // (what is left of its time once a step has been shown goes into the next one: two thirds of a step more or less in every picture add up)
+        if (fresh4 && tempo === 1 && slow && !ripe) { const left = share - sums, t = performance.now(); if (left > 1.5) { ripe = sim.slice(one, left); spent += performance.now() - t; sums += performance.now() - t; if (ripe) { toll += (spent / one - toll) * 0.2; taken4 += left / share; spread += (taken4 - spread) * 0.3; taken4 = spent = 0; } else taken4 += left / share; } }
+      } else { if (toll > 0) dt = Math.min(dt, Math.max(1 / 60, Math.max(22, share) / toll)); patient = Math.max(20, 1.7 * toll * dt); advance(dt); patient = 0; if (dt > 0 && !slow) toll += (sums / Math.min(dt, 0.05) - toll) * (toll ? 0.2 : 1); }
+      const mine = performance.now() - began - sums; if (mine < 200) drawing += (mine - drawing) * 0.1;
+    } catch (e) { patient = 0; if (slips++ < 5) console.error('3D Lab: a frame went wrong.', e); }      // (one frame lost, and not the lab)
+  }
+  // How often the screen is drawn anew, ms: the shortest that pictures have lately been apart.
+  const gaps4 = new Float32Array(90).fill(16.7); let gapN = 0, beat4 = 16.7, drawing = 8, patient = 0, fresh4 = false;
+  function beatOf(gap: number) { gaps4[gapN++ % gaps4.length] = gap; if (gapN % 30) return; const l = Float32Array.from(gaps4).sort(); beat4 = clamp(l[9], 4, 16.8); }
+  // How much of a picture the physics may have, when a step takes it `w` ms. drawing: what everything else takes, measured by the clock and not by when the next picture came: some of that is waiting.
+  function shareOf(w: number): number {
+    const card = Math.max(drawing, gov.gpuMs); let best = 0; for (let k = 1; k * beat4 < 36; k++) { const T = Math.max(k * beat4, card), left = T - drawing - 0.8; if (left < 3) continue; best = left; if (left / Math.max(w, 0.1) * 16.7 / T >= 0.62) return clamp(left, 3, 45); }
+    return clamp(Math.max(best, 34 - others, 0.9 * others), 12, 45);
   }
   const under: Vec3 = [0, 0, 0]; let others = 12, gapAvg = 16;          // what a picture takes without the physics, ms
   let spread = 3, taken4 = 0, spent = 0;      // how many pictures one step has been taking, how many this one has taken so far, and how much time
@@ -1630,7 +1644,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function advance(dt: number, fx = dt, ms = 0, eye = fx) {
     renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place, whole = ms ? Math.max(1 / 60, sim.pace) : dt; let news = true; sim.coarse = slow || toll > 900; if (!ms) { sim.finish(); slow = false; } if (here?.water && dt > 0 && !(ms && sim.midway)) { const f = sim.hazard && hazard ? hazard.flow : null; calm(whole, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); }
     pt = performance.now();
-    if (ms) { waited++; if (!ripe) { ripe = sim.slice(whole, ms); taken4++; spent += performance.now() - t0; if (ripe) { spread += (taken4 - spread) * 0.3; toll += (spent / whole - toll) * 0.2; taken4 = spent = 0; } } news = ripe && waited >= lasts - 0.5; if (news) { ripe = false; waited = 0; } } else { ripe = false; if (dt > 0) sim.step(dt); } sums = performance.now() - t0; const wide4 = Math.max(spread, lasts);
+    if (ms) { waited++; if (!ripe) { ripe = sim.slice(whole, ms); taken4++; spent += performance.now() - t0; if (ripe) { spread += (taken4 - spread) * 0.3; toll += (spent / whole - toll) * 0.2; taken4 = spent = 0; } } news = ripe && waited >= lasts - 0.5; if (news) { ripe = false; waited = 0; } fresh4 = news; } else {
+      // (a step that takes much longer than they lately have, as when a wall comes apart: what is seen waits for it a picture or two, and the page does not)
+      ripe = false; if (dt > 0) { if (!patient) sim.step(dt); else if (!sim.slice(dt, patient)) { slow = true; news = false; blend = 1; waited = 0; taken4 = 1; spread = 2; spent = performance.now() - t0; } }
+    } sums = performance.now() - t0; const wide4 = Math.max(spread, lasts);
     mk('physics');
     // (the ground glides along with everything else)
     { const g = sim.groundAt(); if (!slow) { under[0] = g[0]; under[1] = g[1]; under[2] = g[2]; } else for (let k = 0, f = 1 / Math.max(1, (1 - (news ? 0 : blend)) * wide4); k < 3; k++) under[k] += (g[k] - under[k]) * f; }
