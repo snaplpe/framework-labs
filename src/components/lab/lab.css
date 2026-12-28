@@ -577,3 +577,10 @@ li[data-state='done'] .lab-fix-row small { color: var(--blue); font-weight: 600;
 .lab-settings label small { display: block; margin-top: 2px; font-weight: 450; font-size: 12px; color: var(--quiet); line-height: 1.35; }
 .lab-settings-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; } .lab-settings-row input { flex: 1; min-width: 0; accent-color: var(--blue); } .lab-settings-row output { min-width: 38px; text-align: right; font-weight: 650; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 @media (max-width: 1180px) { .lab-endbar .lab-show-note { display: none; } }
+.lab-settings hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.lab-settings-check { display: flex !important; gap: 9px; align-items: flex-start; cursor: pointer; } .lab-settings-check input { margin: 2px 0 0; accent-color: var(--blue); width: 15px; height: 15px; flex: none; } .lab-settings-check span { display: block; }
+.lab-quick .lab-settings { width: 280px; }
+.lab-kept { display: block; margin-top: 14px; } .lab-kept ul { list-style: none; margin: 8px 0 8px; padding: 0; display: grid; gap: 8px; }
+.lab-kept li { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; } .lab-kept li div b { display: block; font-size: 13px; overflow-wrap: anywhere; } .lab-kept li div span { display: block; margin-top: 2px; font-size: 12px; color: var(--quiet); }
+.lab-kept li p { display: flex; gap: 6px; margin: 8px 0 0; } .lab-kept li p button { flex: 1; min-height: 30px; } .lab-kept .is-go { border-color: var(--blue); color: var(--blue); font-weight: 650; } .lab-kept .is-bad { border-color: #c0392b; color: #c0392b; }
+.lab-kept > .lab-tool { width: 100%; min-height: 34px; }

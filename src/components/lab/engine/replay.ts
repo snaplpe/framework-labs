@@ -6,63 +6,108 @@ import type { Fault, Part, Sim } from './sim.ts';
 import type { Saved } from './state.ts';
 import { HAZARDS, type HazardOptions } from './hazards.ts';
 import type { FromWorker, ToWorker } from './sim.worker.ts';
+import { createWriter, extra, putCard, putExtra, readRun, squeeze, unsqueeze, change, drop, VAULT_V, type Card } from './vault.ts';
+import { freeze, thaw } from './stash.ts';
 
 export interface ShowInfo {
   state: 'loading' | 'playing' | 'waiting' | 'ending';
   share: number; left: number | null;              // how much of what is being waited for is there, 0 to 1, and about how many seconds the rest will take
   at: number; loaded: number; total: number | null;      // seconds into the disaster; how much of it is worked out; how long it is, once that is known
+  saving: number | null; saved: boolean;           // being put by for later just now (how far, 0 to 1); and whether it has been
 }
 export interface Ending { state: Saved; faults: Fault[] }
 export interface Replay {
-  shown: Shown; readonly info: ShowInfo; readonly at: number; readonly lull: boolean; stats: { work: number; steps: number; wall: number; prep: number };      // lull: it is only being worked out just now, and there is nothing new to draw
+  shown: Shown; readonly info: ShowInfo; readonly at: number; readonly lull: boolean; stats: { work: number; steps: number; wall: number; prep: number; warm: number };      // lull: it is only being worked out just now, and there is nothing new to draw
   step(dt: number): { news: boolean; by: number; dt: number };      // on by so much of the disaster's own time: has a new step come into the picture, and what part of a step was that
   work(ms: number): void;                          // make ready what is on its way, for no longer than this
   back(s: number): void; again(): boolean; toEnd(): Promise<Ending>; close(): void;
+  save(about: Omit<Card, 'id' | 'key' | 'v' | 'made' | 'used' | 'steps' | 'runs' | 'bytes' | 'whole' | 'saved'>, most: number): Promise<Card>;      // put it by for later, whole (it is worked out to its end first if it has to be); works after it has been closed too
+  readonly card: Card | null;                      // the kept one it is, once it is one
   coming(secs: number): Part[];                    // what will break off or arrive within so many seconds: it can be made ready to be drawn
   unseen(): unknown[]; past(): unknown[];          // and what has happened up to where the picture is                             // what happened in the steps the picture has not come to
 }
 const DRILL = 8, AHEAD = 75, AGAIN = 4;                       // how far ahead of the picture it is worked out, s; and how much there has to be again before a picture that had caught up goes on
 
-// The helper is started before it is wanted (when the list of disasters is opened), with the physics engine already in it.
-let spare: Worker | null = null;
-export function warmUp(simd: boolean) { if (spare || typeof Worker === 'undefined') return; try { spare = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' }); spare.onerror = () => { spare = null; }; spare.postMessage({ t: 'warm', simd } satisfies ToWorker); } catch { spare = null; } }
+// The helper is started before it is wanted (when the list of disasters is opened), with the physics engine already in it; and where the building is known by then, with the building set
+// up and settled too. None of that has anything to do with how a disaster turns out: it is only there sooner.
+let spare: Worker | null = null, spareHas: { raw: unknown; soft: boolean } | null = null;
+/** The same building, but for what parts at rest creep by between one look and the next (millimetres at most): the disaster starts from how the helper has it, so that changes nothing that can be seen. */
+let nearWhy = '';
+function near(a: unknown, b: unknown, live = false): boolean {      // (live: what a part carries just now, which is never quite still)
+  if (typeof a === 'number' && typeof b === 'number') { const ok = Math.abs(a - b) <= (live ? 50 + 0.1 * Math.max(Math.abs(a), Math.abs(b)) : 1e-2) || (a !== a && b !== b); if (!ok) nearWhy = `${live ? 'live ' : ''}${a} / ${b}`; return ok; }
+  if (a === b) return true; if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b) || Array.isArray(a) || Array.isArray(b)) {
+    if (!(ArrayBuffer.isView(a) || Array.isArray(a)) || !(ArrayBuffer.isView(b) || Array.isArray(b))) return false;
+    const x = a as unknown as ArrayLike<unknown>, y = b as unknown as ArrayLike<unknown>; if (x.length !== y.length) return false; for (let i = 0; i < x.length; i++) if (!near(x[i], y[i], live)) return false; return true;
+  }
+  const A = a as Record<string, unknown>, B = b as Record<string, unknown>, ka = Object.keys(A).filter((k) => k !== 'bend' && A[k] !== undefined), kb = Object.keys(B).filter((k) => k !== 'bend' && B[k] !== undefined); if (ka.length !== kb.length) return false;
+  for (const k of ka) if (!near(A[k], B[k], live)) return false; return !(A.bend && B.bend) || near(A.bend, B.bend, true);      // (a part that carries next to nothing has no word about it at all)
+}
+export function warmUp(simd: boolean, scene?: { raw: unknown; enc: unknown; soft: boolean }) {
+  if (typeof Worker === 'undefined') return;
+  try {
+    if (!spare) { spare = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' }); spareHas = null; spare.onerror = () => { spare = null; spareHas = null; }; spare.postMessage({ t: 'warm', simd } satisfies ToWorker); }
+    if (scene && !(spareHas && spareHas.soft === scene.soft && near(spareHas.raw, scene.raw))) { spareHas = { raw: scene.raw, soft: scene.soft }; spare.postMessage({ t: 'scene', simd, saved: scene.enc, soft: scene.soft } satisfies ToWorker); }
+  } catch { spare = null; spareHas = null; }
+}
+export function coolDown() { spare?.terminate(); spare = null; spareHas = null; }
+/** A building as a short name: two scenes with the same parts in the same places, of the same stuff and painted the same, have the same one. */
+export function sceneKey(enc: unknown): string {
+  const text = JSON.stringify(enc, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x));
+  let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (b >>> 0).toString(36) + (a >>> 0).toString(36) + text.length.toString(36);
+}
 
 export function createReplay(o: {
-  sim: Sim; saved: Saved; first: Part[]; hazard: Omit<HazardOptions, 'still'>; preload: number; simd: boolean; soft: boolean;
+  sim: Sim; enc: unknown; raw: unknown; key: string; first: Part[]; hazard: Omit<HazardOptions, 'still'>; preload: number; simd: boolean; soft: boolean;      // enc: the scene as it is sent (ship.ts); key: its short name
+  stored?: Card;                                   // a kept one: it is shown from what was written down, and nothing is worked out
+  practise: boolean;                               // run through it with care out of sight before it is shown (false: quickly, where the graphics card has had the like already)
   ready(): boolean;                                // is everything else that the first picture needs there?
   onInfo(i: ShowInfo): void; onJump(): void; onOver(): void; onFail(why: string): void;
 }): Replay {
   const { sim } = o, firstLinks = [...sim.links], puppet = createPuppet(sim, o.first), shown = createShown(o.hazard.kind, HAZARDS[o.hazard.kind].levels[o.hazard.level]);
   // (the steps that are kept: the first of them is number `base`. When there are more than the memory should hold, the oldest go, and the picture cannot go back that far any more.)
   const takes: Take[] = [], CAP = (typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches ? 220 : 700) * 1e6, at = (i: number) => takes[i - base], count = () => base + takes.length; let base = 0, bytes = 0, trimmed = 0, made = 0, clock = 0, over = false, closed = false, state: ShowInfo['state'] = 'loading', total: number | null = null, rate = 0, since = performance.now(), told = 0;
-  const began = performance.now(), stats = { work: 0, steps: 0, wall: 0, prep: 0 }; let final: Ending | null = null, wanted: ((e: Ending) => void) | null = null, asked = o.preload;
-  const worker = spare ?? new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' }), say = (m: ToWorker) => worker.postMessage(m);
+  const began = performance.now(), stats = { work: 0, steps: 0, wall: 0, prep: 0, warm: 0 }; let final: Ending | null = null, wanted: ((e: Ending) => void) | null = null, asked = o.preload, raw: { state: unknown; faults: unknown; secs: number } | null = null, mine: Card | null = o.stored ?? null, saving: number | null = null;
+  const spared = !!spare && !o.stored, had = !o.stored && !!spare && !!spareHas && spareHas.soft === o.soft && near(spareHas.raw, o.raw), worker = o.stored ? null : spare ?? new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' }), say = (m: ToWorker) => worker?.postMessage(m); if (!o.stored) { spare = null; spareHas = null; }
   // Before the first picture is shown, what has been worked out is run through once out of sight, several times as fast as it happens: the graphics card then has every model, picture and
   // shader it is going to need, and nothing has to be fetched or made while somebody watches.
-  let drilled = false, rewound = false;
-  spare = null; const loaded = () => count() / HZ, need = () => (total !== null ? Math.min(o.preload, total) : o.preload);
+  let drilled = false, rewound = false; const drill = o.practise ? DRILL : DRILL * 4;      // (where the graphics card has had the like already, a quick look through is enough: every new piece is still drawn once before it is shown)
+  const loaded = () => count() / HZ, need = () => (total !== null ? Math.min(o.preload, total) : o.preload);
   function info(): ShowInfo {
     const l = loaded(); let share = 1, left: number | null = null;
-    if (state === 'loading') { const n = need(); { const end = Math.min(count(), Math.ceil(n * HZ)); share = Math.min(1, 0.88 * Math.min(1, l / n) + 0.12 * (rewound ? 1 : l >= n || over ? Math.max(0, puppet.at) / Math.max(1, end) : 0)); } { const el = (performance.now() - began) / 1000, r = el > 1.2 && l > 0.2 ? l / el : 0; left = r > 0.02 ? Math.max(0, (n - l) / r) + (rewound ? 0 : n / DRILL * 0.5) : null; } }
+    if (state === 'loading') { const n = need(); { const end = Math.min(count(), Math.ceil(n * HZ)); share = Math.min(1, 0.88 * Math.min(1, l / n) + 0.12 * (rewound ? 1 : l >= n || over ? Math.max(0, puppet.at) / Math.max(1, end) : 0)); } { const el = (performance.now() - began) / 1000, r = el > 1.2 && l > 0.2 ? l / el : 0; left = r > 0.02 ? Math.max(0, (n - l) / r) + (rewound ? 0 : n / drill * 0.5) : null; } }
     else if (state === 'waiting') { const n = Math.min(AGAIN, total !== null ? total - clock : AGAIN); share = Math.min(1, Math.max(0, (l - clock) / Math.max(0.1, n))); left = rate > 0.05 ? Math.max(0, (n - (l - clock)) / rate) : null; }
     else if (state === 'ending') { share = total !== null ? 1 : 0; left = null; }
-    return { state, share, left, at: clock, loaded: l, total };
+    return { state, share, left, at: clock, loaded: l, total, saving, saved: !!mine?.saved };
   }
-  const tell = (now = false) => { const t = performance.now(); if (!now && t - told < 90) return; told = t; o.onInfo(info()); };
-  worker.onmessage = (e: MessageEvent<FromWorker>) => {
-    if (closed) return; const m = e.data;
-    if (m.t === 'takes') {
-      const t = performance.now(), secs = m.takes.length / HZ, r = secs / Math.max(1e-3, (t - since) / 1000); since = t; rate = rate ? rate + (r - rate) * 0.15 : r;
-      stats.work += m.ms; stats.steps += m.takes.length; stats.wall = t - began;
-      for (const T of m.takes) { takes.push(T); bytes += T.bytes; } if (m.over) { over = true; total = loaded(); }
-      tell();
-    } else if (m.t === 'final') {
-      const s = createReceiver(() => null), state = s.open(m.state) as Saved, faults = (s.open(m.faults) as Fault[]).map((f) => ({ ...f, a: o.first[f.a]?.id ?? -1, b: f.b === null ? null : o.first[f.b]?.id ?? -1, link: firstLinks[f.link]?.id ?? -1 }));
-      final = { state, faults }; over = true; total = m.secs; const w = wanted; wanted = null; w?.(final);
-    } else if (m.t === 'failed') { console.error('3D Lab: the disaster could not be worked out ahead.', m.why); o.onFail(m.why); }
+  const tell = (now = false) => { if (closed) return; const t = performance.now(); if (!now && t - told < 90) return; told = t; o.onInfo(info()); };
+  const ended = (m: { state: unknown; faults: unknown; secs: number }) => {
+    const r = createReceiver(() => null), st = r.open(m.state) as Saved, faults = (r.open(m.faults) as Fault[]).map((f) => ({ ...f, a: o.first[f.a]?.id ?? -1, b: f.b === null ? null : o.first[f.b]?.id ?? -1, link: firstLinks[f.link]?.id ?? -1 }));
+    raw = m; final = { state: st, faults }; over = true; total = m.secs; const w = wanted; wanted = null; w?.(final); for (const f of whole.splice(0)) f();
   };
-  worker.onerror = (e) => { if (!closed) o.onFail(e.message || 'the helper did not start'); };
-  say({ t: 'begin', simd: o.simd, saved: createShipper(() => undefined).keep(o.saved), hazard: o.hazard, until: o.preload, soft: o.soft });
+  const whole: (() => void)[] = [];
+  if (worker) {
+    worker.onmessage = (e: MessageEvent<FromWorker>) => {
+      const m = e.data; if (m.t === 'final') { ended(m); if (closed) worker.terminate(); return; } if (closed && !whole.length) return;      // (closed, but being saved: the rest of it is still wanted)
+      if (m.t === 'takes') {
+        const t = performance.now(), secs = m.takes.length / HZ, r = secs / Math.max(1e-3, (t - since) / 1000); since = t; rate = rate ? rate + (r - rate) * 0.15 : r;
+        stats.work += m.ms; stats.steps += m.takes.length; stats.wall = t - began;
+        for (const T of m.takes) { takes.push(T); bytes += T.bytes; } if (m.over) { over = true; total = loaded(); }
+        tell();
+      } else if (m.t === 'failed') { console.error('3D Lab: the disaster could not be worked out ahead.', m.why); o.onFail(m.why); }
+    };
+    worker.onerror = (e) => { if (!closed) o.onFail(e.message || 'the helper did not start'); };
+    stats.warm = had ? 1 : spared ? -1 : 0; if (spared && !had) (stats as { why?: string }).why = nearWhy; say({ t: 'begin', simd: o.simd, saved: had ? undefined : o.enc, hazard: o.hazard, until: o.preload, soft: o.soft });
+  } else {
+    // a kept one: its steps come out of the drawer, a run at a time, never much further ahead than they are needed
+    const c = o.stored!; total = c.steps / HZ; void (async () => {
+      try {
+        for (let i = 0; i < c.runs && !closed; i++) { const list = await readRun(c.id, i); if (!list) throw new Error('part of it is missing'); for (const T of list) { takes.push(T); bytes += T.bytes; } stats.steps += list.length; tell(); while (!closed && loaded() - clock > Math.max(o.preload, AHEAD) + 4 && (state as string) !== 'ending') await new Promise((r) => setTimeout(r, 200)); }
+        if (closed) return; const e = await extra(c.id, 'end'); if (!e) throw new Error('its end is missing'); ended(thaw(await unsqueeze(e)) as { state: unknown; faults: unknown; secs: number }); total = loaded(); void change(c.id, (x) => { x.used = Date.now(); }).catch(() => undefined); tell(true);
+      } catch (e) { if (!closed) { console.error('3D Lab: a kept disaster could not be read.', e); o.onFail(e instanceof Error ? e.message : String(e)); } }
+    })();
+  }
 
   const show = (T: Take, news: boolean) => { if (T.i >= made) { for (let i = made; i <= T.i; i++) puppet.prepare(at(i)); made = T.i + 1; } puppet.apply(T, news); shown.heed(T); };
   function work(ms: number) {
@@ -73,10 +118,10 @@ export function createReplay(o: {
     else if (state === 'loading' || state === 'waiting') tell();
   }
   function step(dt: number) {
-    work(state === 'playing' ? 3 : 10);
+    work(state === 'playing' ? 3 : 14);
     if (state === 'loading' && takes.length && !rewound && (loaded() >= need() || over)) {
-      const end = Math.min(count(), Math.ceil(need() * HZ)) - 1, to = Math.min(made - 1, end, Math.max(base - 1, puppet.at) + DRILL); let news = false; for (let i = Math.max(base, puppet.at + 1); i <= to; i++) { show(at(i), true); news = true; }
-      drilled = (loaded() >= need() || over) && puppet.at >= end; if (news) return { news, by: 1, dt: DRILL / HZ };
+      const end = Math.min(count(), Math.ceil(need() * HZ)) - 1, to = Math.min(made - 1, end, Math.max(base - 1, puppet.at) + drill); let news = false; for (let i = Math.max(base, puppet.at + 1); i <= to; i++) { show(at(i), true); news = true; }
+      drilled = (loaded() >= need() || over) && puppet.at >= end; if (news) return { news, by: 1, dt: drill / HZ };
     }
     if (state !== 'playing' || dt <= 0) return { news: false, by: 1, dt: 0 };
     const last = count() - 1; if (clock + AHEAD > asked && !over && bytes < 1.15 * CAP) { asked = clock + AHEAD + 5; say({ t: 'more', until: asked }); }
@@ -87,12 +132,29 @@ export function createReplay(o: {
   }
   function go(to: number) { const i = Math.max(base, Math.min(count() - 1, Math.floor(to * HZ))); if (!takes.length) return; for (let k = made; k <= i; k++) puppet.prepare(at(k)); made = Math.max(made, i + 1); puppet.seek(takes, i - base); for (let k = Math.max(base, i - 13); k < i; k++) { const T = at(k); if (T.wind || T.flow || T.flow0 || T.readout) shown.heed(T); } shown.heed(at(i)); clock = i / HZ; if (state === 'waiting') state = 'playing'; o.onJump(); tell(true); }
   return {
-    shown, get info() { return info(); }, stats, get lull() { return state === 'loading' && !(loaded() >= need() || over); }, get at() { return clock; }, step, work,
+    shown, get info() { return info(); }, stats, get lull() { return state === 'loading' && (!(loaded() >= need() || over) || made < Math.min(count(), Math.ceil(need() * HZ))); }, get at() { return clock; }, step, work,
     back: (s) => go(Math.max(0, clock - s)), again: () => { if (base > 0) return false; go(0); return true; },
     toEnd: () => new Promise<Ending>((done) => { if (final) { done(final); return; } wanted = done; state = 'ending'; say({ t: 'end' }); tell(true); }),
+    get card() { return mine; },
+    async save(about, most) {
+      if (mine?.saved) return mine; if (saving !== null) throw new Error('It is being saved already.'); if (base > 0) throw new Error('This one is too long to save.');
+      saving = 0; tell(true);
+      try {
+        if (!raw) { if (closed) throw new Error('It was closed before it had been worked out to its end.'); say({ t: 'more', until: 1e9 }); asked = 1e9; await new Promise<void>((yes) => whole.push(yes)); }
+        if (base > 0 || !raw) throw new Error('This one is too long to save.');
+        const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, scene = await squeeze(freeze(o.enc)); if (scene.size + bytes * 0.5 > most) throw new Error('There is no room left for saved disasters. Delete one, or allow them more room in the settings.');
+        const c: Card = { ...about, id, key: o.key, v: VAULT_V, made: Date.now(), used: Date.now(), steps: 0, runs: 0, bytes: scene.size, whole: false, saved: true };
+        try {
+          await putCard(c); await putExtra(id, 'scene', scene); const w = createWriter(id), n = takes.length;
+          for (let i = 0; i < n; i++) { const { x: _x, ...T } = takes[i]; void _x; w.add(T as Take); if (i % 40 === 39) { saving = 0.95 * i / n; tell(); await new Promise((r) => setTimeout(r, 0)); if (w.broken) break; } }
+          if (!(await w.close(freeze(raw)))) throw new Error('There was no room to save it.');
+        } catch (e) { await drop(id).catch(() => undefined); throw e; }
+        mine = (await change(id, () => undefined)) ?? c; return mine;
+      } finally { saving = null; if (!closed) tell(true); }
+    },
     coming(secs) { const out: Part[] = [], to = Math.min(made, count(), Math.max(base, puppet.at + 1) + Math.ceil(secs * HZ)); for (let i = Math.max(base, puppet.at + 1); i < to; i++) for (const b of at(i).born ?? []) { const o = puppet.part(b.id); if (o) out.push(o); } return out; },
-    past() { const out: unknown[] = []; for (let i = base; i <= Math.min(puppet.at, count() - 1); i++) for (const e of at(i).events ?? []) out.push(e); return out; },
-    unseen() { const out: unknown[] = []; for (let i = Math.max(base, puppet.at + 1); i < count(); i++) { if (i >= made) { puppet.prepare(at(i)); made = i + 1; } for (const e of at(i).events ?? []) out.push(e); } return out; },
-    close() { if (closed) return; closed = true; worker.terminate(); puppet.leave(); },
+    past() { const out: unknown[] = []; for (let i = base; i <= Math.min(puppet.at, count() - 1); i++) for (const e of at(i).x?.events ?? []) out.push(e); return out; },
+    unseen() { const out: unknown[] = []; for (let i = Math.max(base, puppet.at + 1); i < count(); i++) { if (i >= made) { puppet.prepare(at(i)); made = i + 1; } for (const e of at(i).x?.events ?? []) out.push(e); } return out; },
+    close() { if (closed) return; closed = true; if (worker && !(whole.length && !raw)) worker.terminate(); puppet.leave(); },      // (one that is being saved is worked out to its end first, and the helper goes when that is done)
   };
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { groove } from './groove';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
@@ -16,6 +17,8 @@ import ProjectPanel, { ago, keepScene, openScene, type Current } from './Project
 import QuickBar, { TimeBar, ctrl } from './QuickBar';
 import { EndBar, ShowBar, ShowLoading } from './ShowBar';
 import type { ShowInfo } from './engine/replay';
+import { room as keptRoom } from './engine/vault';
+import { KEPT } from './SavedDisasters';
 import HelpPanel from './HelpPanel';
 import AppUpdate from './AppUpdate';
 import { NOW, LAST, turnOver, type Card } from './store';
@@ -226,6 +229,7 @@ export default function Lab() {
   const walking = useRef(false); walking.current = snap.walking; const toggleWalk = useCallback(() => engine.current?.walk(!walking.current), []);
   const doing = useRef({ saveProject, hold, speed, photo }); doing.current = { saveProject, hold, speed, photo };
   const [preload, setPreload] = useState(30); useEffect(() => { const v = load('lab-preload', 30); setPreload(typeof v === 'number' && v >= 5 && v <= 90 ? v : 30); }, []); useEffect(() => { engine.current?.setAhead(true, preload); }, [preload, phase]);      // how many seconds of a disaster are worked out before it is shown
+  const [cache, setCacheState] = useState<{ on: boolean; gb: number; used: number | null }>({ on: false, gb: 2, used: null }); useEffect(() => { const on = load('lab-cache', false) as boolean, gb = load('lab-kept-gb', 2) as number; setCacheState((c) => ({ ...c, on: on === true, gb: typeof gb === 'number' && gb >= 0.5 && gb <= 10 ? gb : 2 })); const count = () => void keptRoom().then((r) => setCacheState((c) => ({ ...c, used: r.saved })), () => undefined); count(); window.addEventListener(KEPT, count); return () => window.removeEventListener(KEPT, count); }, []); useEffect(() => { engine.current?.setCache(cache.on, cache.gb); }, [cache.on, cache.gb, phase]);      // what is kept ready between disasters, and how much room saved disasters may take
   const [noise, setNoise] = useState({ on: true, loud: 0.7 }); useEffect(() => { setNoise(load('lab-sound', { on: true, loud: 0.7 })); }, []); useEffect(() => { engine.current?.setSound(noise.on ? noise.loud : 0); }, [noise, phase]);
   const sound = useMemo(() => ({ toggle: () => setNoise((n) => { const v = { ...n, on: !n.on }; save('lab-sound', v); return v; }), set: (loud: number) => setNoise((n) => { const v = { ...n, loud }; save('lab-sound', v); return v; }) }), []);
   const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
@@ -364,7 +368,7 @@ export default function Lab() {
         <div className="lab-travel" data-on={where.busy ? true : undefined} role="status">{trip && <p><b>{trip === 'lab' ? 'Back to the lab' : PLACES.find((p) => p.id === trip)?.name}</b><i /></p>}</div>
         <div ref={pinsRef} className="lab-pins" aria-hidden />
         {flash > 0 && <div key={flash} className="lab-flash" aria-hidden />}
-        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} preload={preload} setPreload={(v) => { setPreload(v); save('lab-preload', v); }} />}
+        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} preload={preload} setPreload={(v) => { setPreload(v); save('lab-preload', v); }} cache={cache} setCache={(on, gb) => { if (on && !cache.on) groove(noise.loud); setCacheState((c) => ({ ...c, on, gb })); save('lab-cache', on); save('lab-kept-gb', gb); }} />}
         {bare && <button type="button" className="lab-unbare" onClick={() => setBare(false)}>Show the panels <kbd>H</kbd></button>}
         {help && <HelpPanel close={() => setHelp(false)} />}
       <div className="lab-side">

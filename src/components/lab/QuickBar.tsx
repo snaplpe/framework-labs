@@ -16,7 +16,7 @@ const SIGHTS: { id: Sight; label: string; key: string }[] = [
   { id: 'all', label: 'See everything', key: '0' }, { id: 'front', label: 'From the front', key: '1' }, { id: 'side', label: 'From the side', key: '2' }, { id: 'top', label: 'From above', key: '3' }, { id: 'corner', label: 'From the corner', key: '4' }, { id: 'part', label: 'Go to the selected part', key: '5' },
 ];
 
-export default function QuickBar({ engine, snap, sound, photo, help, preload, setPreload }: { engine: Engine | null; snap: Snapshot; sound: { on: boolean; loud: number; toggle(): void; set(v: number): void }; photo(): void; help(): void; preload: number; setPreload(s: number): void }) {
+export default function QuickBar({ engine, snap, sound, photo, help, preload, setPreload, cache, setCache }: { engine: Engine | null; snap: Snapshot; sound: { on: boolean; loud: number; toggle(): void; set(v: number): void }; photo(): void; help(): void; preload: number; setPreload(s: number): void; cache: { on: boolean; gb: number; used: number | null }; setCache(on: boolean, gb: number): void }) {
   const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null), [sets, setSets] = useState(false), setBox = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!sets) return; const shut = (e: Event) => { if (!(e instanceof KeyboardEvent ? e.key === 'Escape' : !setBox.current?.contains(e.target as Node))) return; setSets(false); if (e instanceof KeyboardEvent && document.activeElement instanceof HTMLElement && setBox.current?.contains(document.activeElement)) document.activeElement.blur(); }; window.addEventListener('pointerdown', shut, true); window.addEventListener('keydown', shut); return () => { window.removeEventListener('pointerdown', shut, true); window.removeEventListener('keydown', shut); }; }, [sets]);
   useEffect(() => { if (!open) return; const shut = (e: Event) => { if (!(e instanceof KeyboardEvent ? e.key === 'Escape' : !box.current?.contains(e.target as Node))) return; setOpen(false); }; window.addEventListener('pointerdown', shut, true); window.addEventListener('keydown', shut); return () => { window.removeEventListener('pointerdown', shut, true); window.removeEventListener('keydown', shut); }; }, [open]);
@@ -42,6 +42,11 @@ export default function QuickBar({ engine, snap, sound, photo, help, preload, se
           <b>Settings</b>
           <label htmlFor="lab-preload">Disaster loading<small>Seconds of a disaster that are loaded before it starts</small></label>
           <div className="lab-settings-row"><input id="lab-preload" type="range" min={5} max={90} step={5} value={preload} onChange={(e) => setPreload(+e.target.value)} /><output>{preload} s</output></div>
+          <hr />
+          <label className="lab-settings-check"><input type="checkbox" checked={cache.on} onChange={(e) => setCache(e.target.checked, cache.gb)} /><span>Cache<small>Keeps the physics helper, your building and the graphics ready between disasters, so loading is a little quicker. It never changes how a disaster turns out.</small></span></label>
+          <hr />
+          <label htmlFor="lab-kept-gb">Saved disasters<small>How much room they may take on this computer{cache.used !== null ? `. Now: ${cache.used >= 1e9 ? `${(cache.used / 1e9).toFixed(1)} GB` : `${Math.round(cache.used / 1e6)} MB`}` : ''}</small></label>
+          <div className="lab-settings-row"><input id="lab-kept-gb" type="range" min={0.5} max={10} step={0.5} value={cache.gb} onChange={(e) => setCache(cache.on, +e.target.value)} /><output>{cache.gb} GB</output></div>
         </div>}
       </div>
     </div>

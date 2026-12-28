@@ -34,7 +34,7 @@ export function createReceiver(part: (id: number) => unknown) {
   const seen = new Map<number, unknown>();
   function open(v: Plain): unknown {
     if (v === null || typeof v !== 'object') return v; if (isArrayOfNumbers(v)) return v;
-    if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) v[i] = open(v[i]); return v; }
+    if (Array.isArray(v)) { const a = new Array(v.length); for (let i = 0; i < v.length; i++) a[i] = open(v[i]); return a; }      // (what was sent is left as it came: it may be kept)
     const w = v as { $?: number; $p?: number; $s?: [string, string]; $r?: number; a?: Plain[]; m?: [Plain, Plain][]; s?: Plain[]; o?: Record<string, Plain> };
     if (w.$p !== undefined) return part(w.$p) ?? null; if (w.$s) return byName.get(w.$s[0])?.[w.$s[1]]; if (w.$r !== undefined) return seen.get(w.$r);
     const id = w.$ ?? 0, note = <T>(x: T): T => { if (id) seen.set(id, x); return x; };

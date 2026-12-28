@@ -5,6 +5,7 @@ import type { Lab as Engine } from './engine/view';
 import { pack, unpack } from './engine/keep';
 import { LAST, NOW, cards, drop, put, rename, scene, type Card } from './store';
 import { PLACES } from './places/index';
+import SavedDisasters from './SavedDisasters';
 
 // The Projects tab: keep the scene under a name, open one again, and take one along as a file.
 export interface Current { id: string; name: string }
@@ -68,6 +69,7 @@ export default function ProjectPanel({ engine, current, setCurrent, busy, say, f
         </section>
         <button type="button" className="lab-tool" disabled={!engine || doing || busy} onClick={() => file.current?.click()}>Open a project from a file</button>
         <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => { bring(e.target.files?.[0]); e.target.value = ''; }} />
+        {!off && <SavedDisasters engine={engine} busy={busy} say={say} />}
       </div>
       <p className="lab-pal-foot">Projects are kept in this browser, on this computer. Download one to take it to another, or to give it to somebody.</p>
     </>

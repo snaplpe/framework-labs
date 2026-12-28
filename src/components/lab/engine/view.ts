@@ -55,7 +55,10 @@ import { createCraneView } from './crane';
 import { woods } from '../places/kit/woods';
 import { createHardware, createMarks } from './hardware';
 import { createDoctor, type FixState, type Launch } from './doctor';
-import { createReplay, warmUp, type Replay, type ShowInfo } from './replay';
+import { coolDown, createReplay, sceneKey, warmUp, type Replay, type ShowInfo } from './replay';
+import { createReceiver, createShipper } from './ship';
+import { card as keptCard, extra as keptExtra, room as keptRoom, unsqueeze, VAULT_V, type Card as Kept } from './vault';
+import { thaw } from './stash';
 
 /** What the brush is over: which part, which of its surfaces, what that is made of (its map) and what is on it now. */
 export interface Aim { part: string; surface: string; stuff: Stuff; map: string; coat: Coat | null; painted?: number }      // painted: a number that goes up with every click that paints
@@ -124,6 +127,9 @@ export interface Lab {
   showEnd(): void;                       // straight to how everything lies at the end, and the lab goes on from there
   showClose(): void;                     // leave it, and everything is as it was before
   showAgain(): void;                     // the same disaster once more, from how it was before
+  showSave(): Promise<boolean>;          // put the disaster that is being shown (or has just been) by for later
+  playSaved(id: string): Promise<boolean>;      // show one that was put by: its building is put there first (a step back brings back what stood there)
+  setCache(on: boolean, gb?: number): void;      // keep what does not touch how a disaster turns out ready between disasters; and how much room saved disasters may take
   setAhead(on: boolean, preload?: number): void;      // work disasters out before they are shown (and how many seconds of one have to be there first)
   // Auto fix. open: look over what gave way (false: nothing did). mend: put right this one, or all of them. point: show where one is. again: the same disaster once more, just as it was.
   autofix: { open(): boolean; mend(id: number | null): void; undo(id: number): void; point(id: number | null, go?: boolean): void; again(): void; close(): void };
@@ -1646,38 +1652,62 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (kind === 'crane') { if (!sim.objects.length) { opts.onToast('There is nothing here to pick up yet.', 'warn'); return; } const a = openSide(at ?? [0, 0, 0], HAZARDS.crane.levels[level].h as number).turn * Math.PI / 180; heading = Math.round(Math.atan2(-Math.cos(a), -Math.sin(a)) * 180 / Math.PI); }      // (it stands on the far side, somewhat out of the way)
     launch({ kind, level, heading, at, seed: Math.floor(Math.random() * 1e9), title: `${HAZARDS[kind].reveal ?? HAZARDS[kind].label} · ${HAZARDS[kind].levels[level].name}` });
   }
-  function launch(l: Launch) {
+  function launch(l: Launch, stored?: Kept) {
     if (show) { opts.onToast('End or close the simulation that is running first.', 'warn'); return; }
     ahead4(); dismiss(); if (sim.frozen) sim.setFrozen(false);
     if (!tempo) tempo = 1; away = null;
     damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; savedShot = hist.take(); saved = savedShot.state; doctor.begin(l, savedShot.state, savedShot.ids); hist.push(l.title, savedShot); hist.turn();
-    lastRun = l; if ((aheadForce ?? aheadOn) && AHEAD.has(l.kind) && !stage!.on && typeof Worker !== 'undefined') { beginShow(l); return; }
+    lastRun = l; if ((stored || (aheadForce ?? aheadOn)) && AHEAD.has(l.kind) && !stage!.on && typeof Worker !== 'undefined') { beginShow(l, stored); return; }
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, still: stage!.place ? rest : undefined, trees: woods.list });
     sim.hazard = hazard; effects.begin(l.at ?? [0, 0, 0]); chase = null; if (hazard.crane) follow(l.at ?? [0, 0, 0]);
   }
   // ---------- a disaster worked out ahead ----------
   // The physics of it runs beside the page and stays ahead of the picture, which only has to show it. Until enough of it is there nothing moves.
   const AHEAD = new Set<string>(['earthquake', 'wind', 'storm', 'tornado', 'cars', 'landslide', 'flood', 'fire', 'crane', 'mystery', 'mystery2']);
-  function beginShow(l: Launch) {
-    const first = [...sim.objects], at = l.at ?? [0, 0, 0] as Vec3, state = savedShot!.state; if (sim.held) cancel(); selected = hovered = null; picked = false;
+  const practised = new Set<string>(); let cacheOn = false, mostKept = 2e9, lastShow: Replay | null = null;
+  const sceneNow = (state: Saved) => { const enc = createShipper(() => undefined).keep(state); return { enc, raw: state, key: sceneKey(enc), soft: sim.soft }; };
+  function beginShow(l: Launch, stored?: Kept) {
+    const first = [...sim.objects], at = l.at ?? [0, 0, 0] as Vec3, state = savedShot!.state; if (sim.held) cancel(); selected = hovered = null; picked = false; lastShow = null;
     try {
-      const s = createReplay({ sim, saved: state, first, hazard: { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, trees: woods.list }, preload: preload4, simd: simd4, soft: sim.soft,
-        ready: () => early4 && kits.coming === 0 && warmer.busy === 0, onInfo: (i) => opts.onShow?.(i), onJump: () => { debris.clear(); effects.clear(); effects.begin(at); jumped4 = true; early4 = false; shaken = 3; damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; for (const ev of show?.past() ?? []) { const e = ev as (typeof sim.events)[number]; if (e.type !== 'crumble') tally(e); } },
-        onOver: () => { if (show === s) showEnd(); }, onFail: () => { if (show !== s) return; const again = lastRun; aheadOn = false; reset(); opts.onToast('This disaster is being worked out as it goes.', 'ok'); if (again) launch(again); } });
+      const sc = sceneNow(state), drill = `${l.kind}|${quality}`, practise = !(cacheOn && practised.has(drill));
+      const s = createReplay({ sim, enc: sc.enc, raw: sc.raw, key: sc.key, first, stored, practise, hazard: { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, trees: woods.list }, preload: preload4, simd: simd4, soft: sim.soft,
+        ready: () => early4 && kits.coming === 0 && warmer.busy === 0, onInfo: (i) => { if (i.state === 'playing') practised.add(drill); if (show === s) opts.onShow?.(i); },
+        onJump: () => { debris.clear(); effects.clear(); effects.begin(at); jumped4 = true; early4 = false; shaken = 3; damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; for (const ev of show?.past() ?? []) { const e = ev as (typeof sim.events)[number]; if (e.type !== 'crumble') tally(e); } },
+        onOver: () => { if (show === s) showEnd(); },
+        onFail: () => { if (show !== s) return; const again = lastRun; if (stored) { reset(); opts.onToast('This saved disaster could not be read.', 'warn'); return; } aheadOn = false; reset(); opts.onToast('This disaster is being worked out as it goes.', 'ok'); if (again) launch(again); } });
       craned4 = false; show = s; hazard = s.shown; sim.hazard = hazard; effects.begin(at); chase = null; opts.onShow?.(s.info);
+      if (cacheOn && !stored) setTimeout(() => { if (alive && cacheOn) warmUp(simd4, sc); }, 4000);      // (the same building is set up beside the page again at once: if the disaster is run once more, it is there)
     } catch (e) { console.error('3D Lab: the disaster is worked out as it goes.', e); show = null; hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, still: stage!.place ? rest : undefined, trees: woods.list }); sim.hazard = hazard; effects.begin(at); }
+  }
+  // Put by for later: everything that was written down of it, with its building and its end, in the visitor's own browser.
+  async function showSave(): Promise<boolean> {
+    const s = show ?? lastShow, l = lastRun; if (!s || !l) return false; if (s.card?.saved) { opts.onToast('This disaster is saved already.', 'ok', 'saved'); return true; }
+    try {
+      const room = await keptRoom().catch(() => ({ saved: 0, count: 0 })), when = new Date().toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      const c = await s.save({ kind: l.kind, level: l.level, title: l.title, name: `${l.title}, ${when}`, parts: savedShot?.state.parts.length ?? 0, launch: { kind: l.kind, level: l.level, heading: l.heading, at: l.at ?? null, seed: l.seed, title: l.title } }, mostKept - room.saved);
+      opts.onToast(`Saved “${c.name}”. It is in the Projects tab, under Saved disasters.`, 'ok', 'saved'); if (typeof window !== 'undefined') window.dispatchEvent(new Event('lab-kept')); if (show === s) opts.onShow?.(s.info); return true;
+    } catch (e) { opts.onToast(e instanceof Error && e.message ? e.message : 'It could not be saved.', 'warn', 'saved'); return false; }
+  }
+  async function playSaved(id: string): Promise<boolean> {
+    if (show) { opts.onToast('End or close the simulation that is running first.', 'warn', 'show'); return false; } if (stage!.on) { opts.onToast('Saved disasters are shown in the lab. Leave the location first.', 'warn', 'show'); return false; }
+    try {
+      const c = await keptCard(id), sb = c && c.whole && c.v === VAULT_V ? await keptExtra(id, 'scene') : null; if (!c || !sb) throw new Error('This saved disaster cannot be shown any more.');
+      const state = createReceiver(() => null).open(thaw(await unsqueeze(sb))) as Saved; if (show) return false;
+      const before = hist.take(); doctor.close(); dismiss(); if (sim.held) cancel(); sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false; shaken = 3; loadScene(sim, state); hist.push('Open a saved disaster', before); syncViews();
+      launch({ kind: c.launch.kind as HazardKind, level: c.launch.level, heading: c.launch.heading, at: c.launch.at, seed: c.launch.seed, title: c.launch.title } as Launch, c); return true;
+    } catch (e) { opts.onToast(e instanceof Error && e.message ? e.message : 'This saved disaster could not be opened.', 'warn'); return false; }
   }
   // To the end: the scene as it lies when everything has come to rest is put there for real, and the lab goes on from it.
   function showEnd() {
     const s = show; if (!s || ending4) return; ending4 = true; goOn();
     void s.toEnd().then((fin) => {
-      if (show !== s) return; const run = hazard!; for (const ev of s.unseen()) { const e = ev as (typeof sim.events)[number]; if (e.type !== 'crumble') tally(e); } s.close(); show = null; ending4 = false; sim.hazard = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false; shaken = 3; tick = 0;
+      if (show !== s) return; lastShow = s; const run = hazard!; for (const ev of s.unseen()) { const e = ev as (typeof sim.events)[number]; if (e.type !== 'crumble') tally(e); } s.close(); show = null; ending4 = false; sim.hazard = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false; shaken = 3; tick = 0;
       loadScene(sim, fin.state); sim.faults.length = 0; for (const f of fin.faults) sim.faults.push(f); syncViews();      // (drawn as it lies before the screen that hid it goes) run.done = true; run.flow = null; run.water = null; run.air = null; run.rain = 0; run.vortex = null; run.flames = null; run.ufos = undefined; run.crane = undefined;
       opts.onShow?.(null, HAZARDS[run.kind].reveal ?? HAZARDS[run.kind].label); opts.onToast(`${HAZARDS[run.kind].reveal ?? HAZARDS[run.kind].label} over. ${summary()}`, 'ok'); measure();
     });
   }
   function showClose() { if (!show) return; if (reset()) opts.onToast('Simulation closed. Everything is as it was before.', 'ok', 'step'); else dismiss(); }
-  function showAgain() { const l = lastRun; if (!l || !savedShot) return; if (show) { goOn(); if (show.again()) return; reset(); launch(l); return; } if (wrecked()) reset(); launch(l); }
+  function showAgain() { const l = lastRun; if (!l || !savedShot) return; if (show) { goOn(); if (show.again()) return; reset(); launch(l); return; } const kept = lastShow?.card?.saved ? lastShow.card : undefined; if (wrecked()) reset(); launch(kept ? l : { ...l, seed: (Math.random() * 0x7fffffff) | 0 }, kept); }      // (what was only just watched is run anew, and comes out a little differently; one that is kept is the same again)
   const calmly = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   // a close look at one spot, from outside the building it is on
   function goTo(p: Vec3, from: Vec3) {
@@ -1826,15 +1856,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { ahead: (on: boolean, pre?: number) => { aheadForce = on; if (pre) preload4 = pre; }, show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { ahead: (on: boolean, pre?: number) => { aheadForce = on; if (pre) preload4 = pre; }, sceneText: () => JSON.stringify(hist.take().state, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x)), show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   const lab: Lab = {
-    showBack: (sec = 5) => show?.back(sec), showEnd, showClose, showAgain, setAhead: (on, pre) => { aheadOn = on; if (pre) preload4 = clamp(pre, 5, 120); },
+    showBack: (sec = 5) => show?.back(sec), showEnd, showClose, showAgain, showSave, playSaved, setCache: (on, gb) => { cacheOn = on; if (gb) mostKept = clamp(gb, 0.1, 64) * 1e9; if (!on) { coolDown(); practised.clear(); } }, setAhead: (on, pre) => { aheadOn = on; if (pre) preload4 = clamp(pre, 5, 120); },
     spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), look: lookAt, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
-    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { if (aheadOn) warmUp(simd4); ahead4(); void carsAhead(); shadersAhead(); },
+    attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { if (aheadOn && !show) warmUp(simd4, cacheOn && !stage!.on && !sim.hazard ? sceneNow(saveScene(sim).state) : undefined); ahead4(); void carsAhead(); shadersAhead(); },
     setFrozen: (on) => { sim.setFrozen(on); opts.onToast(on ? 'Frozen. Nothing falls or moves: carry parts into place, attach them, then unfreeze to let the weight come on.' : 'Unfrozen. Gravity is back on.', 'ok'); },
     setView: (m) => { viewMode = m; },
     setPins: (on) => { pinsOn = on; },
@@ -1850,7 +1880,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     clear: () => { const was = hist.take(), n = sim.objects.length; goOn(); doctor.forget(); dismiss(); saved = savedShot = null; sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; if (n) { hist.push('Clear all', was); opts.onToast('Everything is gone. Undo brings it back.', 'ok', 'step'); } },
     autofix: { open: () => { mended = null; return doctor.open(); }, mend: (id) => { mended ??= hist.take(); doctor.fix(id); }, undo: (id) => doctor.undo(id), point: (id, go) => doctor.point(id, go), again: () => doctor.again(), close: () => doctor.close() },
     dispose() {
-      alive = false; cancelAnimationFrame(raf); if (show) { show.close(); show = null; } sound.dispose();
+      alive = false; cancelAnimationFrame(raf); if (show) { show.close(); show = null; } lastShow = null; coolDown(); sound.dispose();
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel); window.removeEventListener('keydown', onKey);
       canvas.removeEventListener('pointermove', onHand); canvas.removeEventListener('pointerleave', onHand); canvas.removeEventListener('pointerdown', onHand); canvas.removeEventListener('pointerup', onHand);

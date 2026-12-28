@@ -36,9 +36,12 @@ export interface Take {
   flow0?: { nx: number; ny: number; dx: number; s0: number; t0: number; centre: number[]; dir: number[]; side: number[]; floor: number; sea: boolean; zb: Float32Array };      // water: the net it is worked out on
   flow?: { eta: Int16Array; U: Int16Array; V: Int16Array; foam: Uint8Array; hits: number[]; time: number; high: number };      // and how it stands on that, in millimetres and millimetres a second, ten times a second
   bytes: number;
+  x?: { events: unknown[]; deck: unknown; crane: unknown };      // what came packed, unpacked where it is shown (the step itself stays as it came, so that it can be kept)
 }
 
-const pack16 = (a: Float32Array): [Int16Array, number] => { let top = 0; for (let k = 0; k < a.length; k++) { const x = Math.abs(a[k]); if (x > top) top = x; } const one = top / 32767 || 1e-30, q = new Int16Array(a.length); for (let k = 0; k < a.length; k++) q[k] = Math.round(a[k] / one); return [q, one]; };
+// (sixteen-bit steps come in sizes that are powers of two: the same row keeps the same size of step from one time to the next, and what has not changed is then the same number)
+const step2 = (top: number) => (top > 0 ? Math.pow(2, Math.ceil(Math.log2(top / 32767))) : 1e-30);
+const pack16 = (a: Float32Array): [Int16Array, number] => { let top = 0; for (let k = 0; k < a.length; k++) { const x = Math.abs(a[k]); if (x > top) top = x; } const one = step2(top), q = new Int16Array(a.length); for (let k = 0; k < a.length; k++) q[k] = Math.round(a[k] / one); return [q, one]; };
 const rows = (ids: number[], vals: number[]): Rows | undefined => (ids.length ? { id: Int32Array.from(ids), v: Float32Array.from(vals) } : undefined);
 const far = (a: number, b: number) => Math.abs(a - b) > 0.01 * Math.max(Math.abs(a), Math.abs(b)) + 1e-12 || a !== a;
 const sigOf = (o: Part) => (isMember(o) ? `m${o.L}|${o.uo}` : isChunk(o) ? `c${o.cells.length}` : `b${o.kind}|${o.dims[0]}|${o.dims[1]}|${o.dims[2]}`);
@@ -79,7 +82,7 @@ export function createRecorder(sim: Sim, first: Part[]) {
       if (m.bend && isMember(o)) {
         const was = m.bend, due = key || (n + id) % 3 === 0; let ch = false;
         for (let a = 0; a < 9; a++) { const src = o[BENDS[a]] as Float32Array; let top = 0; for (let k = 0; k < S; k++) { const x = Math.abs(src[k]); if (x > top) top = x; } tops[a] = top; const tol = Math.max(FINE[a], REL[a] * top) * (due ? 1 : 10); for (let k = 0, j = a * S; k < S; k++, j++) { bendNow[j] = src[k]; if (!(Math.abs(src[k] - was[j]) <= tol)) ch = true; } }
-        if (ch) { was.set(bendNow); bI[bN] = id; for (let a = 0, y = BEND * bN; a < 9; a++) { const one = tops[a] / 32767 || 1e-30; bK[9 * bN + a] = one; for (let k = 0, j = a * S; k < S; k++, j++) bQ[y + j] = Math.round(bendNow[j] / one); } bN++; }
+        if (ch) { was.set(bendNow); bI[bN] = id; for (let a = 0, y = BEND * bN; a < 9; a++) { const one = step2(tops[a]); bK[9 * bN + a] = one; for (let k = 0, j = a * S; k < S; k++, j++) bQ[y + j] = Math.round(bendNow[j] / one); } bN++; }
       }
       // a fire
       { const f = o.fire, was = m.fire; if (f) { const r = [f.T, f.burning ? 1 : 0, f.since, f.char, f.out ? 1 : 0, f.mins ?? -1]; if (!was || r.some((x, k) => far(was[k], x))) { m.fire = r; fI.push(id); fV.push(...r); } } else if (was) { m.fire = null; fI.push(id); fV.push(-1, 0, 0, 0, 0, -1); } }
@@ -166,7 +169,7 @@ export function createShown(kind: HazardRun['kind'], level: HazardRun['level']):
     kind, level, time: 0, done: false, ground: [0, 0, 0], air: null, rain: 0, water: null, flow: null, vortex: null, flames: null, clock: 0,
     step() { /* (nothing is worked out here) */ }, frame() { /* */ }, readout: () => said, stop() { /* */ },
     heed(T) {
-      const r = T.run; run.time = r.time; run.done = r.done; run.rain = r.rain; run.clock = r.clock; run.vortex = r.vortex as Shown['vortex']; run.flames = r.flames as Shown['flames']; if (r.ufos) run.ufos = r.ufos as Shown['ufos']; run.ground = T.ground; if (r.crane) run.crane = r.crane as Crane;
+      const r = T.run; run.time = r.time; run.done = r.done; run.rain = r.rain; run.clock = r.clock; run.vortex = r.vortex as Shown['vortex']; run.flames = r.flames as Shown['flames']; if (r.ufos) run.ufos = r.ufos as Shown['ufos']; run.ground = T.ground; if (T.x?.crane) run.crane = T.x.crane as Crane;
       if (r.water) { const w = r.water as NonNullable<Shown['water']>; w.level = run.water?.level ?? (() => w.floor + w.depth); run.water = w; } else run.water = null;
       pour(T); if (T.readout) said = T.readout; if (T.wind) { if (w1 && T.t > t1) { w0 = w1; t0 = t1; } else if (T.t < t1) w0 = null; w1 = T.wind; t1 = r.time; run.air = air; }
     },
@@ -211,7 +214,7 @@ export function createPuppet(sim: Sim, first: Part[]) {
       if (links.has(l.id)) continue; const a = parts.get(l.a), b = l.b < 0 ? null : parts.get(l.b) ?? null; if (!a) continue;
       links.set(l.id, { id: -1 - l.id, a, b, pa: l.pa, na: l.na, ta: l.ta, len: l.len, wide: l.wide, fixing: recv.open(l.fixing), count: l.count, Tcap: l.Tcap, Vcap: l.Vcap, F: [0, 0, 0], M: [0, 0, 0], Fi: [0, 0, 0], Mi: [0, 0, 0], tension: 0, shear: 0, moment: 0, util: 0, fits: l.fits ? recv.open(l.fits) : undefined, firm: l.firm, slip: 0, deck: l.deck, j: null } as unknown as Link);
     }
-    if (T.events) T.events = T.events.map((e) => recv.open(e)); T.deck = recv.open(T.deck); if (T.run.crane) T.run.crane = recv.open(T.run.crane);
+    T.x = { events: (T.events ?? []).map((e) => recv.open(e)), deck: recv.open(T.deck), crane: T.run.crane ? recv.open(T.run.crane) : null };
   }
   const tie = (l: Link) => { if (!sim.links.includes(l)) sim.links.push(l); if (!l.a.links.includes(l)) l.a.links.push(l); if (l.b && !l.b.links.includes(l)) l.b.links.push(l); };
   const untie = (l: Link) => { drop(sim.links, l); drop(l.a.links, l); if (l.b) drop(l.b.links, l); };
@@ -241,8 +244,8 @@ export function createPuppet(sim: Sim, first: Part[]) {
     for (const b of T.linkBorn ?? []) { const l = links.get(b.id); if (l) tie(l); }
     if (T.use) for (let k = 0, j = 0; k < T.use.id.length; k++, j += USE) { const l = links.get(T.use.id[k]); if (!l) continue; l.util = T.use.v[j]; l.tension = T.use.v[j + 1]; l.shear = T.use.v[j + 2]; }
     if (T.hits) { const h = T.hits, n = h.length / HIT; while (hits.length < n) hits.push({ p: [0, 0, 0], f: [0, 0, 0], F: 0, other: 0 }); sim.contacts.length = 0; for (let k = 0, j = 0; k < n; k++, j += HIT) { const c = hits[k]; c.p[0] = h[j]; c.p[1] = h[j + 1]; c.p[2] = h[j + 2]; c.f[0] = h[j + 3]; c.f[1] = h[j + 4]; c.f[2] = h[j + 5]; c.F = h[j + 6]; sim.contacts.push(c); } }
-    ground = T.ground; deck = T.deck as typeof deck; sim.time = T.t;
-    if (news && T.events) for (const e of T.events) sim.events.push(e as SimEvent);
+    ground = T.ground; deck = (T.x?.deck ?? null) as typeof deck; sim.time = T.t;
+    if (news && T.x) for (const e of T.x.events) sim.events.push(e as SimEvent);
     at = T.i;
   }
 

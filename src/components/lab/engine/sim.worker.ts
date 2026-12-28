@@ -9,8 +9,9 @@ import { load, save, type Saved } from './state.ts';
 import { createRecorder, HZ, type Take } from './record.ts';
 import { createReceiver, createShipper } from './ship.ts';
 
-export interface Begin { t: 'begin'; simd: boolean; saved: unknown; hazard: Omit<HazardOptions, 'still'>; until: number; soft?: boolean }
-export type ToWorker = Begin | { t: 'warm'; simd: boolean } | { t: 'more'; until: number } | { t: 'end' } | { t: 'stop' };
+export interface Scene { t: 'scene'; simd: boolean; saved: unknown; soft?: boolean }      // the building, ahead of the disaster: it is set up and has settled by the time one is asked for
+export interface Begin { t: 'begin'; simd: boolean; saved?: unknown; hazard: Omit<HazardOptions, 'still'>; until: number; soft?: boolean }      // saved: left out when the scene sent ahead is still the one
+export type ToWorker = Begin | Scene | { t: 'warm'; simd: boolean } | { t: 'more'; until: number } | { t: 'end' } | { t: 'stop' };
 export type FromWorker = { t: 'takes'; takes: Take[]; over: boolean; ms: number } | { t: 'final'; state: unknown; faults: unknown; secs: number } | { t: 'failed'; why: string };
 
 const work = self as unknown as { onmessage: (e: MessageEvent) => void; postMessage(m: FromWorker, t?: Transferable[]): void };
@@ -22,13 +23,17 @@ const breath = () => new Promise<void>((r) => setTimeout(r, 0)), nudge = () => {
 
 let engine: Promise<typeof RAPIER_NS> | null = null;
 async function fetchEngine(simd: boolean) { const R = ((simd ? await import('@dimforge/rapier3d-simd-compat') : await import('@dimforge/rapier3d-compat')) as unknown as { default: typeof RAPIER_NS }).default; await R.init(); return R; }
-async function begin(m: Begin) {
-  const R = await (engine ??= fetchEngine(m.simd));
+let built: Promise<void> | null = null;
+async function build(m: { simd: boolean; saved: unknown; soft?: boolean }) {
+  const R = await (engine ??= fetchEngine(m.simd)); sim?.free();
   sim = createSim(R, { MEMBERS, SOLIDS, MATERIALS, scaleSection, fixingFor }); if (m.soft) sim.soft = true;
-  { let a = (m.hazard.seed ?? 1) >>> 0; Math.random = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }      // (the same disaster on the same scene comes out the same every time)
-  first = load(sim, createReceiver(() => null).open(m.saved) as Saved); sim.links.forEach((l, i) => linkAt.set(l.id, i));
+  first = load(sim, createReceiver(() => null).open(m.saved) as Saved); linkAt.clear(); sim.links.forEach((l, i) => linkAt.set(l.id, i));
   for (let i = 0; i < 20; i++) sim.step(1 / HZ); sim.events.length = 0;          // (it stands under its own weight again, as it did on the page)
-  run = createHazard(R, sim, { MATERIALS, SOLIDS }, m.hazard); sim.hazard = run; rec = createRecorder(sim, first); until = m.until;
+}
+async function begin(m: Begin) {
+  if (m.saved !== undefined || !built) built = build({ simd: m.simd, saved: m.saved, soft: m.soft }); await built; const R = await engine!;
+  { let a = (m.hazard.seed ?? 1) >>> 0; Math.random = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  run = createHazard(R, sim!, { MATERIALS, SOLIDS }, m.hazard); sim!.hazard = run; rec = createRecorder(sim!, first); until = m.until;
   void go();
 }
 function step(): Take {
@@ -57,6 +62,7 @@ async function go() {
 work.onmessage = (e) => {
   const m = e.data as ToWorker;
   if (m.t === 'warm') { engine ??= fetchEngine(m.simd); engine.catch(() => { engine = null; }); }
+  else if (m.t === 'scene') { built = build(m); built.catch(() => { built = null; }); }
   else if (m.t === 'begin') begin(m).catch((err) => work.postMessage({ t: 'failed', why: String(err) }));
   else if (m.t === 'more') { until = Math.max(until, m.until); nudge(); }
   else if (m.t === 'end') { ending = true; nudge(); }
