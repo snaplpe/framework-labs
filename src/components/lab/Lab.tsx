@@ -1,7 +1,5 @@
 'use client';
 
-import { groove } from './groove';
-import { hush, song, soul, startTune } from './music';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
@@ -232,18 +230,6 @@ export default function Lab() {
   const [preload, setPreload] = useState(30); useEffect(() => { const v = load('lab-preload', 30); setPreload(typeof v === 'number' && v >= 5 && v <= 90 ? v : 30); }, []); useEffect(() => { engine.current?.setAhead(true, preload); }, [preload, phase]);      // how many seconds of a disaster are worked out before it is shown
   const [cache, setCacheState] = useState<{ on: boolean; gb: number; used: number | null }>({ on: false, gb: 2, used: null }); useEffect(() => { const gb = load('lab-kept-gb', 2) as number; setCacheState((c) => ({ ...c, gb: typeof gb === 'number' && gb >= 0.5 && gb <= 10 ? gb : 2 })); const count = () => void keptRoom().then((r) => setCacheState((c) => ({ ...c, used: r.saved })), () => undefined); count(); window.addEventListener(KEPT, count); return () => window.removeEventListener(KEPT, count); }, []); useEffect(() => { engine.current?.setCache(cache.on, cache.gb); }, [cache.on, cache.gb, phase]);      // what is kept ready between disasters, and how much room saved disasters may take
   const [noise, setNoise] = useState({ on: true, loud: 0.7 }); useEffect(() => { setNoise(load('lab-sound', { on: true, loud: 0.7 })); }, []); useEffect(() => { engine.current?.setSound(noise.on ? noise.loud : 0); }, [noise, phase]);
-  const [tunes, setTunes] = useState(true); useEffect(() => { setTunes((load('lab-music', true) as boolean) !== false); }, []);
-  useEffect(() => { song(tunes && noise.on && noise.loud > 0, noise.loud); }, [tunes, noise]); useEffect(() => () => hush(), []);
-  // the hidden one: the word typed anywhere on the page (in the search box too) plays it, and typed again stops it
-  const loudNow = useRef(0.7); loudNow.current = noise.on ? noise.loud : 0;
-  useEffect(() => { let typed = ''; const key = (e: KeyboardEvent) => { if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return; typed = (typed + e.key.toLowerCase()).slice(-7); if (typed === 'snapple') { typed = ''; if (loudNow.current > 0) void soul(loudNow.current); } }; window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true); }, []);
-  // a disaster starts: the start tune. One worked out ahead starts when its loading screen goes; one that runs as it goes, when it is set off
-  const before = useRef<{ state: string | null; live: boolean; shown: number }>({ state: null, live: false, shown: 0 });
-  useEffect(() => {
-    const b = before.current, state = show?.state ?? null, live = !show && !!snap.hazard?.running, can = tunes && noise.on && noise.loud > 0; if (show) b.shown = Date.now();
-    if (can && ((state === 'playing' && b.state === 'loading') || (live && !b.live && Date.now() - b.shown > 2500))) void startTune(noise.loud);
-    b.state = state; b.live = live;
-  }, [show?.state, snap.hazard?.running, !!show]);      // eslint-disable-line react-hooks/exhaustive-deps
   const sound = useMemo(() => ({ toggle: () => setNoise((n) => { const v = { ...n, on: !n.on }; save('lab-sound', v); return v; }), set: (loud: number) => setNoise((n) => { const v = { ...n, loud }; save('lab-sound', v); return v; }) }), []);
   const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
   useEffect(() => {
@@ -381,7 +367,7 @@ export default function Lab() {
         <div className="lab-travel" data-on={where.busy ? true : undefined} role="status">{trip && <p><b>{trip === 'lab' ? 'Back to the lab' : PLACES.find((p) => p.id === trip)?.name}</b><i /></p>}</div>
         <div ref={pinsRef} className="lab-pins" aria-hidden />
         {flash > 0 && <div key={flash} className="lab-flash" aria-hidden />}
-        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} tunes={tunes} setTunes={(v) => { setTunes(v); save('lab-music', v); }} preload={preload} setPreload={(v) => { setPreload(v); save('lab-preload', v); }} cache={cache} setCache={(on, gb) => { if (on && !cache.on) groove(noise.loud); setCacheState((c) => ({ ...c, on, gb })); save('lab-kept-gb', gb); }} />}
+        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} preload={preload} setPreload={(v) => { setPreload(v); save('lab-preload', v); }} cache={cache} setCache={(on, gb) => { setCacheState((c) => ({ ...c, on, gb })); save('lab-kept-gb', gb); }} />}
         {bare && <button type="button" className="lab-unbare" onClick={() => setBare(false)}>Show the panels <kbd>H</kbd></button>}
         {help && <HelpPanel close={() => setHelp(false)} />}
       <div className="lab-side">
