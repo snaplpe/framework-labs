@@ -40,6 +40,7 @@ export default function HelpPanel({ close }: { close(): void }) {
           {navigator.userAgent.includes('FrameworkLabsDesktop') && <section className="lab-help-credits"><h3>Windows app</h3><p>Updates come from the website when you press the button. <button type="button" className="lab-help-update" onClick={() => window.dispatchEvent(new Event('fl-check-update'))}>Check for updates</button></p></section>}
           {!navigator.userAgent.includes('FrameworkLabsDesktop') && <section className="lab-help-credits"><h3>Windows app</h3><p>Want the whole lab on your own computer, no browser and no internet needed? <a href="/download">Download Framework Labs for Windows</a>.</p></section>}
           <section className="lab-help-credits"><h3>Sounds</h3><p>All of them are recordings, not synthesised: {SOUNDS.map(([what, who, url, how], i) => <span key={what}>{i ? ', ' : ''}{what.toLowerCase()} by <a href={url} target="_blank" rel="noreferrer">{who}</a> ({how})</span>)}. They were cut and blended for the lab.</p></section>
+          <section className="lab-help-credits"><h3>Music</h3><p>Written for the lab and played with recorded notes of real instruments from the Fluid R3 GM sound font by Frank Wen (via <a href="https://github.com/gleitz/midi-js-soundfonts" target="_blank" rel="noreferrer">midi-js-soundfonts</a>, CC BY 3.0, and <a href="https://github.com/surikov/webaudiofontdata" target="_blank" rel="noreferrer">webaudiofontdata</a>). It can be switched off in the settings.</p></section>
         </div>
       </div>
     </div>
