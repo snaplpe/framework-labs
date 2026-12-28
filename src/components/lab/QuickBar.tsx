@@ -43,7 +43,8 @@ export default function QuickBar({ engine, snap, sound, photo, help, preload, se
           <label htmlFor="lab-preload">Disaster loading<small>Seconds of a disaster that are loaded before it starts</small></label>
           <div className="lab-settings-row"><input id="lab-preload" type="range" min={5} max={90} step={5} value={preload} onChange={(e) => setPreload(+e.target.value)} /><output>{preload} s</output></div>
           <hr />
-          <label className="lab-settings-check"><input type="checkbox" checked={cache.on} onChange={(e) => setCache(e.target.checked, cache.gb)} /><span>Cache<small>Keeps the physics helper, your building and the graphics ready between disasters, so loading is a little quicker. It never changes how a disaster turns out.</small></span></label>
+          <label className="lab-settings-check"><input type="checkbox" checked={cache.on} onChange={(e) => setCache(e.target.checked, cache.gb)} /><span>Cache<small>Keeps the physics helper, your building and the graphics ready between disasters, so loading is a little quicker. Off each time the lab is opened.</small></span></label>
+          <p className="lab-settings-note"><strong>Same physics, same runs.</strong> The cache only gets things ready sooner. Every disaster is worked out by the same physics and breaks and plays in the same way, with the cache on or off.</p>
           <hr />
           <label htmlFor="lab-kept-gb">Saved disasters<small>How much room they may take on this computer{cache.used !== null ? `. Now: ${cache.used >= 1e9 ? `${(cache.used / 1e9).toFixed(1)} GB` : `${Math.round(cache.used / 1e6)} MB`}` : ''}</small></label>
           <div className="lab-settings-row"><input id="lab-kept-gb" type="range" min={0.5} max={10} step={0.5} value={cache.gb} onChange={(e) => setCache(cache.on, +e.target.value)} /><output>{cache.gb} GB</output></div>
