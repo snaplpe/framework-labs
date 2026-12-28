@@ -8,10 +8,11 @@ const HAVE: Record<string, number[]> = {
   slap_bass_1: [28, 31, 34, 37, 40, 43, 46, 49, 52], clavinet: [52, 55, 58, 61, 64, 67, 70, 73, 76, 79], brass_section: [52, 55, 58, 61, 64, 67, 70, 73, 76, 79, 82],
   tuba: [31, 34, 37, 40, 43, 46, 49, 52, 55], acoustic_guitar_nylon: [52, 55, 58, 61, 64, 67, 70, 73, 76, 79], glockenspiel: [72, 75, 78, 81, 84, 87, 90, 93, 96],
   marimba: [55, 58, 61, 64, 67, 70, 73, 76, 79, 82], pizzicato_strings: [48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78], whistle: [72, 75, 78, 81, 84, 87, 90, 93],
+  choir_aahs: [60, 63, 66, 69, 72, 75, 78], voice_oohs: [60, 63, 66, 69, 72, 75, 78], string_ensemble_1: [58, 62, 66, 70, 74, 78, 82], electric_piano_1: [46, 49, 52, 55, 58, 61, 64, 67], electric_bass_finger: [28, 31, 34, 37, 40, 43],
 };
 type Inst = keyof typeof HAVE | 'drums';
 /** One sound: when (in beats from the start of the piece), what, how long (beats) and how hard. A drum has a name in place of a pitch. */
-export interface Hit { at: number; inst: Inst; note: number | string; len: number; vel: number }
+export interface Hit { at: number; inst: Inst; note: number | string; len: number; vel: number; up?: number }      // up: played from a recording that many half steps lower, sped up (the sound of a record played too fast)
 
 // ---------- the recordings ----------
 const bank = new Map<string, Promise<AudioBuffer | null>>();
@@ -21,7 +22,7 @@ function recording(ctx: BaseAudioContext, inst: Inst, key: number | string): Pro
   return p;
 }
 const nearest = (inst: Inst, midi: number) => HAVE[inst].reduce((a, b) => (Math.abs(b - midi) < Math.abs(a - midi) ? b : a));
-const keyOf = (h: Hit) => (h.inst === 'drums' ? h.note : nearest(h.inst, h.note as number));
+const keyOf = (h: Hit) => (h.inst === 'drums' ? h.note : nearest(h.inst, (h.note as number) - (h.up ?? 0)));
 /** All the recordings a piece needs, fetched (once) and opened. */
 export async function fetchFor(ctx: BaseAudioContext, hits: Hit[]): Promise<Map<string, AudioBuffer>> {
   const want = new Map<string, Promise<AudioBuffer | null>>(); for (const h of hits) { const k = keyOf(h); want.set(`${h.inst}/${k}`, recording(ctx, h.inst, k)); }
@@ -116,6 +117,43 @@ export const SONG: Hit[] = (() => {
   return H;
 })();
 
+// ---------- the hidden one: sixteen bars of soul, played like a record turned up to the wrong speed, over a hard drum beat ----------
+// (it is its own tune: the chords, the sung line and the beat were written for the lab; the "too fast" sound comes from playing each recording from a lower note, sped up)
+export const SOUL_BPM = 88, SOUL_BEATS = 16 * 4;
+export const SOUL: Hit[] = (() => {
+  const H: Hit[] = [], s = 0.25, sw = 0.055;
+  const at = (bar: number, step: number) => bar * 4 + step * s + (step % 2 ? sw : 0);
+  const d = (bar: number, step: number, note: string, vel: number) => H.push({ at: at(bar, step), inst: 'drums', note, len: 1, vel });
+  const n = (inst: Inst, bar: number, step: number, note: number, len: number, vel: number, up = 0) => H.push({ at: at(bar, step), inst, note, len: len * s * 0.95, vel, up });
+  // D flat major 9, E flat 9, C minor 7, F minor 9: the chord without its root, and the root for the bass
+  const CH: [number[], number][] = [[[53, 56, 60, 63], 37], [[55, 58, 61, 65], 39], [[55, 58, 60, 63], 36], [[56, 60, 63, 67], 41]];
+  const STR = [[68, 72], [67, 70], [67, 70], [68, 72]];
+  const SUNG: [number, number, number][][] = [                                      // [sixteenth, note, sixteenths long]
+    [[0, 72, 3], [3, 75, 1], [4, 77, 5], [10, 80, 2], [12, 79, 4]],
+    [[0, 77, 3], [3, 75, 1], [4, 73, 5], [10, 75, 2], [12, 77, 4]],
+    [[0, 79, 3], [3, 77, 1], [4, 75, 5], [10, 72, 2], [12, 75, 4]],
+    [[0, 77, 6], [8, 80, 2], [10, 79, 2], [12, 77, 2], [14, 75, 2]],
+  ];
+  for (let bar = 0; bar < 16; bar++) {
+    const c = bar % 4, [chord, root] = CH[c], beat = bar >= 4, last = bar === 15, cut = bar >= 12 && c === 3;
+    // the "record": electric piano, strings and the sung line, all a fourth or a fifth too fast
+    for (const [st, len, v] of [[0, 6, 0.5], [7, 2, 0.3], [10, 5, 0.45]] as const) for (const m of chord) n('electric_piano_1', bar, st, m + 5, len, v, 5);
+    for (const m of STR[c]) n('string_ensemble_1', bar, 0, m + 5, 15, 0.2, 5);
+    if (cut) { for (const st of [0, 2, 4, 6]) n('voice_oohs', bar, st, 77, 1.6, 0.55, 7); for (const st of [8, 9, 10, 11]) n('voice_oohs', bar, st, 80, 0.9, 0.5, 7); for (const st of [12, 13, 14, 15]) n('voice_oohs', bar, st, 77, 0.9, 0.5 + 0.03 * (st - 12), 7); }      // (the line chopped up and stuttered)
+    else for (const [st, m, len] of SUNG[c]) { n('voice_oohs', bar, st, m, len, 0.55, 7); if (bar >= 8) n('choir_aahs', bar, st, m - 12, len, 0.22, 7); }
+    if (!beat) { if (bar === 3) { for (const st of [8, 10, 12, 13, 14, 15]) d(bar, st, 'snare', 0.3 + 0.045 * st); } continue; }      // (four bars of the record alone, and a roll into the beat)
+    // the beat
+    for (const st of [0, 10]) d(bar, st, 'kick', 1); d(bar, 7, 'kick', 0.7); if (c % 2) d(bar, 3, 'kick', 0.6);
+    for (const st of [4, 12]) { if (last && st === 12) continue; d(bar, st, 'snare', 0.95); d(bar, st, 'clap', 0.55); } d(bar, 15, 'snare', 0.14);
+    for (let st = 0; st < 16; st += 2) d(bar, st, 'hat', st % 4 ? 0.2 : 0.34); d(bar, 9, 'hat', 0.12); if (c === 1) d(bar, 14, 'openhat', 0.28); if (bar >= 8) { d(bar, 4, 'tamb', 0.2); d(bar, 12, 'tamb', 0.2); }
+    if (bar % 4 === 0) d(bar, 0, 'crash', bar === 4 ? 0.5 : 0.22);
+    if (last) for (const st of [12, 13, 14, 15]) d(bar, st, 'snare', 0.5 + 0.12 * (st - 12));
+    // the bass: the root, long and low, and a push into the next chord
+    n('electric_bass_finger', bar, 0, root - 0, 5, 1); n('electric_bass_finger', bar, 7, root, 2, 0.8); n('electric_bass_finger', bar, 10, root, 3, 0.9); n('electric_bass_finger', bar, 14, CH[(c + 1) % 4][1] - 1, 1.6, 0.75);
+  }
+  return H;
+})();
+
 // ---------- playing them in the lab ----------
 let ctx: AudioContext | null = null, master: GainNode | null = null, songOut: GainNode | null = null, wantSong = false, level = 0.7, armed = false;
 let songGot: Map<string, AudioBuffer> | null = null, songT0 = 0, songDone = 0, timer: ReturnType<typeof setInterval> | null = null, loading = false;
@@ -161,6 +199,21 @@ export async function startTune(loud: number): Promise<void> {
     if (songOut) { const g = songOut.gain; g.cancelScheduledValues(c.currentTime); g.setTargetAtTime(SONG_GAIN * 0.12, c.currentTime, 0.08); g.setTargetAtTime(SONG_GAIN, t0 + (START_BEATS - 1) * beat, 0.6); }
   } catch { /* no sound here */ }
 }
+/** The hidden one: it plays twice through with the song set aside, and the same word again stops it. Says whether it is playing now. */
+let soulOut: GainNode | null = null, soulEnd: ReturnType<typeof setTimeout> | null = null;
+function soulOff() { if (soulEnd) { clearTimeout(soulEnd); soulEnd = null; } const o = soulOut; soulOut = null; if (o && ctx) { o.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.1); setTimeout(() => o.disconnect(), 1200); if (songOut) songOut.gain.setTargetAtTime(SONG_GAIN, ctx.currentTime + 0.4, 0.8); } }
+export async function soul(loud: number): Promise<boolean> {
+  try {
+    if (soulOut) { soulOff(); return false; }
+    const c = context(); if (!c || !master) return false; level = Math.min(1, Math.max(0.3, loud)); master.gain.setTargetAtTime(level, c.currentTime, 0.05); await c.resume(); if (c.state !== 'running') return false;
+    const got = await fetchFor(c, SOUL); if (!got.size || soulOut) return !!soulOut; const beat = 60 / SOUL_BPM, t0 = c.currentTime + 0.25, out = c.createGain(); out.gain.value = 0.6; out.connect(master); soulOut = out;
+    play(c, out, got, SOUL, t0, beat); play(c, out, got, SOUL, t0 + SOUL_BEATS * beat, beat);
+    // the last chord, held
+    play(c, out, got, [...[53, 56, 60, 63].map((m) => ({ at: 0, inst: 'electric_piano_1' as Inst, note: m + 5, len: 6, vel: 0.5, up: 5 })), { at: 0, inst: 'electric_bass_finger' as Inst, note: 37, len: 6, vel: 1 }, { at: 0, inst: 'voice_oohs' as Inst, note: 80, len: 6, vel: 0.5, up: 7 }, { at: 0, inst: 'drums' as Inst, note: 'kick', len: 1, vel: 1 }, { at: 0, inst: 'drums' as Inst, note: 'crash', len: 4, vel: 0.4 }], t0 + 2 * SOUL_BEATS * beat, beat);
+    if (songOut) { songOut.gain.cancelScheduledValues(c.currentTime); songOut.gain.setTargetAtTime(0.0001, c.currentTime, 0.1); }
+    soulEnd = setTimeout(soulOff, (2 * SOUL_BEATS + 7) * beat * 1000 + 300); return true;
+  } catch { return false; }
+}
 /** Everything quiet, when the lab is left. */
-export function hush(): void { wantSong = false; end(); }
-if (typeof window !== 'undefined') (window as unknown as { __music?: unknown }).__music = { state: () => ({ ctx: ctx?.state ?? null, song: !!timer, beats: songDone, starts }), START, START_BPM, START_BEATS, SONG, SONG_BPM, SONG_BEATS, fetchFor, play };      // (for the tests)
+export function hush(): void { wantSong = false; end(); soulOff(); }
+if (typeof window !== 'undefined') (window as unknown as { __music?: unknown }).__music = { state: () => ({ ctx: ctx?.state ?? null, song: !!timer, beats: songDone, starts, soul: !!soulOut }), SOUL, SOUL_BPM, SOUL_BEATS, START, START_BPM, START_BEATS, SONG, SONG_BPM, SONG_BEATS, fetchFor, play };      // (for the tests)

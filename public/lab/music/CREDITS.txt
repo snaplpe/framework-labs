@@ -2,3 +2,4 @@ The instrument recordings in this folder are single notes rendered from the Flui
 (MIT licence; the pre-rendered notes via github.com/gleitz/midi-js-soundfonts, Creative Commons Attribution 3.0,
 and the drum kit via github.com/surikov/webaudiofontdata). They were shortened and re-encoded for this site.
 The music played with them was written for Framework Labs.
+The voices, strings, electric piano and bass of the hidden song are from the same sound font.

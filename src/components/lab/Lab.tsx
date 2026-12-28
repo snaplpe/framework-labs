@@ -1,7 +1,7 @@
 'use client';
 
 import { groove } from './groove';
-import { hush, song, startTune } from './music';
+import { hush, song, soul, startTune } from './music';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
 import ThemeToggle from '@/components/theme/ThemeToggle';
@@ -234,6 +234,9 @@ export default function Lab() {
   const [noise, setNoise] = useState({ on: true, loud: 0.7 }); useEffect(() => { setNoise(load('lab-sound', { on: true, loud: 0.7 })); }, []); useEffect(() => { engine.current?.setSound(noise.on ? noise.loud : 0); }, [noise, phase]);
   const [tunes, setTunes] = useState(true); useEffect(() => { setTunes((load('lab-music', true) as boolean) !== false); }, []);
   useEffect(() => { song(tunes && noise.on && noise.loud > 0, noise.loud); }, [tunes, noise]); useEffect(() => () => hush(), []);
+  // the hidden one: the word typed anywhere on the page (in the search box too) plays it, and typed again stops it
+  const loudNow = useRef(0.7); loudNow.current = noise.on ? noise.loud : 0;
+  useEffect(() => { let typed = ''; const key = (e: KeyboardEvent) => { if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return; typed = (typed + e.key.toLowerCase()).slice(-7); if (typed === 'snapple') { typed = ''; if (loudNow.current > 0) void soul(loudNow.current); } }; window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true); }, []);
   // a disaster starts: the start tune. One worked out ahead starts when its loading screen goes; one that runs as it goes, when it is set off
   const before = useRef<{ state: string | null; live: boolean; shown: number }>({ state: null, live: false, shown: 0 });
   useEffect(() => {
