@@ -11,7 +11,7 @@ const list = (): { name: string; rows: Row[] }[] => [
     [['L', 'U'], 'Attach it, or undo its fixings'], [[ctrl('D')], 'Copy the part'], [[ctrl('Shift+D')], 'Copy the whole structure'], [['Del'], 'Remove it'], [['Esc'], 'Put back what you are carrying'] ] },
   { name: 'Steps and projects', rows: [[[ctrl('Z')], 'Undo, disasters included'], [[ctrl('Y')], 'Do it again'], [[ctrl('S')], 'Save the project'], [['Z'], 'Freeze, so that nothing falls while you build'], [['P'], 'Paint and finishes']] },
   { name: 'Look round', rows: [[['Drag'], 'On empty space: turn the view'], [['Right drag'], 'Shift the view'], [['Wheel'], 'Closer or further away'], [['Double click'], 'Go up to a part, or see everything'], [['0', '–', '5'], 'Everything, front, side, above, corner, selected part'], [['W', 'A', 'S', 'D'], 'Go along (so do the arrows)'], [['V'], 'Walk around on foot'], [['H'], 'Hide the panels'], [['C'], 'Take a photo'], [['M'], 'Sound on or off']] },
-  { name: 'Disasters', rows: [[['Space'], 'Pause and play'], [['←'], 'Go back 5 seconds'], [[', <', '. >'], 'Slower and faster; paused, . goes on by one step']] },
+  { name: 'Disasters', rows: [[['Space'], 'Pause and play'], [['←', '→'], 'Back and forward 5 seconds'], [[', <', '. >'], 'Slower and faster, from a tenth of the speed to four times'], [['Home', 'End'], 'On the line of time: its start, and the last of what is loaded']] },
   { name: 'Out in the open', rows: [[['Shift', 'drag'], 'Draw in the sand, the snow, the grass or the water']] },
 ];
 // The same for a phone or a tablet, where there is nothing to press but the screen.
@@ -19,7 +19,7 @@ const fingers = (): { name: string; rows: Row[] }[] => [
   { name: 'Build', rows: [[['Drag'], 'Take a part out of the list, or move one with all it is fixed to'], [['Tap'], 'Select a part. The bar under it turns it, fixes it, copies it or takes it away.']] },
   { name: 'Look round', rows: [[['One finger'], 'On empty space: turn the view'], [['Two fingers'], 'Shift the view, closer or further away'], [['Double tap'], 'Go up to a part, or see everything']] },
   { name: 'Steps and projects', rows: [[['Arrows'], 'At the top left: take back what you did, disasters included, and do it again'], [['Projects'], 'Keep a scene under a name, and open it again']] },
-  { name: 'Disasters', rows: [[['Pause'], 'Hold everything still and look round. Slow motion and one step at a time are next to it.']] },
+  { name: 'Disasters', rows: [[['Pause'], 'Hold everything still and look round.'], [['Line of time'], 'Drag it to any moment. The orange marks show when things broke.'], [['Speed'], 'From a tenth of the speed to four times as fast.']] },
   { name: 'Out in the open', rows: [[['Location'], 'Pick a place, then press “Touch the ground” to draw in the sand, the snow, the grass or the water']] },
 ];
 const SOUNDS: [string, string, string, string][] = [

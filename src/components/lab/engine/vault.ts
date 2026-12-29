@@ -12,6 +12,7 @@ export interface Card {
   steps: number; runs: number; bytes: number; whole: boolean;      // whole: worked out to its end, so that it can be shown
   saved: boolean; name: string; parts: number;
   launch: { kind: string; level: number; heading: number; at: [number, number, number] | null; seed: number; title: string };
+  place?: string | null;                           // where it happened: one of the places, or the lab (nothing)
 }
 interface Row { id: string; i: number; data: Blob | ArrayBuffer }
 

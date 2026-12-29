@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Lab as Engine } from './engine/view';
 import type { ShowInfo } from './engine/replay';
 
 // A disaster is worked out before it is shown. Until enough of it is there, this is what stands in front of the scene; while it plays, the row of buttons for time; and at the end, what to do next.
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 const ICON = {
+  back5: 'M12 6.200a6.800 6.800 0 1 1-6.300 4.300M12 3.200 8.800 6.200 12 9.200', fwd5: 'M12 6.200a6.800 6.800 0 1 0 6.300 4.300M12 3.200l3.200 3L12 9.200', speed: 'M4.500 16.500a8 8 0 1 1 15 0M12 13.500l3.600-4.600',
   pause: 'M8.500 5.500v13M15.500 5.500v13', play: 'M8 5.500v13l10.500-6.500z', back: 'M11.500 6 5 12l6.500 6M19 6l-6.500 6 6.500 6', end: 'M6 5.500v13l9.500-6.500zM18 5.500v13',
   close: 'M6.500 6.500l11 11M17.500 6.500l-11 11', keep: 'M7 4.500h10v15l-5-3.800-5 3.800z', again: 'M4.500 12a7.500 7.500 0 1 0 2.400-5.500M4.500 4.500V9H9', reset: 'M8.500 5 4 9.500 8.500 14M4 9.500h10a5.500 5.500 0 0 1 0 11h-3',
 };
@@ -39,17 +40,75 @@ export function ShowLoading({ info, cancel }: { info: ShowInfo; cancel(): void }
   );
 }
 
-const SPEEDS: [number, string][] = [[1, '1×'], [0.5, '½×'], [0.25, '¼×'], [0.1, '0.1×']];
-export function ShowBar({ engine, tempo, pause, info }: { engine: Engine | null; tempo: number; pause(): void; info: ShowInfo }) {
+// ---------- the player: a line of time to take hold of, and under it what one does with time ----------
+const SPEEDS: [number, string, string][] = [[0.1, '0.1×', 'Very slow'], [0.25, '¼×', 'Slow motion'], [0.5, '½×', 'Half speed'], [1, '1×', 'As it really happens'], [2, '2×', 'Twice as fast'], [4, '4×', 'Four times as fast']];
+const clock = (s: number) => { const t = Math.max(0, Math.floor(s + 1e-6)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+
+/** The line of time. What has been worked out is drawn in, what broke is marked on it second by second, and it can be taken hold of anywhere. */
+function Timeline({ info, seek }: { info: ShowInfo; seek(t: number): void }) {
+  const bar = useRef<HTMLDivElement>(null), [drag, setDrag] = useState<number | null>(null), [hover, setHover] = useState<number | null>(null), due = useRef<number | null>(null), raf = useRef(0);
+  const end = Math.max(info.total ?? info.loaded, 1), at = drag ?? info.at, pc = (t: number) => `${Math.min(100, Math.max(0, t / end * 100))}%`;
+  const timeAt = (x: number) => { const r = bar.current!.getBoundingClientRect(); return Math.min(Math.max(info.from, Math.min(1, Math.max(0, (x - r.left) / Math.max(1, r.width))) * end), Math.max(info.from, info.loaded - 0.05)); };
+  // (the picture follows the hand, but no more often than it is drawn)
+  const go = (t: number) => { due.current = t; if (!raf.current) raf.current = requestAnimationFrame(() => { raf.current = 0; const d = due.current; due.current = null; if (d !== null) seek(d); }); };
+  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  const top = useMemo(() => Math.max(3, ...info.marks), [info.marks, info.marks.length, info.loaded]);      // eslint-disable-line react-hooks/exhaustive-deps
+  const step = (by: number) => seek(Math.min(Math.max(info.from, info.at + by), Math.max(info.from, info.loaded - 0.05)));
   return (
-    <div className="lab-time lab-show lab-panel" role="group" aria-label="Simulation">
-      <button type="button" onClick={() => engine?.showBack(5)} disabled={info.at < 0.05} title="Go back 5 seconds (Left arrow)"><Icon d={ICON.back} />5 sec</button>
-      <button type="button" className="is-main" onClick={pause} aria-pressed={!tempo} title={tempo ? 'Pause (Space)' : 'Play (Space)'}><Icon d={tempo ? ICON.pause : ICON.play} />{tempo ? 'Pause' : 'Play'}<kbd>Space</kbd></button>
-      <span className="lab-tabs">{SPEEDS.map(([x, l]) => <button key={x} type="button" aria-pressed={(tempo || 1) === x && tempo !== 0} title={x === 1 ? 'As fast as it really happens' : `Slow motion, ${l}`} onClick={() => engine?.setTempo(x)}>{l}</button>)}</span>
-      <i />
-      <button type="button" onClick={() => void engine?.showSave()} disabled={info.saved || info.saving !== null} title={info.saved ? 'This disaster is saved' : 'Keep this disaster to play again any time. It goes to the Projects tab'}><Icon d={ICON.keep} />{info.saving !== null ? `Saving ${Math.round(info.saving * 100)}%` : info.saved ? 'Saved' : 'Save'}</button>
-      <button type="button" onClick={() => engine?.showEnd()} title="Go to the end, when everything has come to rest, and carry on building from there"><Icon d={ICON.end} />End of Simulation</button>
-      <button type="button" onClick={() => engine?.showClose()} title="Leave the simulation. Everything is put back as it was before"><Icon d={ICON.close} />Close Simulation</button>
+    <div className="lab-line">
+      <span className="lab-line-t" aria-hidden>{clock(at)}</span>
+      <div ref={bar} className="lab-line-bar" data-drag={drag !== null || undefined} role="slider" tabIndex={0} aria-label="Moment of the simulation" aria-valuemin={0} aria-valuemax={Math.round(end)} aria-valuenow={Math.round(at)} aria-valuetext={`${clock(at)} of ${clock(end)}`}
+        onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); const t = timeAt(e.clientX); setDrag(t); go(t); }}
+        onPointerMove={(e) => { const t = timeAt(e.clientX); setHover(t); if (drag !== null) { setDrag(t); go(t); } }}
+        onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)}
+        onKeyDown={(e) => { if (e.key === 'Home') { e.preventDefault(); seek(info.from); } else if (e.key === 'End') { e.preventDefault(); step(1e9); } else if (e.key === 'PageUp') { e.preventDefault(); step(30); } else if (e.key === 'PageDown') { e.preventDefault(); step(-30); } }}>
+        <div className="lab-line-track">
+          <i className="lab-line-loaded" style={{ width: pc(info.loaded) }} />
+          {info.from > 0.05 && <i className="lab-line-gone" style={{ width: pc(info.from) }} title="The start of this long simulation is no longer kept" />}
+          <i className="lab-line-done" style={{ width: pc(at) }} />
+        </div>
+        <div className="lab-line-marks" aria-hidden>{info.marks.map((n, k) => (n > 0 && k < end ? <i key={k} style={{ left: pc(k), width: `max(2px, ${100 / end}%)`, opacity: 0.35 + 0.65 * Math.min(1, n / top) }} /> : null))}</div>
+        <b className="lab-line-thumb" style={{ left: pc(at) }} />
+        {hover !== null && <span className="lab-line-tip" style={{ left: pc(drag ?? hover) }}>{clock(drag ?? hover)}{(info.marks[Math.floor(drag ?? hover)] ?? 0) > 0 ? ` · ${info.marks[Math.floor(drag ?? hover)]} broke` : ''}</span>}
+      </div>
+      <span className="lab-line-t lab-line-end" aria-hidden title={info.total === null ? 'Still being worked out: this much is ready' : 'How long the simulation is'}>{clock(end)}{info.total === null && <em>+</em>}</span>
+    </div>
+  );
+}
+
+function Speed({ tempo, set }: { tempo: number; set(x: number): void }) {
+  const [open, setOpen] = useState(false), box = useRef<HTMLSpanElement>(null), now = tempo || 1, label = SPEEDS.find(([x]) => x === now)?.[1] ?? `${now}×`;
+  useEffect(() => {
+    if (!open) return; const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); box.current?.querySelector('button')?.blur(); } };
+    window.addEventListener('pointerdown', out, true); window.addEventListener('keydown', key, true); return () => { window.removeEventListener('pointerdown', out, true); window.removeEventListener('keydown', key, true); };
+  }, [open]);
+  return (
+    <span className="lab-speed" ref={box}>
+      <button type="button" className="lab-speed-now" data-off={now === 1 || undefined} aria-haspopup="menu" aria-expanded={open} title="Playback speed" onClick={() => setOpen((v) => !v)}><Icon d={ICON.speed} />{label}</button>
+      {open && <span className="lab-speed-menu lab-panel" role="menu">
+        <b>Speed</b>
+        {SPEEDS.map(([x, l, what]) => <button key={x} type="button" role="menuitemradio" aria-checked={now === x} onClick={(e) => { set(x); setOpen(false); e.currentTarget.blur(); }}><span>{l}</span><small>{what}</small></button>)}
+      </span>}
+    </span>
+  );
+}
+
+export function ShowBar({ engine, tempo, speed, setSpeed, pause, info }: { engine: Engine | null; tempo: number; speed: number; setSpeed(x: number): void; pause(): void; info: ShowInfo }) {
+  const far = Math.max(info.from, info.loaded - 0.05);
+  return (
+    <div className="lab-show lab-player lab-panel" role="group" aria-label="Simulation">
+      <Timeline info={info} seek={(t) => engine?.showSeek(t)} />
+      <div className="lab-player-row">
+        <button type="button" className="lab-ic" onClick={() => engine?.showBack(5)} disabled={info.at - info.from < 0.05} title="Back 5 seconds (Left arrow)" aria-label="Back 5 seconds"><Icon d={ICON.back5} /><em>5</em></button>
+        <button type="button" className="is-main" onClick={pause} aria-pressed={!tempo} title={tempo ? 'Pause (Space)' : 'Play (Space)'}><Icon d={tempo ? ICON.pause : ICON.play} /><span>{tempo ? 'Pause' : 'Play'}</span></button>
+        <button type="button" className="lab-ic" onClick={() => engine?.showSeek(Math.min(info.at + 5, far))} disabled={info.at >= far - 0.2} title="Forward 5 seconds (Right arrow)" aria-label="Forward 5 seconds"><Icon d={ICON.fwd5} /><em>5</em></button>
+        <Speed tempo={speed} set={setSpeed} />
+        {info.state === 'waiting' && <span className="lab-player-wait" role="status"><i />Loading more</span>}
+        <span className="lab-player-gap" />
+        <button type="button" onClick={() => void engine?.showSave()} disabled={info.saved || info.saving !== null} title={info.saved ? 'This disaster is saved' : 'Keep this disaster to play again any time. It goes to the Projects tab'}><Icon d={ICON.keep} /><span>{info.saving !== null ? `Saving ${Math.round(info.saving * 100)}%` : info.saved ? 'Saved' : 'Save'}</span></button>
+        <button type="button" onClick={() => engine?.showEnd()} title="Go to the end, when everything has come to rest, and carry on building from there"><Icon d={ICON.end} /><span className="lab-wide">End of Simulation</span><span className="lab-mid">End</span></button>
+        <button type="button" className="lab-player-close" onClick={() => engine?.showClose()} title="Leave the simulation. Everything is put back as it was before"><Icon d={ICON.close} /><span className="lab-wide">Close Simulation</span><span className="lab-mid">Close</span></button>
+      </div>
     </div>
   );
 }

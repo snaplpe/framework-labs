@@ -586,3 +586,53 @@ li[data-state='done'] .lab-fix-row small { color: var(--blue); font-weight: 600;
 .lab-kept > .lab-tool { width: 100%; min-height: 34px; }
 
 .lab-settings-note { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--blue) 9%, transparent); font-size: 12px; line-height: 1.45; color: var(--quiet, inherit); } .lab-settings-note strong { display: block; color: var(--ink, inherit); font-weight: 600; margin-bottom: 2px; }
+
+/* ---------- the player of a simulation: a line of time, and under it what one does with time ---------- */
+.lab-player { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: flex-start; gap: 4px; width: min(780px, 100%); padding: 8px 10px 9px; container-type: inline-size; }
+.lab-line { display: flex; align-items: center; gap: 10px; }
+.lab-line-t { flex: none; min-width: 34px; text-align: right; font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink); }
+.lab-line-end { text-align: left; color: var(--quiet); } .lab-line-end em { font-style: normal; margin-left: 1px; opacity: 0.7; }
+.lab-line-bar { position: relative; flex: 1; min-width: 0; height: 24px; cursor: pointer; touch-action: none; outline: none; -webkit-tap-highlight-color: transparent; }
+.lab-line-track { position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 3px; background: var(--fill); overflow: hidden; transition: top 0.12s ease, height 0.12s ease; }
+.lab-line-bar:hover .lab-line-track, .lab-line-bar[data-drag] .lab-line-track, .lab-line-bar:focus-visible .lab-line-track { top: 10px; height: 6px; }
+.lab-line-track i { position: absolute; left: 0; top: 0; bottom: 0; }
+.lab-line-loaded { background: color-mix(in srgb, var(--ink) 20%, transparent); }
+.lab-line-done { background: var(--blue); }
+.lab-line-gone { background: repeating-linear-gradient(135deg, var(--panel) 0 2px, color-mix(in srgb, var(--ink) 35%, transparent) 2px 4px); }
+.lab-line-marks { position: absolute; left: 0; right: 0; top: 3px; height: 4px; pointer-events: none; }
+.lab-line-marks i { position: absolute; top: 0; bottom: 0; border-radius: 1px; background: var(--warn); }
+.lab-line-thumb { position: absolute; top: 13px; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 2px var(--panel), 0 1px 3px rgb(16 24 40 / 0.3); transform: scale(0.75); transition: transform 0.12s ease; pointer-events: none; }
+.lab-line-bar:hover .lab-line-thumb, .lab-line-bar[data-drag] .lab-line-thumb, .lab-line-bar:focus-visible .lab-line-thumb { transform: scale(1.1); }
+.lab-line-bar:focus-visible .lab-line-thumb { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--blue); }
+.lab-line-tip { position: absolute; bottom: 25px; transform: translateX(-50%); padding: 3px 7px; border-radius: 6px; background: var(--ink); color: var(--panel); font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.lab-player-row { display: flex; align-items: center; gap: 6px; }
+.lab-player-row button { display: flex; align-items: center; gap: 7px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); padding: 0 10px; font-weight: 600; font-size: 12.5px; line-height: 1; white-space: nowrap; cursor: pointer; }
+.lab-player-row button svg { width: 15px; height: 15px; flex: none; }
+.lab-player-row button:hover:not(:disabled) { border-color: var(--blue); }
+.lab-player-row button:disabled { opacity: 0.4; cursor: default; }
+.lab-player-row .lab-ic { position: relative; width: 34px; padding: 0; justify-content: center; }
+.lab-player-row .lab-ic svg { width: 21px; height: 21px; }
+.lab-player-row .lab-ic em { position: absolute; left: 0; right: 0; top: 12.5px; text-align: center; font-style: normal; font-size: 8px; font-weight: 800; line-height: 1; }
+.lab .lab-player-row .is-main { min-width: 92px; justify-content: center; background: var(--blue); border-color: var(--blue); color: var(--blue-ink); }
+.lab .lab-player-row .is-main:hover { filter: brightness(1.08); }
+.lab-player-gap { flex: 1; min-width: 4px; }
+.lab-player-row .lab-player-close { color: var(--quiet); }
+.lab-player-wait { display: flex; align-items: center; gap: 7px; margin-left: 4px; font-size: 12px; font-weight: 600; color: var(--quiet); white-space: nowrap; }
+.lab-player-wait i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--blue); animation: lab-spin 0.8s linear infinite; }
+@keyframes lab-spin { to { transform: rotate(360deg); } }
+.lab-speed { position: relative; display: flex; }
+.lab-player-row .lab-speed-now { min-width: 62px; justify-content: center; font-variant-numeric: tabular-nums; }
+.lab .lab-player-row .lab-speed-now:not([data-off]) { border-color: var(--blue); color: var(--blue); }
+.lab-speed-menu { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 5; display: flex; flex-direction: column; gap: 1px; min-width: 204px; padding: 6px; }
+.lab-speed-menu > b { padding: 4px 8px 6px; font-size: 11px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--quiet); }
+.lab-player-row .lab-speed-menu button { justify-content: space-between; gap: 16px; height: 30px; border: 0; border-radius: 6px; padding: 0 8px; }
+.lab-speed-menu button span { font-weight: 650; font-variant-numeric: tabular-nums; } .lab-speed-menu button small { font-size: 12px; font-weight: 500; color: var(--quiet); }
+.lab-speed-menu button:hover { background: var(--fill); }
+.lab .lab-speed-menu button[aria-checked='true'] { background: var(--soft); color: var(--blue); }
+.lab-player-row .lab-mid { display: none; }
+@container (max-width: 700px) { .lab-player-row .lab-wide { display: none; } .lab-player-row .lab-mid { display: inline; } }
+@container (max-width: 500px) { .lab-player-row > button:not(.is-main) > span { display: none; } .lab-player-row > button:not(.is-main):not(.lab-ic) { width: 34px; padding: 0; justify-content: center; } .lab-player-wait { font-size: 0; gap: 0; } }
+@container (max-width: 400px) { .lab .lab-player-row .is-main { min-width: 44px; } .lab-player-row .is-main > span { display: none; } .lab-player-row .lab-speed-now svg { display: none; } .lab-player-row .lab-speed-now { min-width: 44px; } .lab-line { gap: 7px; } }
+@media (prefers-reduced-motion: reduce) { .lab-player-wait i { animation-duration: 2.4s; } .lab-line-track, .lab-line-thumb { transition: none; } }
+
+.lab-settings .lab-settings-sub { margin-top: 10px; }
