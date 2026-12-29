@@ -88,7 +88,7 @@ export function createReplay(o: {
   // How much has to be there before it starts. What was asked for, at most; less where less is plainly enough. While it is shown, a second of it is used up every second, and the
   // helper goes on working meanwhile. The head start has to cover what the helper falls behind by where the disaster is at its heaviest.
   //   Where this disaster has been worked out to its end before on a building of this size, that is known second by second: the head start is what that run would have needed, with
-  //   a quarter more, at the speed the helper has today.
+  //   four tenths more, at the speed the helper has today.
   //   Otherwise it is taken that the helper may yet get as slow as six tenths of what it has done so far, since the most breaks later, and that the disaster lasts a minute and a half.
   // (Should it fall behind after all, the picture waits for it a moment, as it does anyway.)
   const paceKey = `${o.hazard.kind}|${o.hazard.level}|${o.where.split('|')[0]}|${o.first.length}`, known = o.stored || !o.smart ? null : paceOf(paceKey), cum: number[] = [];      // cum[k]: ms of work on second k of it, this time
@@ -98,7 +98,7 @@ export function createReplay(o: {
     const l = loaded(), sec = Math.floor(l); if (sec < 4) return all; if (sec === needAt) return Math.min(all, needIs); needAt = sec;
     if (known) {
       let now = 0; for (let k = 0; k < sec && k < cum.length; k++) now += cum[k] ?? 0; const ref = known[Math.min(sec, known.length) - 1], scale = Math.min(3, Math.max(0.6, now / 1000 / Math.max(0.05, ref)));      // (how much slower or faster the helper is today)
-      let behind = 0; for (let k = 0; k < known.length; k++) behind = Math.max(behind, scale * known[k] - (k + 1)); behind *= 1.25; let b = 0; while (b < known.length && scale * known[b] < behind) b++;
+      let behind = 0; for (let k = 0; k < known.length; k++) behind = Math.max(behind, scale * known[k] - (k + 1)); behind = 1.4 * behind + 1; let b = 0; while (b < known.length && scale * known[b] < behind) b++;
       needIs = Math.max(6, b + 1);
     } else {
       const wall = firstAt ? (performance.now() - firstAt) / 1000 : 0; if (wall >= 3 && l >= 8) { const r = Math.min(rate, l / wall); pace = pace ? pace + (r - pace) * 0.3 : r; }
