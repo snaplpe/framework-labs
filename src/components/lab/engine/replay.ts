@@ -60,6 +60,13 @@ export function sceneKey(enc: unknown): string {
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (b >>> 0).toString(36) + (a >>> 0).toString(36) + text.length.toString(36);
 }
 
+// How long each kind of disaster has turned out to be, s: remembered from one time to the next (in this browser), so that it is known how much of a head start one needs.
+const LENGTHS = 'lab-lengths'; let lengths: Record<string, number> | null = null;
+function lengthOf(key: string, set?: number): number {
+  if (!lengths) { lengths = {}; try { const v = JSON.parse(localStorage.getItem(LENGTHS) ?? '{}') as Record<string, number>; if (v && typeof v === 'object') lengths = v; } catch { /* none kept */ } }
+  if (set !== undefined) { lengths[key] = Math.round(set); try { localStorage.setItem(LENGTHS, JSON.stringify(lengths)); } catch { /* not kept */ } return set; }
+  const had = lengths[key]; return typeof had === 'number' && had > 3 ? 1.25 * had + 5 : 90;      // (not yet seen: taken to be a minute and a half)
+}
 export function createReplay(o: {
   sim: Sim; enc: unknown; raw: unknown; key: string; first: Part[]; hazard: Omit<HazardOptions, 'still'>; preload: number; simd: boolean; soft: boolean;      // enc: the scene as it is sent (ship.ts); key: its short name
   where: string; land: LandGrid | null;            // the place it happens at (a name for it as it is now, and its land and water), or the lab
@@ -77,14 +84,16 @@ export function createReplay(o: {
   // Before the first picture is shown, what has been worked out is run through once out of sight, several times as fast as it happens: the graphics card then has every model, picture and
   // shader it is going to need, and nothing has to be fetched or made while somebody watches.
   let drilled = false, rewound = false; const drill = o.practise ? DRILL : DRILL * 4;      // (where the graphics card has had the like already, a quick look through is enough: every new piece is still drawn once before it is shown)
-  // How much has to be there before it starts. What was asked for, at most; less where it is being worked out faster than it happens, because then what is there does not run out: at
-  // one and a half times as fast a good thirteen seconds do for thirty, at twice as fast eight. (It is the slower of the speed lately and the speed since the start that counts, and
-  // if the helper should fall behind later after all, the picture waits for it a moment, as it does anyway.)
-  let firstAt = 0, pace = 0;
+  // How much has to be there before it starts. What was asked for, at most; less where less is plainly enough. While it is shown, a second of it is used up every second and the
+  // helper works out `pace` seconds of it meanwhile. If that is more than one, what is there never runs out, and a short head start does. If it is less, the head start has to cover
+  // what the helper falls behind by over the rest of the disaster (taken to be a minute and a half long, since its length is not known yet), and twice that is kept, because the
+  // helper is slowest just when the most breaks. (It is the slower of the speed lately and the speed since the start that counts. Should it fall behind later after all, the picture
+  // waits for it a moment, as it does anyway.)
+  let firstAt = 0, pace = 0; const LONG = lengthOf(`${o.hazard.kind}|${o.hazard.level}|${o.where.split('|')[0]}`);
   const loaded = () => count() / HZ, need = () => {
     const all = total !== null ? Math.min(o.preload, total) : o.preload; if (!o.smart) return all; if (o.stored) return Math.min(all, 8);
-    const l = loaded(), wall = firstAt ? (performance.now() - firstAt) / 1000 : 0; if (wall >= 2.5 && l >= 6) { const r = Math.min(rate, l / wall); pace = pace ? pace + (r - pace) * 0.2 : r; }
-    return pace >= 1.25 ? Math.min(all, Math.max(8, o.preload / (pace * pace))) : all;
+    const l = loaded(), wall = firstAt ? (performance.now() - firstAt) / 1000 : 0; if (wall >= 3 && l >= 8) { const r = Math.min(rate, l / wall); pace = pace ? pace + (r - pace) * 0.1 : r; }
+    if (!pace) return all; return Math.min(all, pace >= 1.25 ? Math.max(8, o.preload / (pace * pace)) : Math.max(10, 2 * (1 - pace) * Math.max(0, LONG - l)));
   };
   function info(): ShowInfo {
     const l = loaded(); let share = 1, left: number | null = null;
@@ -96,7 +105,7 @@ export function createReplay(o: {
   const tell = (now = false) => { if (closed) return; const t = performance.now(); if (!now && t - told < 90) return; told = t; o.onInfo(info()); };
   const ended = (m: { state: unknown; faults: unknown; secs: number }) => {
     const r = createReceiver(() => null), st = r.open(m.state) as Saved, faults = (r.open(m.faults) as Fault[]).map((f) => ({ ...f, a: o.first[f.a]?.id ?? -1, b: f.b === null ? null : o.first[f.b]?.id ?? -1, link: firstLinks[f.link]?.id ?? -1 }));
-    raw = m; final = { state: st, faults }; over = true; total = m.secs; const w = wanted; wanted = null; w?.(final); for (const f of whole.splice(0)) f();
+    raw = m; final = { state: st, faults }; over = true; total = m.secs; if (!o.stored) lengthOf(`${o.hazard.kind}|${o.hazard.level}|${o.where.split('|')[0]}`, m.secs); const w = wanted; wanted = null; w?.(final); for (const f of whole.splice(0)) f();
   };
   const whole: (() => void)[] = [];
   if (worker) {
@@ -105,7 +114,7 @@ export function createReplay(o: {
       if (m.t === 'takes') {
         const t = performance.now(), secs = m.takes.length / HZ, r = secs / Math.max(1e-3, (t - since) / 1000); since = t; rate = rate ? rate + (r - rate) * 0.15 : r;
         stats.work += m.ms; stats.steps += m.takes.length; stats.wall = t - began; if (!firstAt) firstAt = t - m.ms;
-        for (const T of m.takes) { takes.push(T); bytes += T.bytes; } if (m.over) { over = true; total = loaded(); }
+        for (const T of m.takes) { takes.push(T); bytes += T.bytes; } if (m.over) { over = true; total = loaded(); lengthOf(`${o.hazard.kind}|${o.hazard.level}|${o.where.split('|')[0]}`, total); }
         tell();
       } else if (m.t === 'failed') { console.error('3D Lab: the disaster could not be worked out ahead.', m.why); o.onFail(m.why); }
     };
