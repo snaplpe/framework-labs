@@ -148,7 +148,7 @@ export default function Lab() {
   const engine = useRef<Engine | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [snap, setSnap] = useState<Snapshot>(EMPTY);
-  const [show, setShow] = useState<ShowInfo | null>(null), [ended, setEnded] = useState<string | null>(null), showing = useRef(false); showing.current = show?.state === 'playing';      // a disaster that is worked out ahead of the picture; and the one that has just been watched to its end
+  const [show, setShow] = useState<ShowInfo | null>(null), [ended, setEnded] = useState<string | null>(null), showing = useRef(false), showNow = useRef<ShowInfo | null>(null); showNow.current = show; showing.current = show?.state === 'playing' || show?.state === 'waiting';      // a disaster that is worked out ahead of the picture; and the one that has just been watched to its end
   const [view, setView] = useState<ViewMode>('material');
   const [pins, setPins] = useState(true);
   const lastSnap = useRef('');
@@ -208,7 +208,9 @@ export default function Lab() {
     if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (x) { if ((x as Error).name === 'AbortError') return; } } const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); say('Photo saved to your downloads.', 'ok', 'photo');
   };
   // ---- time
-  const was = useRef(1), hold = () => { const e = engine.current; if (!e) return; if (snap.tempo) { was.current = snap.tempo; e.setTempo(0); } else e.setTempo(was.current); }, speed = (d: number) => { const l = [0.1, 0.25, 0.5, 1], i = l.indexOf(snap.tempo); if (!snap.tempo) { if (d > 0) engine.current?.tickOnce(); return; } engine.current?.setTempo(l[Math.max(0, Math.min(3, (i < 0 ? 3 : i) + d))]); };
+  const was = useRef(1), hold = () => { const e = engine.current; if (!e) return; if (snap.tempo) { was.current = snap.tempo; e.setTempo(0); } else e.setTempo(was.current); }, speed = (d: number) => { const l = show ? [0.1, 0.25, 0.5, 1, 2, 4] : [0.1, 0.25, 0.5, 1], i = l.indexOf(snap.tempo || (show ? was.current : 0)); if (!snap.tempo) { if (show) { was.current = l[Math.max(0, Math.min(l.length - 1, (i < 0 ? 3 : i) + d))]; setPace(was.current); } else if (d > 0) engine.current?.tickOnce(); return; } engine.current?.setTempo(l[Math.max(0, Math.min(l.length - 1, (i < 0 ? 3 : i) + d))]); };
+  // (in a simulation that is shown, a speed chosen while it stands still is the speed it goes on at)
+  const [pace, setPace] = useState(1), setSpeed = (x: number) => { setPace(x); if (snap.tempo) engine.current?.setTempo(x); else was.current = x; }; useEffect(() => { if (!show) setPace(1); }, [!show]);      // eslint-disable-line react-hooks/exhaustive-deps
   // the Simulate panel
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [simOpen, setSimOpen] = useState(false), [toolsOpen, setToolsOpen] = useState(false);      // (toolsOpen: on a phone, where there is no room to have them out all the time)
@@ -227,7 +229,7 @@ export default function Lab() {
   const [frozen, setFrozen] = useState(false);
   const walking = useRef(false); walking.current = snap.walking; const toggleWalk = useCallback(() => engine.current?.walk(!walking.current), []);
   const doing = useRef({ saveProject, hold, speed, photo }); doing.current = { saveProject, hold, speed, photo };
-  const [preload, setPreload] = useState(30); useEffect(() => { const v = load('lab-preload', 30); setPreload(typeof v === 'number' && v >= 5 && v <= 90 ? v : 30); }, []); useEffect(() => { engine.current?.setAhead(true, preload); }, [preload, phase]);      // how many seconds of a disaster are worked out before it is shown
+  const [preload, setPreload] = useState(30); useEffect(() => { const v = load('lab-preload', 30); setPreload(typeof v === 'number' && v >= 5 && v <= 90 ? v : 30); }, []); const [smart, setSmart] = useState(true); useEffect(() => { setSmart((load('lab-smart', true) as boolean) !== false); }, []); useEffect(() => { engine.current?.setAhead(true, preload, smart); }, [preload, smart, phase]);      // how many seconds of a disaster are worked out before it is shown
   const [cache, setCacheState] = useState<{ on: boolean; gb: number; used: number | null }>({ on: false, gb: 2, used: null }); useEffect(() => { const gb = load('lab-kept-gb', 2) as number; setCacheState((c) => ({ ...c, gb: typeof gb === 'number' && gb >= 0.5 && gb <= 10 ? gb : 2 })); const count = () => void keptRoom().then((r) => setCacheState((c) => ({ ...c, used: r.saved })), () => undefined); count(); window.addEventListener(KEPT, count); return () => window.removeEventListener(KEPT, count); }, []); useEffect(() => { engine.current?.setCache(cache.on, cache.gb); }, [cache.on, cache.gb, phase]);      // what is kept ready between disasters, and how much room saved disasters may take
   const [noise, setNoise] = useState({ on: true, loud: 0.7 }); useEffect(() => { setNoise(load('lab-sound', { on: true, loud: 0.7 })); }, []); useEffect(() => { engine.current?.setSound(noise.on ? noise.loud : 0); }, [noise, phase]);
   const sound = useMemo(() => ({ toggle: () => setNoise((n) => { const v = { ...n, on: !n.on }; save('lab-sound', v); return v; }), set: (loud: number) => setNoise((n) => { const v = { ...n, loud }; save('lab-sound', v); return v; }) }), []);
@@ -243,6 +245,7 @@ export default function Lab() {
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === ' ') { if (t instanceof HTMLElement && t.matches('button:focus-visible, a:focus-visible, [role=button]:focus-visible')) return; e.preventDefault(); if (t instanceof HTMLElement) t.blur(); if (!e.repeat) doing.current.hold(); return; }      // (a button that was clicked keeps the keyboard; the space bar would press it once more)
       if (e.key === 'ArrowLeft' && showing.current) { e.preventDefault(); lab.showBack(5); return; }
+      if (e.key === 'ArrowRight' && showing.current) { e.preventDefault(); lab.showSeek((showNow.current?.at ?? 0) + 5); return; }
       if (k === 'z') toggleFreeze(); else if (k === 'v') toggleWalk(); else if (k === 'p') togglePaint(); else if (k === 'h') setBare((b) => !b); else if (k === 'c') void doing.current.photo(); else if (k === 'm') sound.toggle(); else if (k === '?') setHelp(true); else if (k === ',') doing.current.speed(-1); else if (k === '.') doing.current.speed(1);
       else if (/^[0-5]$/.test(k)) lab.look((['all', 'front', 'side', 'top', 'corner', 'part'] as const)[+k]);
       else if (e.key === 'Escape') { if (lab.cancel()) return; setBare(false); setPainting(false); if (walking.current) lab.walk(false); else lab.autofix.close(); }
@@ -363,11 +366,11 @@ export default function Lab() {
 
       <div className="lab-stage">
         <canvas ref={canvasRef} className="lab-view" aria-label="3D platform. Drag parts onto it; drag empty space to orbit." />
-        {show && show.state !== 'playing' && <ShowLoading info={show} cancel={() => engine.current?.showClose()} />}
+        {show && (show.state === 'loading' || show.state === 'ending') && <ShowLoading info={show} cancel={() => engine.current?.showClose()} />}
         <div className="lab-travel" data-on={where.busy ? true : undefined} role="status">{trip && <p><b>{trip === 'lab' ? 'Back to the lab' : PLACES.find((p) => p.id === trip)?.name}</b><i /></p>}</div>
         <div ref={pinsRef} className="lab-pins" aria-hidden />
         {flash > 0 && <div key={flash} className="lab-flash" aria-hidden />}
-        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} preload={preload} setPreload={(v) => { setPreload(v); save('lab-preload', v); }} cache={cache} setCache={(on, gb) => { setCacheState((c) => ({ ...c, on, gb })); save('lab-kept-gb', gb); }} />}
+        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} smart={smart} setSmart={(v) => { setSmart(v); save('lab-smart', v); }} preload={preload} setPreload={(v) => { setPreload(v); save('lab-preload', v); }} cache={cache} setCache={(on, gb) => { setCacheState((c) => ({ ...c, on, gb })); save('lab-kept-gb', gb); }} />}
         {bare && <button type="button" className="lab-unbare" onClick={() => setBare(false)}>Show the panels <kbd>H</kbd></button>}
         {help && <HelpPanel close={() => setHelp(false)} />}
       <div className="lab-side">
@@ -520,7 +523,7 @@ export default function Lab() {
             </div>
           )}
           {ended && !show && !running && !fixing && !painting && snap.tempo === 1 && snap.hazard?.canReset && <EndBar engine={engine.current} title={ended} hide={() => setEnded(null)} />}
-          {show ? show.state === 'playing' && !fixing && !painting && <ShowBar engine={engine.current} tempo={snap.tempo} pause={hold} info={show} /> : (running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
+          {show ? (show.state === 'playing' || show.state === 'waiting') && !fixing && !painting && <ShowBar engine={engine.current} tempo={snap.tempo} speed={snap.tempo || pace} setSpeed={setSpeed} pause={hold} info={show} /> : (running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
           {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
           {!painting && !fixing && !snap.walking && !running && snap.tempo === 1 && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
             <span>{snap.selected ?? 'Click a part to select it'}</span>

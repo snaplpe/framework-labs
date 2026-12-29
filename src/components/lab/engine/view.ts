@@ -56,6 +56,7 @@ import { woods } from '../places/kit/woods';
 import { createHardware, createMarks } from './hardware';
 import { createDoctor, type FixState, type Launch } from './doctor';
 import { coolDown, createReplay, sceneKey, warmUp, type Replay, type ShowInfo } from './replay';
+import type { LandGrid } from './sim.worker';
 import { createReceiver, createShipper } from './ship';
 import { card as keptCard, extra as keptExtra, room as keptRoom, unsqueeze, VAULT_V, type Card as Kept } from './vault';
 import { thaw } from './stash';
@@ -124,13 +125,14 @@ export interface Lab {
   expect(): void;                        // one is about to be chosen: what a fire is drawn with takes the graphics card a while to get ready
   stopSimulation(): void;
   showBack(s?: number): void;            // a disaster worked out ahead: the picture goes back so many seconds
+  showSeek(t: number): void;             // ... or to that moment of it, s (as far as it has been worked out)
   showEnd(): void;                       // straight to how everything lies at the end, and the lab goes on from there
   showClose(): void;                     // leave it, and everything is as it was before
   showAgain(): void;                     // the same disaster once more, from how it was before
   showSave(): Promise<boolean>;          // put the disaster that is being shown (or has just been) by for later
   playSaved(id: string): Promise<boolean>;      // show one that was put by: its building is put there first (a step back brings back what stood there)
   setCache(on: boolean, gb?: number): void;      // keep what does not touch how a disaster turns out ready between disasters; and how much room saved disasters may take
-  setAhead(on: boolean, preload?: number): void;      // work disasters out before they are shown (and how many seconds of one have to be there first)
+  setAhead(on: boolean, preload?: number, smart?: boolean): void;      // work disasters out before they are shown (and how many seconds of one have to be there first)
   // Auto fix. open: look over what gave way (false: nothing did). mend: put right this one, or all of them. point: show where one is. again: the same disaster once more, just as it was.
   autofix: { open(): boolean; mend(id: number | null): void; undo(id: number): void; point(id: number | null, go?: boolean): void; again(): void; close(): void };
   attach(): void;                        // fix the selected part to whatever it is touching
@@ -1187,7 +1189,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05,
     flashed: () => listener.flash(), open: () => !!stage?.on, eye: () => { if (!stage?.on) return { scale: 1, lab: 1, dark: 0 }; const e = stage.exposure; return { scale: Math.min(1, 1.6 / e), lab: 0.8 / e, dark: Math.min(1, Math.max(0, Math.log2(e / 2.6) / 3.2)), dust: stage.dust }; }, lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
   // a disaster that is over, or is broken off, takes away what it brought along
-  let aheadForce: boolean | null = null, craned4 = false, show: Replay | null = null, showNews = false, jumped4 = false, aheadOn = true, preload4 = 30, lastRun: Launch | null = null, ending4 = false;      // a disaster worked out ahead of the picture (replay.ts)
+  let aheadForce: boolean | null = null, craned4 = false, show: Replay | null = null, showNews = false, jumped4 = false, aheadOn = true, preload4 = 30, smart4 = true, lastRun: Launch | null = null, ending4 = false;      // a disaster worked out ahead of the picture (replay.ts)
   function dismiss() { if (show) { show.close(); show = null; ending4 = false; opts.onShow?.(null); } if (!hazard) return; if (sim.hazard) { hazard.stop(); sim.hazard = null; } hazard.leave?.(); hazard = null; }
   function starter() {
     dismiss(); picked = false;
@@ -1601,7 +1603,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // the lamps of what has been built come on as it gets dark; in the lab they always glow
   function evening(stirred: boolean) { const a = stage!.on ? stage!.air : null, night = a ? (a.uniforms.uLamp.value as number) : 0; lamps.update(night, sim, camera, stirred, lampsReady); light.lamps = Math.PI * night; if (a) { kits.dim(0.30 / stage!.exposure + 3.4 * night, Math.min(1, 1.1 / stage!.exposure)); const b = a.uniforms.uBulb.value as THREE.Vector4[]; for (let i = 0; i < 6; i++) { const l = lamps.bulbs[i]; if (l) b[8 + i].set(l.x, l.y, l.z, l.w); else b[8 + i].w = 0; } const f = effects.blaze, q = f.position; (a.uniforms.uBlaze.value as THREE.Vector4).set(q.x, q.y, q.z, f.intensity > 0.002 ? f.intensity / Math.PI * 3 : 0); } else kits.dim(3.2, 1);
     const k = a ? 0.8 / stage!.exposure : 1; if (k !== marked) { marked = k; (frameBox.material as THREE.LineBasicMaterial).color.set(0x2563eb).multiplyScalar(k); (arrows.material as THREE.MeshBasicMaterial).color.set(0xb5179e).multiplyScalar(k); } }
-  function settleIn() { const h = stage!.place ? lieOf : null; sim.setLand(h); debris.setLand(h); }
+  function settleIn() { const h = stage!.place ? lieOf : null; sim.setLand(h); debris.setLand(h); landed = null; }
+  // The place as the helper beside the page is told of it (sim.worker.ts): the land on the grid the physics lays over it, and where water comes to rest and stands, on a coarser one.
+  let landed: { where: string; land: LandGrid } | null = null;
+  function landNow(): { where: string; land: LandGrid | null } {
+    const here = stage!.place; if (!here) return { where: '', land: null }; const where = `${stage!.id}|${here.knobs.map((k) => k.value).join(',')}`; if (landed?.where === where) return landed;
+    const n = 300, size = 350, m = 140, H = new Float32Array((n + 1) * (n + 1)), R = new Float32Array((m + 1) * (m + 1)), W = here.water ? new Float32Array((m + 1) * (m + 1)) : null;
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) H[j * (n + 1) + i] = lieOf((j / n - 0.5) * size, (i / n - 0.5) * size);
+    for (let j = 0; j <= m; j++) for (let i = 0; i <= m; i++) { const x = (j / m - 0.5) * size, z = (i / m - 0.5) * size; R[j * (m + 1) + i] = rest(x, z); if (W) W[j * (m + 1) + i] = here.water!(x, z, true); }
+    return (landed = { where, land: { n, size, H, m, R, W } });
+  }
   async function go(id: string | null): Promise<boolean> {
     if (id === stage!.id && !stage!.busy) return true; tell(id ?? 'lab');
     try {
@@ -1657,7 +1668,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     ahead4(); dismiss(); if (sim.frozen) sim.setFrozen(false);
     if (!tempo) tempo = 1; away = null;
     damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; savedShot = hist.take(); saved = savedShot.state; doctor.begin(l, savedShot.state, savedShot.ids); hist.push(l.title, savedShot); hist.turn();
-    lastRun = l; if ((stored || (aheadForce ?? aheadOn)) && AHEAD.has(l.kind) && !stage!.on && typeof Worker !== 'undefined') { beginShow(l, stored); return; }
+    lastRun = l; if ((stored || (aheadForce ?? aheadOn)) && AHEAD.has(l.kind) && typeof Worker !== 'undefined') { beginShow(l, stored); return; }
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, still: stage!.place ? rest : undefined, trees: woods.list });
     sim.hazard = hazard; effects.begin(l.at ?? [0, 0, 0]); chase = null; if (hazard.crane) follow(l.at ?? [0, 0, 0]);
   }
@@ -1665,12 +1676,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // The physics of it runs beside the page and stays ahead of the picture, which only has to show it. Until enough of it is there nothing moves.
   const AHEAD = new Set<string>(['earthquake', 'wind', 'storm', 'tornado', 'cars', 'landslide', 'flood', 'fire', 'crane', 'mystery', 'mystery2']);
   const practised = new Set<string>(); let cacheOn = false, mostKept = 2e9, lastShow: Replay | null = null;
-  const sceneNow = (state: Saved) => { const enc = createShipper(() => undefined).keep(state); return { enc, raw: state, key: sceneKey(enc), soft: sim.soft }; };
+  const sceneNow = (state: Saved) => { const enc = createShipper(() => undefined).keep(state); return { enc, raw: state, key: sceneKey(enc), soft: sim.soft, ...landNow() }; };
   function beginShow(l: Launch, stored?: Kept) {
     const first = [...sim.objects], at = l.at ?? [0, 0, 0] as Vec3, state = savedShot!.state; if (sim.held) cancel(); selected = hovered = null; picked = false; lastShow = null;
     try {
       const sc = sceneNow(state), drill = `${l.kind}|${quality}`, practise = !(cacheOn && practised.has(drill));
-      const s = createReplay({ sim, enc: sc.enc, raw: sc.raw, key: sc.key, first, stored, practise, hazard: { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, trees: woods.list }, preload: preload4, simd: simd4, soft: sim.soft,
+      const s = createReplay({ sim, enc: sc.enc, raw: sc.raw, key: sc.key, where: sc.where, land: sc.land, first, stored, practise, hazard: { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, trees: woods.list }, preload: preload4, smart: smart4, simd: simd4, soft: sim.soft,
         ready: () => early4 && kits.coming === 0 && warmer.busy === 0, onInfo: (i) => { if (i.state === 'playing') practised.add(drill); if (show === s) opts.onShow?.(i); },
         onJump: () => { debris.clear(); effects.clear(); effects.begin(at); jumped4 = true; early4 = false; shaken = 3; damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; for (const ev of show?.past() ?? []) { const e = ev as (typeof sim.events)[number]; if (e.type !== 'crumble') tally(e); } },
         onOver: () => { if (show === s) showEnd(); },
@@ -1684,15 +1695,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const s = show ?? lastShow, l = lastRun; if (!s || !l) return false; if (s.card?.saved) { opts.onToast('This disaster is saved already.', 'ok', 'saved'); return true; }
     try {
       const room = await keptRoom().catch(() => ({ saved: 0, count: 0 })), when = new Date().toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-      const c = await s.save({ kind: l.kind, level: l.level, title: l.title, name: `${l.title}, ${when}`, parts: savedShot?.state.parts.length ?? 0, launch: { kind: l.kind, level: l.level, heading: l.heading, at: l.at ?? null, seed: l.seed, title: l.title } }, mostKept - room.saved);
+      const c = await s.save({ kind: l.kind, level: l.level, title: l.title, name: `${l.title}, ${when}`, parts: savedShot?.state.parts.length ?? 0, launch: { kind: l.kind, level: l.level, heading: l.heading, at: l.at ?? null, seed: l.seed, title: l.title }, place: stage!.id }, mostKept - room.saved);
       opts.onToast(`Saved “${c.name}”. It is in the Projects tab, under Saved disasters.`, 'ok', 'saved'); if (typeof window !== 'undefined') window.dispatchEvent(new Event('lab-kept')); if (show === s) opts.onShow?.(s.info); return true;
     } catch (e) { opts.onToast(e instanceof Error && e.message ? e.message : 'It could not be saved.', 'warn', 'saved'); return false; }
   }
   async function playSaved(id: string): Promise<boolean> {
-    if (show) { opts.onToast('End or close the simulation that is running first.', 'warn', 'show'); return false; } if (stage!.on) { opts.onToast('Saved disasters are shown in the lab. Leave the location first.', 'warn', 'show'); return false; }
+    if (show) { opts.onToast('End or close the simulation that is running first.', 'warn', 'show'); return false; }
     try {
       const c = await keptCard(id), sb = c && c.whole && c.v === VAULT_V ? await keptExtra(id, 'scene') : null; if (!c || !sb) throw new Error('This saved disaster cannot be shown any more.');
       const state = createReceiver(() => null).open(thaw(await unsqueeze(sb))) as Saved; if (show) return false;
+      if ((c.place ?? null) !== stage!.id && !(await go(c.place ?? null))) throw new Error('The place this disaster happened at could not be opened.'); if (show) return false;      // (it is shown where it happened)
       const before = hist.take(); doctor.close(); dismiss(); if (sim.held) cancel(); sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; picked = false; shaken = 3; loadScene(sim, state); hist.push('Open a saved disaster', before); syncViews();
       launch({ kind: c.launch.kind as HazardKind, level: c.launch.level, heading: c.launch.heading, at: c.launch.at, seed: c.launch.seed, title: c.launch.title } as Launch, c); return true;
     } catch (e) { opts.onToast(e instanceof Error && e.message ? e.message : 'This saved disaster could not be opened.', 'warn'); return false; }
@@ -1740,7 +1752,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (sim.hazard) stormy = now; return now - stormy > 12000 && now - moved4 > 1500 && now - touched > 1500;
   }
   // How fast time goes. Slower than it really does, every step of a sixtieth of a second is spread over so many more pictures, and what is drawn glides from one to the next.
-  let tempo = 1; const setTempo = (x: number) => { if (x === tempo) return; if (x > 0 && !tempo) taken4 = waited = 0; tempo = x; tick = 0; }, goOn = () => { if (tempo !== 1) setTempo(1); };
+  let tempo = 1; const setTempo = (x: number) => { if (!show) x = Math.min(x, 1); if (x === tempo) return; if (x > 0 && !tempo) taken4 = waited = 0; tempo = x; tick = 0; }, goOn = () => { if (tempo !== 1) setTempo(1); };
   let ripe = false, waited = 0, lasts = 0;                   // the next step has been worked out; pictures since the last one was shown; and how many it is to stay
   function live(gap: number, now: number) {
     const began = performance.now(); let dt = Math.max(0, Math.min(gap / 1000, 0.1));       // (the first frame may carry a time from before the lab was there)
@@ -1750,6 +1762,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const eye = dt; if (!resting) { if (gap < 400) gapAvg += (gap - gapAvg) * 0.05; dustLoad.heavy = gapAvg > 19; pace(gap - sums, now); if (gap < 400) others += (gap - sums - others) * 0.12; beatOf(gap); } const share = shareOf(toll / 60);
     if (!sim.midway && !ripe) { const w = toll / 60, was = slow; slow = (tempo > 0 && tempo < 1) || (slow ? w > 0.7 * share : w > 1.2 * share); if (slow && !was) { spread = clamp(w / share, 1, 12); taken4 = waited = 0; } }
     try {
+      if (!show && tempo > 1) tempo = 1;
       if (show?.lull) { show.step(0); sums = 0; return; }      // (nothing to draw while it is being worked out: the processor is the helper's)
       if (show) { const r = show.step(tempo ? dt * tempo : 0); if (hazard?.crane && !chase && !craned4 && r.dt > 0) { craned4 = true; follow(lastRun?.at ?? [0, 0, 0]); } showNews = r.news || r.dt === 0 || jumped4; jumped4 = false; slow = r.dt > 0 && r.by < 0.999; spread = slow ? 1 / r.by : 1; lasts = 0; sums = 0; advance(r.dt, r.dt, 0, eye); return; }
       if (!tempo) { sums = 0; advance(0, 0, 0, eye); return; }
@@ -1772,11 +1785,21 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
   const under: Vec3 = [0, 0, 0]; let others = 12, gapAvg = 16;          // what a picture takes without the physics, ms
   let spread = 3, taken4 = 0, spent = 0;      // how many pictures one step has been taking, how many this one has taken so far, and how much time
+  // While a disaster worked out ahead is shown, what goes into water that is simply there (the sea, a lake) still makes its splash: the floating itself was worked out with the rest.
+  const dipped = new Map<number, { y: number; wet: boolean }>();
+  function dips(here: NonNullable<typeof stage>['place'] & object, dt: number) {
+    for (const o of sim.objects) {
+      if (o.held || o.ghost || o.cl.anchored) continue; const was = dipped.get(o.id), y = o.wp[1], top = here.water!(o.wp[0], o.wp[2]), wet = top > -5e5 && y - 0.3 * Math.min(o.half[0], o.half[1], o.half[2]) < top;
+      if (was && wet && !was.wet) { const v = (was.y - y) / dt; if (v > 0.8) here.splash?.([o.wp[0], top, o.wp[2]], Math.min(2.5, Math.hypot(o.half[0], o.half[1], o.half[2])), v); }
+      if (was) { was.y = y; was.wet = wet; } else dipped.set(o.id, { y, wet });
+    }
+    if (dipped.size > sim.objects.length + 400) { const live = new Set(sim.objects.map((o) => o.id)); for (const id of dipped.keys()) if (!live.has(id)) dipped.delete(id); }
+  }
   // One frame of the lab: dt of physics, fx of weather and particles (they differ only when something is filming it in slow motion). ms: the physics may take no longer than that of
   // this picture, and goes on with the same step of a sixtieth of a second in the next; dt is then how much of it this picture stands for.
   const prof: Record<string, number> = {}, cur: Record<string, number> = {}; let pt = 0; const mk = (n: string) => { const t = performance.now(); cur[n] = (cur[n] ?? 0) + t - pt; pt = t; };      // (where a picture's time goes: a running average, in ms, kept for looking at)
   function advance(dt: number, fx = dt, ms = 0, eye = fx) {
-    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place, whole = ms ? Math.max(1 / 60, sim.pace) : dt; let news = true; sim.coarse = slow || toll > 900; if (!ms && !show) { sim.finish(); slow = false; } if (here?.water && dt > 0 && !(ms && sim.midway)) { const f = sim.hazard && hazard ? hazard.flow : null; calm(whole, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); }
+    renderer.toneMappingExposure = stage!.on ? stage!.exposure : 0.8; const t0 = performance.now(), here = stage!.place, whole = ms ? Math.max(1 / 60, sim.pace) : dt; let news = true; sim.coarse = slow || toll > 900; if (!ms && !show) { sim.finish(); slow = false; } if (here?.water && show) { if (showNews && dt > 0) dips(here, dt); } else if (here?.water && dt > 0 && !(ms && sim.midway)) { const f = sim.hazard && hazard ? hazard.flow : null; calm(whole, f ? (x, z) => { const X = x - f.centre[0], Z = z - f.centre[2], s = X * f.dir[0] + Z * f.dir[2] - f.s0, t = X * f.side[0] + Z * f.side[2] - f.t0; return s > 0 && t > 0 && s < f.nx * f.dx && t < f.ny * f.dx ? dry : here.water!(x, z); } : here.water, 1010, (p, size, speed) => here.splash?.(p, size, speed)); }
     pt = performance.now();
     if (show) news = showNews; else if (ms) { waited++; if (!ripe) { ripe = sim.slice(whole, ms); taken4++; spent += performance.now() - t0; if (ripe) { spread += (taken4 - spread) * 0.3; toll += (spent / whole - toll) * 0.2; taken4 = spent = 0; } } news = ripe && waited >= lasts - 0.5; if (news) { ripe = false; waited = 0; } fresh4 = news; } else {
       // (a step that takes much longer than they lately have, as when a wall comes apart: what is seen waits for it a picture or two, and the page does not)
@@ -1856,11 +1879,11 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { ahead: (on: boolean, pre?: number) => { aheadForce = on; if (pre) preload4 = pre; }, sceneText: () => JSON.stringify(hist.take().state, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x)), show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { ahead: (on: boolean, pre?: number, smart?: boolean) => { aheadForce = on; if (pre) preload4 = pre; if (smart !== undefined) smart4 = smart; }, sceneText: () => JSON.stringify(hist.take().state, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x)), showSeek: (t: number) => show?.seek(t), show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   const lab: Lab = {
-    showBack: (sec = 5) => show?.back(sec), showEnd, showClose, showAgain, showSave, playSaved, setCache: (on, gb) => { cacheOn = on; if (gb) mostKept = clamp(gb, 0.1, 64) * 1e9; if (!on) { coolDown(); practised.clear(); } }, setAhead: (on, pre) => { aheadOn = on; if (pre) preload4 = clamp(pre, 5, 120); },
+    showBack: (sec = 5) => show?.back(sec), showSeek: (t) => show?.seek(t), showEnd, showClose, showAgain, showSave, playSaved, setCache: (on, gb) => { cacheOn = on; if (gb) mostKept = clamp(gb, 0.1, 64) * 1e9; if (!on) { coolDown(); practised.clear(); } }, setAhead: (on, pre, smart) => { aheadOn = on; if (pre) preload4 = clamp(pre, 5, 120); if (smart !== undefined) smart4 = smart; },
     spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), look: lookAt, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
@@ -1872,7 +1895,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     unpaint: () => { coated = null; if (!/^Paint|finish$/.test(hist.top() ?? '')) return false; hist.undo(); return true; },
     swatch: (map, stuff, coat) => swatches.ask(map, stuff, coat),
     walk: (on) => { if (on && !rig.walking) { const c = camera.position, t = controls.target; const d = va.copy(c).sub(t).setY(0); if (d.length() > 14) { d.setLength(14); rig.walk(true, [t.x + d.x, 3, t.z + d.z]); } else rig.walk(true); } else rig.walk(on); }, stick: (x, y) => rig.stick(x, y),
-    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); tell(); }, actHere: (id) => { stage!.act(id); tell(); }, touchGround: (on) => { touching = on; controls.mouseButtons.RIGHT = on ? null as never : THREE.MOUSE.PAN; canvas.style.cursor = ''; tell(); },
+    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); landed = null; tell(); }, actHere: (id) => { stage!.act(id); tell(); }, touchGround: (on) => { touching = on; controls.mouseButtons.RIGHT = on ? null as never : THREE.MOUSE.PAN; canvas.style.cursor = ''; tell(); },
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (reset()) opts.onToast('Back to how it was before the simulation.', 'ok', 'step'); else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },
