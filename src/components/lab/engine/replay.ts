@@ -65,7 +65,7 @@ const LENGTHS = 'lab-lengths'; let lengths: Record<string, number> | null = null
 function lengthOf(key: string, set?: number): number {
   if (!lengths) { lengths = {}; try { const v = JSON.parse(localStorage.getItem(LENGTHS) ?? '{}') as Record<string, number>; if (v && typeof v === 'object') lengths = v; } catch { /* none kept */ } }
   if (set !== undefined) { lengths[key] = Math.round(set); try { localStorage.setItem(LENGTHS, JSON.stringify(lengths)); } catch { /* not kept */ } return set; }
-  const had = lengths[key]; return typeof had === 'number' && had > 3 ? 1.25 * had + 5 : 90;      // (not yet seen: taken to be a minute and a half)
+  const had = lengths[key]; return typeof had === 'number' && had > 3 ? 1.25 * had + 5 : -90;      // (not yet seen: taken to be a minute and a half, and that is marked by the sign)
 }
 export function createReplay(o: {
   sim: Sim; enc: unknown; raw: unknown; key: string; first: Part[]; hazard: Omit<HazardOptions, 'still'>; preload: number; simd: boolean; soft: boolean;      // enc: the scene as it is sent (ship.ts); key: its short name
@@ -86,14 +86,14 @@ export function createReplay(o: {
   let drilled = false, rewound = false; const drill = o.practise ? DRILL : DRILL * 4;      // (where the graphics card has had the like already, a quick look through is enough: every new piece is still drawn once before it is shown)
   // How much has to be there before it starts. What was asked for, at most; less where less is plainly enough. While it is shown, a second of it is used up every second and the
   // helper works out `pace` seconds of it meanwhile. If that is more than one, what is there never runs out, and a short head start does. If it is less, the head start has to cover
-  // what the helper falls behind by over the rest of the disaster (taken to be a minute and a half long, since its length is not known yet), and twice that is kept, because the
-  // helper is slowest just when the most breaks. (It is the slower of the speed lately and the speed since the start that counts. Should it fall behind later after all, the picture
+  // what the helper falls behind by over the rest of the disaster, and more than that is kept, because the helper is slowest just when the most breaks: twice as much while the
+  // length of the disaster is a guess (a minute and a half), a third more once a disaster of this kind has been seen to its end here. (It is the slower of the speed lately and the speed since the start that counts. Should it fall behind later after all, the picture
   // waits for it a moment, as it does anyway.)
-  let firstAt = 0, pace = 0; const LONG = lengthOf(`${o.hazard.kind}|${o.hazard.level}|${o.where.split('|')[0]}`);
+  let firstAt = 0, pace = 0; const guess = lengthOf(`${o.hazard.kind}|${o.hazard.level}|${o.where.split('|')[0]}`), LONG = Math.abs(guess), SAFE = guess > 0 ? 1.3 : 2;      // (a length that has been seen is leaned on more than one that is guessed)
   const loaded = () => count() / HZ, need = () => {
     const all = total !== null ? Math.min(o.preload, total) : o.preload; if (!o.smart) return all; if (o.stored) return Math.min(all, 8);
     const l = loaded(), wall = firstAt ? (performance.now() - firstAt) / 1000 : 0; if (wall >= 3 && l >= 8) { const r = Math.min(rate, l / wall); pace = pace ? pace + (r - pace) * 0.1 : r; }
-    if (!pace) return all; return Math.min(all, pace >= 1.25 ? Math.max(8, o.preload / (pace * pace)) : Math.max(10, 2 * (1 - pace) * Math.max(0, LONG - l)));
+    if (!pace) return all; return Math.min(all, pace >= 1.25 ? Math.max(8, o.preload / (pace * pace)) : Math.max(guess > 0 ? 8 : 10, SAFE * (1 - pace) * Math.max(0, LONG - l)));
   };
   function info(): ShowInfo {
     const l = loaded(); let share = 1, left: number | null = null;
