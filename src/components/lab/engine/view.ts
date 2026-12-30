@@ -130,6 +130,7 @@ export interface Lab {
   stopSimulation(): void;
   showBack(s?: number): void;            // a disaster worked out ahead: the picture goes back so many seconds
   showSeek(t: number): void;             // ... or to that moment of it, s (as far as it has been worked out)
+  showHold(on: boolean): void;           // the line of time is taken hold of: it stands still while it is held, and goes on as it was when it is let go
   showEnd(): void;                       // straight to how everything lies at the end, and the lab goes on from there
   showClose(): void;                     // leave it, and everything is as it was before
   showAgain(): void;                     // the same disaster once more, from how it was before
@@ -567,16 +568,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const torrent = createTorrent(THREE, { scene, camera, renderer, base: '/textures/lab', most: 2600 });
   const groundWas: Vec3 = [0, 0, 0];
   function scatter(ev: (typeof sim.events)[number]) {
-    const free = Math.max(60, debris.room - debris.count);
+    const free = Math.max(60, debris.room - debris.shown);
     if (ev.type === 'smash' && !ev.area) return;            // (it came apart at a joint: nothing has broken)
     if (ev.type === 'smash' || ev.type === 'crush') {
       const hard = ev.type === 'crush' ? 1.6 : Math.min(8, ev.hard), v: Vec3 = ev.type === 'smash' ? [ev.dir[0] * ev.speed * 0.22, ev.dir[1] * ev.speed * 0.22, ev.dir[2] * ev.speed * 0.22] : [0, 0, 0], b = bitOf(matKey.get(ev.mat) ?? ''); let left = Math.min(1400, 0.35 * free);
-      for (const o of ev.parts) if (isChunk(o) && left > 0) left -= debris.crumbs(o, b, hard, v, Math.min(left, 260));
+      for (const o of ev.parts) if (o && isChunk(o) && left > 0) left -= debris.crumbs(o, b, hard, v, Math.min(left, 260));
     } else if (ev.type === 'crumble') debris.crumble(ev.cells, ev.home, ev.point, ev.rot, ev.vel, ev.spin, Math.min(0.5 * free, quality === 'max' ? 1400 : 260));
     else if (ev.type === 'fracture') {
       const o = ev.parts[0]; if (!o) return; const mk = matKey.get(ev.mat) ?? '', b = bitOf(mk); if (ev.mat.ductile && mk !== 'rc') return; const [, hy, hz] = o.half, v = o.body.linvel(), n = Math.min(160, 0.2 * free, BITS[b].many * 4 * hy * hz * 2.2 + 6);
       debris.burst(b, Math.round(n), ev.point, o.wr, [Math.min(0.12, 2 * Math.min(hy, hz)), hy, hz], [v.x, v.y, v.z], 1.1);
-    } else if (ev.type === 'shatter') { const o = ev.part, d = o.dims, v = o.body.linvel(); debris.burst('glass', Math.round(Math.min(420, 0.3 * free, 190 * d[0] * Math.max(d[1], d[2]))), o.wp, o.wr, [0.44 * d[0], 0.42 * d[1], Math.max(0.02, 0.42 * d[2])], [v.x, v.y, v.z], 0.9, 1.5); }
+    } else if (ev.type === 'shatter') { const o = ev.part; if (!o) return; const d = o.dims, v = o.body.linvel(); debris.burst('glass', Math.round(Math.min(420, 0.3 * free, 190 * d[0] * Math.max(d[1], d[2]))), o.wp, o.wr, [0.44 * d[0], 0.42 * d[1], Math.max(0.02, 0.42 * d[2])], [v.x, v.y, v.z], 0.9, 1.5); }
   }
 
   interface PartView {
@@ -584,7 +585,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     o: Part; mesh: THREE.Mesh; rig?: Car | Dent; mats?: THREE.Material[]; caster?: THREE.Mesh; home?: Vec3; own?: boolean; lets?: boolean; slots?: Slot[]; laid?: boolean; shade?: string; stress: THREE.MeshStandardMaterial; broken?: boolean; turned?: boolean; burnt?: THREE.MeshStandardMaterial[]; burntOne?: boolean;
     twin?: boolean; off?: boolean;                                   // drawn together with others that look the same (twins.ts); not there yet, while a building goes up
     seat?: Seat | null; sat?: boolean; reach: number; cast?: boolean; paired?: boolean;      // drawn with everything else that wears the same (crowd.ts), all of it or all but its panes; how far out it goes; whether it throws a shadow; whether it is about to be drawn with its twins
-    early?: boolean; now?: Float64Array; was?: Float64Array; to?: Float64Array | null;      // where it is drawn; and in slow motion, between where and where (place and turn, see `poses`)
+    early?: boolean; gone?: number; now?: Float64Array; was?: Float64Array; to?: Float64Array | null;      // where it is drawn; and in slow motion, between where and where (place and turn, see `poses`)
     at?: Float64Array; bent?: Float32Array; shown?: ViewMode;        // where it was, how it was bent and in which colours when it was last drawn
     geo?: THREE.BufferGeometry; vk?: Uint8Array; vf?: Float32Array; bx?: Float32Array; by?: Float32Array; bz?: Float32Array; n0?: Float32Array;   // members: station and rest position of every vertex, and which way it faces unbent
   }
@@ -920,13 +921,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function cutMore() { const t = performance.now(); for (const o of sim.objects) if (isChunk(o) && !views.has(o.id)) { const v = makeView(o); views.set(o.id, v); poses(o, v); if (v.home) lay(o, v); else syncChunk(o, v); shaken = 2; if (--wanting <= 0 || performance.now() - t > 5) return; } wanting = 0; }
   const FAR = new Float64Array([0, -4000, 0, 0, 0, 0, 1]); let early4 = true;
   function syncViews() {
-    const cutFrom = performance.now(), hurry = tick < 30 || !sim.hazard, CUT = slow ? 5 : 8; let cut = 0; wanting = 0;
+    const cutFrom = performance.now(), hurry = tick < 30 || !sim.hazard, CUT = leapt4 || held4 || (show && !tempo) ? 14 : slow ? 5 : 8; let cut = 0; wanting = 0;
     if (swap) goOnSwapping(sim.hazard ? 2.5 : 5);
     const seen = new Set<number>(); alike.length = crowded.length = 0; if (slow) blend = 0;
     for (const o of sim.objects) {
       let v = views.get(o.id);
       if (!v) { if (cut && !hurry && performance.now() - cutFrom > CUT && isChunk(o)) { wanting++; continue; } views.set(o.id, (v = makeView(o))); if (isChunk(o)) cut++; }
       if (v.early) { v.early = false; v.now = undefined; v.was = undefined; v.to = null; }      // (it was made before it was there, and kept out of sight)
+      v.gone = undefined;
       poses(o, v);
       { const p = v.at ??= new Float64Array(7).fill(9e9), t = o.wp, q = o.wr; if (Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) + Math.abs(t[2] - p[2]) + Math.abs(q.x - p[3]) + Math.abs(q.y - p[4]) + Math.abs(q.z - p[5]) + Math.abs(q.w - p[6]) > 2e-4) { p[0] = t[0]; p[1] = t[1]; p[2] = t[2]; p[3] = q.x; p[4] = q.y; p[5] = q.z; p[6] = q.w; shaken = 2; moved4 = performance.now(); } }
       seen.add(o.id); if (isChunk(o) && !v.home) { syncChunk(o, v); continue; }
@@ -964,13 +966,20 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     twins.sort(alike); for (const v of alike) if (!v.twin && !v.paired) crowded.push(v); crowd.sort(crowded, sim.hazard ? 2 : 5); for (const v of alike) v.mesh.visible = !v.off && !v.twin && !v.sat; for (const v of crowded) v.mesh.visible = !v.off && !v.twin && !v.sat;
     kits.tick(sim.time); refine(); pools.forEach((p) => { const want = viewMode === 'material' ? p.skin : stressShard; if (p.mesh.material !== want) p.mesh.material = want; });
     // (a disaster worked out ahead: what is about to break off is cut out of its model before it does, out of sight)
-    if (show) { const t = performance.now(), lots = show.info.state !== 'playing', fresh: THREE.Object3D[] = []; let all = true; for (const o of show.coming(lots ? 4 : 2.5)) { let v = views.get(o.id); if (!v) { if (performance.now() - t > (lots ? 9 : 2)) { all = false; break; } v = makeView(o); views.set(o.id, v); v.now = new Float64Array(FAR); v.early = true; lay(o, v); if (!(v.slots && !v.home) && v.mesh !== NOTHING) fresh.push(v.mesh); shaken = 2; } seen.add(o.id); } early4 = all; if (fresh.length) void warmer.warm(fresh, {}); }
+    if (show) { const t = performance.now(), lots = show.info.state !== 'playing', fresh: THREE.Object3D[] = []; let all = true; for (const o of show.coming(lots ? 4 : 2.5)) { let v = views.get(o.id); if (!v) { if (performance.now() - t > (lots ? 9 : 2)) { all = false; break; } v = makeView(o); views.set(o.id, v); v.now = new Float64Array(FAR); v.early = true; lay(o, v); if (!(v.slots && !v.home) && v.mesh !== NOTHING) fresh.push(v.mesh); shaken = 2; } else park(v); /* (one that has been seen already, from a later moment of the show, is out of sight until it is there again) */ seen.add(o.id); } early4 = all; if (fresh.length) void warmer.warm(fresh, {}); }
+    // What is not there any more. While the pieces of something that has just come apart are still being cut out of its model, it stands in for them: for a few pictures, and only where it has only just gone
+    // (never after the picture was taken to another moment). In a show a part may be back when the picture goes back: what is drawn of it is kept, out of sight.
+    const mine = show, keep = mine !== null && views.size < 7000;
     views.forEach((v, id) => {
-      if (seen.has(id)) return; if (wanting) { if (v.mesh !== NOTHING) v.mesh.visible = !v.off; return; }
-      lose(v, id);
+      if (seen.has(id)) return; if (v.early && keep && mine!.has(v.o)) return;
+      if (wanting && !leapt4 && !v.early && Math.abs(tick - (v.gone ??= tick)) <= 4) { if (v.mesh !== NOTHING) v.mesh.visible = !v.off; return; }
+      if (keep && mine!.has(v.o)) park(v); else lose(v, id);
       if (selected === v.o) selected = null; if (hovered === v.o) hovered = null;
     });
+    leapt4 = false;
   }
+  /** What is drawn of a part goes out of sight, and stays ready for when the part is there again. */
+  function park(v: PartView) { if (v.early) return; crowd.leave(v); v.twin = false; v.early = true; v.now = new Float64Array(FAR); v.was = undefined; v.to = null; v.laid = false; v.gone = undefined; v.at = undefined; lay(v.o, v); shaken = 2; moved4 = performance.now(); }
 
   // selection outline and force arrows
   const frameBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.9 }));
@@ -1225,7 +1234,9 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const effects = createEffects(THREE, { scene, camera, sun, hemi, base: () => themeBg, target: () => controls.target, floorY: -PLATFORM.thick, floor: floorMat, renderer, post: picture, maps: '/textures/lab', drops: 9000, hueOf, dusty: (m) => DUSTY[bitOf(matKey.get(m) ?? '')] ?? 0.05,
     flashed: () => listener.flash(), open: () => !!stage?.on, eye: () => { if (!stage?.on) return { scale: 1, lab: 1, dark: 0 }; const e = stage.exposure; return { scale: Math.min(1, 1.6 / e), lab: 0.8 / e, dark: Math.min(1, Math.max(0, Math.log2(e / 2.6) / 3.2)), dust: stage.dust }; }, lamps: () => (stage?.on ? stage.light : { sun: 3, hemi: 0.3, env: labEnv }), mood: (m, left, sky, far, flash, air, run) => { if (!stage?.on) return false; const x = picture.unprint(sky); stage.mood(m, left, [x[0], x[1], x[2]], far, flash, effects.dome.visible, air ? air([controls.target.x, 3, controls.target.z]) : null, run && !run.done ? run.vortex ?? null : null); return true; } });
   // a disaster that is over, or is broken off, takes away what it brought along
-  let aheadForce: boolean | null = null, craned4 = false, show: Replay | null = null, showNews = false, jumped4 = false, aheadOn = true, preload4 = 30, smart4 = true, lastRun: Launch | null = null, ending4 = false;      // a disaster worked out ahead of the picture (replay.ts)
+  let aheadForce: boolean | null = null, craned4 = false, show: Replay | null = null, showNews = false, jumped4 = false, aheadOn = true, preload4 = 30, smart4 = true, lastRun: Launch | null = null, ending4 = false;
+  // (a show that is gone back and on in) passT: the moment of it up to which what broke has left its crumbs; held4: the line of time is being held, and it stands still for as long; turn4: how far the picture has just been taken, s; mend4: what hangs in the air is to be put right for the moment it is at now (2: fully); leapt4: it has just been taken there, and nothing of where it was is to be seen any more
+  let passT = 0, held4 = false, turn4 = 0, mend4 = 0, leapt4 = false;      // a disaster worked out ahead of the picture (replay.ts)
   function dismiss() { if (show) { show.close(); show = null; ending4 = false; opts.onShow?.(null); } if (!hazard) return; if (sim.hazard) { hazard.stop(); sim.hazard = null; } hazard.leave?.(); hazard = null; }
   function starter() {
     dismiss(); picked = false;
@@ -1801,6 +1812,17 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function pickWhole() { const o = selected as Kin | null; if (!o?.of) return; if (sim.objects.includes(o.of)) selected = o.of; else { selected = null; watch = { obj: o.of, gone: true }; } tick = 0; }
   function sheetNow(): string { const l = liveNow(); return l ? sheetText(l.sheet, l.pieces) : ''; }
 
+  /** Crumbs come off at the moment of the show that is being shown: any that were kept from a time it went through these steps before go, and come off afresh. */
+  function crumbsNow() { const t = sim.time; if (t > passT) debris.forget(passT, t); debris.time = t; passT = t; }
+  /** After the picture was taken to another moment: what hangs in the air there. Flames and smoke are let burn for a moment out of sight, the dust of what broke in the seconds before is raised again, and the sky,
+   *  the rain, the wet on the ground and the funnel are as far along as they were. (While the line of time is being held this is done lightly, picture by picture, and fully when it is let go.) */
+  function mend(full: boolean) {
+    const s = show; if (!s) return; const run = sim.hazard && hazard && !hazard.done ? hazard : null;
+    if (full) { effects.clear(); effects.begin(lastRun?.at ?? [0, 0, 0]); }
+    effects.snap(s.eased()); if (full) effects.echo(s.recent(15), run); for (let k = full ? 90 : 6; k > 0; k--) effects.update(run, sim, 0.05, 0);
+    effects.snap(s.eased()); if (full) effects.dust.rush(36);
+  }
+  function showHold(on: boolean) { if (on === held4) return; held4 = on; tick = 0; if (!on && show) mend4 = 2; }
   function launch(l: Launch, stored?: Kept) {
     if (show) { opts.onToast('End or close the simulation that is running first.', 'warn'); return; }
     markStart(); sameSim = false;
@@ -1818,12 +1840,16 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   const practised = new Set<string>(); let cacheOn = false, mostKept = 2e9, lastShow: Replay | null = null;
   const sceneNow = (state: Saved) => { const enc = createShipper(() => undefined).keep(state); return { enc, raw: state, key: sceneKey(enc), soft: sim.soft, ...landNow() }; };
   function beginShow(l: Launch, stored?: Kept) {
-    const first = [...sim.objects], at = l.at ?? [0, 0, 0] as Vec3, state = savedShot!.state; if (sim.held) cancel(); selected = hovered = null; picked = false; lastShow = null;
+    const first = [...sim.objects], at = l.at ?? [0, 0, 0] as Vec3, state = savedShot!.state; if (sim.held) cancel(); selected = hovered = null; picked = false; lastShow = null; debris.rebase(); passT = 0; held4 = false; turn4 = 0; mend4 = 0;
     try {
       const sc = sceneNow(state), drill = `${l.kind}|${quality}`, practise = !(cacheOn && practised.has(drill));
       const s = createReplay({ sim, enc: sc.enc, raw: sc.raw, key: sc.key, where: sc.where, land: sc.land, first, stored, practise, hazard: { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, trees: woods.list }, preload: preload4, smart: smart4, simd: simd4, soft: sim.soft,
         ready: () => early4 && kits.coming === 0 && warmer.busy === 0, onInfo: (i) => { if (i.state === 'playing') practised.add(drill); if (show === s) opts.onShow?.(i); },
-        onJump: () => { debris.clear(); effects.clear(); effects.begin(at); jumped4 = true; early4 = false; shaken = 3; damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; for (const ev of show?.past() ?? []) { const e = ev as (typeof sim.events)[number]; if (e.type !== 'crumble') tally(e); } },
+        // The picture is taken to another moment. The parts are as they were then (replay.ts). The crumbs that came off later are out of sight and those from before lie where they came to lie; what hangs in the air
+        // (dust, smoke, flames, spray) is cleared and made anew for that moment (see `mend`); and what is counted is counted afresh.
+        onJump: (by, first) => { passT = sim.time; debris.time = passT; if (first) debris.forget(-1, Infinity); debris.show(passT); effects.clear(); effects.begin(at); torrent.hush(); turn4 += by; mend4 = Math.max(mend4, 1); leapt4 = true; jumped4 = true; early4 = false; shaken = 3; damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; for (const ev of show?.past() ?? []) { const e = ev as (typeof sim.events)[number]; if (e.type !== 'crumble') tally(e); } },
+        onPass: (dt) => { crumbsNow(); for (const ev of sim.events.splice(0)) scatter(ev); debris.step(dt, sim, null, ZERO3, s.solid); },
+        onMissed: (t, ev) => { if (t > passT) debris.forget(passT, t); debris.time = t; passT = t; scatter(ev as (typeof sim.events)[number]); }, onSettled: () => { for (let k = 0; k < 30; k++) debris.step(1 / 15, sim, null, ZERO3, s.solid); },
         onOver: () => { if (show === s) showEnd(); },
         onFail: () => { if (show !== s) return; const again = lastRun; if (stored) { reset(); opts.onToast('This saved disaster could not be read.', 'warn'); return; } aheadOn = false; reset(); opts.onToast('This disaster is being worked out as it goes.', 'ok'); if (again) launch(again); } });
       craned4 = false; show = s; hazard = s.shown; sim.hazard = hazard; effects.begin(at); chase = null; opts.onShow?.(s.info);
@@ -1917,7 +1943,8 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     try {
       if (!show && tempo > 1) tempo = 1;
       if (show?.lull) { show.step(0); sums = 0; return; }      // (nothing to draw while it is being worked out: the processor is the helper's)
-      if (show) { const r = show.step(tempo ? dt * tempo : 0); if (hazard?.crane && !chase && !craned4 && r.dt > 0) { craned4 = true; follow(lastRun?.at ?? [0, 0, 0]); } showNews = r.news || r.dt === 0 || jumped4; jumped4 = false; slow = r.dt > 0 && r.by < 0.999; spread = slow ? 1 / r.by : 1; lasts = 0; sums = 0; advance(r.dt, r.dt, 0, eye); return; }
+      if (show && mend4) { mend(mend4 > 1 || !held4); mend4 = 0; }
+      if (show) { const r = show.step(tempo && !held4 ? dt * tempo : 0); if (hazard?.crane && !chase && !craned4 && r.dt > 0) { craned4 = true; follow(lastRun?.at ?? [0, 0, 0]); } showNews = r.news || r.dt === 0 || jumped4; jumped4 = false; slow = r.dt > 0 && r.by < 0.999; spread = slow ? 1 / r.by : 1; lasts = 0; sums = 0; advance(r.dt, r.dt, 0, eye); return; }
       if (!tempo) { sums = 0; advance(0, 0, 0, eye); return; }
       const one = Math.max(1 / 60, sim.pace); lasts = tempo < 1 ? clamp(one / Math.max(1e-3, dt * tempo), 1, 60) : 0;
       if (slow) {
@@ -1962,15 +1989,15 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     // (the ground glides along with everything else)
     { const g = sim.groundAt(); if (!slow) { under[0] = g[0]; under[1] = g[1]; under[2] = g[2]; } else for (let k = 0, f = 1 / Math.max(1, (1 - (news ? 0 : blend)) * wide4); k < 3; k++) under[k] += (g[k] - under[k]) * f; }
     mk('ground');
-    { const g = under; debris.step(dt, sim, sim.hazard && hazard && !(show && hazard.done) ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]]); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
+    { const g = under; debris.step(dt, sim, sim.hazard && hazard && !(show && hazard.done) ? hazard.air : null, [g[0] - groundWas[0], g[1] - groundWas[1], g[2] - groundWas[2]], show ? show.solid : null); groundWas[0] = g[0]; groundWas[1] = g[1]; groundWas[2] = g[2]; }
     mk('debris');
     if (news && hazard && hazard.done && sim.hazard && !show) { sim.hazard = null; hazard.stop(); goOn(); opts.onToast(`${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} over. ${summary()}`, 'ok'); }
-    effects.update(sim.hazard && !(show && hazard?.done) ? hazard : null, sim, fx); if (stage!.on) { const a = effects.air(); stage!.rained(a?.wet ?? 0, a?.rain ?? 0); } torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight(), slow ? 1 / Math.max(1, (1 - (news ? 0 : blend)) * wide4) : 1);
+    const turned = fx + turn4; turn4 = 0; effects.update(sim.hazard && !(show && hazard?.done) ? hazard : null, sim, fx, turned); if (stage!.on) { const a = effects.air(); stage!.rained(a?.wet ?? 0, a?.rain ?? 0); } torrent.update(hazard && (sim.hazard || hazard.done) ? hazard.flow : null, fx, hazard?.kind === 'landslide', ZERO3, () => effects.skyLight(), slow ? 1 / Math.max(1, (1 - (news ? 0 : blend)) * wide4) : 1, turned);
     mk('effects');
     const g = under;
     platform.position.set(g[0], g[1] + 0.0015, g[2]); floor.position.set(g[0] - 5, g[1] - 0.001, g[2]);
     platform.visible = !sim.hazard && !stage!.on;   // the slab steps aside for a simulation or another scene; being paint, nothing stands on it
-    if (news) { handleEvents(); if (dt > 0 && !show) listener.stepped(); } listener.frame(eye, tempo, sim.hazard && !show ? hazard : null, rig.walking);
+    if (news) { if (show) crumbsNow(); handleEvents(); if (dt > 0 && !show) listener.stepped(); } listener.frame(eye, tempo, sim.hazard && !show ? hazard : null, rig.walking);
     if (rising && rising.hold > 0) rising.hold -= fx; else if (rising) { rising.t += fx; shaken = 2; if (rising.t >= rising.end || sim.hazard || sim.held) rising = null; }
     if (news) { syncViews(); updateArrows(); updateStuds(); } else if (wanting) cutMore(); if (slow) glideViews(1 / wide4);
     mk('sync');
@@ -2035,12 +2062,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { camMode, camSave, cine, photoMode, photoSet, shot, watch: pick, watchWhole: pickWhole, watched: liveNow, selId: () => selected?.id ?? null, ahead: (on: boolean, pre?: number, smart?: boolean) => { aheadForce = on; if (pre) preload4 = pre; if (smart !== undefined) smart4 = smart; }, sceneText: () => JSON.stringify(hist.take().state, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x)), showSeek: (t: number) => show?.seek(t), cam: () => ({ p: camera.position.toArray(), t: controls.target.toArray(), max: controls.maxDistance }), show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { camMode, camSave, cine, photoMode, photoSet, shot, watch: pick, watchWhole: pickWhole, watched: liveNow, selId: () => selected?.id ?? null, ahead: (on: boolean, pre?: number, smart?: boolean) => { aheadForce = on; if (pre) preload4 = pre; if (smart !== undefined) smart4 = smart; }, sceneText: () => JSON.stringify(hist.take().state, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x)), showSeek: (t: number) => show?.seek(t), showHold, cam: () => ({ p: camera.position.toArray(), t: controls.target.toArray(), max: controls.maxDistance }), show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   const lab: Lab = {
-    showBack: (sec = 5) => show?.back(sec), showSeek: (t) => show?.seek(t), showEnd, showClose, showAgain, showSave, playSaved, setCache: (on, gb) => { cacheOn = on; if (gb) mostKept = clamp(gb, 0.1, 64) * 1e9; if (!on) { coolDown(); practised.clear(); } }, setAhead: (on, pre, smart) => { aheadOn = on; if (pre) preload4 = clamp(pre, 5, 120); if (smart !== undefined) smart4 = smart; },
-    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), tempoNow: () => tempo, likeSaved, camGet, camSet, camMode, camSave, camClear, camGo, photoMode, photoSet, film: (fps = 60) => { try { return canvas.captureStream(fps); } catch { return null; } }, pick, pickWhole, sheetText: sheetNow, look: lookAt, resetCamera: () => { rig.walk(false); rig.reset(); controls.target.set(-4.8, 0.4, -0.4); camera.position.set(4.4, 9.0, 21.5); const v = stage!.kind?.view; if (v) overlook(v.turn, v.up, v.fill); else overlook(); rig.update(0); tell(); }, photo, still, open,
+    showBack: (sec = 5) => show?.back(sec), showSeek: (t) => show?.seek(t), showHold, showEnd, showClose, showAgain, showSave, playSaved, setCache: (on, gb) => { cacheOn = on; if (gb) mostKept = clamp(gb, 0.1, 64) * 1e9; if (!on) { coolDown(); practised.clear(); } }, setAhead: (on, pre, smart) => { aheadOn = on; if (pre) preload4 = clamp(pre, 5, 120); if (smart !== undefined) smart4 = smart; },
+    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), tempoNow: () => (held4 ? 0 : tempo), likeSaved, camGet, camSet, camMode, camSave, camClear, camGo, photoMode, photoSet, film: (fps = 60) => { try { return canvas.captureStream(fps); } catch { return null; } }, pick, pickWhole, sheetText: sheetNow, look: lookAt, resetCamera: () => { rig.walk(false); rig.reset(); controls.target.set(-4.8, 0.4, -0.4); camera.position.set(4.4, 9.0, 21.5); const v = stage!.kind?.view; if (v) overlook(v.turn, v.up, v.fill); else overlook(); rig.update(0); tell(); }, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
     attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { if (aheadOn && !show) warmUp(simd4, cacheOn && !stage!.on && !sim.hazard ? sceneNow(saveScene(sim).state) : undefined); ahead4(); void carsAhead(); shadersAhead(); },

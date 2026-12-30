@@ -37,8 +37,12 @@ function shapeOf(T: typeof THREE_NS, kind: Kind['shape'], n: number, uvScale: nu
 const G = 9.81, FORMS = 3;
 interface Pile { mesh: THREE_NS.InstancedMesh; n: number; of: Int32Array; dirty: boolean }
 export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material: (b: Bit) => THREE_NS.Material, most: number) {
-  let cap = most; const P = new Float32Array(3 * cap), V = new Float32Array(3 * cap), Q = new Float32Array(4 * cap), W = new Float32Array(3 * cap), S = new Float32Array(cap), K = new Float32Array(cap), N = new Float32Array(4 * cap), look = new Float32Array(cap), pile = new Int32Array(cap), slot = new Int32Array(cap), born = new Float64Array(cap), hush = new Float32Array(cap), spring = new Float32Array(cap);
-  const still = new Uint8Array(cap), on: (Part | null)[] = new Array(cap).fill(null), was = new Float32Array(3 * cap); let count = 0, clock = 0, turn = 0;
+  // (cap: how many may be seen at once; HOLD: how many there is room for. The rest of the room is for those that are kept out of sight while a show is gone back and on in.)
+  const HOLD = 2 * most; const P = new Float32Array(3 * HOLD), V = new Float32Array(3 * HOLD), Q = new Float32Array(4 * HOLD), W = new Float32Array(3 * HOLD), S = new Float32Array(HOLD), K = new Float32Array(HOLD), N = new Float32Array(4 * HOLD), look = new Float32Array(HOLD), pile = new Int32Array(HOLD), slot = new Int32Array(HOLD), born = new Float64Array(HOLD), hush = new Float32Array(HOLD), spring = new Float32Array(HOLD); let cap = most;
+  // Where a disaster is shown from what was written down, and can be gone back and on in: the moment of it at which each came off (when), and whether that is later than the moment the picture is at (hid: it is kept, out of sight and still).
+  // till: the moment at which it had to make room for newer ones (it is seen from `when` up to then).
+  const when = new Float64Array(HOLD), till = new Float64Array(HOLD).fill(Infinity), hid = new Uint8Array(HOLD); let stamp = 0, hidN = 0, timed = false;
+  const still = new Uint8Array(HOLD), on: (Part | null)[] = new Array(HOLD).fill(null), was = new Float32Array(3 * HOLD); let count = 0, clock = 0, turn = 0;
   const piles: Pile[] = [], index = new Map<string, number>(), q = new T.Quaternion(), col = new T.Color(), R = Math.random, rr = (x: number, y: number) => x + (y - x) * R();
   function pileOf(b: Bit, form: number) {
     const key = `${b}${form}`; let i = index.get(key); if (i !== undefined) return i; const k = BITS[b], size = 512, mesh = new T.InstancedMesh(shapeOf(T, k.shape, form, b === 'wood' ? 0.012 : 0.022), alias(material(b), 'copies'), size); shaded(T, mesh, 'copies'); mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = b !== 'dice' && b !== 'glass'; mesh.receiveShadow = true; mesh.instanceMatrix.setUsage(T.DynamicDrawUsage); mesh.setColorAt(0, col.set(1, 1, 1)); scene.add(mesh);
@@ -50,17 +54,21 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
   }
   function drop(i: number) {                                 // one goes: the last of its pile and the last of all take its places
     const p = piles[pile[i]], s = slot[i], l = p.n - 1; if (s !== l) { const j = p.of[l]; p.of[s] = j; slot[j] = s; const M = p.mesh.instanceMatrix.array as Float32Array, C = p.mesh.instanceColor!.array as Float32Array; M.copyWithin(16 * s, 16 * l, 16 * l + 16); C.copyWithin(3 * s, 3 * l, 3 * l + 3); p.mesh.instanceColor!.needsUpdate = true; } p.n--; p.mesh.count = p.n; p.dirty = true;
-    const z = --count; if (i === z) return; for (const [A, w] of [[P, 3], [V, 3], [Q, 4], [W, 3], [N, 4], [was, 3]] as [Float32Array, number][]) A.copyWithin(w * i, w * z, w * z + w); S[i] = S[z]; K[i] = K[z]; look[i] = look[z]; pile[i] = pile[z]; slot[i] = slot[z]; born[i] = born[z]; hush[i] = hush[z]; still[i] = still[z]; spring[i] = spring[z]; on[i] = on[z]; piles[pile[i]].of[slot[i]] = i;
+    if (hid[i]) { hidN--; hid[i] = 0; } const z = --count; if (i === z) return; for (const [A, w] of [[P, 3], [V, 3], [Q, 4], [W, 3], [N, 4], [was, 3]] as [Float32Array, number][]) A.copyWithin(w * i, w * z, w * z + w); S[i] = S[z]; K[i] = K[z]; when[i] = when[z]; till[i] = till[z]; hid[i] = hid[z]; hid[z] = 0; look[i] = look[z]; pile[i] = pile[z]; slot[i] = slot[z]; born[i] = born[z]; hush[i] = hush[z]; still[i] = still[z]; spring[i] = spring[z]; on[i] = on[z]; piles[pile[i]].of[slot[i]] = i;
   }
   function put(i: number) {
-    const p = piles[pile[i]], M = p.mesh.instanceMatrix.array as Float32Array, o = 16 * slot[i], k = 4 * i, x = Q[k], y = Q[k + 1], z = Q[k + 2], w = Q[k + 3], s = S[i], x2 = x + x, y2 = y + y, z2 = z + z, xx = x * x2, xy = x * y2, xz = x * z2, yy = y * y2, yz = y * z2, zz = z * z2, wx = w * x2, wy = w * y2, wz = w * z2;
+    const p = piles[pile[i]], M = p.mesh.instanceMatrix.array as Float32Array, o = 16 * slot[i], k = 4 * i, x = Q[k], y = Q[k + 1], z = Q[k + 2], w = Q[k + 3], s = hid[i] ? 0 : S[i], x2 = x + x, y2 = y + y, z2 = z + z, xx = x * x2, xy = x * y2, xz = x * z2, yy = y * y2, yz = y * z2, zz = z * z2, wx = w * x2, wy = w * y2, wz = w * z2;
     M[o] = (1 - (yy + zz)) * s; M[o + 1] = (xy + wz) * s; M[o + 2] = (xz - wy) * s; M[o + 3] = 0; M[o + 4] = (xy - wz) * s; M[o + 5] = (1 - (xx + zz)) * s; M[o + 6] = (yz + wx) * s; M[o + 7] = 0; M[o + 8] = (xz + wy) * s; M[o + 9] = (yz - wx) * s; M[o + 10] = (1 - (xx + yy)) * s; M[o + 11] = 0; M[o + 12] = P[3 * i]; M[o + 13] = P[3 * i + 1]; M[o + 14] = P[3 * i + 2]; M[o + 15] = 1; p.dirty = true;
   }
   function add(b: Bit, p: Vec3, v: Vec3, size: number, shade = 1) {
-    if (count >= cap) { let old = 0; for (let k = 0; k < 24; k++) { const j = Math.floor(R() * count); if (!k || (still[j] - still[old] || born[old] - born[j]) > 0) old = j; } drop(old); }       // no room: one that has lain there a good while goes
+    if (count - hidN >= cap) {      // as many as may be seen are there: one that has lain there a good while goes (in a show it is kept, out of sight: gone back, it lies there again)
+      let old = -1; for (let k = 0; k < 24; k++) { const j = Math.floor(R() * count); if (hid[j]) continue; if (old < 0 || (still[j] - still[old] || born[old] - born[j]) > 0) old = j; } for (let j = 0; old < 0 && j < count; j++) if (!hid[j]) old = j;
+      if (old >= 0) { if (timed) { till[old] = stamp; hid[old] = 1; hidN++; put(old); } else drop(old); }
+    }
+    if (count >= HOLD) { let old = -1; for (let k = 0; k < 32 && old < 0; k++) { const j = Math.floor(R() * count); if (hid[j]) old = j; } for (let j = count - 1; old < 0 && j >= 0; j--) if (hid[j]) old = j; drop(old < 0 ? Math.floor(R() * count) : old); }      // (no room at all: one that is out of sight goes for good)
     const k = BITS[b], i = count++, w = pileOf(b, Math.floor(R() * FORMS)), L = piles[w]; if (L.n >= L.of.length) grow(L); pile[i] = w; slot[i] = L.n; L.of[L.n++] = i;
     for (let j = 0; j < 3; j++) { P[3 * i + j] = p[j]; V[3 * i + j] = v[j]; W[3 * i + j] = rr(-1, 1) * Math.min(30, 4 + 0.25 * len(v) / size); } const u = [rr(-1, 1), rr(-1, 1), rr(-1, 1), rr(-1, 1)], l = hyp4(u[0], u[1], u[2], u[3]) || 1; for (let j = 0; j < 4; j++) Q[4 * i + j] = u[j] / l;
-    S[i] = size; K[i] = 0.5 * 1.2 * 1.1 * 0.75 / (size * k.rho) * (k.shape === 'spike' || k.shape === 'sliver' || k.shape === 'flake' ? 2.2 : 1); N[4 * i] = 0; N[4 * i + 1] = 1; N[4 * i + 2] = 0; N[4 * i + 3] = 0; look[i] = 0.07 * R(); born[i] = clock; hush[i] = 0; still[i] = 0; on[i] = null; spring[i] = k.spring;
+    S[i] = size; K[i] = 0.5 * 1.2 * 1.1 * 0.75 / (size * k.rho) * (k.shape === 'spike' || k.shape === 'sliver' || k.shape === 'flake' ? 2.2 : 1); N[4 * i] = 0; N[4 * i + 1] = 1; N[4 * i + 2] = 0; N[4 * i + 3] = 0; look[i] = 0.07 * R(); born[i] = clock; hush[i] = 0; still[i] = 0; on[i] = null; spring[i] = k.spring; when[i] = stamp; till[i] = Infinity; hid[i] = 0;
     const sh = shade * rr(0.86, 1.1); L.mesh.setColorAt(slot[i], col.setRGB(sh, sh * rr(0.97, 1.02), sh * rr(0.95, 1.02))); L.mesh.instanceColor!.needsUpdate = true; put(i); return i;
   }
   const some = (x: number) => Math.floor(x) + (R() < x - Math.floor(x) ? 1 : 0);
@@ -105,13 +113,16 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
     const g = 0.5, inv = 1 / Math.max(r, 0.002); W[j] += g * (Math.max(-40, Math.min(40, (ny * V[j + 2] - nz * V[j + 1]) * inv)) - W[j]); W[j + 1] += g * (0 - W[j + 1]); W[j + 2] += g * (Math.max(-40, Math.min(40, (nx * V[j + 1] - ny * V[j]) * inv)) - W[j + 2]);
     if (ny > 0.6 && hyp3(V[j], V[j + 1], V[j + 2]) < 0.14) { if ((hush[i] += h) > 0.05) { still[i] = 1; const o = on[i]; if (o) { was[j] = o.wp[0]; was[j + 1] = o.wp[1]; was[j + 2] = o.wp[2]; } lie(i, nx, ny, nz); } }
   }
-  function step(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, shift: Vec3) {
+  // solid: is this part where its body in the physics is? (Where the scene is only shown from what was written down the bodies stay behind, and nothing can lie on one whose part has gone.)
+  let firm: ((o: Part) => boolean) | null = null; const real = (c: unknown) => { const o = simNow!.partOf(c as never); return !o || firm!(o); }; let simNow: Sim | null = null;
+  function step(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, shift: Vec3, solid: ((o: Part) => boolean) | null = null) {
+    firm = solid; simNow = sim;
     busy = 0; if (!count) return; clock += dt; const n = Math.min(4, Math.max(1, Math.ceil(dt / 0.012))), h = dt / n, moved = Math.abs(shift[0]) + Math.abs(shift[1]) + Math.abs(shift[2]) > 1e-6; turn++; let rays = 320;
     for (let i = count - 1; i >= 0; i--) {
-      const j = 3 * i, k = 4 * i;
+      const j = 3 * i, k = 4 * i; if (hid[i]) continue;
       if (still[i]) {
         const o = on[i];
-        if (o) { const t = o.wp; if (!o.cl.parts.length || Math.abs(t[0] - was[j]) + Math.abs(t[1] - was[j + 1]) + Math.abs(t[2] - was[j + 2]) > 4e-3) { still[i] = 0; look[i] = 0; hush[i] = 0; const v = o.body.linvel(); V[j] = v.x; V[j + 1] = Math.min(0, v.y); V[j + 2] = v.z; on[i] = null; N[k] = 0; N[k + 1] = 1; N[k + 2] = 0; N[k + 3] = 0; } else continue; }
+        if (o) { const t = o.wp; if (!o.cl.parts.length || (solid && !solid(o)) || Math.abs(t[0] - was[j]) + Math.abs(t[1] - was[j + 1]) + Math.abs(t[2] - was[j + 2]) > 4e-3) { still[i] = 0; look[i] = 0; hush[i] = 0; const v = o.body.linvel(); V[j] = v.x; V[j + 1] = Math.min(0, v.y); V[j + 2] = v.z; on[i] = null; N[k] = 0; N[k + 1] = 1; N[k + 2] = 0; N[k + 3] = 0; } else continue; }
         else if (moved) { P[j] += shift[0]; P[j + 1] += shift[1]; P[j + 2] += shift[2]; put(i); if (R() < 0.02) { still[i] = 0; V[j + 1] = 0.2 * R(); V[j] = rr(-0.2, 0.2); V[j + 2] = rr(-0.2, 0.2); } continue; }
         else { if (!air || (i + turn) % 20) continue; const w = air([P[j], P[j + 1] + 0.05, P[j + 2]]), sp2 = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) * 0.3; if (K[i] * sp2 < 0.55 * G) continue; still[i] = 0; hush[i] = 0; V[j + 1] = 0.6 * Math.sqrt(sp2) * 0.2 * R(); }        // the wind picks it up again
         if (still[i]) continue;
@@ -119,7 +130,7 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
       // look where it is going, some way ahead
       if ((look[i] -= dt) <= 0 && rays-- > 0) {
         const T0 = 0.09, x = V[j], y = V[j + 1] - G * T0 / 2, z = V[j + 2], sp = hyp3(x, y, z) || 1, far = sp * T0 + 0.05 + S[i]; ray.origin.x = P[j]; ray.origin.y = P[j + 1] + 0.004; ray.origin.z = P[j + 2]; ray.dir.x = x / sp; ray.dir.y = y / sp; ray.dir.z = z / sp;
-        const hit = sim.world.castRayAndGetNormal(ray as never, far, true, undefined, undefined, undefined, undefined); look[i] = T0 * rr(0.7, 1); on[i] = null; N[k] = 0; N[k + 1] = 1; N[k + 2] = 0; N[k + 3] = 0;
+        const hit = sim.world.castRayAndGetNormal(ray as never, far, true, undefined, undefined, undefined, undefined, solid ? real as never : undefined); look[i] = T0 * rr(0.7, 1); on[i] = null; N[k] = 0; N[k + 1] = 1; N[k + 2] = 0; N[k + 3] = 0;
         if (hit && hit.timeOfImpact > 1e-4) { const nn = hit.normal, d = hit.timeOfImpact; if (nn.x * ray.dir.x + nn.y * ray.dir.y + nn.z * ray.dir.z < 0) { N[k] = nn.x; N[k + 1] = nn.y; N[k + 2] = nn.z; N[k + 3] = nn.x * (ray.origin.x + ray.dir.x * d) + nn.y * (ray.origin.y + ray.dir.y * d) + nn.z * (ray.origin.z + ray.dir.z * d); on[i] = sim.partOf(hit.collider); } }
       }
       const w = air ? air([P[j], P[j + 1], P[j + 2]]) : null, r = 0.62 * S[i], w0 = w ? w[0] : 0, w1 = w ? w[1] : 0, w2 = w ? w[2] : 0, nx = N[k], ny = N[k + 1], nz = N[k + 2], nd = N[k + 3];
@@ -143,8 +154,21 @@ export function createDebris(T: typeof THREE_NS, scene: THREE_NS.Scene, material
     q.set(Q[4 * i], Q[4 * i + 1], Q[4 * i + 2], Q[4 * i + 3]); up.set(0, 1, 0).applyQuaternion(q); way.set(nx, ny, nz); if (up.dot(way) < 0) way.negate(); tw.setFromUnitVectors(up, way); q.premultiply(tw); Q[4 * i] = q.x; Q[4 * i + 1] = q.y; Q[4 * i + 2] = q.z; Q[4 * i + 3] = q.w;
   }
   return {
-    add, crumbs, crumble, burst, step, flush, setLand(h: ((x: number, z: number) => number) | null) { land = h; }, get count() { return count; }, get busy() { return busy; }, get room() { return cap; }, set room(n: number) { cap = Math.min(most, n); while (count > cap) drop(0); },
-    clear() { while (count) drop(count - 1); }, dispose() { for (const p of piles) { scene.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh.dispose(); } },
+    add, crumbs, crumble, burst, step, flush, setLand(h: ((x: number, z: number) => number) | null) { land = h; }, get count() { return count; }, get busy() { return busy; }, get room() { return cap; }, set room(n: number) { cap = Math.min(most, n); while (count - hidN > cap) drop(0); },
+    clear() { while (count) drop(count - 1); timed = false; },
+    /** The moment of the disaster that is being shown: what comes off from now on came off then. */
+    set time(t: number) { stamp = t; },
+    /** A new show begins: whatever lies about already was there before it. */
+    rebase() { when.fill(-1e9, 0, count); till.fill(Infinity, 0, count); hid.fill(0, 0, count); hidN = 0; stamp = 0; timed = true; for (let i = 0; i < count; i++) put(i); flush(); },
+    /** The picture is at this moment now: what came off later is out of sight, what came off before lies where it came to lie. */
+    show(t: number) {
+      hidN = 0; for (let i = 0; i < count; i++) { const h = when[i] > t || till[i] <= t ? 1 : 0; hidN += h; if (h !== hid[i]) { hid[i] = h; put(i); } }
+      const over = count - hidN - cap; if (over > 0) { const seen: number[] = []; for (let i = 0; i < count; i++) if (!hid[i]) seen.push(i); seen.sort((a, b) => when[a] - when[b]); for (let k = 0; k < over; k++) { const i = seen[k]; till[i] = t; hid[i] = 1; hidN++; put(i); } }      // (more than may be seen: the oldest make room, as they would have)
+      flush();
+    },
+    /** What came off between these two moments is to come off afresh: the picture is going through them again. */
+    forget(after: number, upTo: number) { for (let i = count - 1; i >= 0; i--) { if (when[i] > after && when[i] <= upTo) drop(i); else if (till[i] > after && till[i] <= upTo) till[i] = Infinity; } },      // (and what had to make room in that time may yet stay: that is settled afresh as well)
+    get shown() { return count - hidN; }, dispose() { for (const p of piles) { scene.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh.dispose(); } },
   };
 }
 export type Debris = ReturnType<typeof createDebris>;

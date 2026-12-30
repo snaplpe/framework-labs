@@ -7,7 +7,7 @@ import { hyp2 } from './math.ts';
 
 type Vec3 = [number, number, number];
 export interface Murk { col: number; thick: number }                      // what the camera sees when it is under water: the colour of it, and how fast it swallows things, per metre
-export interface Torrent { murk: Murk | null; surface(x: number, z: number, round: number): number; update(flow: Water | null, dt: number, mud: boolean, ground: number[], sky?: () => THREE_NS.Texture | null, ease?: number): void; room: number; ahead(): THREE_NS.Mesh; dispose(): void }
+export interface Torrent { murk: Murk | null; surface(x: number, z: number, round: number): number; update(flow: Water | null, dt: number, mud: boolean, ground: number[], sky?: () => THREE_NS.Texture | null, ease?: number, turn?: number): void; hush(): void; room: number; ahead(): THREE_NS.Mesh; dispose(): void }
 export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene; camera: THREE_NS.Camera; renderer: THREE_NS.WebGLRenderer; base: string; most: number }): Torrent {
   const { scene } = o, loader = new THREE.TextureLoader(), wrap = (t: THREE_NS.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
   let skin: THREE_NS.Texture | null = null, drop: THREE_NS.Texture | null = null, mesh: THREE_NS.Mesh | null = null, mat: THREE_NS.MeshStandardMaterial | null = null, now: Water | null = null, A: THREE_NS.DataTexture | null = null, B: THREE_NS.DataTexture | null = null, clock = 0;
@@ -99,10 +99,12 @@ export function createTorrent(THREE: typeof THREE_NS, o: { scene: THREE_NS.Scene
     // how high the water stands here and within so many metres (minus infinity where there is none)
     surface(x, z, round) { if (!now) return -Infinity; let top = -Infinity; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const w = now.at(x + i * round, z + j * round); if (w.h > 0.05) top = Math.max(top, now.floor + w.eta + w.lie); } return top; },
     get room() { return most; }, set room(x: number) { most = Math.min(o.most, x); live.length = Math.min(live.length, most); },
-    update(flow, dt, mud, ground, sky, ease = 1) {
+    /** The spray that is in the air goes: the picture has been taken to another moment. */
+    hush() { if (live.length) { live.length = 0; fly(0); } },
+    update(flow, dt, mud, ground, sky, ease = 1, turn = dt) {      // (turn: how far the moment shown has moved, back or on: the ripples go with it)
       if (flow !== now) { clean(); now = flow; if (flow) { build(flow); owed = 0; } } if (!flow) { murk = null; if (live.length) fly(dt); return; }
       if (mat && !mat.envMap && sky) { const t = sky(); if (t) { mat.envMap = t; mat.envMapIntensity = mud ? 0.8 : 1.35; mat.needsUpdate = true; } }
-      clock += dt; U.time.value = clock; U.mud.value = mud ? 1 : 0; U.silt.value = flow.sea ? 1 : 0; U.floorY.value = flow.floor + ground[1]; load(flow, ease);
+      clock += turn; U.time.value = clock; U.mud.value = mud ? 1 : 0; U.silt.value = flow.sea ? 1 : 0; U.floorY.value = flow.floor + ground[1]; load(flow, ease);
       const c = o.camera.position, w = flow.at(c.x, c.z); murk = w.h > 0.05 && c.y < flow.floor + w.eta + w.lie ? (mud ? { col: 0x3b2c1c, thick: 5 } : flow.sea ? { col: 0x4d5f57, thick: 0.3 } : { col: 0x6a5636, thick: 0.75 }) : null;
       drop ??= loader.load(`${o.base}/splash.webp`); sprayMat.uniforms.tDrop.value = drop; if (mud) (sprayMat.uniforms.light.value as THREE_NS.Color).setRGB(0.24, 0.18, 0.12); else (sprayMat.uniforms.light.value as THREE_NS.Color).setRGB(0.8, 0.8, 0.79); if (dt > 0) spatter(flow, dt, mud); fly(dt);
     },

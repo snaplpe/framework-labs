@@ -11,10 +11,10 @@ export type Hue = 0 | 1 | 2;                                 // grey-white of co
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 /** Set by the view: pictures are coming slowly, so the dust is stepped less often (the same air, in coarser steps). */
 export const load = { heavy: false };
-export interface Dust { puff(p: Vec3, amount: number, radius: number, hue: Hue, v?: Vec3): void; update(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, centre: Vec3, floor: number, rain?: number): void; mist: Mist | null; clear(): void; dispose(): void; readonly amount: number; thick: number }      // amount: how much of it hangs in the air, all told; thick: from how much on it settles faster
+export interface Dust { puff(p: Vec3, amount: number, radius: number, hue: Hue, v?: Vec3): void; update(dt: number, sim: Sim, air: ((p: Vec3) => Vec3) | null, centre: Vec3, floor: number, rain?: number): void; mist: Mist | null; clear(): void; rush(steps: number): void; dispose(): void; readonly amount: number; thick: number }      // amount: how much of it hangs in the air, all told; thick: from how much on it settles faster
 
 export function createDust(THREE: typeof THREE_NS): Dust {
-  let tex: THREE_NS.Data3DTexture | null = null, min: Vec3 = [0, 0, 0], amount = 0, owed = 0, live = false, shown = false, gen = 0, busy = false, ask = 0; const drift: Vec3 = [0, 0, 0], queue: { p: Vec3; a: number; r: number; hue: Hue; v: Vec3 }[] = [];
+  let tex: THREE_NS.Data3DTexture | null = null, min: Vec3 = [0, 0, 0], amount = 0, hurry = 0, owed = 0, live = false, shown = false, gen = 0, busy = false, ask = 0; const drift: Vec3 = [0, 0, 0], queue: { p: Vec3; a: number; r: number; hue: Hue; v: Vec3 }[] = [];
   const wind = new Float32Array(9 * 5 * 9 * 3);
   // the air runs in a worker when there can be one, and here when there cannot
   let worker: Worker | null = null, local: ReturnType<typeof createAir> | null = null, ready = false;
@@ -44,12 +44,13 @@ export function createDust(THREE: typeof THREE_NS): Dust {
     mist: null, get amount() { return amount; }, thick: 520,
     puff(p, a, r, hue, v = [0, 0, 0]) { if (queue.length < 500) queue.push({ p: [...p], a, r, hue, v }); },
     update(dt, sim, air, centre, floor, rain = 0) {
-      if (!queue.length && amount < 0.4 && !busy) { self.mist = null; if (live && amount < 0.4) live = false; return; } if (!live) start(centre, floor);
+      if (!queue.length && amount < 0.4 && !busy) { hurry = 0; self.mist = null; if (live && amount < 0.4) live = false; return; } if (!live) start(centre, floor);
       const STEP = load.heavy ? 1 / 18 : 1 / 30; owed = Math.min(0.12, owed + dt);
       if (ready && !busy && owed >= STEP) { owed -= STEP; tick(STEP, sim, air, floor, rain); }
+      else if (ready && !busy && hurry > 0) { hurry--; tick(STEP, sim, air, floor, rain); }      // (catching up after the picture was taken to another moment: the dust of what broke before it has had that long to spread)
       self.mist = amount > 0.4 && tex && shown ? { tex, min: [min[0], min[1], min[2]], size: [NX * H, NY * H, NZ * H], drift } : null;
     },
-    clear() { queue.length = 0; amount = 0; live = false; shown = false; gen++; self.mist = null; }, dispose() { tex?.dispose(); worker?.terminate(); worker = null; },
+    clear() { queue.length = 0; amount = 0; hurry = 0; live = false; shown = false; gen++; self.mist = null; }, rush(n) { hurry = n; }, dispose() { tex?.dispose(); worker?.terminate(); worker = null; },
   };
   void ask;
   return self;

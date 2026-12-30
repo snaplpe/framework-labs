@@ -22,7 +22,11 @@ export interface Replay {
   shown: Shown; readonly info: ShowInfo; readonly at: number; readonly lull: boolean; stats: { work: number; steps: number; wall: number; prep: number; warm: number };      // lull: it is only being worked out just now, and there is nothing new to draw
   step(dt: number): { news: boolean; by: number; dt: number };      // on by so much of the disaster's own time: has a new step come into the picture, and what part of a step was that
   work(ms: number): void;                          // make ready what is on its way, for no longer than this
-  back(s: number): void; seek(t: number): void; again(): boolean; series(list: Part[]): number[]; speedOf(o: Part): number; toEnd(): Promise<Ending>; close(): void;
+  back(s: number): void; seek(t: number): void; again(): boolean;
+  has(o: Part): boolean; solid(o: Part): boolean;      // is this part one of the show's; and is it, as shown, where its body in the physics is
+  eased(): { mood: number; rain: number; wet: number; twister: number };      // what comes and goes slowly (the sky closing over, rain, wet ground, the funnel), as it stands at this moment
+  recent(secs: number): { e: unknown; age: number }[];      // what happened in the last so many seconds before this moment, and how long ago
+ series(list: Part[]): number[]; speedOf(o: Part): number; toEnd(): Promise<Ending>; close(): void;
   save(about: Omit<Card, 'id' | 'key' | 'v' | 'made' | 'used' | 'steps' | 'runs' | 'bytes' | 'whole' | 'saved'>, most: number): Promise<Card>;      // put it by for later, whole (it is worked out to its end first if it has to be); works after it has been closed too
   readonly card: Card | null;                      // the kept one it is, once it is one
   coming(secs: number): Part[];                    // what will break off or arrive within so many seconds: it can be made ready to be drawn
@@ -75,7 +79,10 @@ export function createReplay(o: {
   smart?: boolean;                                 // it may start before all of `preload` is there, when the helper is plainly faster than the disaster happens
   practise: boolean;                               // run through it with care out of sight before it is shown (false: quickly, where the graphics card has had the like already)
   ready(): boolean;                                // is everything else that the first picture needs there?
-  onInfo(i: ShowInfo): void; onJump(): void; onOver(): void; onFail(why: string): void;
+  onInfo(i: ShowInfo): void; onJump(by: number, first: boolean): void;      // (first: back to the start after the run through that nobody saw: nothing of that is kept)
+  onOver(): void; onFail(why: string): void;
+  onMissed(t: number, e: unknown): void; onSettled(): void;      // ... or, of steps further back, only what broke in them (at that moment of the show), and then: that was all of it
+  onPass(dt: number): void;                        // steps that had not been seen yet have been gone through on the way to somewhere else: what broke in them is to leave what it leaves
 }): Replay {
   const { sim } = o, firstLinks = [...sim.links], puppet = createPuppet(sim, o.first), shown = createShown(o.hazard.kind, HAZARDS[o.hazard.kind].levels[o.hazard.level]);
   // (the steps that are kept: the first of them is number `base`. When there are more than the memory should hold, the oldest go, and the picture cannot go back that far any more.)
@@ -84,7 +91,7 @@ export function createReplay(o: {
   const spared = !!spare && !o.stored, had = !o.stored && !!spare && !!spareHas && spareHas.soft === o.soft && spareHas.where === o.where && near(spareHas.raw, o.raw), worker = o.stored ? null : spare ?? new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' }), say = (m: ToWorker) => worker?.postMessage(m); if (!o.stored) { spare = null; spareHas = null; }
   // Before the first picture is shown, what has been worked out is run through once out of sight, several times as fast as it happens: the graphics card then has every model, picture and
   // shader it is going to need, and nothing has to be fetched or made while somebody watches.
-  let drilled = false, rewound = false; const drill = o.practise ? DRILL : DRILL * 4;      // (where the graphics card has had the like already, a quick look through is enough: every new piece is still drawn once before it is shown)
+  let drilled = false, rewound = false, high = -1; /* (high: the furthest step that has been shown with all that happened in it) */ const drill = o.practise ? DRILL : DRILL * 4;      // (where the graphics card has had the like already, a quick look through is enough: every new piece is still drawn once before it is shown)
   // How much has to be there before it starts. What was asked for, at most; less where less is plainly enough. While it is shown, a second of it is used up every second, and the
   // helper goes on working meanwhile. The head start has to cover what the helper falls behind by where the disaster is at its heaviest.
   //   Where this disaster has been worked out to its end before on a building of this size, that is known second by second: the head start is what that run would have needed, with
@@ -152,7 +159,7 @@ export function createReplay(o: {
   function work(ms: number) {
     const t = performance.now(); while (made < count() && performance.now() - t < ms) ready(at(made++)); stats.prep += performance.now() - t;
     if (bytes > CAP && t - trimmed > 2000) { trimmed = t; let k = Math.min(made, Math.floor((clock - 10) * HZ)); while (k > base && !at(k).key) k--; if (k > base) { for (let i = base; i < k; i++) bytes -= at(i).bytes; takes.splice(0, k - base); base = k; } }
-    if (state === 'loading' && (loaded() >= need() || over) && made >= Math.min(count(), Math.ceil(need() * HZ)) && takes.length && drilled) { if (!rewound) { rewound = true; go(0); } else if (o.ready()) { state = 'playing'; tell(true); } }
+    if (state === 'loading' && (loaded() >= need() || over) && made >= Math.min(count(), Math.ceil(need() * HZ)) && takes.length && drilled) { if (!rewound) { rewound = true; go(0, true); } else if (o.ready()) { state = 'playing'; tell(true); } }
     else if (state === 'waiting' && (over || loaded() - clock >= AGAIN)) { state = 'playing'; tell(true); }
     else if (state === 'loading' || state === 'waiting') tell();
   }
@@ -165,11 +172,27 @@ export function createReplay(o: {
     if (state !== 'playing' || dt <= 0) { if (state === 'playing') tell(); return { news: false, by: 1, dt: 0 }; }      // (standing still, more of it is still being worked out: the line of time shows that)
     const last = count() - 1; if (clock + AHEAD > asked && !over && bytes < 1.15 * CAP) { asked = clock + AHEAD + 5; say({ t: 'more', until: asked }); }
     let to = Math.floor((clock + dt) * HZ), news = false; if (to > last) { if (!over) { state = 'waiting'; tell(true); if (asked < clock + AHEAD) say({ t: 'more', until: (asked = clock + AHEAD) }); return { news: false, by: 1, dt: 0 }; } to = last; }
-    clock = Math.min(clock + dt, (last + 1) / HZ); for (let i = Math.max(base, puppet.at + 1); i <= to; i++) { show(at(i), true); news = true; }
+    clock = Math.min(clock + dt, (last + 1) / HZ); for (let i = Math.max(base, puppet.at + 1); i <= to; i++) { show(at(i), true); news = true; } if (puppet.at > high) high = puppet.at;
     if (over && to >= last && clock >= (last + 1) / HZ - 1e-6) queueMicrotask(() => { if (!closed) o.onOver(); });
     tell(); return { news, by: Math.min(1, dt * HZ), dt };
   }
-  function go(to: number) { const i = Math.max(base, Math.min(count() - 1, Math.floor(to * HZ))); if (!takes.length) return; for (let k = made; k <= i; k++) ready(at(k)); made = Math.max(made, i + 1); puppet.seek(takes, i - base); for (let k = Math.max(base, i - 13); k < i; k++) { const T = at(k); if (T.wind || T.flow || T.flow0 || T.readout) shown.heed(T); } shown.heed(at(i)); clock = i / HZ; if (state === 'waiting') state = 'playing'; o.onJump(); tell(true); }
+  function go(to: number, first = false) {
+    const i = Math.max(base, Math.min(count() - 1, Math.floor(to * HZ))); if (!takes.length) return; for (let k = made; k <= i; k++) ready(at(k)); made = Math.max(made, i + 1);
+    const heed = (j: number) => { for (let k = Math.max(base, j - 13); k < j; k++) { const T = at(k); if (T.wind || T.flow || T.flow0 || T.readout) shown.heed(T); } shown.heed(at(j)); };
+    if (i > high + 1 && rewound) {
+      // On to a moment that has never been shown, over steps that have not been either: what broke in them is to leave its crumbs where it would have. (Only the first time: after that those lie there.)
+      // The last second and a half before that moment is gone through step by step, without a picture. Of what lies further back only what broke is taken, each piece where it was written down
+      // to be as it came off, and its crumbs are let fall: that takes as long as there was breaking, and not as long as there was time.
+      const from = Math.max(base, high), split = Math.max(from, i - 90);
+      if (split > from) {
+        puppet.seek(takes, split - base);
+        for (let k = from + 1; k <= split; k++) { const T = at(k), evs = T.x?.events; if (!evs?.length) continue; for (const e of evs) { const E = e as { parts?: (Part | null)[]; part?: Part | null }, undo = puppet.posed(T, E.parts ?? (E.part ? [E.part] : [])); o.onMissed(T.t, e); undo(); } }
+        o.onSettled();
+      } else if (puppet.at !== from) puppet.seek(takes, from - base);
+      let n = 0; for (let k = split + 1; k <= i; k++) { puppet.apply(at(k), true); if (++n === 6 || k === i) { o.onPass(n / HZ); n = 0; } } heed(i); high = i;
+    } else { puppet.seek(takes, i - base); heed(i); if (i > high) high = i; }
+    const was = clock; clock = i / HZ; if (state === 'waiting') state = 'playing'; o.onJump(clock - was, first); tell(true);
+  }
   return {
     shown, get info() { return info(); }, stats, get lull() { return state === 'loading' && !rewound && puppet.at >= Math.min(made, count()) - 1 && !(loaded() >= need() || over); }, get at() { return clock; }, step, work,
     /** How much of their strength these parts (one, or one and what it broke into) had in use in each second so far: the most of any of them. */
@@ -178,6 +201,13 @@ export function createReplay(o: {
       return out;
     },
     speedOf: (o: Part) => { const v = puppet.speedOf(o); return v ? Math.hypot(v[0], v[1], v[2]) : 0; },
+    has: (o: Part) => puppet.has(o), solid: (o: Part) => puppet.solid(o),
+    eased() {
+      const dt = 1 / HZ, kM = 1 - Math.exp(-dt / 1.6), kR = 1 - Math.exp(-dt / 1.4), kT = 1 - Math.exp(-dt / 0.9); let mood = 0, rain = 0, wet = 0, twister = 0;
+      for (let k = base, to = Math.min(puppet.at, count() - 1); k <= to; k++) { const r = at(k).run, on = r.done ? 0 : 1; mood += (on - mood) * kM; rain += ((on ? r.rain : 0) - rain) * kR; wet = Math.min(1, Math.max(0, wet + dt * (rain > 0.05 ? rain / 4 : -1 / 14))); twister += ((on && r.vortex ? 1 : 0) - twister) * kT; }
+      return { mood, rain, wet, twister };
+    },
+    recent(secs) { const out: { e: unknown; age: number }[] = [], to = Math.min(puppet.at, count() - 1, made - 1); for (let k = Math.max(base, to - Math.ceil(secs * HZ)); k <= to; k++) for (const e of at(k).x?.events ?? []) out.push({ e, age: (to - k) / HZ }); return out; },
     back: (s) => go(Math.max(0, clock - s)), seek: (t) => { if (state === 'playing' || state === 'waiting') go(Math.max(0, Math.min(t, loaded() - 1 / HZ))); }, again: () => { if (base > 0) return false; go(0); return true; },
     toEnd: () => new Promise<Ending>((done) => { if (final) { done(final); return; } wanted = done; state = 'ending'; say({ t: 'end' }); tell(true); }),
     get card() { return mine; },

@@ -48,22 +48,24 @@ const SPEEDS: [number, string, string][] = [[0.1, '0.1×', 'Very slow'], [0.25, 
 const clock = (s: number) => { const t = Math.max(0, Math.floor(s + 1e-6)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 
 /** The line of time. What has been worked out is drawn in, what broke is marked on it second by second, and it can be taken hold of anywhere. */
-function Timeline({ info, seek, trace }: { info: ShowInfo; seek(t: number): void; trace: { name: string; graph: number[] } | null }) {
+function Timeline({ info, seek, hold, trace }: { info: ShowInfo; seek(t: number): void; hold(on: boolean): void; trace: { name: string; graph: number[] } | null }) {
   const bar = useRef<HTMLDivElement>(null), [drag, setDrag] = useState<number | null>(null), [hover, setHover] = useState<number | null>(null), due = useRef<number | null>(null), raf = useRef(0);
   const end = Math.max(info.total ?? info.loaded, 1), at = drag ?? info.at, pc = (t: number) => `${Math.min(100, Math.max(0, t / end * 100))}%`;
   const timeAt = (x: number) => { const r = bar.current!.getBoundingClientRect(); return Math.min(Math.max(info.from, Math.min(1, Math.max(0, (x - r.left) / Math.max(1, r.width))) * end), Math.max(info.from, info.loaded - 0.05)); };
   // (the picture follows the hand, but no more often than it is drawn)
   const go = (t: number) => { due.current = t; if (!raf.current) raf.current = requestAnimationFrame(() => { raf.current = 0; const d = due.current; due.current = null; if (d !== null) seek(d); }); };
-  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  // (while the line is held the simulation stands still, and what it shows follows the hand; let go, it plays on as it was)
+  const held = useRef(false), letGo = () => { if (raf.current) { cancelAnimationFrame(raf.current); raf.current = 0; const d = due.current; due.current = null; if (d !== null) seek(d); } if (held.current) { held.current = false; hold(false); } setDrag(null); };
+  useEffect(() => () => { cancelAnimationFrame(raf.current); if (held.current) { held.current = false; hold(false); } }, []);      // eslint-disable-line react-hooks/exhaustive-deps
   const top = useMemo(() => Math.max(3, ...info.marks), [info.marks, info.marks.length, info.loaded]);      // eslint-disable-line react-hooks/exhaustive-deps
   const step = (by: number) => seek(Math.min(Math.max(info.from, info.at + by), Math.max(info.from, info.loaded - 0.05)));
   return (
     <div className="lab-line">
       <span className="lab-line-t" aria-hidden>{clock(at)}</span>
       <div ref={bar} className="lab-line-bar" data-graph={trace ? '' : undefined} data-drag={drag !== null || undefined} role="slider" tabIndex={0} aria-label="Moment of the simulation" aria-valuemin={0} aria-valuemax={Math.round(end)} aria-valuenow={Math.round(at)} aria-valuetext={`${clock(at)} of ${clock(end)}`}
-        onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); const t = timeAt(e.clientX); setDrag(t); go(t); }}
+        onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); const t = timeAt(e.clientX); if (!held.current) { held.current = true; hold(true); } setDrag(t); go(t); }}
         onPointerMove={(e) => { const t = timeAt(e.clientX); setHover(t); if (drag !== null) { setDrag(t); go(t); } }}
-        onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)}
+        onPointerUp={letGo} onPointerCancel={letGo} onLostPointerCapture={letGo} onPointerLeave={() => setHover(null)}
         onKeyDown={(e) => { if (e.key === 'Home') { e.preventDefault(); seek(info.from); } else if (e.key === 'End') { e.preventDefault(); step(1e9); } else if (e.key === 'PageUp') { e.preventDefault(); step(30); } else if (e.key === 'PageDown') { e.preventDefault(); step(-30); } }}>
         <div className="lab-line-track">
           <i className="lab-line-loaded" style={{ width: pc(info.loaded) }} />
@@ -170,7 +172,7 @@ export function ShowBar({ engine, tempo, speed, setSpeed, pause, info, trace, ca
   const far = Math.max(info.from, info.loaded - 0.05);
   return (
     <div className="lab-show lab-player lab-panel" role="group" aria-label="Simulation">
-      <Timeline info={info} seek={(t) => engine?.showSeek(t)} trace={trace} />
+      <Timeline info={info} seek={(t) => engine?.showSeek(t)} hold={(on) => engine?.showHold(on)} trace={trace} />
       {trace && <p className="lab-line-cap"><i />Strength in use: {trace.name}<span>{Math.max(...trace.graph) >= 1 / 1.15 ? 'dashed line: its limit' : `highest ${Math.max(...trace.graph) < 0.0995 ? (Math.max(...trace.graph) * 100).toFixed(1) : Math.round(Math.max(...trace.graph) * 100)}% of its limit`}</span></p>}
       <div className="lab-player-row">
         <button type="button" className="lab-ic" onClick={() => engine?.showBack(5)} disabled={info.at - info.from < 0.05} title="Back 5 seconds (Left arrow)" aria-label="Back 5 seconds"><Icon d={ICON.back5} /><em>5</em></button>

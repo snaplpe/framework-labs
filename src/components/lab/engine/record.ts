@@ -188,20 +188,20 @@ export function createPuppet(sim: Sim, first: Part[]) {
   const hits: Contact[] = [], realGround = sim.groundAt, realDeck = sim.deckAt; let ground: [number, number, number] = [0, 0, 0], deck: ReturnType<Sim['deckAt']> = null;
   // A part that is only shown: it says of itself where it is and how fast it goes from what was written down, and its real body stays where it was.
   function don(o: Part) {
-    const v = new Float32Array(3), real = o.body, cl = Object.create(o.cl) as Part['cl']; guise.set(o, { body: real, cl: o.cl, links: [...o.links], car: (o as { car?: Car | null }).car }); speed.set(o, v);
+    const v = new Float32Array(3), real = o.body, cl = Object.create(o.cl) as Part['cl']; { const t = real.translation(); rest.set(o, [t.x, t.y, t.z]); } guise.set(o, { body: real, cl: o.cl, links: [...o.links], car: (o as { car?: Car | null }).car }); speed.set(o, v);
     cl.parts = [o]; cl.asleep = false; cl.v = v as unknown as Part['cl']['v'];
     const nil = () => { /* */ };
     o.body = { handle: real.handle, raw: real.raw, translation: () => ({ x: o.wp[0], y: o.wp[1], z: o.wp[2] }), rotation: () => o.wr, linvel: () => ({ x: v[0], y: v[1], z: v[2] }), angvel: () => zero, mass: () => o.mass, numColliders: () => 0, collider: (i: number) => real.collider(i), isSleeping: () => cl.asleep, wakeUp: nil, setTranslation: nil, setRotation: nil, setLinvel: nil, setAngvel: nil, addForce: nil, addForceAtPoint: nil, applyImpulse: nil, applyImpulseAtPoint: nil, resetForces: nil, resetTorques: nil, setLinearDamping: nil, setAngularDamping: nil, lockRotations: nil, setEnabledTranslations: nil } as unknown as Part['body'];
     o.cl = cl;
   }
-  const numbers = new Map<Part, number>(); first.forEach((o, i) => { parts.set(i, o); numbers.set(o, i); don(o); }); firstLinks.forEach((l, i) => links.set(i, l));
+  const numbers = new Map<Part, number>(), rest = new Map<Part, [number, number, number]>(); first.forEach((o, i) => { parts.set(i, o); numbers.set(o, i); don(o); }); firstLinks.forEach((l, i) => links.set(i, l));
   const realRay = sim.raycast, realRemove = sim.remove, realGrab = sim.grab; sim.groundAt = () => ground; sim.deckAt = () => deck; sim.raycast = () => null; sim.remove = () => { /* (nothing is taken out of a scene that is only shown) */ }; sim.grab = () => { /* */ };      // (nothing can be picked up while it is only shown: the bodies are not where the picture is)
   const drop = <T>(list: T[], x: T) => { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); };
 
   function rig(id: number, c: number, d: number) {
     const o = parts.get(id) as (Part & { car?: Car | null; dent?: Dent | null }) | undefined; if (!o) return;
     if (c >= 0) { const car = cars.get(c); if (car) o.car = car; } else if (o.car && !isMember(o)) o.car = null;
-    if (d >= 0) { const dent = dents.get(d); if (dent) o.dent = dent; }
+    if (d >= 0) { const dent = dents.get(d); if (dent) o.dent = dent; } else if (o.dent) o.dent = null;      // (gone back to before it was dented)
   }
   /** Makes what a step brings into being, ahead of the step being shown: the parts are there, out of sight. */
   function prepare(T: Take) {
@@ -216,7 +216,7 @@ export function createPuppet(sim: Sim, first: Part[]) {
       if (links.has(l.id)) continue; const a = parts.get(l.a), b = l.b < 0 ? null : parts.get(l.b) ?? null; if (!a) continue;
       links.set(l.id, { id: -1 - l.id, a, b, pa: l.pa, na: l.na, ta: l.ta, len: l.len, wide: l.wide, fixing: recv.open(l.fixing), count: l.count, Tcap: l.Tcap, Vcap: l.Vcap, F: [0, 0, 0], M: [0, 0, 0], Fi: [0, 0, 0], Mi: [0, 0, 0], tension: 0, shear: 0, moment: 0, util: 0, fits: l.fits ? recv.open(l.fits) : undefined, firm: l.firm, slip: 0, deck: l.deck, j: null } as unknown as Link);
     }
-    T.x = { events: (T.events ?? []).map((e) => recv.open(e)), deck: recv.open(T.deck), crane: T.run.crane ? recv.open(T.run.crane) : null };
+    T.x = { events: (T.events ?? []).map((e) => { const ev = recv.open(e) as { parts?: unknown[] }; if (Array.isArray(ev.parts) && ev.parts.some((q) => !q)) ev.parts = ev.parts.filter((q) => q); return ev; }), deck: recv.open(T.deck), crane: T.run.crane ? recv.open(T.run.crane) : null };
   }
   const tie = (l: Link) => { if (!sim.links.includes(l)) sim.links.push(l); if (!l.a.links.includes(l)) l.a.links.push(l); if (l.b && !l.b.links.includes(l)) l.b.links.push(l); };
   const untie = (l: Link) => { drop(sim.links, l); drop(l.a.links, l); if (l.b) drop(l.b.links, l); };
@@ -256,6 +256,7 @@ export function createPuppet(sim: Sim, first: Part[]) {
     let k = j; while (k > 0 && !takes[k].key) k--; const K = takes[k];
     sim.objects.length = 0; for (const id of K.alive ?? []) { const o = parts.get(id); if (o) sim.objects.push(o); }
     for (const l of [...sim.links]) untie(l); parts.forEach((o) => { o.links.length = 0; }); for (const id of K.linkAlive ?? []) { const l = links.get(id); if (l) tie(l); }
+    for (const o of sim.objects) if (o.fire) o.fire = null;      // (the key says of every part that is in a fire that it is: one it says nothing of is in none)
     sim.events.length = 0; at = -9; for (let i = k; i <= j; i++) apply(takes[i], false);
   }
 
@@ -266,5 +267,17 @@ export function createPuppet(sim: Sim, first: Part[]) {
     guise.forEach((g, o) => { o.body = g.body; o.cl = g.cl; if (g.car !== undefined) (o as { car?: Car | null }).car = g.car; o.links.length = 0; for (const l of g.links) o.links.push(l); });
     sim.links.length = 0; for (const l of firstLinks) sim.links.push(l); recv.forget(); mats.clear();
   }
-  return { prepare, apply, seek, leave, open: (v: unknown) => recv.open(v), get at() { return at; }, part: (id: number) => parts.get(id), numberOf: (o: Part) => numbers.get(o), speedOf: (o: Part) => speed.get(o) };
+  // Is this part, as it is shown, where its body in the physics is? Only then is that body something for crumbs to fall on: the bodies stay where they were when the show began
+  // (or where a piece came into being), whatever the picture does.
+  let sceneOf = -99, scene = new Set<Part>();
+  function solid(o: Part): boolean {
+    if (sceneOf !== at) { sceneOf = at; scene = new Set(sim.objects); } if (!scene.has(o)) return false; const r = rest.get(o); if (!r) return true; const w = o.wp; return Math.abs(w[0] - r[0]) + Math.abs(w[1] - r[1]) + Math.abs(w[2] - r[2]) < 0.03;
+  }
+  /** These parts are, for a moment, where this step says they are (those it says it of): for what is made of them as they were then. Returns what puts them back. */
+  function posed(T: Take, list: (Part | null | undefined)[]): () => void {
+    const P = T.pose, undo: [Part, number, number, number, number, number, number, number][] = []; if (!P) return () => { /* */ };
+    for (const o of list) { const id = o ? numbers.get(o) : undefined; if (!o || id === undefined) continue; const k = P.id.indexOf(id); if (k < 0) continue; const v = P.v, j = k * POSE, w = o.wp, q = o.wr; undo.push([o, w[0], w[1], w[2], q.x, q.y, q.z, q.w]); w[0] = v[j]; w[1] = v[j + 1]; w[2] = v[j + 2]; q.x = v[j + 3]; q.y = v[j + 4]; q.z = v[j + 5]; q.w = v[j + 6]; }
+    return () => { for (const [o, x, y, z, a, b, c, d] of undo) { const w = o.wp, q = o.wr; w[0] = x; w[1] = y; w[2] = z; q.x = a; q.y = b; q.z = c; q.w = d; } };
+  }
+  return { prepare, apply, seek, leave, solid, posed, has: (o: Part) => numbers.has(o), open: (v: unknown) => recv.open(v), get at() { return at; }, part: (id: number) => parts.get(id), numberOf: (o: Part) => numbers.get(o), speedOf: (o: Part) => speed.get(o) };
 }

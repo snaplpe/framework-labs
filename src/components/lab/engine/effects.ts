@@ -71,14 +71,15 @@ export function createEffects(THREE: T3, env: Env) {
   const puff = (x: number, y: number, z: number, o: Partial<P>): P => ({ x, y, z, vx: 0, vy: 0, vz: 0, age: 0, life: 1, s0: 0.3, s1: 1, c0: [0.5, 0.5, 0.5], c1: [0.5, 0.5, 0.5], a: 0.4, lift: 0, wind: 0, ...o });
   const SMOKE = [0.09, 0.085, 0.08], SMOKE2 = [0.3, 0.29, 0.28];
   let flash = 0, nextFlash = 2;
-  const dust = createDust(THREE), weather = createWeather(THREE, { scene, camera, sun, floorY: env.floorY, floor: env.floor, base: env.maps, renderer: env.renderer, noise: () => env.post.noise(), unprint: env.post.unprint, most: env.drops }), falling = new WeakMap<Part, number>(); let air0: Air | null = null;
+  const dust = createDust(THREE), weather = createWeather(THREE, { scene, camera, sun, floorY: env.floorY, floor: env.floor, base: env.maps, renderer: env.renderer, noise: () => env.post.noise(), unprint: env.post.unprint, most: env.drops }); let falling = new WeakMap<Part, number>(), air0: Air | null = null;
   // Where dust comes from: what breaks, by how much of it broke; what lands heavily; and anything loose lying on ground that shakes or that the wind goes over
+  function raise(e: SimEvent, k: number, wetly: boolean, raining: boolean, slow = 1) {      // (k: how much of it; slow: how much of its speed, where it is of a while ago)
+    if (e.type === 'smash' && e.area > 0) { const a = Math.min(1, 0.25 + 0.5 * e.area + 0.05 * e.hard) * env.dusty(e.mat) * (wetly ? 0.08 : raining ? 0.35 : 1); dust.puff(e.point, a * k, clamp(0.45 + 1.1 * Math.sqrt(e.area), 0.5, 1.8), env.hueOf(e.mat), [e.dir[0] * e.speed * 0.25 * slow, 0.4 * slow, e.dir[2] * e.speed * 0.25 * slow]); }
+    else if (wetly) return; else if (e.type === 'crush') dust.puff(e.point, 0.8 * k, 1, env.hueOf(e.mat), [0, 0.5 * slow, 0]); else if (e.type === 'fracture' && !e.mat.ductile) dust.puff(e.point, 0.16 * k, 0.55, 2);
+  }
   function kickUp(run: HazardRun | null, sim: Sim, dt: number, c: Vec3) {
     const wetly = !!run?.flow, raining = !!run && run.rain > 0.3;
-    for (const e of sim.events) {
-      if (e.type === 'smash' && e.area > 0) { const a = Math.min(1, 0.25 + 0.5 * e.area + 0.05 * e.hard) * env.dusty(e.mat) * (wetly ? 0.08 : raining ? 0.35 : 1); dust.puff(e.point, a, clamp(0.45 + 1.1 * Math.sqrt(e.area), 0.5, 1.8), env.hueOf(e.mat), [e.dir[0] * e.speed * 0.25, 0.4, e.dir[2] * e.speed * 0.25]); }
-      else if (wetly) continue; else if (e.type === 'crush') dust.puff(e.point, 0.8, 1, env.hueOf(e.mat), [0, 0.5, 0]); else if (e.type === 'fracture' && !e.mat.ductile) dust.puff(e.point, 0.16, 0.55, 2);
-    }
+    for (const e of sim.events) raise(e, 1, wetly, raining);
     if (!wetly) for (const o of sim.objects) {                 // (things that come down: how fast they were falling a moment ago against now)
       if (o.cl.asleep || o.cl.anchored || o.held) continue; const v = o.body.linvel(), was = falling.get(o) ?? 0, big = 4 * o.half[0] * o.half[2]; falling.set(o, v.y); if (was < -1.6 && v.y > 0.35 * was && o.mass > 6 && big > 0.05) dust.puff([o.wp[0], Math.max(env.floorY + 0.15, o.wp[1] - 0.5 * o.half[1]), o.wp[2]], Math.min(0.9, 0.012 * Math.abs(was) * Math.sqrt(o.mass)) * (raining ? 0.4 : 1) * (0.25 + 0.75 * env.dusty(o.mat)), clamp(0.6 * Math.sqrt(big) + 0.35, 0.5, 1.8), o.wp[1] - env.floorY < 0.8 && o.mass > 40 ? 0 : env.hueOf(o.mat));
     }
@@ -136,8 +137,8 @@ export function createEffects(THREE: T3, env: Env) {
   const owed: Record<string, number> = {};
   let step = 0;
   const due = (key: string, perSecond: number) => { const v = (owed[key] ?? 0) + perSecond * step, n = Math.floor(v); owed[key] = v - n; return n; };
-  function update(run: HazardRun | null, sim: Sim, dt: number) {
-    clock += dt; step = dt;
+  function update(run: HazardRun | null, sim: Sim, dt: number, turn = dt) {
+    clock += turn; step = dt;
     const key = run ? (run.kind === 'fire' && run.flames ? 'wildfire' : run.kind) : moodKey; if (run) moodKey = key;
     mood += ((run && !run.done ? 1 : 0) - mood) * (1 - Math.exp(-dt / 1.6));
     const see = env.eye(), [col, amt1, light, far] = env.open() && key === 'fire' ? [MOOD.fire[0], 0.3 - 0.15 * see.dark, 0.6 + 0.4 * see.dark, 700] : MOOD[key], amt0 = env.open() && (key === 'cars' || key === 'crane' || key === 'earthquake' || key === 'mystery') ? 0 : amt1,      // (one house on fire does not take the sky away; the smoke does what it does by itself)
@@ -192,7 +193,7 @@ export function createEffects(THREE: T3, env: Env) {
         hot++; fx += x; fy += env.floorY + 1; fz += z;
       }
     }
-    lamp.intensity += ((hot ? Math.min(46, 10 + Math.sqrt(hot) * 5) * (0.85 + 0.3 * R()) * see.lab : 0) - lamp.intensity) * 0.25;
+    if (dt > 0) lamp.intensity += ((hot ? Math.min(46, 10 + Math.sqrt(hot) * 5) * (0.85 + 0.3 * R()) * see.lab : 0) - lamp.intensity) * 0.25;      // (while everything stands still the fire goes on shining as it did)
     if (hot) lamp.position.set(fx / hot, fy / hot + 1.2, fz / hot);
 
     // ---- a crane's exhausts: a shimmer while it stands, black when it has to pull
@@ -201,13 +202,18 @@ export function createEffects(THREE: T3, env: Env) {
     haze.mat.uniforms.scale.value = glow.mat.uniforms.scale.value = 0.5 * window.innerHeight / Math.tan(camera.fov * Math.PI / 360);
     haze.step(dt, air); glow.step(dt, air);
     const mid: Vec3 = run ? hzMid : [c.x, env.floorY, c.z], burning = moodKey === 'fire' || moodKey === 'wildfire'; if (!burning || mood < 0.02) kickUp(run, sim, dt, mid); dust.update(dt, sim, air, mid, env.floorY, run && !run.done ? run.rain : 0);
-    weather.open = env.open(); air0 = weather.update(run, dt, m, sky, mid, flash, 1 - (1 - light) * mood, see); air0.mist = dust.mist;
+    weather.open = env.open(); air0 = weather.update(run, dt, m, sky, mid, flash, 1 - (1 - light) * mood, see, turn); air0.mist = dust.mist;
   }
   let hzMid: Vec3 = [0, 0, 0];
   return {
     update, dust,
     begin(mid: Vec3) { hzMid = mid; nextFlash = 2.5; },
-    blaze: lamp, air: () => air0, skyLight: () => weather.skyLight(), dome: weather.dome, bright: () => weather.bright, clear() { dust.clear(); haze.live.length = glow.live.length = 0; },
+    blaze: lamp, air: () => air0, skyLight: () => weather.skyLight(), dome: weather.dome, bright: () => weather.bright, clear() { dust.clear(); haze.live.length = glow.live.length = 0; falling = new WeakMap(); quakeV = 0; flash = 0; },
+    /** The picture has been taken to another moment: what comes and goes slowly is as it was then, at once. */
+    snap(e: { mood: number; rain: number; wet: number; twister: number }) { mood = e.mood; weather.set(e.rain, e.wet, e.twister); },
+    /** ... and the dust of what broke in the seconds before that moment hangs in the air, thinner the longer ago it was. */
+    echo(list: { e: unknown; age: number }[], run: HazardRun | null) { if ((moodKey === 'fire' || moodKey === 'wildfire') && mood >= 0.02) return; const wetly = !!run?.flow, raining = !!run && run.rain > 0.3; const wash = 0.1 + 0.5 * (run?.rain ?? 0); for (let i = list.length - 1; i >= 0; i--) { const { e, age } = list[i], ev = e as SimEvent & { point?: Vec3 }; if (!ev.point) continue; const w = run?.air ? run.air(ev.point) : null, gone = wash + (w ? 0.08 * Math.hypot(w[0], w[1], w[2]) : 0), k = 1.8 * Math.exp(-gone * age); if (k > 0.02) raise(ev, k, wetly, raining, Math.exp(-1.2 * age)); } },      // (the latest first: there is only room for so many)
+    peek: () => ({ haze: haze.live.length, glow: glow.live.length, dust: Math.round(dust.amount), mood: Math.round(mood * 100) / 100, lamp: Math.round(lamp.intensity) }),
     // the fire by itself, laid over a picture that is on the screen already
     over(depth: THREE_NS.Texture) { DEEP.tDeep.value = depth; DEEP.deep.value = 1; const auto = env.renderer.autoClear; env.renderer.autoClear = false; env.renderer.setRenderTarget(null); for (const p of [haze, glow]) { const at = p.mesh.parent; only.add(p.mesh); p.mesh.visible = true; env.renderer.render(only, camera); at?.add(p.mesh); } env.renderer.autoClear = auto; DEEP.deep.value = 0; DEEP.tDeep.value = null; }, hide(on: boolean) { haze.mesh.visible = glow.mesh.visible = !on; },
     plain: () => (moodKey === 'fire' || moodKey === 'wildfire') && mood > 0.02,       // the fire is drawn the way it always was
