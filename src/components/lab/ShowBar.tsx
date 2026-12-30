@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Lab as Engine } from './engine/view';
+import type { Lab as Engine, Snapshot } from './engine/view';
 import type { ShowInfo } from './engine/replay';
 
 // A disaster is worked out before it is shown. Until enough of it is there, this is what stands in front of the scene; while it plays, the row of buttons for time; and at the end, what to do next.
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 const ICON = {
+  cam: 'M4 8.500h9.500a1.500 1.500 0 0 1 1.500 1.500v6a1.500 1.500 0 0 1-1.500 1.500H4a1.500 1.500 0 0 1-1.500-1.500v-6A1.500 1.500 0 0 1 4 8.500zM15 11.500l5.500-3v9l-5.500-3', rec: 'M12 7.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9z',
   back5: 'M12 6.200a6.800 6.800 0 1 1-6.300 4.300M12 3.200 8.800 6.200 12 9.200', fwd5: 'M12 6.200a6.800 6.800 0 1 0 6.300 4.300M12 3.200l3.200 3L12 9.200', speed: 'M4.500 16.500a8 8 0 1 1 15 0M12 13.500l3.600-4.600',
   pause: 'M8.500 5.500v13M15.500 5.500v13', play: 'M8 5.500v13l10.500-6.500z', back: 'M11.500 6 5 12l6.500 6M19 6l-6.500 6 6.500 6', end: 'M6 5.500v13l9.500-6.500zM18 5.500v13',
   close: 'M6.500 6.500l11 11M17.500 6.500l-11 11', keep: 'M7 4.500h10v15l-5-3.800-5 3.800z', again: 'M4.500 12a7.500 7.500 0 1 0 2.400-5.500M4.500 4.500V9H9', reset: 'M8.500 5 4 9.500 8.500 14M4 9.500h10a5.500 5.500 0 0 1 0 11h-3',
@@ -98,7 +99,50 @@ function Speed({ tempo, set }: { tempo: number; set(x: number): void }) {
   );
 }
 
-export function ShowBar({ engine, tempo, speed, setSpeed, pause, info, trace }: { engine: Engine | null; tempo: number; speed: number; setSpeed(x: number): void; pause(): void; info: ShowInfo; trace: { name: string; graph: number[] } | null }) {
+const CAMS: ['free' | 'orbit' | 'follow' | 'cuts', string, string][] = [['free', 'Free', 'You steer'], ['orbit', 'Orbit', 'Slowly round the scene'], ['follow', 'Follow', 'Stays with the selected part, or whatever is falling'], ['cuts', 'Cut', 'A new angle every 4 seconds']];
+const KINDS = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+/** The camera on its own, the angles kept for it, and the film of what it sees. */
+function Camera({ engine, cam, info, tempo, play }: { engine: Engine | null; cam: Snapshot['cam']; info: ShowInfo; tempo: number; play(): void }) {
+  const [open, setOpen] = useState(false), [secs, setSecs] = useState<number | null>(null), box = useRef<HTMLSpanElement>(null), film = useRef<{ rec: MediaRecorder; parts: Blob[]; kind: string; from: number } | null>(null);
+  useEffect(() => {
+    if (!open) return; const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    window.addEventListener('pointerdown', out, true); window.addEventListener('keydown', key, true); return () => { window.removeEventListener('pointerdown', out, true); window.removeEventListener('keydown', key, true); };
+  }, [open]);
+  const stop = () => { const f = film.current; if (f && f.rec.state !== 'inactive') f.rec.stop(); };
+  const start = () => {
+    setOpen(false); const stream = engine?.film(60), kind = typeof MediaRecorder === 'undefined' ? undefined : KINDS.find((k) => MediaRecorder.isTypeSupported(k)); if (!stream || !kind) { window.alert('This browser cannot film the picture.'); return; }
+    const rec = new MediaRecorder(stream, { mimeType: kind, videoBitsPerSecond: 16e6 }), f = { rec, parts: [] as Blob[], kind, from: performance.now() }; film.current = f;
+    rec.ondataavailable = (e) => { if (e.data.size) f.parts.push(e.data); };
+    rec.onstop = () => { stream.getTracks().forEach((t) => t.stop()); film.current = null; setSecs(null); if (!f.parts.length) return; const ext = kind.startsWith('video/mp4') ? 'mp4' : 'webm', a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(f.parts, { type: kind.split(';')[0] })); a.download = `3D Lab disaster ${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.')}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+    if (info.total !== null && info.at > info.total - 1) engine?.showSeek(info.from); if (!tempo) play(); rec.start(1000); setSecs(0);
+  };
+  // (the film stops by itself at the end of the disaster, and waits while more of it is being loaded)
+  const on = secs !== null, over = on && info.total !== null && info.at >= info.total - 0.08, waiting = info.state === 'waiting';
+  useEffect(() => { if (over) stop(); }, [over]);
+  useEffect(() => { const r = film.current?.rec; if (!r) return; if (waiting && r.state === 'recording') r.pause(); else if (!waiting && r.state === 'paused') r.resume(); }, [waiting]);
+  useEffect(() => { if (!on) return; const t = window.setInterval(() => { const f = film.current; if (f && f.rec.state === 'recording') setSecs((n) => (n ?? 0) + 0.5); }, 500); return () => window.clearInterval(t); }, [on]);
+  useEffect(() => stop, []);
+  if (on) return <button type="button" className="lab-rec" onClick={stop} title="Stop filming and save the video"><i />{clock(secs ?? 0)}<span>Stop</span></button>;
+  return (
+    <span className="lab-speed lab-cam" ref={box}>
+      <button type="button" className="lab-speed-now" data-off={cam.mode === 'free' || undefined} aria-haspopup="menu" aria-expanded={open} title="Camera: let it move by itself, keep angles, film a video" onClick={() => setOpen((v) => !v)}><Icon d={ICON.cam} /><span className="lab-wide">{cam.mode === 'free' ? 'Camera' : CAMS.find(([m]) => m === cam.mode)![1]}</span></button>
+      {open && <span className="lab-speed-menu lab-cam-menu lab-panel" role="menu">
+        <b>Camera</b>
+        {CAMS.map(([m, l, what]) => <button key={m} type="button" role="menuitemradio" aria-checked={cam.mode === m} onClick={() => engine?.camMode(m)}><span>{l}</span><small>{what}</small></button>)}
+        <b>Kept angles</b>
+        <span className="lab-cam-angles">
+          {Array.from({ length: cam.saved }, (_, k) => <button key={k} type="button" title={`Go to kept angle ${k + 1}`} onClick={() => engine?.camGo(k)}>{k + 1}</button>)}
+          <button type="button" className="is-add" onClick={() => engine?.camSave()} title="Keep the angle the scene is seen from now. Cut goes between the kept ones (four at most)">+ Keep this angle</button>
+          {cam.saved > 0 && <button type="button" className="is-clear" onClick={() => engine?.camClear()} title="Forget the kept angles">Clear</button>}
+        </span>
+        <b>Video</b>
+        <button type="button" role="menuitem" className="lab-cam-film" onClick={start}><span><i />Film a video</span><small>{info.total !== null && info.at > info.total - 1 ? 'From the start' : 'From here'} to the end</small></button>
+      </span>}
+    </span>
+  );
+}
+
+export function ShowBar({ engine, tempo, speed, setSpeed, pause, info, trace, cam }: { cam: Snapshot['cam']; engine: Engine | null; tempo: number; speed: number; setSpeed(x: number): void; pause(): void; info: ShowInfo; trace: { name: string; graph: number[] } | null }) {
   const far = Math.max(info.from, info.loaded - 0.05);
   return (
     <div className="lab-show lab-player lab-panel" role="group" aria-label="Simulation">
@@ -109,6 +153,7 @@ export function ShowBar({ engine, tempo, speed, setSpeed, pause, info, trace }: 
         <button type="button" className="is-main" onClick={pause} aria-pressed={!tempo} title={tempo ? 'Pause (Space)' : 'Play (Space)'}><Icon d={tempo ? ICON.pause : ICON.play} /><span>{tempo ? 'Pause' : 'Play'}</span></button>
         <button type="button" className="lab-ic" onClick={() => engine?.showSeek(Math.min(info.at + 5, far))} disabled={info.at >= far - 0.2} title="Forward 5 seconds (Right arrow)" aria-label="Forward 5 seconds"><Icon d={ICON.fwd5} /><em>5</em></button>
         <Speed tempo={speed} set={setSpeed} />
+        <Camera engine={engine} cam={cam} info={info} tempo={tempo} play={pause} />
         {info.state === 'waiting' && <span className="lab-player-wait" role="status"><i />Loading more</span>}
         <span className="lab-player-gap" />
         <button type="button" onClick={() => void engine?.showSave()} disabled={info.saved || info.saving !== null} title={info.saved ? 'This disaster is saved' : 'Keep this disaster to play again any time. It goes to the Projects tab'}><Icon d={ICON.keep} /><span>{info.saving !== null ? `Saving ${Math.round(info.saving * 100)}%` : info.saved ? 'Saved' : 'Save'}</span></button>

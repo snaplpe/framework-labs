@@ -16,6 +16,7 @@ import ProjectPanel, { ago, keepScene, openScene, type Current } from './Project
 import QuickBar, { TimeBar, ctrl } from './QuickBar';
 import { EndBar, ShowBar, ShowLoading } from './ShowBar';
 import LivePart from './LivePart';
+import PhotoBar from './PhotoBar';
 import type { ShowInfo } from './engine/replay';
 import { room as keptRoom } from './engine/vault';
 import { KEPT } from './SavedDisasters';
@@ -123,7 +124,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, live: null, weak: [], tension: [], drawn: null, fix: null, found: 0, last: null, steps: { undo: null, redo: null, n: 0 }, crowd: 0, tempo: 1, hazard: null };
+const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, live: null, cam: { mode: 'free', saved: 0 }, shot: { on: false, blur: 0, focused: false }, weak: [], tension: [], drawn: null, fix: null, found: 0, last: null, steps: { undo: null, redo: null, n: 0 }, crowd: 0, tempo: 1, hazard: null };
 
 const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'crane', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
@@ -250,7 +251,7 @@ export default function Lab() {
       if (e.key === 'ArrowRight' && showing.current) { e.preventDefault(); lab.showSeek((showNow.current?.at ?? 0) + 5); return; }
       if (k === 'z') toggleFreeze(); else if (k === 'v') toggleWalk(); else if (k === 'p') togglePaint(); else if (k === 'h') setBare((b) => !b); else if (k === 'c') void doing.current.photo(); else if (k === 'm') sound.toggle(); else if (k === '?') setHelp(true); else if (k === ',') doing.current.speed(-1); else if (k === '.') doing.current.speed(1);
       else if (/^[0-5]$/.test(k)) lab.look((['all', 'front', 'side', 'top', 'corner', 'part'] as const)[+k]);
-      else if (e.key === 'Escape') { if (lab.cancel()) return; setBare(false); setPainting(false); if (walking.current) lab.walk(false); else lab.autofix.close(); }
+      else if (e.key === 'Escape') { lab.photoMode(false); if (lab.cancel()) return; setBare(false); setPainting(false); if (walking.current) lab.walk(false); else lab.autofix.close(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -333,7 +334,7 @@ export default function Lab() {
 
   const away = !!show || !!snap.hazard?.running, liveSide = !!snap.live && !away;      // (while a disaster goes on the list of parts makes room, and a watched part has its place; afterwards it is shown on the right)
   return (
-    <div className="lab" data-bare={bare || undefined} data-tools={toolsOpen || undefined} style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
+    <div className="lab" data-photo={snap.shot.on || undefined} data-bare={bare || undefined} data-tools={toolsOpen || undefined} style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
       <aside ref={paletteRef} className="lab-dock" aria-label="Parts" data-away={away || undefined} inert={away || undefined}>
         <header className="lab-title">
           <Link href="/" className="lab-mark" aria-label="Framework Labs start page">
@@ -374,7 +375,7 @@ export default function Lab() {
         <div className="lab-travel" data-on={where.busy ? true : undefined} role="status">{trip && <p><b>{trip === 'lab' ? 'Back to the lab' : PLACES.find((p) => p.id === trip)?.name}</b><i /></p>}</div>
         <div ref={pinsRef} className="lab-pins" aria-hidden />
         {flash > 0 && <div key={flash} className="lab-flash" aria-hidden />}
-        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => void photo()} help={() => setHelp(true)} smart={smart} setSmart={(v) => { setSmart(v); save('lab-smart', v); }} preload={preload} setPreload={(v) => { setPreload(v); save('lab-preload', v); }} cache={cache} setCache={(on, gb) => { setCacheState((c) => ({ ...c, on, gb })); save('lab-kept-gb', gb); }} />}
+        {phase === 'ready' && <QuickBar engine={engine.current} snap={snap} sound={{ ...noise, ...sound }} photo={() => engine.current?.photoMode(!snap.shot.on)} help={() => setHelp(true)} smart={smart} setSmart={(v) => { setSmart(v); save('lab-smart', v); }} preload={preload} setPreload={(v) => { setPreload(v); save('lab-preload', v); }} cache={cache} setCache={(on, gb) => { setCacheState((c) => ({ ...c, on, gb })); save('lab-kept-gb', gb); }} />}
         {bare && <button type="button" className="lab-unbare" onClick={() => setBare(false)}>Show the panels <kbd>H</kbd></button>}
         {help && <HelpPanel close={() => setHelp(false)} />}
       <div className="lab-side">
@@ -515,6 +516,7 @@ export default function Lab() {
         {/* all that comes up from the bottom edge, one above the other */}
         <div className="lab-foot">
           <AppUpdate />
+          {snap.shot.on && <PhotoBar engine={engine.current} shot={snap.shot} place={!!where.id} hour={where.hour} take={() => void photo()} done={() => engine.current?.photoMode(false)} />}
           <div className="lab-toasts" role="status" aria-live="polite">
             {toasts.map((t) => <div key={t.id} className={`lab-toast lab-panel tone-${t.tone}`}>{t.text}</div>)}
           </div>
@@ -528,7 +530,7 @@ export default function Lab() {
             </div>
           )}
           {ended && !show && !running && !fixing && !painting && snap.tempo === 1 && snap.hazard?.canReset && <EndBar engine={engine.current} title={ended} hide={() => setEnded(null)} />}
-          {show ? (show.state === 'playing' || show.state === 'waiting') && !fixing && !painting && <ShowBar engine={engine.current} trace={snap.live?.graph ? { name: snap.live.sheet.name, graph: snap.live.graph } : null} tempo={snap.tempo} speed={snap.tempo || pace} setSpeed={setSpeed} pause={hold} info={show} /> : (running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
+          {show ? (show.state === 'playing' || show.state === 'waiting') && !fixing && !painting && <ShowBar engine={engine.current} cam={snap.cam} trace={snap.live?.graph ? { name: snap.live.sheet.name, graph: snap.live.graph } : null} tempo={snap.tempo} speed={snap.tempo || pace} setSpeed={setSpeed} pause={hold} info={show} /> : (running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
           {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
           {!painting && !fixing && !snap.walking && !running && snap.tempo === 1 && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
             <span>{snap.selected ?? 'Click a part to select it'}</span>

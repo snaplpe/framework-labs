@@ -79,6 +79,8 @@ export interface Snapshot {
   selected: string | null;               // label of the selected part (the rotate bar acts on it)
   fixed: number;                         // how many fixings the selected part has
   live: { sheet: Sheet; whole: { name: string; can: boolean } | null; pieces: Pieces | null; graph: number[] | null; gone: boolean; at: number; total: number | null } | null;      // the part that is watched while a disaster goes on (or in what it left)
+  cam: { mode: 'free' | 'orbit' | 'follow' | 'cuts'; saved: number };      // the camera on its own, and how many angles are kept
+  shot: { on: boolean; blur: number; focused: boolean };                // photo mode
   inspector: { eyebrow: string; name: string; status: string; tone: Tone; used: number; rows: Row[] } | null;
   weak: { label: string; where: string; pct: number; tone: Tone }[];
   tension: { label: string; where: string; mpa: string; pct: number; tone: Tone }[];
@@ -147,6 +149,9 @@ export interface Lab {
   tickOnce(): void;                      // while it stands still: on by a sixtieth of a second
   look(at: Sight): void;                 // the camera goes and looks at it from there
   resetCamera(): void;                   // ... or back to where it was at the start, wherever it has got to
+  camMode(m: 'free' | 'orbit' | 'follow' | 'cuts'): void; camSave(): number; camClear(): void; camGo(k: number): void;      // the camera on its own during a disaster
+  photoMode(on: boolean): void; photoSet(o: { blur?: number; focus?: null }): void;      // photo mode: everything still, how soft what is out of focus is
+  film(fps?: number): MediaStream | null; // the picture as a stream, for filming it
   pick(id: number | null): void;         // during a disaster: watch this part (one of the pieces listed), or nothing
   pickWhole(): void;                     // ... or the part the watched piece came off
   sheetText(): string;                   // ... and everything known about it, as text
@@ -1115,7 +1120,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   // the boxes they are drawn in. A click picks it (to watch it: nothing can be moved then), and a drag turns the view as anywhere else.
   const pq = new THREE.Quaternion(), po = new THREE.Vector3(), pd = new THREE.Vector3(), pc = new THREE.Vector3();
   function pickShown(o: Vec3, d: Vec3): Part | null {
-    let best: Part | null = null, near = 200;
+    let best: Part | null = null, near = 200; pickNear = 0;
     for (const q of sim.objects) {
       if (q.held || q.ghost) continue; pq.set(q.wr.x, q.wr.y, q.wr.z, q.wr.w); pc.set(q.off[0], q.off[1], q.off[2]).applyQuaternion(pq); pq.invert();
       po.set(o[0] - q.wp[0] - pc.x, o[1] - q.wp[1] - pc.y, o[2] - q.wp[2] - pc.z).applyQuaternion(pq); pd.set(d[0], d[1], d[2]).applyQuaternion(pq);
@@ -1123,12 +1128,13 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       for (let k = 0; k < 3; k++) { const a = po.getComponent(k), b = pd.getComponent(k), h = Math.max(q.half[k], 0.012); if (Math.abs(b) < 1e-9) { if (Math.abs(a) > h) { hit = false; break; } continue; } let u = (-h - a) / b, v = (h - a) / b; if (u > v) { const w = u; u = v; v = w; } if (u > t0) t0 = u; if (v < t1) t1 = v; if (t0 > t1) { hit = false; break; } }
       if (hit && t0 < near) { near = t0; best = q; }
     }
-    return best;
+    pickNear = near; return best;
   }
-  let pressShown: { x: number; y: number } | null = null;
+  let pressShown: { x: number; y: number } | null = null, pickNear = 0;
   const onDown = (e: PointerEvent) => {
     if (onGround) { onGround = false; controls.enabled = true; return; }      // (a second finger: back to looking round)
     if (e.button !== 0) return; if (stage?.on && (touching || e.shiftKey) && !brush) { onGround = true; controls.enabled = false; try { canvas.setPointerCapture(e.pointerId); } catch { /* it has gone again */ } return; } if (brush) { press = { x: e.clientX, y: e.clientY }; return; } if (rig.walking) return;      // (on foot a drag looks round, whatever is in the way; with the brush out a drag still turns the view: only a click paints)
+    if (shot.on) { pressShot = { x: e.clientX, y: e.clientY }; return; }
     if (show) { pressShown = { x: e.clientX, y: e.clientY }; return; }
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
@@ -1188,7 +1194,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const h = sim.held, g = gest, bin = !!h && !!e && overPalette(e); gest = null; if (h && bin) sim.remove(h); else sim.release(); if (!g) return;
     if (bin) { if (!g.fresh) hist.push(g.name.replace(/^Move/, 'Remove'), g.shot); } else if (g.fresh || g.spun || (h && lastAim && hyp2(lastAim[0] - g.at[0], lastAim[1] - g.at[2]) > 0.02)) hist.push(g.name, g.shot);
   };
-  const onUp = (e: PointerEvent) => { if (pressShown) { const p = pressShown; pressShown = null; if (show && e.target === canvas && hyp2(e.clientX - p.x, e.clientY - p.y) < 6) { const [o, d] = screenRay(e), got = pickShown(o, d); if (got) { selected = got; picked = true; tick = 0; } } return; } if (brush && press) { const p = press; press = null; if (e.target === canvas && hyp2(e.clientX - p.x, e.clientY - p.y) < 6) { const a = surfaceAt(e); if (a) { stroke(a.o, a.s); over = a; opts.onAim?.({ ...aimOf(a)!, painted: clicks }); } } return; } endDrag(e); }, onCancel = () => { press = null; endDrag(null); };
+  const onUp = (e: PointerEvent) => { if (pressShot) { const p = pressShot; pressShot = null; if (shot.on && e.target === canvas && hyp2(e.clientX - p.x, e.clientY - p.y) < 6) focusAt(e); else unveil(); return; } if (pressShown) { const p = pressShown; pressShown = null; if (show && e.target === canvas && hyp2(e.clientX - p.x, e.clientY - p.y) < 6) { const [o, d] = screenRay(e), got = pickShown(o, d); if (got) { selected = got; picked = true; tick = 0; } } return; } if (brush && press) { const p = press; press = null; if (e.target === canvas && hyp2(e.clientX - p.x, e.clientY - p.y) < 6) { const a = surfaceAt(e); if (a) { stroke(a.o, a.s); over = a; opts.onAim?.({ ...aimOf(a)!, painted: clicks }); } } return; } endDrag(e); }, onCancel = () => { press = null; endDrag(null); };
   const BRUSH = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M4 24c4 0 7-1 8-4 .8-2.4-1.800-4.600-4-3.600C5.500 17.500 6 21 4 24z" fill="#2f6fed" stroke="#fff" stroke-width="1.400"/><path d="M10.500 16.500 21.500 4.500a2.200 2.200 0 0 1 3.200 3L13 18.800z" fill="#20242a" stroke="#fff" stroke-width="1.400"/></svg>')}") 4 24, crosshair`;
   const onKey = (e: KeyboardEvent) => {
     const t = e.target;
@@ -1606,6 +1612,67 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const pull = (x: THREE.Vector3, u: THREE.Vector3, to: THREE.Vector3, w0: number) => { u.addScaledVector(vb.copy(to).sub(x), w0 * w0 * h).multiplyScalar(1 / (1 + 2 * w0 * h)); x.addScaledVector(u, h); };
     pull(camera.position, chase.v, va.copy(s.at).addScaledVector(s.from, s.d), 2.1); pull(controls.target, chase.w, s.at, 2.6);
   }
+  // ---------- the camera on its own ----------
+  // Round the scene by itself, after whatever is falling, or from one kept angle to the next. A hand on the view always wins: it waits while it is being turned, and goes on from there.
+  type Cine = 'free' | 'orbit' | 'follow' | 'cuts';
+  const cine = { mode: 'free' as Cine, angles: [] as { p: THREE.Vector3; t: THREE.Vector3 }[], auto: [] as { p: THREE.Vector3; t: THREE.Vector3 }[], k: 0, since: 0, on: null as Part | null, held: 0 }, cv = new THREE.Vector3(), cw = new THREE.Vector3();
+  function camMode(m: Cine) {
+    if (rig.walking && m !== 'free') rig.walk(false); cine.mode = m; cine.since = 0; cine.k = 0; cine.on = null; cine.held = 0; tick = 0;
+    if (m === 'cuts') { cine.k = -1; cine.since = performance.now() - 5000; const t = controls.target.clone(), o = camera.position.clone().sub(t), flat = Math.hypot(o.x, o.z) || 1, a0 = Math.atan2(o.x, o.z); cine.auto = [[0, 1, 1], [1.75, 0.82, 0.4], [3.5, 1.12, 1.5], [5.05, 0.9, 0.75]].map(([a, far, up]) => ({ t: t.clone(), p: new THREE.Vector3(t.x + Math.sin(a0 + a) * flat * far, t.y + Math.max(0.6, o.y * up), t.z + Math.cos(a0 + a) * flat * far) })); }
+  }
+  /** Keeps the angle the scene is seen from now, for cutting between them: four at most (a fifth takes the place of the first). The number kept. */
+  function camSave(): number { cine.angles.push({ p: camera.position.clone(), t: controls.target.clone() }); if (cine.angles.length > 4) cine.angles.shift(); tick = 0; return cine.angles.length; }
+  function camClear() { cine.angles = []; tick = 0; }
+  function camGo(k: number) { const a = cine.angles[k]; if (!a) return; if (rig.walking) rig.walk(false); glide = null; camera.position.copy(a.p); controls.target.copy(a.t); cine.k = k; cine.since = performance.now(); rig.update(0); }
+  function cinema(dt: number) {
+    if (cine.mode === 'free') return; if (!show && !sim.hazard) { cine.mode = 'free'; tick = 0; return; }      // (it is for watching a disaster: once that is over the view is the visitor's again)
+    if (!dt || rig.walking || glide || chase || sim.held || steering || rig.active) return; const t = controls.target, c = camera.position;
+    if (cine.mode === 'orbit') { const a = 0.14 * dt, x = c.x - t.x, z = c.z - t.z, co = Math.cos(a), si = Math.sin(a); c.x = t.x + x * co + z * si; c.z = t.z - x * si + z * co; return; }
+    if (cine.mode === 'follow') {
+      let o = selected && sim.objects.includes(selected) ? selected : cine.on && sim.objects.includes(cine.on) ? cine.on : null;
+      if (!(selected && o === selected)) { cine.held -= dt; if (!o || cine.held <= 0) {      // nothing chosen: whatever of some size is moving fastest, and that for a while
+        let best: Part | null = null, top = 0.6; for (const q of sim.objects) { if (q.held || q.ghost || q.mass < 0.4) continue; const v = (show ? show.speedOf(q) : hyp3(q.pv[0], q.pv[1], q.pv[2])) * Math.min(1, 0.4 + q.mass / 20); if (v > top) { top = v; best = q; } }
+        if (best) { o = best; cine.held = 2.5; } } }
+      if (!o) return; cine.on = o; const k = 1 - Math.exp(-4 * dt); cv.set(o.wp[0], o.wp[1], o.wp[2]).sub(t).multiplyScalar(k); t.add(cv); c.add(cv);
+      const d = c.distanceTo(t), want = Math.min(Math.max(d, 4), 15); if (Math.abs(d - want) > 0.01) c.lerp(cw.copy(c).sub(t).multiplyScalar(want / d).add(t), k * 0.6); return;
+    }
+    const list = cine.angles.length >= 2 ? cine.angles : cine.auto; if (!list.length) return; const now = performance.now(); if (!cine.since) cine.since = now;      // (by the clock on the wall: a cut comes every four seconds however fast the disaster is shown)
+    if (now - cine.since > 4000) { cine.since = now; cine.k = (cine.k + 1) % list.length; const a = list[cine.k]; c.copy(a.p); t.copy(a.t); }
+  }
+  // ---------- photo mode ----------
+  // Everything stands still, a click says what is to be sharp, and the rest goes soft as through a real lens: the scene is drawn many times from points all over the lens
+  // opening, each time with the chosen distance held in place, and the pictures are laid over each other.
+  const shot = { on: false, blur: 0, focus: null as Vec3 | null, samples: 48 }, lensR = new THREE.Vector3(), lensU = new THREE.Vector3(); let lensOn = false, veil: HTMLCanvasElement | null = null, veilT = 0, pressShot: { x: number; y: number } | null = null;
+  function lensed(g: CanvasRenderingContext2D, W: number, H: number, n: number) {
+    const F = shot.focus ?? (selected && sim.objects.includes(selected) ? selected.wp : null), p0 = camera.position.clone(), P0 = camera.projectionMatrix.clone(), I0 = camera.projectionMatrixInverse.clone(); camera.updateMatrixWorld(); camera.getWorldDirection(cw);
+    const D = Math.max(0.4, F ? (F[0] - p0.x) * cw.x + (F[1] - p0.y) * cw.y + (F[2] - p0.z) * cw.z : p0.distanceTo(controls.target)), A = shot.blur * 0.024 * D; lensR.setFromMatrixColumn(camera.matrixWorld, 0); lensU.setFromMatrixColumn(camera.matrixWorld, 1);
+    const was = posing; lensOn = true; posing = true;
+    try {
+      for (let i = 0; i < n; i++) { const r = A * Math.sqrt((i + 0.5) / n), a = i * 2.399963, x = r * Math.cos(a), y = r * Math.sin(a); camera.position.copy(p0).addScaledVector(lensR, x).addScaledVector(lensU, y);
+        const e = camera.projectionMatrix.copy(P0).elements; e[8] -= e[0] * x / D; e[9] -= e[5] * y / D; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); advance(0, 0, 0, 0); g.globalAlpha = 1 / (i + 1); g.drawImage(canvas, 0, 0, W, H); }
+    } finally { camera.position.copy(p0); camera.projectionMatrix.copy(P0); camera.projectionMatrixInverse.copy(I0); lensOn = false; posing = was; g.globalAlpha = 1; }
+  }
+  function unveil() { if (veil) veil.style.display = 'none'; window.clearTimeout(veilT); if (shot.on && shot.blur > 0.01) veilT = window.setTimeout(preview, 300); }
+  function preview() {
+    if (!alive || !shot.on || shot.blur <= 0.01) return; if (steering || rig.active || rig.moving || glide || pressShot) { veilT = window.setTimeout(preview, 200); return; }
+    if (!veil) { veil = document.createElement('canvas'); veil.className = 'lab-veil'; veil.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none'; canvas.insertAdjacentElement('afterend', veil); }
+    if (veil.width !== canvas.width || veil.height !== canvas.height) { veil.width = canvas.width; veil.height = canvas.height; } const g = veil.getContext('2d'); if (!g) return;
+    lensed(g, veil.width, veil.height, 24); veil.style.display = 'block';
+  }
+  const onShotMove = () => { if (shot.on) unveil(); };
+  /** Photo mode on or off: everything stands still while it is on. */
+  function photoMode(on: boolean) {
+    if (on === shot.on) return; shot.on = on; tick = 0;
+    if (on) { if (cine.mode !== 'free') camMode('free'); setTempo(0); for (const e of ['pointerdown', 'wheel'] as const) canvas.addEventListener(e, onShotMove, { passive: true }); window.addEventListener('keydown', onShotMove); window.addEventListener('resize', onShotMove); unveil(); }
+    else { for (const e of ['pointerdown', 'wheel'] as const) canvas.removeEventListener(e, onShotMove); window.removeEventListener('keydown', onShotMove); window.removeEventListener('resize', onShotMove); shot.focus = null; window.clearTimeout(veilT); if (veil) veil.style.display = 'none'; }
+  }
+  function photoSet(o: { blur?: number; focus?: null }) { if (o.blur !== undefined) shot.blur = Math.min(1, Math.max(0, o.blur)); if (o.focus === null) shot.focus = null; tick = 0; unveil(); }
+  function focusAt(e: PointerEvent) {
+    const [o, d] = screenRay(e); let at: Vec3 | null = null;
+    if (show) { if (pickShown(o, d)) at = [o[0] + d[0] * pickNear, o[1] + d[1] * pickNear, o[2] + d[2] * pickNear]; } else at = sim.raycast(o, d)?.point ?? null;
+    if (!at && d[1] < -1e-3) { const k = -o[1] / d[1]; if (k > 0 && k < 400) at = [o[0] + d[0] * k, 0, o[2] + d[2] * k]; }
+    if (at) { shot.focus = at; tick = 0; unveil(); }
+  }
   function gliding(dt: number) {
     if (!glide) return; if (steering || rig.active || rig.walking || sim.held) { glide = null; return; } glide.k = Math.min(1, glide.k + dt / 1.5); const k = glide.k, e = k * k * k * (k * (6 * k - 15) + 10);
     camera.position.lerpVectors(glide.p0, glide.p1, e); controls.target.lerpVectors(glide.t0, glide.t1, e); if (k >= 1) glide = null;
@@ -1818,7 +1885,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   let resting = false, restedLast = false, touched = performance.now(); const touch4 = () => { touched = performance.now(); }, SIGNS = ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove', 'resize', 'focus', 'dragover'] as const;
   for (const e of SIGNS) window.addEventListener(e, touch4, { passive: true, capture: true });
   function still4(now: number): boolean {
-    if (sim.hazard || hazard?.flow || sim.held || debris.busy || rising || swap || wanting || glide || chase || rig.moving || rig.active || steering || stage!.on || stage!.busy || doctor.busy || pics.coming > 0 || kits.coming > 0 || warmer.busy > 0 || (tempo > 0 && tempo < 1) || sim.midway || torrent.murk) moved4 = now;
+    if (cine.mode !== 'free' || sim.hazard || hazard?.flow || sim.held || debris.busy || rising || swap || wanting || glide || chase || rig.moving || rig.active || steering || stage!.on || stage!.busy || doctor.busy || pics.coming > 0 || kits.coming > 0 || warmer.busy > 0 || (tempo > 0 && tempo < 1) || sim.midway || torrent.murk) moved4 = now;
     if (sim.hazard) stormy = now; return now - stormy > 12000 && now - moved4 > 1500 && now - touched > 1500;
   }
   // How fast time goes. Slower than it really does, every step of a sixtieth of a second is spread over so many more pictures, and what is drawn glides from one to the next.
@@ -1905,14 +1972,14 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     }
     // The camera floats: when water rises over the place it looks from, it goes up with it. Only whoever steers it down there sees the murk below.
     if (!manual && !steering && !rig.active && !rig.moving) { const top = torrent.surface(camera.position.x, camera.position.z, 5) + 1.4; if (camera.position.y < top) camera.position.y += (top - camera.position.y) * (1 - Math.exp(-7 * fx)); }
-    gliding(eye); chasing(eye); rig.update(eye);
+    if (!lensOn) { gliding(eye); chasing(eye); cinema(eye); rig.update(eye); }
     // (the two lists of what is most loaded change slowly: they are worked out every fourth picture, and in between the same parts are checked to still be there)
     if (rising || doctor.busy) { ranked.weak = []; ranked.tens = []; ranked.at = -9; } else if (tick - ranked.at >= 4 || tick < ranked.at) { ranked.weak = weakest(); ranked.tens = tensest(); ranked.at = tick; }
     const weak = ranked.weak.filter((o) => sim.objects.includes(o)), tens = ranked.tens.filter((o) => sim.objects.includes(o)); if (news || !slow) updatePins(show ? [] : weak, show ? [] : tens);
     if (tick % 30 === 0) measure(); if (tick++ % (sim.hazard ? 10 : 6) === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
-        walking: rig.walking, count: sim.objects.length, drawn: drawn && lotOf(drawn.lot).length ? drawn.drawing : null, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(), live: liveNow(),
+        walking: rig.walking, count: sim.objects.length, drawn: drawn && lotOf(drawn.lot).length ? drawn.drawing : null, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(), live: liveNow(), cam: { mode: cine.mode, saved: cine.angles.length }, shot: { on: shot.on, blur: shot.blur, focused: !!shot.focus },
         weak: [...weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
           ...sim.links.filter((l) => l.util > 0.03).map((l) => ({ label: `${l.count} ${l.fixing.name}`, where: `${l.a.label} to ${l.b ? l.b.label.toLowerCase() : 'the platform'} · ${fmt(Math.max(l.tension, l.shear) / 1000, 2)} kN`, pct: Math.round(l.util * 100), tone: tone(l.util) }))].sort((a, b) => b.pct - a.pct).slice(0, 3),
         fix: doctor.state(), found: doctor.found, last: doctor.title, steps: hist.steps, crowd: sp && plainOnly(sp) ? crowdOf(sp).length : 0, tempo, hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} · ${hazard.level.name}`, canReset: !!saved, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
@@ -1937,7 +2004,10 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   function photo(): Promise<Blob | null> {
     const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return Promise.resolve(null); const long = Math.min(renderer.capabilities.maxTextureSize, quality === 'max' && !window.matchMedia('(pointer: coarse)').matches ? 3840 : 2560), k = Math.max(1, long / Math.max(w, h)), ratio = renderer.getPixelRatio();
     posing = true; renderer.setPixelRatio(1); renderer.setSize(2 * Math.round(w * k / 2), 2 * Math.round(h * k / 2), false); let made: Promise<Blob | null> = Promise.resolve(null);
-    try { advance(0, 0, 0, 0); made = new Promise((r) => canvas.toBlob(r, 'image/png')); } finally { posing = false; renderer.setPixelRatio(ratio); resize(); advance(0, 0, 0, 0); } return made;
+    try {
+      const c = shot.on && shot.blur > 0.01 ? document.createElement('canvas') : null, g = c ? ((c.width = canvas.width), (c.height = canvas.height), c.getContext('2d')) : null;
+      if (c && g) { lensed(g, c.width, c.height, shot.samples); made = new Promise((r) => c.toBlob(r, 'image/png')); } else { advance(0, 0, 0, 0); made = new Promise((r) => canvas.toBlob(r, 'image/png')); }
+    } finally { posing = false; renderer.setPixelRatio(ratio); resize(); advance(0, 0, 0, 0); } return made;
   }
   function still(w: number, h: number): string {
     const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); if (!g) return ''; posing = true; try { advance(0, 0, 0, 0); } finally { posing = false; }
@@ -1949,12 +2019,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { watch: pick, watchWhole: pickWhole, watched: liveNow, selId: () => selected?.id ?? null, ahead: (on: boolean, pre?: number, smart?: boolean) => { aheadForce = on; if (pre) preload4 = pre; if (smart !== undefined) smart4 = smart; }, sceneText: () => JSON.stringify(hist.take().state, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x)), showSeek: (t: number) => show?.seek(t), cam: () => ({ p: camera.position.toArray(), t: controls.target.toArray(), max: controls.maxDistance }), show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { camMode, camSave, cine, photoMode, photoSet, shot, watch: pick, watchWhole: pickWhole, watched: liveNow, selId: () => selected?.id ?? null, ahead: (on: boolean, pre?: number, smart?: boolean) => { aheadForce = on; if (pre) preload4 = pre; if (smart !== undefined) smart4 = smart; }, sceneText: () => JSON.stringify(hist.take().state, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x)), showSeek: (t: number) => show?.seek(t), cam: () => ({ p: camera.position.toArray(), t: controls.target.toArray(), max: controls.maxDistance }), show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   const lab: Lab = {
     showBack: (sec = 5) => show?.back(sec), showSeek: (t) => show?.seek(t), showEnd, showClose, showAgain, showSave, playSaved, setCache: (on, gb) => { cacheOn = on; if (gb) mostKept = clamp(gb, 0.1, 64) * 1e9; if (!on) { coolDown(); practised.clear(); } }, setAhead: (on, pre, smart) => { aheadOn = on; if (pre) preload4 = clamp(pre, 5, 120); if (smart !== undefined) smart4 = smart; },
-    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), pick, pickWhole, sheetText: sheetNow, look: lookAt, resetCamera: () => { rig.walk(false); rig.reset(); controls.target.set(-4.8, 0.4, -0.4); camera.position.set(4.4, 9.0, 21.5); const v = stage!.kind?.view; if (v) overlook(v.turn, v.up, v.fill); else overlook(); rig.update(0); tell(); }, photo, still, open,
+    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), camMode, camSave, camClear, camGo, photoMode, photoSet, film: (fps = 60) => { try { return canvas.captureStream(fps); } catch { return null; } }, pick, pickWhole, sheetText: sheetNow, look: lookAt, resetCamera: () => { rig.walk(false); rig.reset(); controls.target.set(-4.8, 0.4, -0.4); camera.position.set(4.4, 9.0, 21.5); const v = stage!.kind?.view; if (v) overlook(v.turn, v.up, v.fill); else overlook(); rig.update(0); tell(); }, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
     attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { if (aheadOn && !show) warmUp(simd4, cacheOn && !stage!.on && !sim.hazard ? sceneNow(saveScene(sim).state) : undefined); ahead4(); void carsAhead(); shadersAhead(); },
@@ -1965,7 +2035,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     unpaint: () => { coated = null; if (!/^Paint|finish$/.test(hist.top() ?? '')) return false; hist.undo(); return true; },
     swatch: (map, stuff, coat) => swatches.ask(map, stuff, coat),
     walk: (on) => { if (on && !rig.walking) { const c = camera.position, t = controls.target; const d = va.copy(c).sub(t).setY(0); if (d.length() > 14) { d.setLength(14); rig.walk(true, [t.x + d.x, 3, t.z + d.z]); } else rig.walk(true); } else rig.walk(on); }, stick: (x, y) => rig.stick(x, y),
-    go, setHour: (h) => { stage!.hour(h); tell(); }, turnKnob: (id, v) => { stage!.turn(id, v); landed = null; tell(); }, actHere: (id) => { stage!.act(id); tell(); }, touchGround: (on) => { touching = on; controls.mouseButtons.RIGHT = on ? null as never : THREE.MOUSE.PAN; canvas.style.cursor = ''; tell(); },
+    go, setHour: (h) => { stage!.hour(h); tell(); if (shot.on) unveil(); }, turnKnob: (id, v) => { stage!.turn(id, v); landed = null; tell(); }, actHere: (id) => { stage!.act(id); tell(); }, touchGround: (on) => { touching = on; controls.mouseButtons.RIGHT = on ? null as never : THREE.MOUSE.PAN; canvas.style.cursor = ''; tell(); },
     get detail() { return quality; }, setDetail: (d) => { chosen = true; setDetail(d); },
     // Reset scene: back to how it stood before the last simulation. Restart: the scene the lab opens with.
     reset: () => { if (reset()) opts.onToast('Back to how it was before the simulation.', 'ok', 'step'); else opts.onToast('Nothing to reset: no simulation has been run on this scene. Restart project starts again from the beginning.', 'ok'); },

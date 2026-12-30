@@ -32,7 +32,7 @@ export default function QuickBar({ engine, snap, sound, photo, help, smart, setS
         {open && <div className="lab-pop lab-panel" role="menu">{SIGHTS.map((s) => <button key={s.id} type="button" role="menuitem" disabled={s.id === 'part' && !snap.selected} onClick={() => { engine?.look(s.id); setOpen(false); }}>{s.label}<kbd>{s.key}</kbd></button>)}</div>}
       </div>
       {b('home', 'Reset the camera: back to the whole scene, wherever you have got to (0)', () => engine?.resetCamera())}
-      {b('photo', 'Take a photo of the scene, without the panels (C)', photo)}
+      {b('photo', 'Photo mode: everything stands still while you frame it, with depth of field and time of day. C takes a photo at once', photo)}
       <div className="lab-sound" data-on={sound.on || undefined}>
         {b(sound.on ? 'sound' : 'mute', sound.on ? 'Sound is on (M)' : 'Sound is off (M)', sound.toggle, { on: sound.on })}
         {sound.on && <input type="range" min={0} max={1} step={0.05} value={sound.loud} aria-label="How loud" onChange={(e) => sound.set(+e.target.value)} />}
