@@ -701,3 +701,16 @@ li[data-state='done'] .lab-fix-row small { color: var(--blue); font-weight: 600;
 @container (max-width: 560px) { .lab-cam-menu { left: -150px; } }
 @media (prefers-reduced-motion: reduce) { .lab-rec i { animation: none; } }
 @container (max-width: 400px) { .lab-player-row .lab-cam .lab-speed-now svg { display: block; } .lab-player-row .lab-cam .lab-speed-now { min-width: 36px; padding: 0 6px; } }
+
+/* ---------- before and after, side by side ---------- */
+.lab[data-versus] .lab-view { left: 50%; width: 50%; }
+.lab-versus { position: absolute; left: 0; top: 0; width: 50%; height: 100%; border: 0; border-right: 2px solid var(--line); pointer-events: none; background: var(--stage); }
+.lab-versus-tag { position: absolute; top: 66px; z-index: 3; margin: 0; padding: 6px 11px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 12.5px; font-weight: 500; color: var(--quiet); pointer-events: none; white-space: nowrap; }
+.lab-versus-tag b { margin-right: 8px; color: var(--ink); font-weight: 700; } .lab-versus-tag.is-a { left: 16px; } .lab-versus-tag.is-b { left: calc(50% + 16px); }
+.lab[data-versus] :is(.lab-side, .lab-pins) { display: none; }
+.lab[data-versus] .lab-foot { right: 12px; }
+.lab-player-row .lab-cam .lab-speed-now, .lab-player-row .lab-vs-on { min-width: 36px; padding: 0 8px; }
+.lab-vs-note { margin: 0; padding: 4px 8px 6px; font-size: 12.5px; line-height: 1.35; color: var(--quiet); white-space: normal; }
+.lab .lab-player-row .lab-vs-on { border-color: var(--blue); color: var(--blue); }
+.lab[data-mirror] > :not(.lab-stage), .lab[data-mirror] .lab-stage > :not(canvas) { display: none !important; }
+@container (max-width: 560px) { .lab-vs { display: none; } }

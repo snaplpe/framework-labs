@@ -91,7 +91,8 @@ function fields(kind: PartKind, c: Custom | undefined): Field[] {
 }
 const GEAR = 'M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.2a3.2 3.2 0 1 1 0-6.4 3.2 3.2 0 0 1 0 6.4z';
 const load = <T,>(key: string, fallback: T): T => { try { const v = window.localStorage.getItem(key); return v ? JSON.parse(v) as T : fallback; } catch { return fallback; } };
-const save = (key: string, v: unknown) => { try { window.localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode: the choice just lasts for this visit */ } };
+const mirrorId = () => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('mirror'));      // (shown inside another lab, to compare: it plays one saved disaster, follows that lab, and keeps nothing)
+const save = (key: string, v: unknown) => { if (mirrorId()) return; try { window.localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode: the choice just lasts for this visit */ } };
 
 // On foot: what to press, a stick for thumbs on a touch screen, and the way back.
 function WalkBar({ engine, stop }: { engine: Engine | null; stop(): void }) {
@@ -190,7 +191,7 @@ export default function Lab() {
         if (cancelled) { lab.dispose(); return; }
         engine.current = lab; setDetail(lab.detail);
         if (new URLSearchParams(window.location.search).get('view') === 'stress') { lab.setView('util'); setView('util'); }
-        setPhase('ready');
+        setPhase('ready'); { const m = mirrorId(); if (m) void lab.playSaved(m); }
       })
       .catch((e) => { console.error('3D Lab:', e); if (!cancelled) setPhase('failed'); });
     return () => { cancelled = true; engine.current?.dispose(); engine.current = null; };
@@ -200,8 +201,8 @@ export default function Lab() {
   const chooseDetail = (d: Detail) => { setDetail(d); save('lab-detail', d); engine.current?.setDetail(d); };
   const togglePins = () => setPins((on) => !on);
   // ---- projects: the scene of this visit is kept by itself, a moment after every step, and offered again at the next one
-  useEffect(() => { let on = true; turnOver().then((c) => { if (on && c && c.parts > 0 && Date.now() - c.at < 90 * 864e5) setOffer(c); }, () => {}); return () => { on = false; }; }, []);
-  const touched = snap.steps.undo, stamp = snap.steps.n, keepNow = useRef<() => void>(() => {}); keepNow.current = () => { const e = engine.current; if (e && touched && !snap.hazard?.running && snap.count > 0) keepScene(e, NOW, 'Your last scene').catch(() => {}); };
+  useEffect(() => { if (mirrorId()) return; let on = true; turnOver().then((c) => { if (on && c && c.parts > 0 && Date.now() - c.at < 90 * 864e5) setOffer(c); }, () => {}); return () => { on = false; }; }, []);
+  const touched = snap.steps.undo, stamp = snap.steps.n, keepNow = useRef<() => void>(() => {}); keepNow.current = () => { const e = engine.current; if (e && !mirrorId() && touched && !snap.hazard?.running && snap.count > 0) keepScene(e, NOW, 'Your last scene').catch(() => {}); };
   useEffect(() => { if (!touched) return; setOffer(null); const t = setTimeout(() => keepNow.current(), 2500); return () => clearTimeout(t); }, [stamp, touched]);
   useEffect(() => { const gone = () => { if (document.visibilityState === 'hidden') keepNow.current(); }; document.addEventListener('visibilitychange', gone); return () => document.removeEventListener('visibilitychange', gone); }, []);
   const saveProject = async () => { const e = engine.current; if (!e) return; if (!current) { setBare(false); setLibrary('Projects'); setAsking((n) => n + 1); return; } try { const r = await keepScene(e, current.id, current.name); say(r.wreck ? `Saved “${current.name}” as it stood before the disaster.` : `Saved “${current.name}”.`, 'ok', 'save'); } catch { say('It could not be saved in this browser. Download it from the Projects tab instead.', 'bad', 'save'); } };
@@ -234,7 +235,7 @@ export default function Lab() {
   const doing = useRef({ saveProject, hold, speed, photo }); doing.current = { saveProject, hold, speed, photo };
   const [preload, setPreload] = useState(30); useEffect(() => { const v = load('lab-preload', 30); setPreload(typeof v === 'number' && v >= 5 && v <= 90 ? v : 30); }, []); const [smart, setSmart] = useState(true); useEffect(() => { setSmart((load('lab-smart', true) as boolean) !== false); }, []); useEffect(() => { engine.current?.setAhead(true, preload, smart); }, [preload, smart, phase]);      // how many seconds of a disaster are worked out before it is shown
   const [cache, setCacheState] = useState<{ on: boolean; gb: number; used: number | null }>({ on: false, gb: 2, used: null }); useEffect(() => { const gb = load('lab-kept-gb', 2) as number; setCacheState((c) => ({ ...c, gb: typeof gb === 'number' && gb >= 0.5 && gb <= 10 ? gb : 2 })); const count = () => void keptRoom().then((r) => setCacheState((c) => ({ ...c, used: r.saved })), () => undefined); count(); window.addEventListener(KEPT, count); return () => window.removeEventListener(KEPT, count); }, []); useEffect(() => { engine.current?.setCache(cache.on, cache.gb); }, [cache.on, cache.gb, phase]);      // what is kept ready between disasters, and how much room saved disasters may take
-  const [noise, setNoise] = useState({ on: true, loud: 0.7 }); useEffect(() => { setNoise(load('lab-sound', { on: true, loud: 0.7 })); }, []); useEffect(() => { engine.current?.setSound(noise.on ? noise.loud : 0); }, [noise, phase]);
+  const [noise, setNoise] = useState({ on: true, loud: 0.7 }); useEffect(() => { setNoise(load('lab-sound', { on: true, loud: 0.7 })); }, []); useEffect(() => { engine.current?.setSound(noise.on && !mirrorId() ? noise.loud : 0); }, [noise, phase]);
   const sound = useMemo(() => ({ toggle: () => setNoise((n) => { const v = { ...n, on: !n.on }; save('lab-sound', v); return v; }), set: (loud: number) => setNoise((n) => { const v = { ...n, loud }; save('lab-sound', v); return v; }) }), []);
   const toggleFreeze = useCallback(() => setFrozen((was) => { engine.current?.setFrozen(!was); return !was; }), []);
   useEffect(() => {
@@ -332,9 +333,26 @@ export default function Lab() {
     );
   }, [group, query, sizes, editing, grab, resize]);
 
+  // ---------- before and after: a saved disaster beside the one that is shown ----------
+  const [versus, setVersus] = useState<string | null>(null), [other, setOther] = useState<{ state: string; at: number; share: number; broke: number; name: string } | null>(null), pane = useRef<HTMLIFrameElement>(null), [mirror, setMirror] = useState(false);
+  useEffect(() => { setMirror(!!mirrorId()); }, []);
+  const brokeBy = (i: ShowInfo | null) => { if (!i) return 0; let n = 0; for (let k = 0; k <= Math.min(i.marks.length - 1, Math.floor(i.at)); k++) n += i.marks[k] ?? 0; return n; };
+  useEffect(() => { if (!show && versus) { setVersus(null); setOther(null); } }, [show, versus]);
+  useEffect(() => {      // (the lab that shows: it says where it is, some ten times a second, and hears how far the other one has got)
+    if (!versus) return; const hear = (e: MessageEvent) => { if (e.origin !== window.location.origin || e.source !== pane.current?.contentWindow || e.data?.lab !== 'mirror') return; setOther(e.data.info); };
+    const t = window.setInterval(() => { const w = pane.current?.contentWindow, e = engine.current, i = showNow.current; if (!w || !e || !i) return; w.postMessage({ lab: 'sync', at: i.at, go: i.state === 'playing' ? e.tempoNow() : 0, cam: e.camGet() }, window.location.origin); }, 100);
+    window.addEventListener('message', hear); return () => { window.clearInterval(t); window.removeEventListener('message', hear); };
+  }, [versus]);
+  useEffect(() => {      // (the lab that is shown beside: it follows)
+    if (!mirror) return; const hear = (e: MessageEvent) => { if (e.origin !== window.location.origin || e.source !== window.parent || e.data?.lab !== 'sync') return; const lab = engine.current, i = showNow.current; if (!lab) return; lab.camSet(e.data.cam.p, e.data.cam.t); if (!i || i.state === 'loading') return;
+      const far = Math.max(i.from, Math.min(e.data.at, (i.total ?? i.loaded) - 0.05)); if (Math.abs(far - i.at) > (e.data.go ? 0.4 : 0.05)) lab.showSeek(far); lab.setTempo(e.data.go); };
+    window.addEventListener('message', hear); return () => window.removeEventListener('message', hear);
+  }, [mirror]);
+  useEffect(() => { if (mirror && window.parent !== window) window.parent.postMessage({ lab: 'mirror', info: show ? { state: show.state, at: show.at, share: show.share, broke: brokeBy(show), name: '' } : { state: 'opening', at: 0, share: 0, broke: 0, name: '' } }, window.location.origin); }, [mirror, show]);
+  const compare = async (id: string | null) => { if (!id) { setVersus(null); setOther(null); return; } const e = engine.current; if (e && await e.likeSaved(id)) { setOther(null); setVersus(id); } };
   const away = !!show || !!snap.hazard?.running, liveSide = !!snap.live && !away;      // (while a disaster goes on the list of parts makes room, and a watched part has its place; afterwards it is shown on the right)
   return (
-    <div className="lab" data-photo={snap.shot.on || undefined} data-bare={bare || undefined} data-tools={toolsOpen || undefined} style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
+    <div className="lab" data-mirror={mirror || undefined} data-versus={(versus && show) ? '' : undefined} data-photo={snap.shot.on || undefined} data-bare={bare || undefined} data-tools={toolsOpen || undefined} style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
       <aside ref={paletteRef} className="lab-dock" aria-label="Parts" data-away={away || undefined} inert={away || undefined}>
         <header className="lab-title">
           <Link href="/" className="lab-mark" aria-label="Framework Labs start page">
@@ -370,6 +388,9 @@ export default function Lab() {
         onKeyDown={(e) => { if (e.key === 'ArrowLeft') nudge(-24); else if (e.key === 'ArrowRight') nudge(24); }} />
 
       <div className="lab-stage">
+        {versus && show && <><iframe ref={pane} className="lab-versus" title="The saved disaster, for comparison" src={`${window.location.pathname}?mirror=${encodeURIComponent(versus)}&detail=${detail}`} />
+          <p className="lab-versus-tag is-a"><b>Before</b>{!other || other.state === 'opening' ? 'Opening' : other.state === 'loading' ? `Loading ${Math.round(other.share * 100)}%` : `${other.broke} broke so far`}</p>
+          <p className="lab-versus-tag is-b"><b>Now</b>{show.state === 'loading' ? 'Loading' : `${brokeBy(show)} broke so far`}</p></>}
         <canvas ref={canvasRef} className="lab-view" aria-label="3D platform. Drag parts onto it; drag empty space to orbit." />
         {show && (show.state === 'loading' || show.state === 'ending') && <ShowLoading info={show} cancel={() => engine.current?.showClose()} />}
         <div className="lab-travel" data-on={where.busy ? true : undefined} role="status">{trip && <p><b>{trip === 'lab' ? 'Back to the lab' : PLACES.find((p) => p.id === trip)?.name}</b><i /></p>}</div>
@@ -530,7 +551,7 @@ export default function Lab() {
             </div>
           )}
           {ended && !show && !running && !fixing && !painting && snap.tempo === 1 && snap.hazard?.canReset && <EndBar engine={engine.current} title={ended} hide={() => setEnded(null)} />}
-          {show ? (show.state === 'playing' || show.state === 'waiting') && !fixing && !painting && <ShowBar engine={engine.current} cam={snap.cam} trace={snap.live?.graph ? { name: snap.live.sheet.name, graph: snap.live.graph } : null} tempo={snap.tempo} speed={snap.tempo || pace} setSpeed={setSpeed} pause={hold} info={show} /> : (running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
+          {show ? (show.state === 'playing' || show.state === 'waiting') && !fixing && !painting && <ShowBar engine={engine.current} kind={snap.hazard?.kind ?? null} versus={versus} compare={(id) => void compare(id)} cam={snap.cam} trace={snap.live?.graph ? { name: snap.live.sheet.name, graph: snap.live.graph } : null} tempo={snap.tempo} speed={snap.tempo || pace} setSpeed={setSpeed} pause={hold} info={show} /> : (running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
           {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
           {!painting && !fixing && !snap.walking && !running && snap.tempo === 1 && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
             <span>{snap.selected ?? 'Click a part to select it'}</span>

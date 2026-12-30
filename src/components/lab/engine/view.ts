@@ -144,11 +144,14 @@ export interface Lab {
   undo(): void; redo(): void;
   duplicate(all?: boolean): void;        // the selected part once more, or the whole structure it belongs to
   cancel(): boolean;                     // what is being carried goes back to where it was (false: nothing is)
+  tempoNow(): number;                    // how fast time goes now (0: it stands still)
   setTempo(x: number): void;             // 1: as it really happens; less: slow motion; 0: everything stands still
   setSound(loud: number): void;          // how loud everything is, 0 to 1
   tickOnce(): void;                      // while it stands still: on by a sixtieth of a second
   look(at: Sight): void;                 // the camera goes and looks at it from there
   resetCamera(): void;                   // ... or back to where it was at the start, wherever it has got to
+  likeSaved(id: string): Promise<boolean>; // the disaster of a saved one again, exactly, over what stands here now
+  camGet(): { p: number[]; t: number[] }; camSet(p: number[], t: number[]): void;      // where the scene is seen from
   camMode(m: 'free' | 'orbit' | 'follow' | 'cuts'): void; camSave(): number; camClear(): void; camGo(k: number): void;      // the camera on its own during a disaster
   photoMode(on: boolean): void; photoSet(o: { blur?: number; focus?: null }): void;      // photo mode: everything still, how soft what is out of focus is
   film(fps?: number): MediaStream | null; // the picture as a stream, for filming it
@@ -1846,6 +1849,19 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
       launch({ kind: c.launch.kind as HazardKind, level: c.launch.level, heading: c.launch.heading, at: c.launch.at, seed: c.launch.seed, title: c.launch.title } as Launch, c); return true;
     } catch (e) { opts.onToast(e instanceof Error && e.message ? e.message : 'This saved disaster could not be opened.', 'warn'); return false; }
   }
+  // The disaster of a saved one once more, exactly as it was (the same strength, heading and chance), over what stands here now: so that the two can be shown side by side.
+  async function likeSaved(id: string): Promise<boolean> {
+    try {
+      const c = await keptCard(id); if (!c || !c.whole) throw new Error('This saved disaster cannot be shown any more.'); const L = c.launch, r = lastRun;
+      if (show && r && r.kind === L.kind && r.level === L.level && r.heading === L.heading && r.seed === L.seed && JSON.stringify(r.at ?? null) === JSON.stringify(L.at ?? null)) return true;
+      if ((c.place ?? null) !== stage!.id) throw new Error('That disaster happened at another place. Go there first (Location tab).');
+      if (!AHEAD.has(L.kind) || typeof Worker === 'undefined') throw new Error('This disaster cannot be compared.');
+      if ((show || sim.hazard) && !reset()) return false; const was = aheadForce; aheadForce = true;
+      try { launch({ kind: L.kind as HazardKind, level: L.level, heading: L.heading, at: L.at, seed: L.seed, title: L.title } as Launch); } finally { aheadForce = was; } return !!show;
+    } catch (e) { opts.onToast(e instanceof Error && e.message ? e.message : 'That could not be compared.', 'warn'); return false; }
+  }
+  const camGet = () => ({ p: camera.position.toArray(), t: controls.target.toArray() });
+  function camSet(p: number[], t: number[]) { if (rig.walking || p.length < 3 || t.length < 3) return; glide = null; camera.position.set(p[0], p[1], p[2]); controls.target.set(t[0], t[1], t[2]); rig.update(0); }
   // To the end: the scene as it lies when everything has come to rest is put there for real, and the lab goes on from it.
   function showEnd() {
     const s = show; if (!s || ending4) return; ending4 = true; goOn();
@@ -2024,7 +2040,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
 
   const lab: Lab = {
     showBack: (sec = 5) => show?.back(sec), showSeek: (t) => show?.seek(t), showEnd, showClose, showAgain, showSave, playSaved, setCache: (on, gb) => { cacheOn = on; if (gb) mostKept = clamp(gb, 0.1, 64) * 1e9; if (!on) { coolDown(); practised.clear(); } }, setAhead: (on, pre, smart) => { aheadOn = on; if (pre) preload4 = clamp(pre, 5, 120); if (smart !== undefined) smart4 = smart; },
-    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), camMode, camSave, camClear, camGo, photoMode, photoSet, film: (fps = 60) => { try { return canvas.captureStream(fps); } catch { return null; } }, pick, pickWhole, sheetText: sheetNow, look: lookAt, resetCamera: () => { rig.walk(false); rig.reset(); controls.target.set(-4.8, 0.4, -0.4); camera.position.set(4.4, 9.0, 21.5); const v = stage!.kind?.view; if (v) overlook(v.turn, v.up, v.fill); else overlook(); rig.update(0); tell(); }, photo, still, open,
+    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), tempoNow: () => tempo, likeSaved, camGet, camSet, camMode, camSave, camClear, camGo, photoMode, photoSet, film: (fps = 60) => { try { return canvas.captureStream(fps); } catch { return null; } }, pick, pickWhole, sheetText: sheetNow, look: lookAt, resetCamera: () => { rig.walk(false); rig.reset(); controls.target.set(-4.8, 0.4, -0.4); camera.position.set(4.4, 9.0, 21.5); const v = stage!.kind?.view; if (v) overlook(v.turn, v.up, v.fill); else overlook(); rig.update(0); tell(); }, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
     attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { if (aheadOn && !show) warmUp(simd4, cacheOn && !stage!.on && !sim.hazard ? sceneNow(saveScene(sim).state) : undefined); ahead4(); void carsAhead(); shadersAhead(); },

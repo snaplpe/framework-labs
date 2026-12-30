@@ -104,7 +104,9 @@ let response = NextResponse.next({
   }
 
   // Security headers
-  response.headers.set('X-Frame-Options', 'DENY');
+  // (the 3D Lab shows a second copy of itself inside itself to compare two runs: that page alone may be framed, and only by this site)
+  const ownFrame = path === '/create';
+  response.headers.set('X-Frame-Options', ownFrame ? 'SAMEORIGIN' : 'DENY');
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
@@ -121,7 +123,7 @@ let response = NextResponse.next({
   "font-src 'self' data:",
   "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
   "worker-src 'self' blob:",
-  "frame-ancestors 'none'",
+  ownFrame ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
 ].join('; '));

@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Lab as Engine, Snapshot } from './engine/view';
+import { cards, VAULT_V, type Card } from './engine/vault';
 import type { ShowInfo } from './engine/replay';
 
 // A disaster is worked out before it is shown. Until enough of it is there, this is what stands in front of the scene; while it plays, the row of buttons for time; and at the end, what to do next.
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 const ICON = {
+  vs: 'M4.500 5.500h6v13h-6zM13.500 5.500h6v13h-6z',
   cam: 'M4 8.500h9.500a1.500 1.500 0 0 1 1.500 1.500v6a1.500 1.500 0 0 1-1.500 1.500H4a1.500 1.500 0 0 1-1.500-1.500v-6A1.500 1.500 0 0 1 4 8.500zM15 11.500l5.500-3v9l-5.500-3', rec: 'M12 7.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9z',
   back5: 'M12 6.200a6.800 6.800 0 1 1-6.300 4.300M12 3.200 8.800 6.200 12 9.200', fwd5: 'M12 6.200a6.800 6.800 0 1 0 6.300 4.300M12 3.200l3.200 3L12 9.200', speed: 'M4.500 16.500a8 8 0 1 1 15 0M12 13.500l3.600-4.600',
   pause: 'M8.500 5.500v13M15.500 5.500v13', play: 'M8 5.500v13l10.500-6.500z', back: 'M11.500 6 5 12l6.500 6M19 6l-6.500 6 6.500 6', end: 'M6 5.500v13l9.500-6.500zM18 5.500v13',
@@ -99,6 +101,28 @@ function Speed({ tempo, set }: { tempo: number; set(x: number): void }) {
   );
 }
 
+/** Before and after: a saved disaster of the same kind, shown beside this one. */
+function Versus({ kind, versus, compare }: { kind: string | null; versus: string | null; compare(id: string | null): void }) {
+  const [open, setOpen] = useState(false), [list, setList] = useState<Card[] | null>(null), box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return; void cards().then((l) => setList(l.filter((c) => c.saved && c.whole && c.v === VAULT_V && (!kind || c.kind === kind))), () => setList([]));
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    window.addEventListener('pointerdown', out, true); window.addEventListener('keydown', key, true); return () => { window.removeEventListener('pointerdown', out, true); window.removeEventListener('keydown', key, true); };
+  }, [open, kind]);
+  if (versus) return <button type="button" className="lab-speed-now lab-vs-on" aria-pressed onClick={() => compare(null)} title="Stop comparing: back to one picture" aria-label="Stop comparing"><Icon d={ICON.vs} /></button>;
+  return (
+    <span className="lab-speed lab-cam lab-vs" ref={box}>
+      <button type="button" className="lab-speed-now" data-off="" aria-haspopup="menu" aria-expanded={open} title="Before and after: show a saved disaster beside this one" aria-label="Compare with a saved disaster" onClick={() => setOpen((v) => !v)}><Icon d={ICON.vs} /></button>
+      {open && <span className="lab-speed-menu lab-cam-menu lab-panel" role="menu">
+        <b>Compare with a saved disaster</b>
+        {list === null ? <p className="lab-vs-note">Looking…</p> : list.length ? list.map((c) => <button key={c.id} type="button" role="menuitem" onClick={() => { setOpen(false); compare(c.id); }}><span>{c.name}</span><small>{c.parts} parts</small></button>)
+          : <p className="lab-vs-note">Nothing to compare with yet. Save a disaster, change the building, run the disaster again and come back here.</p>}
+        {list && list.length > 0 && <p className="lab-vs-note">The same disaster is run over what stands here now, and the two are shown side by side.</p>}
+      </span>}
+    </span>
+  );
+}
+
 const CAMS: ['free' | 'orbit' | 'follow' | 'cuts', string, string][] = [['free', 'Free', 'You steer'], ['orbit', 'Orbit', 'Slowly round the scene'], ['follow', 'Follow', 'Stays with the selected part, or whatever is falling'], ['cuts', 'Cut', 'A new angle every 4 seconds']];
 const KINDS = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
 /** The camera on its own, the angles kept for it, and the film of what it sees. */
@@ -125,7 +149,7 @@ function Camera({ engine, cam, info, tempo, play }: { engine: Engine | null; cam
   if (on) return <button type="button" className="lab-rec" onClick={stop} title="Stop filming and save the video"><i />{clock(secs ?? 0)}<span>Stop</span></button>;
   return (
     <span className="lab-speed lab-cam" ref={box}>
-      <button type="button" className="lab-speed-now" data-off={cam.mode === 'free' || undefined} aria-haspopup="menu" aria-expanded={open} title="Camera: let it move by itself, keep angles, film a video" onClick={() => setOpen((v) => !v)}><Icon d={ICON.cam} /><span className="lab-wide">{cam.mode === 'free' ? 'Camera' : CAMS.find(([m]) => m === cam.mode)![1]}</span></button>
+      <button type="button" className="lab-speed-now" data-off={cam.mode === 'free' || undefined} aria-haspopup="menu" aria-expanded={open} title="Camera: let it move by itself, keep angles, film a video" aria-label="Camera" onClick={() => setOpen((v) => !v)}><Icon d={ICON.cam} />{cam.mode !== 'free' && <span className="lab-wide">{CAMS.find(([m]) => m === cam.mode)![1]}</span>}</button>
       {open && <span className="lab-speed-menu lab-cam-menu lab-panel" role="menu">
         <b>Camera</b>
         {CAMS.map(([m, l, what]) => <button key={m} type="button" role="menuitemradio" aria-checked={cam.mode === m} onClick={() => engine?.camMode(m)}><span>{l}</span><small>{what}</small></button>)}
@@ -142,7 +166,7 @@ function Camera({ engine, cam, info, tempo, play }: { engine: Engine | null; cam
   );
 }
 
-export function ShowBar({ engine, tempo, speed, setSpeed, pause, info, trace, cam }: { cam: Snapshot['cam']; engine: Engine | null; tempo: number; speed: number; setSpeed(x: number): void; pause(): void; info: ShowInfo; trace: { name: string; graph: number[] } | null }) {
+export function ShowBar({ engine, tempo, speed, setSpeed, pause, info, trace, cam, kind, versus, compare }: { cam: Snapshot['cam']; kind: string | null; versus: string | null; compare(id: string | null): void; engine: Engine | null; tempo: number; speed: number; setSpeed(x: number): void; pause(): void; info: ShowInfo; trace: { name: string; graph: number[] } | null }) {
   const far = Math.max(info.from, info.loaded - 0.05);
   return (
     <div className="lab-show lab-player lab-panel" role="group" aria-label="Simulation">
@@ -154,6 +178,7 @@ export function ShowBar({ engine, tempo, speed, setSpeed, pause, info, trace, ca
         <button type="button" className="lab-ic" onClick={() => engine?.showSeek(Math.min(info.at + 5, far))} disabled={info.at >= far - 0.2} title="Forward 5 seconds (Right arrow)" aria-label="Forward 5 seconds"><Icon d={ICON.fwd5} /><em>5</em></button>
         <Speed tempo={speed} set={setSpeed} />
         <Camera engine={engine} cam={cam} info={info} tempo={tempo} play={pause} />
+        <Versus kind={kind} versus={versus} compare={compare} />
         {info.state === 'waiting' && <span className="lab-player-wait" role="status"><i />Loading more</span>}
         <span className="lab-player-gap" />
         <button type="button" onClick={() => void engine?.showSave()} disabled={info.saved || info.saving !== null} title={info.saved ? 'This disaster is saved' : 'Keep this disaster to play again any time. It goes to the Projects tab'}><Icon d={ICON.keep} /><span>{info.saving !== null ? `Saving ${Math.round(info.saving * 100)}%` : info.saved ? 'Saved' : 'Save'}</span></button>

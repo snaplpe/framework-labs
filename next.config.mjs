@@ -30,7 +30,16 @@ const nextConfig = {
   async headers() {
     return [
       {
-        source: '/:path*',
+        // (the 3D Lab shows a second copy of itself inside itself to compare two runs: that page alone may be framed, and only by this site)
+        source: '/create',
+        headers: [
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
+      {
+        source: '/((?!create$).*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
