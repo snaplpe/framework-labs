@@ -45,7 +45,7 @@ const SPEEDS: [number, string, string][] = [[0.1, '0.1×', 'Very slow'], [0.25, 
 const clock = (s: number) => { const t = Math.max(0, Math.floor(s + 1e-6)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 
 /** The line of time. What has been worked out is drawn in, what broke is marked on it second by second, and it can be taken hold of anywhere. */
-function Timeline({ info, seek }: { info: ShowInfo; seek(t: number): void }) {
+function Timeline({ info, seek, trace }: { info: ShowInfo; seek(t: number): void; trace: { name: string; graph: number[] } | null }) {
   const bar = useRef<HTMLDivElement>(null), [drag, setDrag] = useState<number | null>(null), [hover, setHover] = useState<number | null>(null), due = useRef<number | null>(null), raf = useRef(0);
   const end = Math.max(info.total ?? info.loaded, 1), at = drag ?? info.at, pc = (t: number) => `${Math.min(100, Math.max(0, t / end * 100))}%`;
   const timeAt = (x: number) => { const r = bar.current!.getBoundingClientRect(); return Math.min(Math.max(info.from, Math.min(1, Math.max(0, (x - r.left) / Math.max(1, r.width))) * end), Math.max(info.from, info.loaded - 0.05)); };
@@ -57,7 +57,7 @@ function Timeline({ info, seek }: { info: ShowInfo; seek(t: number): void }) {
   return (
     <div className="lab-line">
       <span className="lab-line-t" aria-hidden>{clock(at)}</span>
-      <div ref={bar} className="lab-line-bar" data-drag={drag !== null || undefined} role="slider" tabIndex={0} aria-label="Moment of the simulation" aria-valuemin={0} aria-valuemax={Math.round(end)} aria-valuenow={Math.round(at)} aria-valuetext={`${clock(at)} of ${clock(end)}`}
+      <div ref={bar} className="lab-line-bar" data-graph={trace ? '' : undefined} data-drag={drag !== null || undefined} role="slider" tabIndex={0} aria-label="Moment of the simulation" aria-valuemin={0} aria-valuemax={Math.round(end)} aria-valuenow={Math.round(at)} aria-valuetext={`${clock(at)} of ${clock(end)}`}
         onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); const t = timeAt(e.clientX); setDrag(t); go(t); }}
         onPointerMove={(e) => { const t = timeAt(e.clientX); setHover(t); if (drag !== null) { setDrag(t); go(t); } }}
         onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)}
@@ -69,7 +69,12 @@ function Timeline({ info, seek }: { info: ShowInfo; seek(t: number): void }) {
         </div>
         <div className="lab-line-marks" aria-hidden>{info.marks.map((n, k) => (n > 0 && k < end ? <i key={k} style={{ left: pc(k), width: `max(2px, ${100 / end}%)`, opacity: 0.35 + 0.65 * Math.min(1, n / top) }} /> : null))}</div>
         <b className="lab-line-thumb" style={{ left: pc(at) }} />
-        {hover !== null && <span className="lab-line-tip" style={{ left: pc(drag ?? hover) }}>{clock(drag ?? hover)}{(info.marks[Math.floor(drag ?? hover)] ?? 0) > 0 ? ` · ${info.marks[Math.floor(drag ?? hover)]} broke` : ''}</span>}
+        {trace && trace.graph.length > 1 && (() => {      // (how much of its strength the watched part had in use, second by second, on the same line of time)
+          const g = trace.graph, top = Math.max(0.02, Math.min(4, Math.max(...g) * 1.15)), y = (u: number) => 100 - Math.min(100, u / top * 100), x = (k: number) => Math.min(100, (k + 0.5) / end * 100);
+          const pts = g.map((u, k) => `${x(k).toFixed(2)},${y(u).toFixed(1)}`).join(' ');
+          return <svg className="lab-line-graph" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden><polygon points={`${x(0).toFixed(2)},100 ${pts} ${x(g.length - 1).toFixed(2)},100`} /><polyline points={pts} />{top >= 1 && <line x1="0" x2="100" y1={y(1)} y2={y(1)} />}</svg>;
+        })()}
+        {hover !== null && <span className="lab-line-tip" style={{ left: pc(drag ?? hover) }}>{clock(drag ?? hover)}{(info.marks[Math.floor(drag ?? hover)] ?? 0) > 0 ? ` · ${info.marks[Math.floor(drag ?? hover)]} broke` : ''}{trace && trace.graph[Math.floor(drag ?? hover)] !== undefined ? ` · ${Math.round(trace.graph[Math.floor(drag ?? hover)] * 100)}% in use` : ''}</span>}
       </div>
       <span className="lab-line-t lab-line-end" aria-hidden title={info.total === null ? 'Still being worked out: this much is ready' : 'How long the simulation is'}>{clock(end)}{info.total === null && <em>+</em>}</span>
     </div>
@@ -93,11 +98,12 @@ function Speed({ tempo, set }: { tempo: number; set(x: number): void }) {
   );
 }
 
-export function ShowBar({ engine, tempo, speed, setSpeed, pause, info }: { engine: Engine | null; tempo: number; speed: number; setSpeed(x: number): void; pause(): void; info: ShowInfo }) {
+export function ShowBar({ engine, tempo, speed, setSpeed, pause, info, trace }: { engine: Engine | null; tempo: number; speed: number; setSpeed(x: number): void; pause(): void; info: ShowInfo; trace: { name: string; graph: number[] } | null }) {
   const far = Math.max(info.from, info.loaded - 0.05);
   return (
     <div className="lab-show lab-player lab-panel" role="group" aria-label="Simulation">
-      <Timeline info={info} seek={(t) => engine?.showSeek(t)} />
+      <Timeline info={info} seek={(t) => engine?.showSeek(t)} trace={trace} />
+      {trace && <p className="lab-line-cap"><i />Strength in use: {trace.name}<span>{Math.max(...trace.graph) >= 1 / 1.15 ? 'dashed line: its limit' : `highest ${Math.max(...trace.graph) < 0.0995 ? (Math.max(...trace.graph) * 100).toFixed(1) : Math.round(Math.max(...trace.graph) * 100)}% of its limit`}</span></p>}
       <div className="lab-player-row">
         <button type="button" className="lab-ic" onClick={() => engine?.showBack(5)} disabled={info.at - info.from < 0.05} title="Back 5 seconds (Left arrow)" aria-label="Back 5 seconds"><Icon d={ICON.back5} /><em>5</em></button>
         <button type="button" className="is-main" onClick={pause} aria-pressed={!tempo} title={tempo ? 'Pause (Space)' : 'Play (Space)'}><Icon d={tempo ? ICON.pause : ICON.play} /><span>{tempo ? 'Pause' : 'Play'}</span></button>

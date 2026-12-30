@@ -57,6 +57,7 @@ import { createHardware, createMarks } from './hardware';
 import { createDoctor, type FixState, type Launch } from './doctor';
 import { coolDown, createReplay, sceneKey, warmUp, type Replay, type ShowInfo } from './replay';
 import type { LandGrid } from './sim.worker';
+import { MOST_PIECES, goneSheet, rootOf, sheetOf, sheetText, type Pieces, type Sheet, type Trace } from './sheet';
 import { createReceiver, createShipper } from './ship';
 import { card as keptCard, extra as keptExtra, room as keptRoom, unsqueeze, VAULT_V, type Card as Kept } from './vault';
 import { thaw } from './stash';
@@ -77,6 +78,7 @@ export interface Snapshot {
   count: number;
   selected: string | null;               // label of the selected part (the rotate bar acts on it)
   fixed: number;                         // how many fixings the selected part has
+  live: { sheet: Sheet; whole: { name: string; can: boolean } | null; pieces: Pieces | null; graph: number[] | null; gone: boolean; at: number; total: number | null } | null;      // the part that is watched while a disaster goes on (or in what it left)
   inspector: { eyebrow: string; name: string; status: string; tone: Tone; used: number; rows: Row[] } | null;
   weak: { label: string; where: string; pct: number; tone: Tone }[];
   tension: { label: string; where: string; mpa: string; pct: number; tone: Tone }[];
@@ -144,6 +146,10 @@ export interface Lab {
   setSound(loud: number): void;          // how loud everything is, 0 to 1
   tickOnce(): void;                      // while it stands still: on by a sixtieth of a second
   look(at: Sight): void;                 // the camera goes and looks at it from there
+  resetCamera(): void;                   // ... or back to where it was at the start, wherever it has got to
+  pick(id: number | null): void;         // during a disaster: watch this part (one of the pieces listed), or nothing
+  pickWhole(): void;                     // ... or the part the watched piece came off
+  sheetText(): string;                   // ... and everything known about it, as text
   photo(): Promise<Blob | null>;         // the picture as it is, large, without the panels
   still(w: number, h: number): string;   // and a small one, as a data URL
   scene(): { state: Saved; wreck: boolean; place: string | null; hour: number };      // what there is to keep. wreck: a disaster has been over it, and this is how it stood before that
@@ -1097,12 +1103,33 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     steer(e);
   }
 
-  const onWheel = (e: WheelEvent) => { if (!dragging) return; e.preventDefault(); e.stopImmediatePropagation(); turn('yaw', e.deltaY > 0 ? -15 : 15); };
+  const onWheel = (e: WheelEvent & { again?: boolean }) => {
+    if (dragging) { e.preventDefault(); e.stopImmediatePropagation(); turn('yaw', e.deltaY > 0 ? -15 : 15); return; }
+    // With Shift the wheel goes three times as far. (Many browsers turn a wheel with Shift into a sideways one: that is passed on as an ordinary turn of the wheel.)
+    controls.zoomSpeed = e.shiftKey ? 3.2 : 1;
+    if (e.shiftKey && !e.deltaY && e.deltaX && !e.again) { e.preventDefault(); e.stopImmediatePropagation(); const w: WheelEvent & { again?: boolean } = new WheelEvent('wheel', { deltaY: e.deltaX, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, shiftKey: true, bubbles: true, cancelable: true }); w.again = true; canvas.dispatchEvent(w); }
+  };
   // Out in the open a drag can draw in the ground (sand, snow, gravel, grass, water) instead of turning the view: with the hand switched on, or with Shift held down.
   let touching = false, onGround = false;
+  // While a disaster worked out ahead is shown the parts are only moved about like puppets, with nothing behind them for a ray to hit: the part under the pointer is found from
+  // the boxes they are drawn in. A click picks it (to watch it: nothing can be moved then), and a drag turns the view as anywhere else.
+  const pq = new THREE.Quaternion(), po = new THREE.Vector3(), pd = new THREE.Vector3(), pc = new THREE.Vector3();
+  function pickShown(o: Vec3, d: Vec3): Part | null {
+    let best: Part | null = null, near = 200;
+    for (const q of sim.objects) {
+      if (q.held || q.ghost) continue; pq.set(q.wr.x, q.wr.y, q.wr.z, q.wr.w); pc.set(q.off[0], q.off[1], q.off[2]).applyQuaternion(pq); pq.invert();
+      po.set(o[0] - q.wp[0] - pc.x, o[1] - q.wp[1] - pc.y, o[2] - q.wp[2] - pc.z).applyQuaternion(pq); pd.set(d[0], d[1], d[2]).applyQuaternion(pq);
+      let t0 = 0, t1 = near, hit = true;
+      for (let k = 0; k < 3; k++) { const a = po.getComponent(k), b = pd.getComponent(k), h = Math.max(q.half[k], 0.012); if (Math.abs(b) < 1e-9) { if (Math.abs(a) > h) { hit = false; break; } continue; } let u = (-h - a) / b, v = (h - a) / b; if (u > v) { const w = u; u = v; v = w; } if (u > t0) t0 = u; if (v < t1) t1 = v; if (t0 > t1) { hit = false; break; } }
+      if (hit && t0 < near) { near = t0; best = q; }
+    }
+    return best;
+  }
+  let pressShown: { x: number; y: number } | null = null;
   const onDown = (e: PointerEvent) => {
     if (onGround) { onGround = false; controls.enabled = true; return; }      // (a second finger: back to looking round)
     if (e.button !== 0) return; if (stage?.on && (touching || e.shiftKey) && !brush) { onGround = true; controls.enabled = false; try { canvas.setPointerCapture(e.pointerId); } catch { /* it has gone again */ } return; } if (brush) { press = { x: e.clientX, y: e.clientY }; return; } if (rig.walking) return;      // (on foot a drag looks round, whatever is in the way; with the brush out a drag still turns the view: only a click paints)
+    if (show) { pressShown = { x: e.clientX, y: e.clientY }; return; }
     const [o, d] = screenRay(e), hit = sim.raycast(o, d);
     if (!hit || !hit.obj || hit.obj.held) return;
     e.stopImmediatePropagation();
@@ -1114,7 +1141,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   };
   let pending: { obj: Part; point: Vec3; x: number; y: number; off: [number, number] } | null = null;
   const tap = { at: 0, x: 0, y: 0, down: 0, dx: 0, dy: 0, twice: 0 };
-  const onTwice = (e: MouseEvent) => { if (brush || rig.walking || (touching && stage?.on) || performance.now() - tap.twice < 600) return; tap.twice = performance.now(); const [o, d] = screenRay(e), hit = sim.raycast(o, d); if (hit?.obj) { selected = hit.obj; picked = true; lookAt('part'); } else lookAt('all'); };
+  const onTwice = (e: MouseEvent) => { if (brush || rig.walking || (touching && stage?.on) || performance.now() - tap.twice < 600) return; tap.twice = performance.now(); const [o, d] = screenRay(e), hit = show ? { obj: pickShown(o, d) } : sim.raycast(o, d); if (hit?.obj) { selected = hit.obj; picked = true; lookAt('part'); } else lookAt('all'); };
   canvas.addEventListener('dblclick', onTwice);
   // (not every phone says so when a finger taps twice)
   const onTap = (e: PointerEvent) => {
@@ -1127,7 +1154,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   canvas.addEventListener('pointerdown', onDown);
   const controls = new OrbitControls(camera, canvas);
   controls.target.set(-4.8, 0.4, -0.4); controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches; controls.dampingFactor = 0.08;
-  controls.minDistance = 1.2; controls.maxDistance = 40;
+  controls.minDistance = 1.2; controls.maxDistance = 40; controls.zoomToCursor = true;      // (the wheel goes towards what the pointer is on)
   // on foot, doors open by themselves
   const DOORS = /^(door|slider|inner_door|gate|garage)$/, ajar = () => new Set(sim.objects.filter((o) => DOORS.test(o.kind)));
   const rig = createRig(THREE, camera, controls, canvas, { floor: (x, z) => (stage?.place ? stage.place.land.height(x, z) : 0) + sim.groundAt()[1], near: () => (stage?.place ? 0.35 : 0.12), bound: () => (stage?.on ? 200 : 60), button: () => (touching && stage?.on ? 2 : 0), calm: !controls.enableDamping, mine: () => movable(),
@@ -1161,7 +1188,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     const h = sim.held, g = gest, bin = !!h && !!e && overPalette(e); gest = null; if (h && bin) sim.remove(h); else sim.release(); if (!g) return;
     if (bin) { if (!g.fresh) hist.push(g.name.replace(/^Move/, 'Remove'), g.shot); } else if (g.fresh || g.spun || (h && lastAim && hyp2(lastAim[0] - g.at[0], lastAim[1] - g.at[2]) > 0.02)) hist.push(g.name, g.shot);
   };
-  const onUp = (e: PointerEvent) => { if (brush && press) { const p = press; press = null; if (e.target === canvas && hyp2(e.clientX - p.x, e.clientY - p.y) < 6) { const a = surfaceAt(e); if (a) { stroke(a.o, a.s); over = a; opts.onAim?.({ ...aimOf(a)!, painted: clicks }); } } return; } endDrag(e); }, onCancel = () => { press = null; endDrag(null); };
+  const onUp = (e: PointerEvent) => { if (pressShown) { const p = pressShown; pressShown = null; if (show && e.target === canvas && hyp2(e.clientX - p.x, e.clientY - p.y) < 6) { const [o, d] = screenRay(e), got = pickShown(o, d); if (got) { selected = got; picked = true; tick = 0; } } return; } if (brush && press) { const p = press; press = null; if (e.target === canvas && hyp2(e.clientX - p.x, e.clientY - p.y) < 6) { const a = surfaceAt(e); if (a) { stroke(a.o, a.s); over = a; opts.onAim?.({ ...aimOf(a)!, painted: clicks }); } } return; } endDrag(e); }, onCancel = () => { press = null; endDrag(null); };
   const BRUSH = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M4 24c4 0 7-1 8-4 .8-2.4-1.800-4.600-4-3.600C5.500 17.500 6 21 4 24z" fill="#2f6fed" stroke="#fff" stroke-width="1.400"/><path d="M10.500 16.500 21.500 4.500a2.200 2.200 0 0 1 3.200 3L13 18.800z" fill="#20242a" stroke="#fff" stroke-width="1.400"/></svg>')}") 4 24, crosshair`;
   const onKey = (e: KeyboardEvent) => {
     const t = e.target;
@@ -1663,12 +1690,55 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (kind === 'crane') { if (!sim.objects.length) { opts.onToast('There is nothing here to pick up yet.', 'warn'); return; } const a = openSide(at ?? [0, 0, 0], HAZARDS.crane.levels[level].h as number).turn * Math.PI / 180; heading = Math.round(Math.atan2(-Math.cos(a), -Math.sin(a)) * 180 / Math.PI); }      // (it stands on the far side, somewhat out of the way)
     launch({ kind, level, heading, at, seed: Math.floor(Math.random() * 1e9), title: `${HAZARDS[kind].reveal ?? HAZARDS[kind].label} · ${HAZARDS[kind].levels[level].name}` });
   }
+  // ---------- the part that is watched while a disaster goes on ----------
+  // Clicked during a simulation (or in what it left behind), a part shows everything there is to know about it, as it changes (sheet.ts). If it breaks, what it broke into is
+  // listed with it: every piece with a sheet of its own, up to five; past that it only says how many there are.
+  type Kin = Part & { of?: Part };                                  // of: the part it is a piece of, where a disaster is being shown (record.ts)
+  const homes = new Map<number, Float32Array>(), links0 = new Map<number, number>(), traces = new Map<number, Trace & { at: number }>();
+  let watch: { obj: Part; gone: boolean } | null = null, sameSim = false, traceAt = 0;
+  function markStart() {
+    homes.clear(); links0.clear(); traces.clear(); watch = null; for (const o of sim.objects) homes.set(o.id, Float32Array.of(o.wp[0], o.wp[1], o.wp[2], o.wr.x, o.wr.y, o.wr.z, o.wr.w));
+    for (const l of sim.links) { links0.set(l.a.id, (links0.get(l.a.id) ?? 0) + 1); if (l.b) links0.set(l.b.id, (links0.get(l.b.id) ?? 0) + 1); }
+  }
+  const pieceLike = (o: Part) => isChunk(o) || (isMember(o) && o.piece), kinKnown = () => !!show || sameSim;
+  const wholeId = (o: Kin): number => (show ? (o.of ?? o).id : pieceLike(o) ? rootOf(o) : o.id);
+  const piecesOf = (id: number, but: Part | null) => sim.objects.filter((q) => q !== but && pieceLike(q) && wholeId(q) === id).sort((a, b) => b.mass - a.mass);
+  function traceOf(o: Kin, now: number): Trace {
+    let t = traces.get(o.id); if (!t) traces.set(o.id, (t = { home: homes.get(o.id) ?? homes.get(wholeId(o)) ?? null, speed: 0, peakSpeed: 0, peak: 0, links0: links0.get(o.id) ?? 0, at: now }));
+    const v = show ? show.speedOf(o) : hyp3(o.pv[0], o.pv[1], o.pv[2]); if (now !== t.at || !show) t.speed = v; t.at = now; if (v > t.peakSpeed) t.peakSpeed = v; if (o.maxUtil > t.peak) t.peak = o.maxUtil; return t;
+  }
+  function liveNow(): Snapshot['live'] {
+    if (!(show ? show.info.state !== 'loading' : sim.hazard || wrecked())) { watch = null; return null; }
+    const now = show ? show.at : sim.time; if (now < traceAt - 0.3) traces.clear(); traceAt = now;      // (gone back in time: what was the most so far starts again)
+    let o: Kin | null = selected && sim.objects.includes(selected) ? selected : null;
+    if (o) watch = { obj: o, gone: false };
+    else if (watch) { const w = watch.obj; if (sim.objects.includes(w)) { if (watch.gone) { selected = o = w; watch.gone = false; } else { watch = null; return null; } } else watch.gone = true; }
+    if (!watch) return null;
+    const hz = sim.hazard ? hazard : null, known = kinKnown(), w = watch.obj as Kin, id = wholeId(w), isPiece = !watch.gone && pieceLike(w);
+    const rest = known || isPiece ? piecesOf(id, isPiece ? null : w) : [], many = rest.length > MOST_PIECES;
+    let sheet: Sheet, whole: { name: string; can: boolean } | null = null, list: Part[] = [];
+    if (watch.gone) { sheet = goneSheet(sheetOf(w, sim, hz, null), rest.length); list = rest; }
+    else if (isPiece) { const n = rest.indexOf(w) + 1, name = isChunk(w) ? w.from.label : (w.of?.label ?? w.label); sheet = sheetOf(w, sim, hz, traceOf(w, now), rest.length > 1 ? { n: Math.max(1, n), of: rest.length, whole: name } : undefined); whole = { name, can: !!w.of }; }
+    else { sheet = sheetOf(w, sim, hz, traceOf(w, now)); list = rest; }
+    const graph = show ? show.series(watch.gone || !isPiece ? [w, ...rest] : [w, ...(w.of ? [w.of] : [])]) : null; if (graph && !watch.gone) { let top = 0; for (let k = 0; k <= Math.min(graph.length - 1, Math.floor(now)); k++) if (graph[k] > top) top = graph[k]; if (top > sheet.peak) sheet = { ...sheet, peak: top }; }
+    const name = w.label;
+    const pieces: Pieces | null = list.length ? { count: list.length, mass: list.reduce((a, q) => a + q.mass, 0), many, list: many ? [] : list.map((q, i) => sheetOf(q, sim, hz, traceOf(q, now), { n: i + 1, of: list.length, whole: name })) } : null;
+    return { sheet, whole, pieces, graph, gone: watch.gone, at: now, total: show ? show.info.total ?? show.info.loaded : null };
+  }
+  /** Picks out a part by its number (one of the pieces listed, say); nothing: lets go of what is watched. */
+  function pick(id: number | null) { if (id === null) { selected = null; watch = null; tick = 0; return; } const o = sim.objects.find((q) => q.id === id); if (o) { selected = o; picked = true; } tick = 0; }
+  /** From a piece to the part it came off. */
+  function pickWhole() { const o = selected as Kin | null; if (!o?.of) return; if (sim.objects.includes(o.of)) selected = o.of; else { selected = null; watch = { obj: o.of, gone: true }; } tick = 0; }
+  function sheetNow(): string { const l = liveNow(); return l ? sheetText(l.sheet, l.pieces) : ''; }
+
   function launch(l: Launch, stored?: Kept) {
     if (show) { opts.onToast('End or close the simulation that is running first.', 'warn'); return; }
+    markStart(); sameSim = false;
     ahead4(); dismiss(); if (sim.frozen) sim.setFrozen(false);
     if (!tempo) tempo = 1; away = null;
     damage = { broken: 0, loose: 0, glass: 0, burnt: 0, gone: 0 }; savedShot = hist.take(); saved = savedShot.state; doctor.begin(l, savedShot.state, savedShot.ids); hist.push(l.title, savedShot); hist.turn();
     lastRun = l; if ((stored || (aheadForce ?? aheadOn)) && AHEAD.has(l.kind) && typeof Worker !== 'undefined') { beginShow(l, stored); return; }
+    sameSim = true;
     hazard = createHazard(RAPIER, sim, { MATERIALS, SOLIDS }, { kind: l.kind as HazardKind, level: l.level, heading: l.heading, floorY: -PLATFORM.thick, at: l.at ?? undefined, seed: l.seed, still: stage!.place ? rest : undefined, trees: woods.list });
     sim.hazard = hazard; effects.begin(l.at ?? [0, 0, 0]); chase = null; if (hazard.crane) follow(l.at ?? [0, 0, 0]);
   }
@@ -1842,7 +1912,7 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
     if (tick % 30 === 0) measure(); if (tick++ % (sim.hazard ? 10 : 6) === 0) {
       const sp = selected && sim.objects.includes(selected) ? selected : null;
       opts.onState({
-        walking: rig.walking, count: sim.objects.length, drawn: drawn && lotOf(drawn.lot).length ? drawn.drawing : null, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(),
+        walking: rig.walking, count: sim.objects.length, drawn: drawn && lotOf(drawn.lot).length ? drawn.drawing : null, selected: sp ? sp.label : null, fixed: sp ? sim.links.filter((l) => l.a === sp || l.b === sp).length : 0, inspector: inspect(), live: liveNow(),
         weak: [...weak.map((o) => ({ label: o.label, where: `${along(o, o.maxK)} · ${fmt(o.sigma / 1e6, 1)} MPa ${o.mode}`, pct: Math.round(o.maxUtil * 100), tone: tone(o.maxUtil) })),
           ...sim.links.filter((l) => l.util > 0.03).map((l) => ({ label: `${l.count} ${l.fixing.name}`, where: `${l.a.label} to ${l.b ? l.b.label.toLowerCase() : 'the platform'} · ${fmt(Math.max(l.tension, l.shear) / 1000, 2)} kN`, pct: Math.round(l.util * 100), tone: tone(l.util) }))].sort((a, b) => b.pct - a.pct).slice(0, 3),
         fix: doctor.state(), found: doctor.found, last: doctor.title, steps: hist.steps, crowd: sp && plainOnly(sp) ? crowdOf(sp).length : 0, tempo, hazard: hazard ? { kind: hazard.kind, title: `${HAZARDS[hazard.kind].reveal ?? HAZARDS[hazard.kind].label} · ${hazard.level.name}`, canReset: !!saved, running: !!sim.hazard, readout: hazard.readout(), damage: { ...damage } } : null,
@@ -1879,12 +1949,12 @@ export async function createLab(opts: LabOptions): Promise<Lab> {
   }
 
   // a handle for automated checks and for poking at the simulation from the browser console
-  (window as unknown as { __lab?: unknown }).__lab = { ahead: (on: boolean, pre?: number, smart?: boolean) => { aheadForce = on; if (pre) preload4 = pre; if (smart !== undefined) smart4 = smart; }, sceneText: () => JSON.stringify(hist.take().state, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x)), showSeek: (t: number) => show?.seek(t), show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
+  (window as unknown as { __lab?: unknown }).__lab = { watch: pick, watchWhole: pickWhole, watched: liveNow, selId: () => selected?.id ?? null, ahead: (on: boolean, pre?: number, smart?: boolean) => { aheadForce = on; if (pre) preload4 = pre; if (smart !== undefined) smart4 = smart; }, sceneText: () => JSON.stringify(hist.take().state, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>, (n) => Math.round(n * 1e4) / 1e4) : x)), showSeek: (t: number) => show?.seek(t), cam: () => ({ p: camera.position.toArray(), t: controls.target.toArray(), max: controls.maxDistance }), show: () => show, showBack: (x = 5) => show?.back(x), showEnd, showClose, showAgain, prof, gpu: { info: gpu, gov, steps: STEPS }, packed, warmer, twins, crowd, design, generate, putDown, stage, go, rig, kinds: KINDS, surfacesOf, paintPart, surfaceAt, swatches, pics, swapping: () => !!swap, asleep: () => still4(performance.now()), loading: () => kits.coming > 0 || pics.coming > 0, light, eye: () => { seeRooms(9); return used; }, setDetail, get detail() { return quality; }, restart: () => { saved = savedShot = null; doctor.forget(); starter(); }, doctor, sound, hist, undo, redo, duplicate, nudge, cancel, setTempo, lookAt, photo, still, open, get tempo() { return tempo; }, pick: (o: Part | null) => { selected = o; picked = !!o; }, marks, hardware, effects, picture, kits, sim, camera, controls, renderer, scene, THREE, sun, hemi, floor, platform, views, build, simulate, stopSimulation, tick: advance, live: (gap: number) => { live(gap, performance.now()); return { slow, spread, toll, sums }; }, hold: (on: boolean) => { manual = on; }, setView: (m: ViewMode) => { viewMode = m; }, setPins: (on: boolean) => { pinsOn = on; }, setPost: (f: (() => void) | null) => { post = f; }, floorMat, studs, frameBox, get hazard() { return hazard; }, restore: () => { reset(); }, clear: () => { sim.clear(); debris.clear(); effects.clear(); selected = hovered = null; }, debris,
     mirror: (keep = 0.7, tint = 0x9aa0a8) => { const m = new Reflector(new THREE.CircleGeometry(120, 64), { textureWidth: 1280, textureHeight: 720, color: tint, clipBias: 0.003 }); m.rotation.x = -Math.PI / 2; m.position.set(-5, -PLATFORM.thick - 0.01, 0); scene.add(m); floorMat.alphaMap = null; floorMat.opacity = keep; floorMat.roughness = 0.6; floorMat.needsUpdate = true; floor.scale.setScalar(4); return m; } };
 
   const lab: Lab = {
     showBack: (sec = 5) => show?.back(sec), showSeek: (t) => show?.seek(t), showEnd, showClose, showAgain, showSave, playSaved, setCache: (on, gb) => { cacheOn = on; if (gb) mostKept = clamp(gb, 0.1, 64) * 1e9; if (!on) { coolDown(); practised.clear(); } }, setAhead: (on, pre, smart) => { aheadOn = on; if (pre) preload4 = clamp(pre, 5, 120); if (smart !== undefined) smart4 = smart; },
-    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), look: lookAt, photo, still, open,
+    spawn, turn, undo, redo, duplicate, cancel, setTempo, tickOnce: () => { if (!tempo) advance(1 / 60); }, setSound: (x) => sound.set(x), pick, pickWhole, sheetText: sheetNow, look: lookAt, resetCamera: () => { rig.walk(false); rig.reset(); controls.target.set(-4.8, 0.4, -0.4); camera.position.set(4.4, 9.0, 21.5); const v = stage!.kind?.view; if (v) overlook(v.turn, v.up, v.fill); else overlook(); rig.update(0); tell(); }, photo, still, open,
     scene: () => { const w = wrecked(); return { state: w ? saved! : saveScene(sim).state, wreck: w, place: stage!.id, hour: stage!.air?.state.hour ?? 12 }; },
     removeSelected: () => removePart(selected),
     attach, detach, place: placePrebuilt, putUp: async (what, clear) => await putDown(PREBUILT[what].build([0, 0, 0]), () => [], !!clear, `Add ${PREBUILT[what].label.toLowerCase()}`) !== 'full', fetchAhead, generate, takeAway: () => { if (drawn) { const was = hist.take(); wipe(lotOf(drawn.lot)); hist.push('Take the building away', was); } drawn = null; }, simulate, stopSimulation, expect: () => { if (aheadOn && !show) warmUp(simd4, cacheOn && !stage!.on && !sim.hazard ? sceneNow(saveScene(sim).state) : undefined); ahead4(); void carsAhead(); shadersAhead(); },

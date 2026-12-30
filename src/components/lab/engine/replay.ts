@@ -1,6 +1,6 @@
 // A disaster that is worked out before it is shown. The physics runs beside the page (sim.worker.ts) and stays ahead; here its steps are kept and shown one after another at the speed they
 // really happen, on the scene itself (record.ts), so that the picture has nothing to wait for. It can stand still, go back, and go straight to the end.
-import { HZ, createPuppet, createShown, type Shown, type Take } from './record.ts';
+import { HZ, NUM, createPuppet, createShown, type Shown, type Take } from './record.ts';
 import { createReceiver, createShipper } from './ship.ts';
 import type { Fault, Part, Sim } from './sim.ts';
 import type { Saved } from './state.ts';
@@ -22,7 +22,7 @@ export interface Replay {
   shown: Shown; readonly info: ShowInfo; readonly at: number; readonly lull: boolean; stats: { work: number; steps: number; wall: number; prep: number; warm: number };      // lull: it is only being worked out just now, and there is nothing new to draw
   step(dt: number): { news: boolean; by: number; dt: number };      // on by so much of the disaster's own time: has a new step come into the picture, and what part of a step was that
   work(ms: number): void;                          // make ready what is on its way, for no longer than this
-  back(s: number): void; seek(t: number): void; again(): boolean; toEnd(): Promise<Ending>; close(): void;
+  back(s: number): void; seek(t: number): void; again(): boolean; series(list: Part[]): number[]; speedOf(o: Part): number; toEnd(): Promise<Ending>; close(): void;
   save(about: Omit<Card, 'id' | 'key' | 'v' | 'made' | 'used' | 'steps' | 'runs' | 'bytes' | 'whole' | 'saved'>, most: number): Promise<Card>;      // put it by for later, whole (it is worked out to its end first if it has to be); works after it has been closed too
   readonly card: Card | null;                      // the kept one it is, once it is one
   coming(secs: number): Part[];                    // what will break off or arrive within so many seconds: it can be made ready to be drawn
@@ -144,7 +144,10 @@ export function createReplay(o: {
   }
 
   const marks: number[] = [], BROKE = new Set(['fracture', 'crush', 'shatter', 'unlink', 'buckle']);
-  const ready = (T: Take) => { puppet.prepare(T); const ev = T.x?.events as { type: string; first?: boolean }[] | undefined; if (!ev?.length) return; let n = 0; for (const e of ev) if (BROKE.has(e.type) || (e.type === 'smash' && e.first)) n++; if (n) { const k = Math.floor(T.i / HZ); while (marks.length <= k) marks.push(0); marks[k] += n; } };
+  // How much of its strength each part had in use, second by second (the most within the second), as far as it has been worked out: for the graph of a part.
+  const inUse = new Map<number, number[]>();
+  const noteUse = (T: Take) => { const r = T.nums; if (!r) return; const sec = Math.floor(T.i / HZ); for (let k = 0, j = 2; k < r.id.length; k++, j += NUM) { const u = r.v[j]; if (!(u >= 0)) continue; let a = inUse.get(r.id[k]); if (!a) inUse.set(r.id[k], (a = [])); if (!(a[sec] >= u)) a[sec] = u; } };
+  const ready = (T: Take) => { puppet.prepare(T); noteUse(T); const ev = T.x?.events as { type: string; first?: boolean }[] | undefined; if (!ev?.length) return; let n = 0; for (const e of ev) if (BROKE.has(e.type) || (e.type === 'smash' && e.first)) n++; if (n) { const k = Math.floor(T.i / HZ); while (marks.length <= k) marks.push(0); marks[k] += n; } };
   const show = (T: Take, news: boolean) => { if (T.i >= made) { for (let i = made; i <= T.i; i++) ready(at(i)); made = T.i + 1; } puppet.apply(T, news); shown.heed(T); };
   function work(ms: number) {
     const t = performance.now(); while (made < count() && performance.now() - t < ms) ready(at(made++)); stats.prep += performance.now() - t;
@@ -169,6 +172,12 @@ export function createReplay(o: {
   function go(to: number) { const i = Math.max(base, Math.min(count() - 1, Math.floor(to * HZ))); if (!takes.length) return; for (let k = made; k <= i; k++) ready(at(k)); made = Math.max(made, i + 1); puppet.seek(takes, i - base); for (let k = Math.max(base, i - 13); k < i; k++) { const T = at(k); if (T.wind || T.flow || T.flow0 || T.readout) shown.heed(T); } shown.heed(at(i)); clock = i / HZ; if (state === 'waiting') state = 'playing'; o.onJump(); tell(true); }
   return {
     shown, get info() { return info(); }, stats, get lull() { return state === 'loading' && !rewound && puppet.at >= Math.min(made, count()) - 1 && !(loaded() >= need() || over); }, get at() { return clock; }, step, work,
+    /** How much of their strength these parts (one, or one and what it broke into) had in use in each second so far: the most of any of them. */
+    series: (list: Part[]) => {
+      const n = Math.ceil(loaded()), out = new Array<number>(n).fill(0); for (const o of list) { const id = puppet.numberOf(o); if (id === undefined) continue; const a = inUse.get(id); if (!a) continue; let last = 0; for (let k = 0; k < n; k++) { const u = a[k]; if (u !== undefined) last = u; if (last > out[k]) out[k] = last; } }
+      return out;
+    },
+    speedOf: (o: Part) => { const v = puppet.speedOf(o); return v ? Math.hypot(v[0], v[1], v[2]) : 0; },
     back: (s) => go(Math.max(0, clock - s)), seek: (t) => { if (state === 'playing' || state === 'waiting') go(Math.max(0, Math.min(t, loaded() - 1 / HZ))); }, again: () => { if (base > 0) return false; go(0); return true; },
     toEnd: () => new Promise<Ending>((done) => { if (final) { done(final); return; } wanted = done; state = 'ending'; say({ t: 'end' }); tell(true); }),
     get card() { return mine; },

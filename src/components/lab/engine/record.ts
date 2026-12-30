@@ -11,12 +11,13 @@ import type { Crane } from './lift.ts';
 import type { Water } from './water.ts';
 
 export const HZ = 60, KEY = 90;                   // steps a second; and how many from one key to the next
-const S = NS + 1, POSE = 7, NUM = 20, BEND = 9 * S, FIRE = 6, USE = 3, HIT = 7, WHEEL = 10, MOST_HITS = 200;
+export const NUM = 20;
+const S = NS + 1, POSE = 7, BEND = 9 * S, FIRE = 6, USE = 3, HIT = 7, WHEEL = 10, MOST_HITS = 200;
 const MODES = ['bending', 'compression', 'shear', 'buckling'];
 const AIR = { nx: 17, ny: 6, nz: 15, step: 6, ys: [0.3, 1.5, 4, 9, 18, 36] };      // where the wind is written down: every six metres, at six heights
 
 type Rows = { id: Int32Array; v: Float32Array };
-export interface Born { id: number; part: unknown; label: string; stem?: number; root?: number; piece?: boolean }
+export interface Born { id: number; part: unknown; label: string; stem?: number; root?: number; piece?: boolean; of?: number }      // of: the part it is a piece of, by the number that part has here
 export interface LinkBorn { id: number; a: number; b: number; pa: number[]; na: number[]; ta: number[]; len: number; wide: number; fixing: unknown; count: number; Tcap: number; Vcap: number; fits?: unknown; firm?: number; deck?: boolean }
 export interface CarRow { id: number; ver: number; u?: Int16Array; uk?: number; hurt?: Int16Array; hk?: number; w?: Float32Array; paint: number; burst: number }      // u, hurt: the dents, in sixteen-bit steps of uk and hk
 export interface Wind { at: [number, number]; v: Float32Array }
@@ -50,7 +51,8 @@ const BENDS = ['u', 'v', 'w', 'a', 'b', 'util', 'Mz', 'My', 'N'] as const, FINE 
 /** Writes the steps down. `first`: the parts of the scene as it was saved, in that order. */
 export function createRecorder(sim: Sim, first: Part[]) {
   const ids = new Map<Part, number>(), live = new Set<Part>(), ship = createShipper((o) => ids.get(o as Part) ?? ('wp' in o && 'body' in o ? -1 : undefined));
-  first.forEach((o, i) => { ids.set(o, i); live.add(o); }); let next = first.length, n = 0;
+  const numberOf = new Map<number, number>(), wholeOf = (o: Part): number | undefined => { const r = isChunk(o) ? (o.from as { root?: number }).root ?? o.from.id : o.root; return r === undefined || r === o.id ? undefined : numberOf.get(r); };      // (the physics numbers its parts otherwise than they are numbered here)
+  first.forEach((o, i) => { ids.set(o, i); live.add(o); numberOf.set(o.id, i); }); let next = first.length, n = 0;
   interface Memo { sig: string; pose: Float32Array; nums: Float32Array; bend: Float32Array | null; fire: number[] | null; car: number; dent: number }
   const memo = new Map<number, Memo>(), carId = new Map<Car, number>(), dentId = new Map<Dent, number>(), carMemo = new Map<number, { ver: number; w: Float32Array; paint: number; burst: number }>();
   const linkId = new Map<Link, number>(), linkLive = new Set<Link>(), linkMemo = new Map<number, Float32Array>(); sim.links.forEach((l, i) => { linkId.set(l, i); linkLive.add(l); }); let nextLink = sim.links.length;
@@ -66,7 +68,7 @@ export function createRecorder(sim: Sim, first: Part[]) {
     for (const o of sim.objects) {
       let id = ids.get(o), m = id === undefined ? undefined : memo.get(id); const sig = sigOf(o);
       if (id !== undefined && m && m.sig !== sig) { died.push(id); memo.delete(id); id = undefined; m = undefined; }      // (it is another thing now: the old one goes and this one comes)
-      if (id === undefined || !live.has(o)) { id = next++; ids.set(o, id); live.add(o); memo.delete(id); m = undefined; born.push({ id, part: ship.keep(saveOne(sim, o)), label: o.label, stem: o.stem, root: o.root, piece: isMember(o) ? o.piece : undefined }); }
+      if (id === undefined || !live.has(o)) { id = next++; ids.set(o, id); live.add(o); numberOf.set(o.id, id); memo.delete(id); m = undefined; born.push({ id, part: ship.keep(saveOne(sim, o)), label: o.label, stem: o.stem, root: o.root, of: wholeOf(o), piece: isMember(o) ? o.piece : undefined }); }
       if (!m) { m = { sig, pose: new Float32Array(POSE).fill(NaN), nums: new Float32Array(NUM).fill(NaN), bend: isMember(o) ? new Float32Array(BEND).fill(NaN) : null, fire: null, car: -2, dent: -2 }; memo.set(id, m); }
       if (key) { m.pose.fill(NaN); m.nums.fill(NaN); m.bend?.fill(NaN); if (m.fire) m.fire[0] = NaN; m.car = m.dent = -2; }
       // where it is
@@ -192,7 +194,7 @@ export function createPuppet(sim: Sim, first: Part[]) {
     o.body = { handle: real.handle, raw: real.raw, translation: () => ({ x: o.wp[0], y: o.wp[1], z: o.wp[2] }), rotation: () => o.wr, linvel: () => ({ x: v[0], y: v[1], z: v[2] }), angvel: () => zero, mass: () => o.mass, numColliders: () => 0, collider: (i: number) => real.collider(i), isSleeping: () => cl.asleep, wakeUp: nil, setTranslation: nil, setRotation: nil, setLinvel: nil, setAngvel: nil, addForce: nil, addForceAtPoint: nil, applyImpulse: nil, applyImpulseAtPoint: nil, resetForces: nil, resetTorques: nil, setLinearDamping: nil, setAngularDamping: nil, lockRotations: nil, setEnabledTranslations: nil } as unknown as Part['body'];
     o.cl = cl;
   }
-  first.forEach((o, i) => { parts.set(i, o); don(o); }); firstLinks.forEach((l, i) => links.set(i, l));
+  const numbers = new Map<Part, number>(); first.forEach((o, i) => { parts.set(i, o); numbers.set(o, i); don(o); }); firstLinks.forEach((l, i) => links.set(i, l));
   const realRay = sim.raycast, realRemove = sim.remove, realGrab = sim.grab; sim.groundAt = () => ground; sim.deckAt = () => deck; sim.raycast = () => null; sim.remove = () => { /* (nothing is taken out of a scene that is only shown) */ }; sim.grab = () => { /* */ };      // (nothing can be picked up while it is only shown: the bodies are not where the picture is)
   const drop = <T>(list: T[], x: T) => { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); };
 
@@ -204,8 +206,8 @@ export function createPuppet(sim: Sim, first: Part[]) {
   /** Makes what a step brings into being, ahead of the step being shown: the parts are there, out of sight. */
   function prepare(T: Take) {
     for (const b of T.born ?? []) {
-      if (parts.has(b.id)) continue; const sp = recv.open(b.part) as SavedPart, o = putBack(sim, sp); drop(sim.objects, o); o.label = b.label; if (b.stem !== undefined) o.stem = b.stem; if (b.root !== undefined) o.root = b.root; if (b.piece !== undefined && isMember(o)) o.piece = b.piece;
-      parts.set(b.id, o); made.push(o); don(o);
+      if (parts.has(b.id)) continue; const sp = recv.open(b.part) as SavedPart, o = putBack(sim, sp); drop(sim.objects, o); o.label = b.label; if (b.stem !== undefined) o.stem = b.stem; if (b.root !== undefined) o.root = b.root; if (b.piece !== undefined && isMember(o)) o.piece = b.piece; if (b.of !== undefined) { const w = parts.get(b.of); if (w) (o as Part & { of?: Part }).of = w; }
+      parts.set(b.id, o); numbers.set(o, b.id); made.push(o); don(o);
     }
     for (const c of T.carBorn ?? []) if (!cars.has(c.id) && PIECES[c.kind]) cars.set(c.id, newCar(c.kind, PIECES[c.kind], c.seed, [0, 0, 0]));
     for (const d of T.dents ?? []) if (!dents.has(d.id)) dents.set(d.id, recv.open(d.dent) as Dent);
@@ -264,5 +266,5 @@ export function createPuppet(sim: Sim, first: Part[]) {
     guise.forEach((g, o) => { o.body = g.body; o.cl = g.cl; if (g.car !== undefined) (o as { car?: Car | null }).car = g.car; o.links.length = 0; for (const l of g.links) o.links.push(l); });
     sim.links.length = 0; for (const l of firstLinks) sim.links.push(l); recv.forget(); mats.clear();
   }
-  return { prepare, apply, seek, leave, open: (v: unknown) => recv.open(v), get at() { return at; }, part: (id: number) => parts.get(id) };
+  return { prepare, apply, seek, leave, open: (v: unknown) => recv.open(v), get at() { return at; }, part: (id: number) => parts.get(id), numberOf: (o: Part) => numbers.get(o), speedOf: (o: Part) => speed.get(o) };
 }

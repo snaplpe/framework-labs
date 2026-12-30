@@ -8,6 +8,7 @@ export const mac = () => typeof navigator !== 'undefined' && /mac|iphone|ipad/i.
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 const ICON = {
   undo: 'M8.500 5 4 9.500 8.500 14M4 9.500h10a5.500 5.500 0 0 1 0 11h-3', redo: 'M15.500 5 20 9.500 15.500 14M20 9.500H10a5.500 5.500 0 0 0 0 11h3', view: 'M3.500 8.500v-5h5M20.500 8.500v-5h-5M3.500 15.500v5h5M20.500 15.500v5h-5M12 7.600l4 2.200v4.400l-4 2.200-4-2.200V9.800zM8 9.800l4 2.200 4-2.200M12 12v4.400',
+  home: 'M4 11.200 12 4.500l8 6.700M6.300 9.800V19h4.200v-5.200h3V19h4.200V9.800',
   photo: 'M4 7.500h3.200L9 5h6l1.800 2.500H20v11.500H4zM12 9.700a3.300 3.300 0 1 0 0 6.600 3.300 3.300 0 1 0 0-6.600', sound: 'M4 9.500v5h3.500l4.500 4V5.500l-4.500 4zM15.500 9a4.300 4.300 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11', mute: 'M4 9.500v5h3.500l4.500 4V5.500l-4.500 4zM16 9.500l5 5M21 9.500l-5 5', help: 'M9.200 9.200a2.900 2.900 0 1 1 4.200 2.600c-.9.500-1.400 1.100-1.400 2.200M12 17.200v.1',
   gear: 'M4 7h8.500M16.500 7H20M4 12h3.500M11.500 12H20M4 17h10.500M18.500 17H20M14.500 5v4M9.500 10v4M16.500 15v4',
   pause: 'M8.500 5.500v13M15.500 5.500v13', play: 'M8 5.500v13l10.500-6.500z', step: 'M7 5.500v13l8.500-6.500zM18 5.500v13', stop: 'M7 7h10v10H7z',
@@ -30,6 +31,7 @@ export default function QuickBar({ engine, snap, sound, photo, help, smart, setS
         {b('view', 'Camera views', () => setOpen((o) => !o), { pop: open })}
         {open && <div className="lab-pop lab-panel" role="menu">{SIGHTS.map((s) => <button key={s.id} type="button" role="menuitem" disabled={s.id === 'part' && !snap.selected} onClick={() => { engine?.look(s.id); setOpen(false); }}>{s.label}<kbd>{s.key}</kbd></button>)}</div>}
       </div>
+      {b('home', 'Reset the camera: back to the whole scene, wherever you have got to (0)', () => engine?.resetCamera())}
       {b('photo', 'Take a photo of the scene, without the panels (C)', photo)}
       <div className="lab-sound" data-on={sound.on || undefined}>
         {b(sound.on ? 'sound' : 'mute', sound.on ? 'Sound is on (M)' : 'Sound is off (M)', sound.toggle, { on: sound.on })}

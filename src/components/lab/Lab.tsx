@@ -15,6 +15,7 @@ import PlacePanel from './PlacePanel';
 import ProjectPanel, { ago, keepScene, openScene, type Current } from './ProjectPanel';
 import QuickBar, { TimeBar, ctrl } from './QuickBar';
 import { EndBar, ShowBar, ShowLoading } from './ShowBar';
+import LivePart from './LivePart';
 import type { ShowInfo } from './engine/replay';
 import { room as keptRoom } from './engine/vault';
 import { KEPT } from './SavedDisasters';
@@ -122,7 +123,7 @@ const TURNS: { mode: 'yaw' | 'roll' | 'pitch'; deg: number; label: string; key: 
   { mode: 'pitch', deg: 90, label: 'Stand up', key: 'T', title: 'Tip it upright, or lay it back down' },
 ];
 
-const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, weak: [], tension: [], drawn: null, fix: null, found: 0, last: null, steps: { undo: null, redo: null, n: 0 }, crowd: 0, tempo: 1, hazard: null };
+const EMPTY: Snapshot = { walking: false, count: 0, selected: null, fixed: 0, inspector: null, live: null, weak: [], tension: [], drawn: null, fix: null, found: 0, last: null, steps: { undo: null, redo: null, n: 0 }, crowd: 0, tempo: 1, hazard: null };
 
 const HAZARD_ORDER: HazardKind[] = ['earthquake', 'wind', 'storm', 'tornado', 'flood', 'landslide', 'fire', 'cars', 'crane', 'mystery', 'mystery2'];
 const HAZARD_ICON: Record<HazardKind, string> = {
@@ -164,6 +165,7 @@ export default function Lab() {
   const [toasts, setToasts] = useState<{ id: number; text: string; tone: Tone; key?: string }[]>([]);
   const toastId = useRef(0);
   const say = useCallback((text: string, tone: Tone = 'ok', key?: string) => { const id = ++toastId.current; setToasts((t) => [...t.filter((x) => !key || x.key !== key).slice(-2), { id, text, tone, key }]); setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6000); }, []);
+  const hinted = useRef(false); useEffect(() => { if (show?.state === 'playing' && !hinted.current && window.innerWidth > 760) { hinted.current = true; say('Click any part to watch what the disaster does to it.', 'ok', 'watch-hint'); } }, [show?.state, say]);
   const [bare, setBare] = useState(false), [help, setHelp] = useState(false);      // (bare: nothing but the scene)
   const [current, setCurrent] = useState<Current | null>(null), [asking, setAsking] = useState(0), [offer, setOffer] = useState<Card | null>(null);      // the project that is open; Save has asked for a name so many times; the scene of the last visit, while it is on offer
 
@@ -329,9 +331,10 @@ export default function Lab() {
     );
   }, [group, query, sizes, editing, grab, resize]);
 
+  const away = !!show || !!snap.hazard?.running, liveSide = !!snap.live && !away;      // (while a disaster goes on the list of parts makes room, and a watched part has its place; afterwards it is shown on the right)
   return (
     <div className="lab" data-bare={bare || undefined} data-tools={toolsOpen || undefined} style={(dock ? { '--dock': `${dock}px` } : undefined) as CSSProperties | undefined}>
-      <aside ref={paletteRef} className="lab-dock" aria-label="Parts">
+      <aside ref={paletteRef} className="lab-dock" aria-label="Parts" data-away={away || undefined} inert={away || undefined}>
         <header className="lab-title">
           <Link href="/" className="lab-mark" aria-label="Framework Labs start page">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
@@ -360,7 +363,8 @@ export default function Lab() {
           <BuildPanel engine={engine.current} busy={!!snap.hazard?.running} last={snap.drawn} />
         )}
       </aside>
-      <div className="lab-split" role="separator" aria-orientation="vertical" aria-label="Resize the parts panel" tabIndex={0} title="Drag to resize. Double-click to reset."
+      {snap.live && away && <aside className="lab-watch" aria-label="The part being watched"><LivePart live={snap.live} engine={engine.current} /></aside>}
+      <div className="lab-split" data-away={away || undefined} role="separator" aria-orientation="vertical" aria-label="Resize the parts panel" tabIndex={0} title="Drag to resize. Double-click to reset."
         onPointerDown={slide} onDoubleClick={() => { setDock(null); save('lab-dock', null); }}
         onKeyDown={(e) => { if (e.key === 'ArrowLeft') nudge(-24); else if (e.key === 'ArrowRight') nudge(24); }} />
 
@@ -465,7 +469,8 @@ export default function Lab() {
             </section>
           )}
 
-          {!simOpen && !painting && !fixing && <section className="lab-inspect lab-panel">
+          {liveSide && snap.live && !simOpen && !painting && !fixing && <LivePart live={snap.live} engine={engine.current} />}
+          {!snap.live && !simOpen && !painting && !fixing && <section className="lab-inspect lab-panel">
             <p className="lab-eyebrow">{insp ? insp.eyebrow : 'Selected part'}</p>
             <h2>{insp ? insp.name : 'Nothing placed'}</h2>
             <span className={`lab-status tone-${insp ? insp.tone : 'ok'}`}>{insp ? insp.status : 'Drag a part onto the platform'}</span>
@@ -473,7 +478,7 @@ export default function Lab() {
             <dl>{insp?.rows.map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
           </section>}
 
-          {(view === 'tension' || pins) && !simOpen && !painting && !fixing && (
+          {(view === 'tension' || pins) && !liveSide && !simOpen && !painting && !fixing && (
             <section className="lab-weak lab-panel">
               <p className="lab-eyebrow">{view === 'tension' ? 'Highest tension · share of strength' : 'Weak points · highest first'}</p>
               {list.length ? (
@@ -488,7 +493,7 @@ export default function Lab() {
             </section>
           )}
 
-          {!painting && !fixing && !(simOpen && view === 'material') && <section className="lab-legend lab-panel">
+          {!liveSide && !painting && !fixing && !(simOpen && view === 'material') && <section className="lab-legend lab-panel">
             {view === 'tension' ? (
               <>
                 <p className="lab-eyebrow">Fibre stress vs material strength</p>
@@ -523,7 +528,7 @@ export default function Lab() {
             </div>
           )}
           {ended && !show && !running && !fixing && !painting && snap.tempo === 1 && snap.hazard?.canReset && <EndBar engine={engine.current} title={ended} hide={() => setEnded(null)} />}
-          {show ? (show.state === 'playing' || show.state === 'waiting') && !fixing && !painting && <ShowBar engine={engine.current} tempo={snap.tempo} speed={snap.tempo || pace} setSpeed={setSpeed} pause={hold} info={show} /> : (running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
+          {show ? (show.state === 'playing' || show.state === 'waiting') && !fixing && !painting && <ShowBar engine={engine.current} trace={snap.live?.graph ? { name: snap.live.sheet.name, graph: snap.live.graph } : null} tempo={snap.tempo} speed={snap.tempo || pace} setSpeed={setSpeed} pause={hold} info={show} /> : (running || snap.tempo !== 1) && !fixing && !painting && <TimeBar engine={engine.current} tempo={snap.tempo} pause={hold} running={running} />}
           {snap.walking && <WalkBar engine={engine.current} stop={toggleWalk} />}
           {!painting && !fixing && !snap.walking && !running && snap.tempo === 1 && <div className="lab-partbar lab-panel" data-idle={snap.selected ? undefined : true} role="group" aria-label="Rotate the selected part">
             <span>{snap.selected ?? 'Click a part to select it'}</span>
