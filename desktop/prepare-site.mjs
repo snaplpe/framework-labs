@@ -19,6 +19,6 @@ for (const name of readdirSync(app)) {
 }
 for (const f of ['src/middleware.ts', 'middleware.ts']) if (existsSync(join(root, f))) rmSync(join(root, f));
 
-const create = join(app, 'create', 'page.tsx');
-writeFileSync(create, readFileSync(create, 'utf8').replace(/export const dynamic = 'force-dynamic';\n?/, ''));
+// (in the app nothing is rendered per request: there is no server)
+for (const f of [join(app, 'create', 'page.tsx'), join(app, 'layout.tsx')]) writeFileSync(f, readFileSync(f, 'utf8').replace(/export const dynamic = 'force-dynamic';\n?/, ''));
 console.log('site trimmed to:', readdirSync(app).join(', '));

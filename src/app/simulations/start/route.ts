@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { currentUserId } from '@/lib/auth/require';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
@@ -7,7 +8,7 @@ const StartSimulationSchema = z.object({
   projectId: z.string().uuid(),
   scenarioId: z.string().uuid(),
   idempotencyKey: z.string().uuid(),
-  parameters: z.record(z.unknown()).optional(),
+  parameters: z.record(z.string(), z.unknown()).optional(),
 });
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://framework-labs.vercel.app';
@@ -30,7 +31,7 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const body = await request.json();
 
-  const userId = request.headers.get('x-user-id');
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

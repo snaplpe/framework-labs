@@ -6,6 +6,7 @@ import { logAudit } from '@/lib/db/audit';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { headers } from 'next/headers';
+import { randomBytes } from 'node:crypto';
 
 // The sign-in/sign-up rate limits below used to key on the literal string
 // "unknown" instead of an actual IP, which meant every visitor to the site
@@ -13,8 +14,8 @@ import { headers } from 'next/headers';
 // combined) -- a few people testing the form could lock out real users. This
 // reads Vercel's x-forwarded-for header so each limit is scoped per-IP, as
 // the key name always implied it should be.
-function getClientIp(): string {
-  const h = headers();
+async function getClientIp(): Promise<string> {
+  const h = await headers();
   const fwd = h.get('x-forwarded-for');
   if (fwd) return fwd.split(',')[0].trim();
   return h.get('x-real-ip') || 'unknown';
@@ -70,7 +71,7 @@ export async function signIn(formData: FormData) {
   const { email, password, rememberMe } = parsed.data;
 
   // Rate limit check
-  const ratelimitKey = `auth:ip:${getClientIp()}`;
+  const ratelimitKey = `auth:ip:${(await getClientIp())}`;
   const { data: rateLimit } = await admin.rpc('increment_rate_limit', {
     p_key: ratelimitKey,
     p_window_seconds: 60,
@@ -88,10 +89,13 @@ export async function signIn(formData: FormData) {
 
   if (error) {
     // Increment failed login attempts
-    await admin
-      .from('profiles')
-      .update({ failed_login_attempts: admin.raw('failed_login_attempts + 1') })
-      .eq('email', email);
+    const { data: before } = await admin.from('profiles').select('failed_login_attempts').eq('email', email).maybeSingle();
+    if (before) {
+      await admin
+        .from('profiles')
+        .update({ failed_login_attempts: (before.failed_login_attempts ?? 0) + 1 })
+        .eq('email', email);
+    }
 
     // Lock account after 5 failed attempts
     const { data: profile } = await admin
@@ -164,7 +168,7 @@ export async function signUp(formData: FormData) {
   const { email, password, username, fullName } = parsed.data;
 
   // Rate limit
-  const ratelimitKey = `auth:ip:${getClientIp()}`;
+  const ratelimitKey = `auth:ip:${(await getClientIp())}`;
   const { data: rateLimit } = await admin.rpc('increment_rate_limit', {
     p_key: ratelimitKey,
     p_window_seconds: 3600,
@@ -553,7 +557,7 @@ export async function createAPIKey(formData: FormData) {
   }
 
   // Generate API key
-  const key = `fl_${crypto.randomBytes(32).toString('hex')}`;
+  const key = `fl_${randomBytes(32).toString('hex')}`;
   const keyHash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   const keyHashHex = Array.from(new Uint8Array(keyHash))
     .map(b => b.toString(16).padStart(2, '0'))

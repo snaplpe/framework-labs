@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { currentUserId } from '@/lib/auth/require';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/db/audit';
 
@@ -9,7 +10,7 @@ export async function POST(
   const admin = createAdminClient();
   const { jobId } = await params;
 
-  const userId = request.headers.get('x-user-id');
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -42,15 +43,7 @@ export async function POST(
   }
 
   // Audit log
-  await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/audit/log`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action: 'simulation.cancel',
-      resource_type: 'simulation',
-      resource_id: jobId,
-    }),
-  });
+  await logAudit('simulation.cancel', 'simulation', jobId, {}, userId);
 
   return NextResponse.json({ success: true });
 }

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomBytes } from 'node:crypto';
+import { currentUserId } from '@/lib/auth/require';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
@@ -29,7 +31,7 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const body = await request.json();
 
-  const userId = request.headers.get('x-user-id');
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -54,13 +56,10 @@ export async function POST(request: NextRequest) {
   }
 
   // Check if already a member
-  const { data: existingMember } = await admin
-    .from('team_members')
-    .join('auth.users', 'team_members.user_id', 'auth.users.id')
-    .select('team_members.id')
-    .eq('team_members.team_id', teamId)
-    .eq('auth.users.email', email)
-    .single();
+  const { data: invitee } = await admin.from('profiles').select('id').eq('email', email).maybeSingle();
+  const { data: existingMember } = invitee
+    ? await admin.from('team_members').select('id').eq('team_id', teamId).eq('user_id', invitee.id).maybeSingle()
+    : { data: null };
 
   if (existingMember) {
     return NextResponse.json({ error: 'User already a member' }, { status: 400 });
@@ -79,7 +78,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invite already pending' }, { status: 400 });
   }
 
-  const token = crypto.randomBytes(32).toString('hex');
+  const token = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
   const { data: invite, error } = await admin.from('team_invites').insert({

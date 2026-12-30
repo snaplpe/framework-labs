@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { currentUserId } from '@/lib/auth/require';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
@@ -8,7 +9,7 @@ const CreateScenarioSchema = z.object({
   name: z.string().min(1).max(200),
   description: z.string().max(5000).optional(),
   type: z.enum(['seismic', 'fire', 'flood', 'wind', 'blast', 'custom']),
-  config: z.record(z.unknown()).default({}),
+  config: z.record(z.string(), z.unknown()).default({}),
   isTemplate: z.boolean().optional(),
 });
 
@@ -32,7 +33,7 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const body = await request.json();
 
-  const userId = request.headers.get('x-user-id');
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { currentUserId } from '@/lib/auth/require';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export async function GET(
@@ -8,7 +9,7 @@ export async function GET(
   const admin = createAdminClient();
   const { jobId } = await params;
 
-  const userId = request.headers.get('x-user-id');
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

@@ -4,7 +4,8 @@ export async function logAudit(
   action: string,
   resourceType: string | null = null,
   resourceId: string | null = null,
-  metadata: Record<string, unknown> = {}
+  metadata: Record<string, unknown> = {},
+  userId: string | null = null
 ): Promise<void> {
   try {
     const admin = createAdminClient();
@@ -14,7 +15,7 @@ export async function logAudit(
       resource_type: resourceType,
       resource_id: resourceId,
       metadata,
-      // IP and user_agent will be set by middleware
+      ...(userId ? { user_id: userId } : {}),
     });
   } catch (error) {
     // Fail silently - audit logging should never break the main flow

@@ -26,6 +26,8 @@ export async function middleware(request: NextRequest) {
  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
 const requestHeaders = new Headers(request.headers);
 requestHeaders.set('x-nonce', nonce);
+// Who a request is from is decided by its sign-in alone (lib/auth/require.ts). A header that claims to name the user is never passed on.
+requestHeaders.delete('x-user-id');
 
 let response = NextResponse.next({
   request: { headers: requestHeaders },
@@ -61,7 +63,7 @@ let response = NextResponse.next({
   await supabase.auth.getSession();
 
   // Rate limiting
-  const ip = request.ip ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'anonymous';
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'anonymous';
   const path = request.nextUrl.pathname;
 
   // Auth endpoints: strict rate limiting

@@ -1,17 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { currentUserId } from '@/lib/auth/require';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export async function POST(request: NextRequest) {
+  const userId = await currentUserId();
+  if (!userId) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   const admin = createAdminClient();
-  const body = await request.json();
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+  }
 
   const { action, resourceType, resourceId, metadata } = body;
 
-  if (!action) {
+  if (typeof action !== 'string' || !action || action.length > 200) {
     return NextResponse.json({ error: 'Action required' }, { status: 400 });
   }
 
   const { error } = await admin.from('audit_log').insert({
+    user_id: userId,
     action,
     resource_type: resourceType,
     resource_id: resourceId,
@@ -29,7 +41,7 @@ export async function GET(request: NextRequest) {
   const admin = createAdminClient();
   const searchParams = request.nextUrl.searchParams;
 
-  const userId = request.headers.get('x-user-id');
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
