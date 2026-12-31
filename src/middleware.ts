@@ -24,14 +24,36 @@ export async function middleware(request: NextRequest) {
  if (process.env.FL_DESKTOP === '1') return NextResponse.next();
 
  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
+ // (the 3D Lab shows a second copy of itself inside itself to compare two runs: that page alone may be framed, and only by this site)
+ const ownFrame = request.nextUrl.pathname === '/create';
+ const csp = [
+  "default-src 'self'",
+  `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+  "worker-src 'self' blob:",
+  ownFrame ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+ ].join('; ');
 const requestHeaders = new Headers(request.headers);
 requestHeaders.set('x-nonce', nonce);
+// Next.js stamps the scripts of a page with the nonce it finds in the policy on the REQUEST, so the policy goes on the request as well as on
+// the answer. With it on the answer alone the scripts carry no nonce where the host does not copy it across, and the browser then refuses
+// every one of them: the page stays as it was sent, and the 3D Lab stood on "Starting physics" for ever.
+requestHeaders.set('Content-Security-Policy', csp);
 // Who a request is from is decided by its sign-in alone (lib/auth/require.ts). A header that claims to name the user is never passed on.
 requestHeaders.delete('x-user-id');
 
-let response = NextResponse.next({
-  request: { headers: requestHeaders },
-});
+// The request as it is passed on to the page: with the nonce and the policy, and with its cookies as they stand at that moment.
+const passOn = () => {
+  const cookie = request.headers.get('cookie');
+  if (cookie === null) requestHeaders.delete('cookie'); else requestHeaders.set('cookie', cookie);
+  return NextResponse.next({ request: { headers: requestHeaders } });
+};
+let response = passOn();
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -43,16 +65,12 @@ let response = NextResponse.next({
         },
         set(name: string, value: string, options: CookieOptions) {
           request.cookies.set({ name, value, ...options });
-          response = NextResponse.next({
-            request: { headers: request.headers },
-          });
+          response = passOn();
           response.cookies.set({ name, value, ...options });
         },
         remove(name: string, options: CookieOptions) {
           request.cookies.set({ name, value: '', ...options });
-          response = NextResponse.next({
-            request: { headers: request.headers },
-          });
+          response = passOn();
           response.cookies.set({ name, value: '', ...options });
         },
       },
@@ -104,8 +122,6 @@ let response = NextResponse.next({
   }
 
   // Security headers
-  // (the 3D Lab shows a second copy of itself inside itself to compare two runs: that page alone may be framed, and only by this site)
-  const ownFrame = path === '/create';
   response.headers.set('X-Frame-Options', ownFrame ? 'SAMEORIGIN' : 'DENY');
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -114,19 +130,8 @@ let response = NextResponse.next({
   response.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
   response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
 
-  // CSP
- response.headers.set('Content-Security-Policy', [
-  "default-src 'self'",
-  `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: https:",
-  "font-src 'self' data:",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
-  "worker-src 'self' blob:",
-  ownFrame ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-].join('; '));
+  // CSP (the same policy, with the same nonce, that went on the request above)
+  response.headers.set('Content-Security-Policy', csp);
 
   // Pass client IP to headers for downstream use
   response.headers.set('x-client-ip', ip);
