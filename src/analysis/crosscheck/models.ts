@@ -83,3 +83,15 @@ export const CROSS: CrossModel[] = [];
   CROSS.push({ id: 'X5', title: 'I-sections meeting at odd angles, each turned about its own length', model: { nodes, members, supports: ['A', 'B', 'C'].map((node): SupportDef => ({ node, fix: 'fixed' })),
     cases: [{ id: 'tip', nodeLoads: [{ node: 'Q', force: [3e3, -8e3, -2e3], moment: [400, 0, -600] }] },
       { id: 'along', lineLoads: [{ member: 'PQ', w1: [0, -2.5e3, 0] }, { member: 'AP', w1: [0, -1e3, 600], axes: 'local' }], pointLoads: [{ member: 'BP', a: 1.7, force: [0, 0, 4e3], axes: 'local' }] }] } }); }
+
+// ---- X6: a two-bay frame in three dimensions whose beams stop at the faces of the columns, sit above them or pass beside them (stiff arms)
+{ const nodes = [n('A', 0, 0, 0), n('B', 0, 3.4, 0), n('C', 5.1, 0, 0.3), n('D', 5.1, 3.7, 0.3), n('E', 5.4, 0, 4.2), n('F', 5.4, 3.1, 4.2), n('G', 0.2, 3.4, 4.0)];
+  const members = [m('AB', 'A', 'B', STEEL, I300, { roll: 0.4 }), m('CD', 'C', 'D', STEEL, I300), m('EF', 'E', 'F', STEEL, I200, { roll: -0.7 }),
+    m('BD', 'B', 'D', STEEL, I200, { offset: { from: [0.15, 0.1, 0], to: [-0.15, -0.2, 0.05] } }),          // between the column faces, a little high at one end
+    m('DF', 'D', 'F', STEEL, I200, { roll: 0.3, offset: { from: [0.02, 0.12, 0.16] }, release: { to: ['rz', 'ry'] } }),      // stiff arm at one end, a hinge at the other
+    m('FG', 'F', 'G', TIMBER, DEEP, { offset: { from: [-0.1, 0.2, 0.05], to: [0.1, 0.15, -0.1] } }),          // short deep timber, arms both ends, shear deformation counted
+    m('GB', 'G', 'B', STEEL, I200, { offset: { to: [0, 0.25, 0.14] }, release: { from: ['rz'] } })];
+  CROSS.push({ id: 'X6', title: 'Frame whose beams end on stiff arms: at column faces, above and beside the joints', model: { nodes, members, supports: [{ node: 'A', fix: 'fixed' }, { node: 'C', fix: 'fixed' }, { node: 'E', fix: 'pinned' }],
+    cases: [{ id: 'nodes', nodeLoads: [{ node: 'B', force: [12e3, -20e3, 4e3] }, { node: 'F', force: [-3e3, -15e3, 6e3], moment: [500, -300, 800] }, { node: 'G', force: [0, -9e3, -5e3] }] },
+      { id: 'spread', gravity: [0, -9.81, 0], lineLoads: [{ member: 'BD', w1: [0, -14e3, 0] }, { member: 'DF', w1: [0, -6e3, 1e3], axes: 'local' }, { member: 'FG', a: 0.8, b: 3.1, w1: [0, -3e3, 0] }],
+        pointLoads: [{ member: 'GB', a: 1.3, force: [2e3, -7e3, 0] }, { member: 'BD', a: 2.0, force: [0, -4e3, 1e3], moment: [0, 600, 0] }] }] } }); }

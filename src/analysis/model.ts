@@ -35,6 +35,7 @@ export interface MemberDef {
   roll?: number;                        // turn of the section about local x, rad
   kind?: 'frame' | 'truss';             // truss: axial force only
   release?: { from?: Dof[]; to?: Dof[] };   // local directions that pass nothing to the joint at that end
+  offset?: { from?: Vec3; to?: Vec3 };  // a stiff arm at that end: from the node to where the member itself ends, global axes, m
 }
 
 export interface SupportDef {
@@ -82,7 +83,7 @@ export type LocalLoad =
   | { type: 'line'; a: number; b: number; w1: Vec3; w2: Vec3 };
 
 export interface MemberResult {
-  L: number;
+  L: number;                            // from one end of the member to the other (between its stiff arms, where it has them)
   axes: [Vec3, Vec3, Vec3];             // local x, y, z as global unit vectors
   ends: { from: Six; to: Six };         // what the joint puts on each end of the member, local axes
   u: { from: Six; to: Six };            // how each end of the member has moved, local axes (differs from the node where a release lets it)

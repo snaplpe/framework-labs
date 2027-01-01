@@ -5,6 +5,9 @@ OpenSees takes loads on a member only as a uniform load over its whole length or
 cut wherever a load starts, stops or sits: a load over part of a member becomes a uniform load on one of the pieces, and a
 point force or moment becomes a load on the joint between two pieces. Left out: loads that vary along a member, loads on
 truss bars, springs, and releases other than a hinge (rz or ry).
+
+Stiff arms are OpenSees's joint offsets. Its Timoshenko element (used where shear deformation is counted) ignores those, so
+such a member gets a node of its own at the end of each arm, tied rigidly to the joint.
 """
 import sys, importlib.metadata
 import openseespy.opensees as ops
@@ -32,8 +35,11 @@ def run_case(entry, case):
         mine = list(loads[m['id']])
         w = self_weight(m, case.get('gravity'))
         if w: mine.append(('line', 0.0, L, w, w))
+        off = m.get('offset') or {}
+        arm_i, arm_j = off.get('from') or [0.0, 0.0, 0.0], off.get('to') or [0.0, 0.0, 0.0]      # stiff arms: OpenSees calls them joint offsets
         if m.get('kind') == 'truss':
             if mine: raise NotImplementedError('a load on a truss bar')
+            if any(arm_i) or any(arm_j): raise NotImplementedError('a truss bar on a stiff arm')
             ops.uniaxialMaterial('Elastic', 1000 + i, mat['E'])
             ops.element('Truss', next_el, tag[m['from']], tag[m['to']], sec['A'], 1000 + i); next_el += 1
             continue
@@ -49,20 +55,30 @@ def run_case(entry, case):
         cuts = sorted(cuts)
         cuts = [c for k, c in enumerate(cuts) if k == 0 or c - cuts[k - 1] > 1e-9 * L]
         ids = [tag[m['from']]]
+        timo = bool(sec.get('Asy') or sec.get('Asz'))
+        if timo and any(arm_i):             # OpenSees's Timoshenko element takes no notice of joint offsets: give it a node of its own at the end of the arm, tied rigidly to the joint
+            ops.node(next_node, *[model['nodes'][tag[m['from']] - 1]['at'][k] + arm_i[k] for k in range(3)]); ops.rigidLink('beam', tag[m['from']], next_node); ids = [next_node]; next_node += 1
         for c in cuts[1:-1]:
-            ops.node(next_node, *[model['nodes'][tag[m['from']] - 1]['at'][k] + ax['x'][k] * c for k in range(3)]); ids.append(next_node); next_node += 1
-        ids.append(tag[m['to']])
+            ops.node(next_node, *[model['nodes'][tag[m['from']] - 1]['at'][k] + arm_i[k] + ax['x'][k] * c for k in range(3)]); ids.append(next_node); next_node += 1
+        if timo and any(arm_j):
+            ops.node(next_node, *[model['nodes'][tag[m['to']] - 1]['at'][k] + arm_j[k] for k in range(3)]); ops.rigidLink('beam', tag[m['to']], next_node); ids.append(next_node); next_node += 1
+        else: ids.append(tag[m['to']])
         ops.geomTransf('Linear', i + 1, *ax['z'])
+        first, last = i + 1, i + 1                  # the first and the last piece carry the arm at their outer end
+        if timo: arm_i = arm_j = [0.0, 0.0, 0.0]
+        if any(arm_i): first = 10000 + 2 * i; ops.geomTransf('Linear', first, *ax['z'], '-jntOffset', *arm_i, 0.0, 0.0, 0.0)
+        if any(arm_j): last = 10001 + 2 * i; ops.geomTransf('Linear', last, *ax['z'], '-jntOffset', 0.0, 0.0, 0.0, *arm_j)
         for k in range(len(cuts) - 1):
             extra = []
+            transf = first if k == 0 else last if k == len(cuts) - 2 else i + 1
             code = lambda d: (1 if k == 0 and d in (rel.get('from') or []) else 0) + (2 if k == len(cuts) - 2 and d in (rel.get('to') or []) else 0)
             if code('rz'): extra += ['-releasez', code('rz')]
             if code('ry'): extra += ['-releasey', code('ry')]
-            if sec.get('Asy') or sec.get('Asz'):
+            if timo:
                 if extra: raise NotImplementedError('a hinge on a member with shear deformation')
-                ops.element('ElasticTimoshenkoBeam', next_el, ids[k], ids[k + 1], mat['E'], mat['G'], sec['A'], sec['J'], sec['Iy'], sec['Iz'], sec['Asy'], sec['Asz'], i + 1)
+                ops.element('ElasticTimoshenkoBeam', next_el, ids[k], ids[k + 1], mat['E'], mat['G'], sec['A'], sec['J'], sec['Iy'], sec['Iz'], sec['Asy'], sec['Asz'], transf)
             else:
-                ops.element('elasticBeamColumn', next_el, ids[k], ids[k + 1], sec['A'], mat['E'], mat['G'], sec['J'], sec['Iy'], sec['Iz'], i + 1, *extra)
+                ops.element('elasticBeamColumn', next_el, ids[k], ids[k + 1], sec['A'], mat['E'], mat['G'], sec['J'], sec['Iy'], sec['Iz'], transf, *extra)
             for q in mine:
                 if q[0] == 'line' and q[1] <= cuts[k] + 1e-12 and q[2] >= cuts[k + 1] - 1e-12: uniform.append((next_el, q[3]))
             next_el += 1

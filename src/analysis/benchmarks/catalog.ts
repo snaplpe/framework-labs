@@ -532,3 +532,56 @@ const add = (b: Benchmark) => { BENCHMARKS.push(b); };
       check('slope at the left end', -3 * D / (2 * L), u('A', 5)),
       check('deflection at the middle of a span', -11 * D / 16, at('AB', L / 2, (t) => t.u[1])),
     ] }); }
+
+// ---- stiff arms: a member that ends short of its node (a beam that stops at the face of a column, a beam that sits on top of another)
+
+{ const L = 3.3, e = 0.42, P = 7e3, EI = STEEL.E * I200.Iz, GJ = STEEL.G * I200.J;
+  // the node is e to the side of the tip, on a stiff arm: the load there bends the cantilever and twists it as well
+  add({ id: 'B38', title: 'Cantilever loaded on a stiff arm to one side of its tip', source: 'bending PL³/3EI, and the twist PeL/GJ carries the arm down by a further Pe²L/GJ',
+    model: model([n('A', 0, 0), n('B', L, 0, e)], [m('AB', 'A', 'B', STEEL, I200, { offset: { to: [0, 0, -e] } })], [fixed('A')], { nodeLoads: [{ node: 'B', force: DOWN(P) }] }),
+    checks: [
+      check('the member is as long as the cantilever, not as far as the node', L, (s) => s.cases[C].members.AB.L),
+      check('the loaded node comes down', -(P * L ** 3 / (3 * EI) + P * e * e * L / GJ), u('B', 1)),
+      check('twist at the tip', P * e * L / GJ, u('B', 3)),
+      check('slope at the tip', -P * L * L / (2 * EI), u('B', 5)),
+      check('torque along the member', P * e, at('AB', L / 2, (t) => t.T)),
+      check('moment at the wall', -P * L, at('AB', 0, (t) => t.Mz)),
+      check('support: force', P, R('A', 1)),
+      check('support: moment', P * L, R('A', 5)),
+      check('support: torque', -P * e, R('A', 3)),
+    ] }); }
+
+{ const S = 6.4, a = 0.31, b = 0.17, L = S - a - b, w = 12e3, EI = STEEL.E * I200.Iz;
+  // nodes at the column centre lines, the beam itself only between the column faces
+  add({ id: 'B39', title: 'Fixed-ended beam between two stiff joint zones, uniform load', source: 'a fixed-ended beam of the clear length: wL⁴/384EI, end moments wL²/12; at the nodes the moment is larger by the end shear times the arm',
+    model: model([n('A', 0, 0), n('B', S, 0)], [m('AB', 'A', 'B', STEEL, I200, { offset: { from: [a, 0, 0], to: [-b, 0, 0] } })], [fixed('A'), fixed('B')], { lineLoads: [{ member: 'AB', w1: DOWN(w) }] }),
+    checks: [
+      check('the member is as long as the clear span', L, (s) => s.cases[C].members.AB.L),
+      check('deflection at the middle', -w * L ** 4 / (384 * EI), at('AB', L / 2, (t) => t.u[1])),
+      check('moment at the face of the left column', -w * L * L / 12, at('AB', 0, (t) => t.Mz)),
+      check('moment at the middle', w * L * L / 24, at('AB', L / 2, (t) => t.Mz)),
+      check('left node: force', w * L / 2, R('A', 1)),
+      check('left node: moment', w * L * L / 12 + w * L / 2 * a, R('A', 5)),
+      check('right node: moment', -(w * L * L / 12 + w * L / 2 * b), R('B', 5)),
+    ] }); }
+
+{ const S = 5.2, b = 0.45, L = S - b, w = 9e3, EI = STEEL.E * I200.Iz;
+  // the hinge is where the member ends, not at the node: beyond it a stiff arm runs on to the support
+  add({ id: 'B40', title: 'Beam with a hinge at its end and a stiff arm beyond it, to a support that cannot turn', source: 'a propped cantilever of the member length: prop force 3wL/8, wall moment wL²/8; the far support also takes the prop force times the arm',
+    model: model([n('A', 0, 0), n('B', S, 0)], [m('AB', 'A', 'B', STEEL, I200, { offset: { to: [-b, 0, 0] }, release: { to: ['rz'] } })], [fixed('A'), fixed('B')], { lineLoads: [{ member: 'AB', w1: DOWN(w) }] }),
+    checks: [
+      check('moment at the wall', -w * L * L / 8, at('AB', 0, (t) => t.Mz)),
+      check('no moment at the hinge', 0, at('AB', L, (t) => t.Mz), EXACT, w * L * L),
+      check('far support: force', 3 * w * L / 8, R('B', 1)),
+      check('far support: moment, from the arm alone', -3 * w * L / 8 * b, R('B', 5)),
+      check('the member end turns at the hinge', w * L ** 3 / (48 * EI), (s) => s.cases[C].members.AB.u.to[5]),
+    ] });
+  // the same, but the far support is a pin: the arm then swings about it and holds nothing up
+  add({ id: 'B41', title: 'The same beam, the far support a pin: the arm swings and the beam is a cantilever', source: 'cantilever: tip deflection wL⁴/8EI; the arm turns by that over its length',
+    model: model([n('A', 0, 0), n('B', S, 0)], [m('AB', 'A', 'B', STEEL, I200, { offset: { to: [-b, 0, 0] }, release: { to: ['rz'] } })], [fixed('A'), pin('B'), ...flat('B')], { lineLoads: [{ member: 'AB', w1: DOWN(w) }] }),
+    checks: [
+      check('tip of the member comes down', -w * L ** 4 / (8 * EI), at('AB', L, (t) => t.u[1])),
+      check('the arm turns about the pin', w * L ** 4 / (8 * EI) / b, u('B', 5)),
+      check('the pin holds nothing up', 0, R('B', 1), EXACT, w * L),
+      check('moment at the wall', -w * L * L / 2, at('AB', 0, (t) => t.Mz)),
+    ] }); }

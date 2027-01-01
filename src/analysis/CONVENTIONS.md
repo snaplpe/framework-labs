@@ -55,7 +55,7 @@ solve and reported as `inactive`, with a rotation or displacement of zero.
 
 ## 5. Members
 
-A member runs in a straight line from its `from` node to its `to` node.
+A member runs in a straight line from its `from` node to its `to` node (or between the ends of its stiff arms, see below).
 
 ### Local axes
 
@@ -94,6 +94,22 @@ If it is left out, that direction has none (Euler–Bernoulli beam). Both are ex
 
 Each end of a frame member can release any of its six local directions (`ux, uy, uz, rx, ry, rz` in local axes).
 A released direction passes no force or moment from the member to the joint. A hinge is `rz` and `ry` released.
+
+### Stiff arms
+
+A member need not reach its nodes. `offset.from` and `offset.to` are vectors, in global axes, from the node to where the
+member itself begins or ends. Between the node and that point the structure is taken as perfectly stiff: the end of the
+member moves with the node and is swung by the node's turning.
+
+This is how a beam that stops at the face of a column is described (node on the column's centre line, arm of half the
+column's depth), or a beam that sits on top of another (arm of half of each depth, straight up).
+
+- The member's length, its local axes, and every distance along it (`a`, `b`, `x`) are measured on the member itself,
+  from the end of one arm to the end of the other.
+- A release is at the end of the member, between member and arm, not at the node.
+- An arm has no weight.
+- Member end forces and movements in the results are those at the ends of the member. At the node the moment differs by
+  the end force times the arm.
 
 ## 6. Supports
 

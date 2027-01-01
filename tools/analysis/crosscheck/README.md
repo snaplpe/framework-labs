@@ -8,7 +8,7 @@ The other solvers are only **run**, as separate programs, to compare numbers. No
 | Solver | Licence | What it is compared on |
 |---|---|---|
 | [PyNite](https://github.com/JWock82/Pynite) | MIT | everything except shear deformation, which it does not have |
-| [OpenSees](https://opensees.berkeley.edu) (through OpenSeesPy) | its own (free for research and education) | everything except springs, loads that vary along a member, and loads on truss bars |
+| [OpenSees](https://opensees.berkeley.edu) (through OpenSeesPy) | its own (free for research and education) | everything except springs, loads that vary along a member, and loads on truss bars. The only one with stiff arms |
 | [Frame3DD](https://hpgavin.github.io/frame3dd/) | GPL | frames with point, uniform and trapezoidal loads, self-weight, shear deformation, settlements |
 
 Their answers are kept in `src/analysis/crosscheck/reference/*.json`, so `npm run test:analysis` needs none of them installed.
@@ -45,4 +45,7 @@ node tools/analysis/crosscheck/report.mjs src/analysis/crosscheck/reference/pyni
 - **A point load inside a member that deforms in shear.** Frame3DD's answer differs from the other three by up to 1%. With the
   member cut at the load (model X4c) all four agree, and this engine gives the same answer cut or uncut. That one case is
   therefore compared in its cut form.
+- **Stiff arms.** Only OpenSees has them (as "joint offsets"), so that is the one solver the stiff-arm models are compared with.
+  Its Timoshenko element ignores them without saying so: a member with both shear deformation and arms is therefore given
+  a node of its own at the end of each arm, tied rigidly to the joint. Done that way the two agree to thirteen figures.
 - **OpenSees stops if no joint is free to move**, so the script cuts every member at its middle.

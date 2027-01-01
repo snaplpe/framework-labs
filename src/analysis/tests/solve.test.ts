@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { solve, ENGINE } from '../solve.ts';
 import { stationAt } from '../results.ts';
-import { AnalysisError, type MemberDef, type Model, type NodeDef, type SupportDef, type Vec3 } from '../model.ts';
+import { AnalysisError, DOFS, type MemberDef, type Model, type NodeDef, type SupportDef, type Vec3 } from '../model.ts';
 import { BENCHMARKS, I200, STEEL, TUBE } from '../benchmarks/catalog.ts';
 
 const n = (id: string, x: number, y: number, z = 0): NodeDef => ({ id, at: [x, y, z] });
@@ -167,4 +167,46 @@ test('the same truss tilted in space, with nothing holding it out of its plane, 
   for (const k of m.nodes) k.at = [k.at[0], k.at[1] * c, k.at[1] * s];       // leaned back about the X axis
   m.cases[0].nodeLoads = [{ node: 'T', force: [0, -40e3 * c, -40e3 * s] }];
   assert.equal(refuses(m, 'mechanism').node, 'T');
+});
+
+// ---- stiff arms
+test('a very stiff short member in place of a stiff arm comes to the same answer, ten times closer for every ten times stiffer', () => {
+  const mat = STEEL, sec = I200;
+  const nodes = [{ id: 'A', at: [0, 0, 0] as Vec3 }, { id: 'B', at: [0.2, 3.1, 0.1] as Vec3 }, { id: 'C', at: [4.4, 3.6, 1.2] as Vec3 }, { id: 'D', at: [4.1, 0, 1.0] as Vec3 }];
+  const oB: Vec3 = [0.25, 0.1, -0.05], oC: Vec3 = [-0.2, -0.15, 0.1];
+  const cases = [{ id: 'c', nodeLoads: [{ node: 'B', force: [30e3, -8e3, 5e3] as Vec3 }], lineLoads: [{ member: 'BC', w1: [0, -9e3, 2e3] as Vec3 }], gravity: [0, -9.81, 0] as Vec3 }];
+  const arms = solve({ nodes, members: [{ id: 'AB', from: 'A', to: 'B', material: mat, section: sec }, { id: 'BC', from: 'B', to: 'C', material: mat, section: sec, roll: 0.3, offset: { from: oB, to: oC } }, { id: 'DC', from: 'D', to: 'C', material: mat, section: sec }],
+    supports: [{ node: 'A', fix: 'fixed' }, { node: 'D', fix: 'fixed' }], cases }).cases.c;
+  assert.ok(arms.balance.relative < 1e-12 && arms.residual < 1e-12);
+  const plus = (p: Vec3, o: Vec3): Vec3 => [p[0] + o[0], p[1] + o[1], p[2] + o[2]], weightless = { ...mat, density: 0 }, big = Math.max(...Object.values(arms.u).map((v) => Math.hypot(v[0], v[1], v[2])));
+  const apart = (times: number): number => {
+    const rigid = { ...sec, A: sec.A * times, Iz: sec.Iz * times, Iy: sec.Iy * times, J: sec.J * times };
+    const s = solve({ nodes: [...nodes, { id: 'b', at: plus(nodes[1].at, oB) }, { id: 'c', at: plus(nodes[2].at, oC) }],
+      members: [{ id: 'AB', from: 'A', to: 'B', material: mat, section: sec }, { id: 'Bb', from: 'B', to: 'b', material: weightless, section: rigid }, { id: 'BC', from: 'b', to: 'c', material: mat, section: sec, roll: 0.3 }, { id: 'cC', from: 'c', to: 'C', material: weightless, section: rigid }, { id: 'DC', from: 'D', to: 'C', material: mat, section: sec }],
+      supports: [{ node: 'A', fix: 'fixed' }, { node: 'D', fix: 'fixed' }], cases }).cases.c;
+    let worst = 0;
+    for (const id of ['B', 'C']) for (let k = 0; k < 6; k++) worst = Math.max(worst, Math.abs(arms.u[id][k] - s.u[id][k]) / big);
+    for (let k = 0; k < 6; k++) worst = Math.max(worst, Math.abs(arms.members.BC.ends.from[k] - s.members.BC.ends.from[k]) / 1e5);
+    return worst;
+  };
+  const d4 = apart(1e4), d5 = apart(1e5), d6 = apart(1e6);
+  assert.ok(d4 < 2e-3 && d6 < 2e-5, `${d4}, ${d6}`);
+  assert.ok(Math.abs(d4 / d5 - 10) < 0.5 && Math.abs(d5 / d6 - 10) < 0.5, `${d4} ${d5} ${d6}`);
+});
+
+test('stiff arms turn with the model: the same frame turned in space gives the same member forces', () => {
+  const build = (turned: (p: Vec3) => Vec3) => solve({ nodes: [{ id: 'A', at: turned([0, 0, 0]) }, { id: 'B', at: turned([0.3, 3, 0.2]) }, { id: 'C', at: turned([5, 3.4, 0.9]) }],
+    members: [{ id: 'AB', from: 'A', to: 'B', material: STEEL, section: TUBE }, { id: 'BC', from: 'B', to: 'C', material: STEEL, section: TUBE, offset: { from: turned([0.3, 0.1, -0.1]), to: turned([-0.4, 0.05, 0.2]) } }],
+    supports: [{ node: 'A', fix: 'fixed' }, { node: 'C', fix: 'pinned' }], cases: [{ id: 'c', lineLoads: [{ member: 'BC', w1: turned([1e3, -7e3, 2e3]) }], pointLoads: [{ member: 'BC', a: 1.7, force: turned([0, -4e3, 0]), moment: turned([0, 300, 0]) }] }] });
+  const c = Math.cos(0.7), s = Math.sin(0.7), c2 = Math.cos(-0.4), s2 = Math.sin(-0.4);
+  const spin = (p: Vec3): Vec3 => { const q: Vec3 = [c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]]; return [q[0], c2 * q[1] - s2 * q[2], s2 * q[1] + c2 * q[2]]; };
+  const flatOne = build((p) => p).cases.c, turnedOne = build(spin).cases.c;
+  for (const what of ['N', 'T'] as const) for (const x of [0, 2.1, flatOne.members.BC.L]) assert.ok(Math.abs(stationAt(flatOne, 'BC', x)[what] - stationAt(turnedOne, 'BC', x)[what]) < 1e-9 * 1e4, `${what} at ${x}`);
+  for (const x of [0, 2.1]) { const p = stationAt(flatOne, 'BC', x), q = stationAt(turnedOne, 'BC', x); assert.ok(Math.abs(Math.hypot(p.My, p.Mz) - Math.hypot(q.My, q.Mz)) < 1e-9 * 1e4); assert.ok(Math.abs(Math.hypot(...p.u) - Math.hypot(...q.u)) < 1e-9 * Math.hypot(...p.u)); }
+});
+
+test('an arm that is not three numbers, or that leaves the member no length, is refused', () => {
+  const base = { nodes: [{ id: 'A', at: [0, 0, 0] as Vec3 }, { id: 'B', at: [2, 0, 0] as Vec3 }], supports: [{ node: 'A', fix: 'fixed' as const }], cases: [{ id: 'c', nodeLoads: [{ node: 'B', force: [0, -1, 0] as Vec3 }] }] };
+  assert.throws(() => solve({ ...base, members: [{ id: 'AB', from: 'A', to: 'B', material: STEEL, section: I200, offset: { to: [1, 2] as unknown as Vec3 } }] }), (e: AnalysisError) => e.code === 'bad-model' && /arm/.test(e.message));
+  assert.throws(() => solve({ ...base, members: [{ id: 'AB', from: 'A', to: 'B', material: STEEL, section: I200, offset: { from: [2, 0, 0] } }] }), (e: AnalysisError) => e.code === 'bad-model' && /no length/.test(e.message));
 });

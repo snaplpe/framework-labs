@@ -6,10 +6,11 @@ import { CROSS } from '../../../src/analysis/crosscheck/models.ts';
 import { localAxes } from '../../../src/analysis/frame.ts';
 import { solve } from '../../../src/analysis/solve.ts';
 
+const plus = (p, o) => (o ? [p[0] + o[0], p[1] + o[1], p[2] + o[2]] : p);      // a member with a stiff arm starts where the arm ends
 const out = [...BENCHMARKS.map((b) => ({ id: b.id, title: b.title, model: b.model })), ...CROSS].map(({ id, title, model }) => {
   const at = new Map(model.nodes.map((p) => [p.id, p.at]));
   // `inactive`: the directions nothing is stiff in (the rotations of a joint where only truss bars meet, say). Most solvers need those held by hand.
-  return { id, title, inactive: solve(model).inactive, model: { ...model, members: model.members.map((m) => ({ ...m, axes: localAxes(at.get(m.from), at.get(m.to), m.roll ?? 0) })) } };
+  return { id, title, inactive: solve(model).inactive, model: { ...model, members: model.members.map((m) => ({ ...m, axes: localAxes(plus(at.get(m.from), m.offset?.from), plus(at.get(m.to), m.offset?.to), m.roll ?? 0) })) } };
 });
 writeFileSync(process.argv[2], JSON.stringify(out));
 console.log(`${out.length} models written to ${process.argv[2]}`);

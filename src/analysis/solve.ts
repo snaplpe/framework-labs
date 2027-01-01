@@ -7,7 +7,7 @@ import { fixedEndForces, localAxes, localStiffness, release, type Axes, type Rel
 import { add, createSkyline, factor, solveInPlace } from './skyline.ts';
 import { stationOf, stationPlaces } from './results.ts';
 
-export const ENGINE = 'analysis 0.1.0';
+export const ENGINE = 'analysis 0.2.0';
 export interface SolveOptions { stations?: number }       // how many evenly spaced places along each member results are kept at (11)
 
 const bad = (message: string, where: { node?: string; member?: string } = {}) => new AnalysisError('bad-model', message, where);
@@ -15,7 +15,7 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 const vec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(finite);
 const dofIndex = (d: Dof, what: string): number => { const i = DOFS.indexOf(d); if (i < 0) throw bad(`${what}: "${d}" is not one of ${DOFS.join(', ')}`); return i; };
 
-interface Bar { id: string; a: number; b: number; ax: Axes; R: number[]; stiff: Stiff; k0: Float64Array; rel: Released; kg: Float64Array; wt: number }
+interface Bar { id: string; a: number; b: number; A: Vec3; arms: [Vec3, Vec3] | null; ax: Axes; R: number[]; stiff: Stiff; k0: Float64Array; rel: Released; kg: Float64Array; wt: number }
 
 /** d (twelve, global) to local axes, or with `back` the other way. R: the local axes as rows. */
 function turn(R: number[], v: ArrayLike<number>, back = false): Float64Array {
@@ -32,6 +32,32 @@ function toGlobal(k: Float64Array, R: number[]): Float64Array {
   for (let a = 0; a < 12; a += 3) for (let r = 0; r < 3; r++) for (let j = 0; j < 12; j++)
     g[(a + r) * 12 + j] = R[r] * t[a * 12 + j] + R[3 + r] * t[(a + 1) * 12 + j] + R[6 + r] * t[(a + 2) * 12 + j];
   return g;
+}
+
+/** Stiff arms. How the two nodes move (twelve, global) to how the ends of the member move: an end goes with its node and is swung by the node's turning. */
+function atEnds(arms: [Vec3, Vec3] | null, v: Float64Array): Float64Array {
+  if (!arms) return v;
+  const o = Float64Array.from(v);
+  for (let e = 0; e < 2; e++) { const [x, y, z] = arms[e], b = 6 * e, rx = v[b + 3], ry = v[b + 4], rz = v[b + 5]; o[b] += ry * z - rz * y; o[b + 1] += rz * x - rx * z; o[b + 2] += rx * y - ry * x; }
+  return o;
+}
+/** Stiff arms. What the joints put on the ends of the member (twelve, global) to what that is at the nodes: the same force, and its moment about the node. */
+function atNodes(arms: [Vec3, Vec3] | null, f: Float64Array): Float64Array {
+  if (!arms) return f;
+  const o = Float64Array.from(f);
+  for (let e = 0; e < 2; e++) { const [x, y, z] = arms[e], b = 6 * e, fx = f[b], fy = f[b + 1], fz = f[b + 2]; o[b + 3] += y * fz - z * fy; o[b + 4] += z * fx - x * fz; o[b + 5] += x * fy - y * fx; }
+  return o;
+}
+/** A member's global stiffness between its ends, to the same between its nodes. */
+function withArms(k: Float64Array, arms: [Vec3, Vec3] | null): Float64Array {
+  if (!arms) return k;
+  const half = new Float64Array(144), col = new Float64Array(12), out = new Float64Array(144);
+  for (let j = 0; j < 12; j++) {           // k times the arm matrix, a column at a time: column j is k times (how the ends move when node direction j moves by one)
+    const unit = new Float64Array(12); unit[j] = 1; const e = atEnds(arms, unit);
+    for (let i = 0; i < 12; i++) { let v = 0; for (let q = 0; q < 12; q++) v += k[i * 12 + q] * e[q]; half[i * 12 + j] = v; }
+  }
+  for (let j = 0; j < 12; j++) { for (let i = 0; i < 12; i++) col[i] = half[i * 12 + j]; const n = atNodes(arms, col); for (let i = 0; i < 12; i++) out[i * 12 + j] = n[i]; }
+  return out;
 }
 
 /** An order to number the nodes in that keeps connected nodes close together (reverse Cuthill-McKee), so the matrix stays narrow. */
@@ -72,7 +98,10 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
     const a = nodeAt.get(m.from), b = nodeAt.get(m.to);
     if (a === undefined) throw bad(`member ${m.id} starts at node ${m.from}, which does not exist`, where);
     if (b === undefined) throw bad(`member ${m.id} ends at node ${m.to}, which does not exist`, where);
-    const ax = localAxes(P(a), P(b), m.roll ?? 0);
+    for (const o of [m.offset?.from, m.offset?.to]) if (o !== undefined && !vec(o)) throw bad(`member ${m.id}: a stiff arm is not three numbers`, where);
+    const oa = m.offset?.from, ob = m.offset?.to, arms: [Vec3, Vec3] | null = oa || ob ? [oa ?? [0, 0, 0], ob ?? [0, 0, 0]] : null;
+    const A: Vec3 = arms ? [P(a)[0] + arms[0][0], P(a)[1] + arms[0][1], P(a)[2] + arms[0][2]] : P(a), B: Vec3 = arms ? [P(b)[0] + arms[1][0], P(b)[1] + arms[1][1], P(b)[2] + arms[1][2]] : P(b);
+    const ax = localAxes(A, B, m.roll ?? 0);
     if (!(ax.L > 1e-9)) throw bad(`member ${m.id} has no length`, where);
     if (m.roll !== undefined && !finite(m.roll)) throw bad(`member ${m.id}: its roll is not a number`, where);
     const M = m.material, S = m.section, truss = m.kind === 'truss';
@@ -84,7 +113,7 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
     const k0 = localStiffness(stiff, ax.L);
     const released = [...(m.release?.from ?? []).map((d) => dofIndex(d, `member ${m.id}`)), ...(m.release?.to ?? []).map((d) => 6 + dofIndex(d, `member ${m.id}`)), ...(truss ? [4, 5, 10, 11] : [])];
     const rel = release(k0, released, m.id), R = [...ax.x, ...ax.y, ...ax.z];
-    return { id: m.id, a, b, ax, R, stiff, k0, rel, kg: toGlobal(rel.k, R), wt: (M.density ?? -1) * S.A };
+    return { id: m.id, a, b, A, arms, ax, R, stiff, k0, rel, kg: withArms(toGlobal(rel.k, R), arms), wt: (M.density ?? -1) * S.A };
   });
 
   // ---- the supports
@@ -196,7 +225,7 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
         const dg = new Float64Array(12); let moved = false;
         for (let e = 0; e < 12; e++) { dg[e] = u[idx(bar, e)]; if (dg[e] !== 0) moved = true; }
         if (moved) for (let e = 0; e < 12; e++) { let v = 0; for (let j = 0; j < 12; j++) v += bar.kg[e * 12 + j] * dg[j]; left[idx(bar, e)] -= v; }
-        if (felt[i]) { const g = turn(bar.R, felt[i]!, true); for (let e = 0; e < 12; e++) left[idx(bar, e)] -= g[e]; }
+        if (felt[i]) { const g = atNodes(bar.arms, turn(bar.R, felt[i]!, true)); for (let e = 0; e < 12; e++) left[idx(bar, e)] -= g[e]; }
       });
       const more = Float64Array.from(where, (q) => left[q] - spring[q] * u[q]);
       let worst = 0; for (let j = 0; j < free; j++) worst = Math.max(worst, Math.abs(more[j]));
@@ -218,9 +247,9 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
     };
     bars.forEach((bar, i) => {
       const dg = new Float64Array(12); for (let e = 0; e < 12; e++) dg[e] = u[idx(bar, e)];
-      const d = turn(bar.R, dg), ends = new Float64Array(12);
+      const d = turn(bar.R, atEnds(bar.arms, dg)), ends = new Float64Array(12);
       for (let e = 0; e < 12; e++) { let v = felt[i] ? felt[i]![e] : 0; for (let j = 0; j < 12; j++) v += bar.rel.k[e * 12 + j] * d[j]; ends[e] = v; }
-      const g = turn(bar.R, ends, true); for (let e = 0; e < 12; e++) given[idx(bar, e)] += g[e];
+      const g = atNodes(bar.arms, turn(bar.R, ends, true)); for (let e = 0; e < 12; e++) given[idx(bar, e)] += g[e];
       for (let e = 0; e < 12; e++) { let v = 0; for (let j = 0; j < 12; j++) v += Math.abs(bar.kg[e * 12 + j] * dg[j]); summed[idx(bar, e)] += v; }
       const own = bar.rel.ends(d, fixedEnd[i] ?? new Float64Array(12));
       const result: MemberResult = { L: bar.ax.L, axes: [bar.ax.x, bar.ax.y, bar.ax.z], ends: { from: Array.from(ends.subarray(0, 6)) as Six, to: Array.from(ends.subarray(6)) as Six },
@@ -228,7 +257,7 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
       result.stations = stationPlaces(bar.ax.L, c.onBar[i], count).map((x) => stationOf(result, x));
       members[bar.id] = result;
       // the member's loads, for the balance of the whole structure
-      const A = P(bar.a), { x: X, y: Y, z: Z } = bar.ax;
+      const A = bar.A, { x: X, y: Y, z: Z } = bar.ax;
       const globalOf = (s: number, v: Vec3, m: Vec3 | null) => {
         const at: Vec3 = [A[0] + X[0] * s, A[1] + X[1] * s, A[2] + X[2] * s];
         const F = [0, 1, 2].map((k) => v[0] * X[k] + v[1] * Y[k] + v[2] * Z[k]);

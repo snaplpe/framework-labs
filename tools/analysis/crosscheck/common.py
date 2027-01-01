@@ -66,6 +66,7 @@ def uses(model):
         if m.get('release') and (m['release'].get('from') or m['release'].get('to')): f.add('release')
         if m['section'].get('Asy') or m['section'].get('Asz'): f.add('shear')
         if m.get('roll'): f.add('roll')
+        if m.get('offset') and (m['offset'].get('from') or m['offset'].get('to')): f.add('arm')
     for s in model['supports']:
         if s.get('spring'): f.add('spring')
         if s.get('settle'): f.add('settle')
