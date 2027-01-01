@@ -233,11 +233,13 @@ test('a wall standing on a floor right above another wall passes its weight down
   close(c.report.weight.toGround, 2400 * 4 * 0.2 * 2.7 * g + wallA * 3.2 + wallA * 3 + 10 / 16 * plank, 1e-9, 'the rest goes down the walls');
 });
 
-test('a post on a packer on a plank over a beam is tied down through both', () => {
-  const s = portal();
+/** The two posts and the beam, decking across the beam, a block on the decking over the beam, and a post standing on the block. */
+const onPacker = (): LabScene => { const s = portal();
   s.parts.push(part('roof_deck', [2, 3.2 + DECK / 2, 0], about([0, 1, 0], Math.PI / 2), { L: 2 }), part('cube300', [2.3, 3.35 + DECK, 0]), part('post', [2.3, 4 + DECK, 0], UP, { L: 1 }));
   s.links.push(link(3, 2, [2, 3.2, 0], [0, -1, 0], [1, 0, 0], 1.2, 0.1), link(4, 3, [2.3, 3.2 + DECK, 0], [0, -1, 0], [1, 0, 0], 0.3, 0.3), link(5, 4, [2.3, 3.5 + DECK, 0], [0, -1, 0], [1, 0, 0], 0.1, 0.1));
-  const c = fromLab(s, LAB), k = weightCase(c);
+  return s; };
+test('a post on a packer on decking over a beam is tied down through both', () => {
+  const c = fromLab(onPacker(), LAB), k = weightCase(c);
   assert.equal(c.report.frame, 4); assert.equal(c.report.notHeld, 0);
   close(along(c, k, 5, 0).d[1], along(c, k, 2, 2.3).d[1], 1e-9, 'the foot of the post moves with the beam');
 });
@@ -393,27 +395,28 @@ test('a floor lying on two beams is joined to each at points along it, the beam 
   assert.deepEqual(c.parts[0].members.map((m) => [m.from, m.to].map(r9)), [[0, 1.2], [1.2, 1.8], [1.8, 3]]);
   close(up(k), 2 * w * 3 + weigh('clt', 3), 1e-9, 'all of the weight'); assert.equal(links(c).length, 0);
 });
-test('two floor panels butted over a beam with a gap between them are held together by short stiff links', () => {
-  // a beam along z with a panel reaching out from it each way: each is fixed to the beam 30 mm from its middle
-  const s: LabScene = { parts: [part('ipe200', [0, 1, 0], about([0, 1, 0], Math.PI / 2)), part('clt', [-1.505, 1.15, 0]), part('clt', [1.505, 1.15, 0])],
-    links: [link(0, -1, [0, 0.9, 1.5]), link(0, -1, [0, 0.9, -1.5]), link(1, 0, [-0.03, 1.1, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.05), link(2, 0, [0.03, 1.1, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.05)] };
-  const c = fromLab(s, LAB), k = weightCase(c), at = new Map(c.model!.nodes.map((n) => [n.id, n.at]));
-  assert.equal(links(c).length, 2);
-  for (const l of links(c)) {
-    const a = at.get(l.from)!, b = at.get(l.to)!, ua = k.u[l.from], ub = k.u[l.to], r = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    close(dist(a, b), 0.06, 1e-9, 'a link spans the gap between where the two panels are joined'); assert.ok(Math.abs(Math.abs(a[2]) - 0.3) < 1e-9 && Math.abs(a[1] - 1.15) < 1e-9);
-    // its two ends move as one stiff piece: the far end goes where the near end's movement and turning take it
-    const carried = [ua[0] + ua[4] * r[2] - ua[5] * r[1], ua[1] + ua[5] * r[0] - ua[3] * r[2], ua[2] + ua[3] * r[1] - ua[4] * r[0]], size = Math.hypot(ua[0], ua[1], ua[2]), turning = Math.hypot(ua[3], ua[4], ua[5]);
-    for (let d = 0; d < 3; d++) { assert.ok(Math.abs(ub[d] - carried[d]) < 1e-4 * size, `slips ${ub[d] - carried[d]} of ${size}`); assert.ok(Math.abs(ub[3 + d] - ua[3 + d]) < 1e-2 * turning, `turns ${ub[3 + d] - ua[3 + d]} of ${turning}`); }
-    // and how stiff it is does not depend on how short it is: it gives 1 radian for every 1e10 N m that bends it. Half the far panel hangs
-    // on each link: its weight, at the distance from the middle of the link to the middle of the panel as cut back to its joint
-    close((ua[5] - ub[5]) * 1e10, weigh('clt', 3) / 2 * (0.03 + 3.005) / 2, 1e-6, 'the bend in the link');
-  }
-  // the two panels hang off the beam alike: their far edges come down the same
-  const left = moved(c.model!, k, [-3.005, 1.15, 0.6])[1], right = moved(c.model!, k, [3.005, 1.15, 0.6])[1];
-  assert.ok(left < -1e-4, `${left}`); close(right, left, 1e-3, 'the far edges');
-  close(up(k), w * 3 + 2 * weigh('clt', 3), 1e-9, 'all of the weight');
-  assert.ok(c.report.notes.some((n) => /2 joints link panels/.test(n)), c.report.notes.join(' | '));
+test('two floor panels butted over a beam with a gap between them are held together by a short stiff link', () => {
+  // a beam along z with a panel reaching out from it each way, each fixed to the beam 30 mm from its middle; a block stands on the far panel, off to one side
+  const s: LabScene = { parts: [part('ipe200', [0, 1, 0], about([0, 1, 0], Math.PI / 2)), part('clt', [-1.505, 1.15, 0]), part('clt', [1.505, 1.15, 0]), part('cube300', [2, 1.35, 0.4])],
+    links: [link(0, -1, [0, 0.9, 1.5]), link(0, -1, [0, 0.9, -1.5]), link(1, 0, [-0.03, 1.1, 0], [0, -1, 0], [0, 0, 1], 0.6, 0.05), link(2, 0, [0.03, 1.1, 0], [0, -1, 0], [0, 0, 1], 0.6, 0.05), link(3, 2, [2, 1.2, 0.4], [0, -1, 0], [1, 0, 0], 0.3, 0.3)] };
+  const c = fromLab(s, LAB), k = weightCase(c), at = new Map(c.model!.nodes.map((n) => [n.id, n.at])), block = 2400 * 0.027 * g, under = at.get(c.model!.cases[0].nodeLoads![0].node)!;
+  assert.equal(links(c).length, 1);
+  const l = links(c)[0], a = at.get(l.from)!, b = at.get(l.to)!, ua = k.u[l.from], ub = k.u[l.to], r = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  assert.deepEqual([a.map(r9), b.map(r9)], [[-0.03, 1.15, 0], [0.03, 1.15, 0]], 'it spans the gap between where the two panels are joined');
+  // its two ends move as one stiff piece: the far end goes where the near end's movement and turning take it
+  const taken = [ua[0] + ua[4] * r[2] - ua[5] * r[1], ua[1] + ua[5] * r[0] - ua[3] * r[2], ua[2] + ua[3] * r[1] - ua[4] * r[0]], size = Math.hypot(ua[0], ua[1], ua[2]), turning = Math.hypot(ua[3], ua[4], ua[5]);
+  for (let d = 0; d < 3; d++) { assert.ok(Math.abs(ub[d] - taken[d]) < 1e-4 * size, `slips ${ub[d] - taken[d]} of ${size}`); assert.ok(Math.abs(ub[3 + d] - ua[3 + d]) < 1e-2 * turning, `turns ${ub[3 + d] - ua[3 + d]} of ${turning}`); }
+  // How stiff it is does not depend on how short it is: it gives 1 radian for every 1e10 N m that bends or twists it. The whole of the
+  // far panel hangs on it: the panel's weight at its middle (as cut back to its joint), and the block's at the node it was put on
+  close((ua[5] - ub[5]) * 1e10, weigh('clt', 3) * (0.03 + 3.005) / 2 + block * under[0], 1e-6, 'the bend in the link');
+  close((ub[3] - ua[3]) * 1e10, block * under[2], 1e-6, 'the twist in the link');
+  // and it gives 1 m for every 1e12 N that slides one end past the other. How far the far end drops below where the near end's turning
+  // takes it: that sliding, and the bending of a 60 mm cantilever under the force and the moment at its end
+  const V = weigh('clt', 3) + block, M = weigh('clt', 3) * (3.005 - 0.03) / 2 + block * (under[0] - 0.03);
+  close(taken[1] - ub[1], V / 1e12 + V * 0.06 ** 2 / 3e10 + M * 0.06 / 2e10, 1e-4, 'the drop across the link');
+  assert.ok(under[2] > 0.1 && under[0] > 1, 'the block is off to one side');
+  close(up(k), w * 3 + 2 * weigh('clt', 3) + block, 1e-9, 'all of the weight');
+  assert.ok(c.report.notes.some((n) => /1 joint links panels/.test(n)), c.report.notes.join(' | '));
 });
 test('a sheet fixed flat against a wall is linked to it all over the fixing, not along one line', () => {
   const s = wallOnGround(); s.parts.push(part('ply', [0.079, 1.2, 0], UP)); s.links.push(link(1, 0, [0.07, 1.2, 0], [-1, 0, 0], [0, 1, 0], 2.4, 1.2));
@@ -511,6 +514,114 @@ test('a post fixed to the side of a block is not tied through it to the beam the
   assert.equal(fromLab(onTop, LAB).parts[2].role, 'frame'); assert.equal(fromLab(onSide, LAB).parts[2].role, 'not-held');
 });
 
+test('two floor panels side by side in one plane, fixed along the edge they share, share their nodes there', () => {
+  const s = floorOnBeams(); s.parts[2] = part('clt', [1.5, 1.15, -0.6]); s.parts.push(part('clt', [1.5, 1.15, 0.6]));
+  s.links = [...[0.25, 2.75].flatMap((x, i) => [link(i, -1, [x, 0.9, 1.5]), link(i, -1, [x, 0.9, -1.5]), link(2, i, [x, 1.1, -0.6], [0, -1, 0], [0, 0, 1], 1.2, 0.1), link(3, i, [x, 1.1, 0.6], [0, -1, 0], [0, 0, 1], 1.2, 0.1)]), link(2, 3, [1.5, 1.15, 0], [0, 0, 1], [1, 0, 0], 3, 0.1)];
+  const c = fromLab(s, LAB), k = weightCase(c);
+  assert.equal(links(c).length, 0);
+  // the fixing between them is joined at the middles of its four lengths. The two end ones are 125 mm from where each panel sits on a beam
+  // at two places, and a panel's lines go where most of its joints are: so those two are at the beams
+  for (const x of [0.25, 1.125, 1.875, 2.75]) { const here = c.model!.nodes.filter((n) => dist(n.at, [x, 1.15, 0]) < 1e-6); assert.equal(here.length, 1, `one node at ${x}`); assert.equal(new Set(c.model!.plates!.filter((p) => p.nodes.includes(here[0].id)).map((p) => p.id.split('.')[0])).size, 2, 'that both panels use'); }
+  for (const x of [0.375, 2.625]) assert.equal(c.model!.nodes.filter((n) => dist(n.at, [x, 1.15, 0]) < 1e-6).length, 0);
+  close(up(k), 2 * w * 3 + 2 * weigh('clt', 3), 1e-9, 'all of the weight');
+});
+test('a floor lying on thin packers on top of a wall: the wall is carried up through the packers to the middle of the floor, as if the floor lay on it', () => {
+  // the floor on two walls again, lifted 22 mm on an iron disc over each wall
+  const s = floorOnWalls(); (s.parts[2].pos as Vec3)[1] += 0.022;
+  s.links = s.links.slice(0, 2);
+  for (const [i, x] of [0.07, 2.93].entries()) { s.parts.push(part('plate20', [x, 2.411, 0])); s.links.push(link(3 + i, i, [x, 2.4, 0], [0, -1, 0], [0, 0, 1], 0.4, 0.14), link(2, 3 + i, [x, 2.422, 0], [0, -1, 0], [0, 0, 1], 0.4, 0.14)); }
+  const c = fromLab(s, LAB), k = weightCase(c);
+  assert.equal(c.report.plates, 3); assert.equal(links(c).length, 0);
+  for (const x of [0.07, 2.93]) { const here = c.model!.nodes.filter((n) => dist(n.at, [x, 2.472, 0]) < 1e-6); assert.equal(here.length, 1, 'one node where wall and floor cross'); assert.equal(new Set(c.model!.plates!.filter((p) => p.nodes.includes(here[0].id)).map((p) => p.id.split('.')[0])).size, 2); }
+  close(up(k), 2 * weigh('wall_render', 2.4) + weigh('clt', 3) + 2 * LAB.SOLIDS.plate20.density * 0.4 * 0.022 * 0.4 * Math.PI / 4 * g, 1e-9, 'all of the weight, the packers\' too (they are discs)');
+});
+test('a floor panel that heat has left half as stiff is analysed half as stiff, and the report says so', () => {
+  const s = floorOnWalls(); (s.parts[2] as { k: { s: number; e: number } }).k = { s: 1, e: 0.5 };
+  const c = fromLab(s, LAB), k = weightCase(c), cold = fromLab(floorOnWalls(), LAB), E = (i: number, which: Converted) => which.model!.plates!.find((p) => p.id === which.parts[i].plates[0])!.material;
+  close(E(2, c).E, E(2, cold).E / 2, 1e-12, 'E of the floor'); close(E(2, c).G, E(2, cold).G / 2, 1e-12, 'G of the floor'); assert.equal(E(0, c).E, E(0, cold).E, 'the walls are as they were');
+  const sag = (which: Converted, kk: CaseResult) => -moved(which.model!, kk, [1.5, 2.45, 0.3])[1];
+  assert.ok(sag(c, k) > 1.5 * sag(cold, weightCase(cold)) && sag(c, k) < 2 * sag(cold, weightCase(cold)), 'it sags well over half as far again, and not quite twice as far: the walls it sits on have not changed');
+  assert.ok(c.report.notes.some((n) => /1 part has lost stiffness to heat/.test(n)), c.report.notes.join(' | '));
+});
+test('a beam lying along the top of a wall is joined to it at points along the wall, not only at its middle', () => {
+  const s = wallOnGround(); s.parts.push(part('ipe200', [0, 2.5, 0], about([0, 1, 0], Math.PI / 2), { L: 1.2 })); s.links.push(link(1, 0, [0, 2.4, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.1));
+  const c = fromLab(s, LAB);
+  assert.deepEqual(c.parts[1].members.map((m) => [m.from, m.to].map(r9)), [[0, 0.3], [0.3, 0.9], [0.9, 1.2]]);
+  close(up(weightCase(c)), weigh('wall_render', 2.4) + w * 1.2, 1e-9, 'weight');
+});
+/** Short posts sticking out of the face of a wall, each at [height, distance along the wall]. */
+const postsAt = (places: [number, number][]): LabScene => { const s = wallOnGround();
+  for (const [y, z] of places) { s.parts.push(part('shs', [0.32, y, z], I, { L: 0.5 })); s.links.push(link(s.parts.length - 1, 0, [0.07, y, z], [-1, 0, 0], [0, 0, 1], 0.1, 0.1)); }
+  return s; };
+/** For each post: the place of the node it is joined to, and its arm from there. */
+const joinedAt = (c: Converted) => c.parts.slice(1).map((p) => { const m = c.model!.members.find((q) => q.id === p.members[0].id)!; return [c.model!.nodes.find((n) => n.id === m.from)!.at.map(r9), m.offset!.from!.map(r9)]; });
+const linesAlong = (c: Converted) => [...new Set(c.model!.plates!.flatMap((p) => p.nodes).map((id) => r9(c.model!.nodes.find((n) => n.id === id)!.at[2])))].sort((a, b) => a - b);
+test('where several joints share a line of a panel\'s grid, the line goes where most of them are', () => {
+  // one post 50 mm one side of the middle of the wall, two (one above the other) 50 mm the other side
+  const c = fromLab(postsAt([[1.2, -0.05], [0.6, 0.05], [1.8, 0.05]]), LAB);
+  assert.deepEqual(joinedAt(c), [[[0, 1.2, 0.05], [0.07, 0, -0.1]], [[0, 0.6, 0.05], [0.07, 0, 0]], [[0, 1.8, 0.05], [0.07, 0, 0]]]);
+  assert.deepEqual(linesAlong(c), [-0.6, -0.3, 0.05, 0.3, 0.6]);
+});
+test('a joint near the far edge of a panel keeps its place, and the panel ends there', () => {
+  // posts 100 mm and 20 mm from the edge of the wall at z = 0.6: one line for both, at the one nearer the edge
+  const c = fromLab(postsAt([[1.2, 0.5], [0.6, 0.58]]), LAB);
+  assert.deepEqual(joinedAt(c), [[[0, 1.2, 0.58], [0.07, 0, -0.08]], [[0, 0.6, 0.58], [0.07, 0, 0]]]);
+  assert.deepEqual(linesAlong(c), [-0.6, -0.3, 0.3, 0.58]);
+  close(up(weightCase(c)), weigh('wall_render', 2.4) + 2 * weigh('shs', 0.5), 1e-9, 'cut back by 20 mm, the wall still weighs what it weighs');
+});
+test('a line that would come out within a whisker of the one before is not drawn: its joints go on that one', () => {
+  // joints at -0.10, at 0.04 (two) and at 0.06. The first three are within 150 mm and share a line, at 0.04. The fourth is too far from the
+  // first to share it, but its own line would be 20 mm from that one
+  const c = fromLab(postsAt([[0.6, -0.1], [1.2, 0.04], [1.8, 0.04], [0.9, 0.06]]), LAB);
+  assert.deepEqual(linesAlong(c), [-0.6, -0.3, 0.04, 0.3, 0.6]);
+  assert.deepEqual(joinedAt(c)[3], [[0, 0.9, 0.04], [0.07, 0, 0.02]]);
+});
+test('a wall standing on a block is tied through it to a beam only if the block bears on the beam right under the wall', () => {
+  // a block on the beam, bearing on it over a patch 100 mm wide along its middle; a wall stands on the block, this far to one side of that patch
+  const onBlock = (aside: number) => { const s = beamScene(); s.parts.push(part('cube300', [0, 1.25, aside]), part('wall_render', [0, 2.6, aside], times(about([0, 1, 0], Math.PI / 2), UP)));
+    s.links.push(link(1, 0, [0, 1.1, 0], [0, -1, 0], [1, 0, 0], 0.3, 0.1), link(2, 1, [0, 1.4, aside], [0, -1, 0], [1, 0, 0], 0.3, 0.14)); return fromLab(s, LAB); };
+  const over = onBlock(0.05), aside = onBlock(0.2);
+  assert.equal(over.parts[2].role, 'plate'); assert.equal(aside.parts[2].role, 'panel', 'half the thickness of the wall is the reach, not half its width');
+  close(aside.report.weight.carried, 2400 * 0.027 * g + weigh('wall_render', 2.4), 1e-12, 'then it is weight on the block, which is weight on the beam');
+});
+test('a post standing on top of a gable is not tied through it to the wall far below: the gable is weight, and so is the post', () => {
+  const s: LabScene = { parts: [part('wall_render', [0, 1.2, 0], UP), part('gable', [0, 2.8, 0]), part('post', [0, 4.1, 0], UP, { L: 1 })],
+    links: [link(0, -1, [0, 0, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(1, 0, [0, 2.4, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(2, 1, [0, 3.6, 0], [0, -1, 0], [0, 0, 1], 0.1, 0.1)] };
+  const c = fromLab(s, LAB);
+  assert.equal(c.parts[2].role, 'not-held'); assert.equal(c.parts[1].role, 'panel');
+  close(c.report.weight.carried, weigh('gable', 0.14) + weigh('post', 1), 1e-12, 'both weigh on the wall');
+});
+test('a panel resized until it is nearly as thick as it is wide is no longer a sheet: it is weight', () => {
+  const s = beamScene(); s.parts.push(part('clt', [0, 1.6, 0], UP, { L: 1, scale: [1, 0.1] })); s.links.push(link(1, 0, [0, 1.1, 0]));
+  const c = fromLab(s, LAB);
+  assert.equal(c.parts[1].role, 'panel'); assert.equal(c.report.plates, 0);
+  close(c.report.weight.carried, weigh('clt', 1) * 0.1, 1e-12, 'a tenth as wide, a tenth the weight');
+});
+test('a panel whose section is not the same either side of its middle is cut from edge to edge of what is there', () => {
+  // a plank that tapers across its width, from 120 mm thick at one edge to 80 mm at the other: its centroid is 40 mm nearer the thick edge
+  const taper = ofOutline([[-0.06, -0.6], [0.06, -0.6], [0.04, 0.6], [-0.04, 0.6]]), middle = 0.6 - 1.2 * (0.12 + 2 * 0.08) / (3 * (0.12 + 0.08));      // where the middle of its width is, from its centroid
+  const cat = { ...LAB, MEMBERS: { ...LAB.MEMBERS, clt: { ...LAB.MEMBERS.clt, section: { ...SECTIONS.clt, ...taper, box: [0, middle, 0.06, 0.6] } } } } as typeof LAB;
+  const c = fromLab({ parts: [part('clt', [0, 1.5, 0], UP)], links: [link(0, -1, [0, 0, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.1)] }, cat), z = c.model!.nodes.map((n) => n.at[2]);
+  close(middle, 0.04, 1e-12, '40 mm'); close(Math.min(...z), middle - 0.6, 1e-9, 'one edge'); close(Math.max(...z), middle + 0.6, 1e-9, 'the other');
+  close(c.model!.plates![0].thickness, 0.1, 1e-9, 'as thick as its material spread over its width');
+});
+const swapped = (s: LabScene): LabScene => ({ parts: s.parts, links: s.links.map((l) => (l.b < 0 ? l : { ...l, a: l.b, b: l.a, n: [-l.n[0], -l.n[1], -l.n[2]] })) });
+test('which of its two parts a fixing names first makes no difference', () => {
+  const wallOnSlab = (): LabScene => ({ parts: [part('floor_slab', [0, 0.1, 0]), part('wall_render', [0, 1.4, 0], UP)], links: [link(0, -1, [0, 0, 0], [0, -1, 0], [1, 0, 0], 4, 2.7), link(1, 0, [0, 0.2, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14)] });
+  for (const make of [onPacker, floorOnBeams, floorOnWalls, wallOnSlab, () => onPlank(0)]) {
+    const one = fromLab(make(), LAB), other = fromLab(swapped(make()), LAB), k1 = weightCase(one), k2 = weightCase(other), most = (k: CaseResult) => Math.max(...Object.values(k.u).map((u) => Math.hypot(u[0], u[1], u[2])));
+    assert.deepEqual(other.parts.map((p) => p.role), one.parts.map((p) => p.role));
+    close(other.report.weight.carried + 1, one.report.weight.carried + 1, 1e-12, 'carried'); close(up(k2), up(k1), 1e-9, 'reactions'); close(most(k2), most(k1), 1e-9, 'movement');
+    assert.equal(other.model!.nodes.length, one.model!.nodes.length);
+  }
+});
+test('two parts held to the ground at the same joint give one support there, not two', () => {
+  // a post with a beam fixed to its foot, both of them fixed to the ground at that spot
+  const s: LabScene = { parts: [part('shs', [0, 1.5, 0], UP), part('ipe200', [1.5, 0.1, 0])], links: [link(0, -1, [0, 0, 0]), link(1, -1, [0, 0, 0]), link(1, 0, [0, 0.03, 0], [-1, 0, 0]), link(1, -1, [3, 0, 0])] };
+  const c = fromLab(s, LAB);
+  assert.equal(c.model!.supports.length, 2); assert.equal(new Set(c.model!.supports.map((q) => q.node)).size, 2);
+});
+
 // ---- what is left out is said
 test('parts fixed only to each other, with nothing under them, are left out and counted', () => {
   const s = beamScene(); s.parts.push(part('cube300', [5, 3, 0]), part('cube300', [5, 3.3, 0])); s.links.push(link(2, 1, [5, 3.15, 0]));
@@ -565,6 +676,9 @@ test('every material in the lab has a shear modulus that was decided, in the ran
   for (const [key, m] of Object.entries(LAB.MATERIALS)) { const G = shearModulus(key, m.E); assert.ok(G.decided, `${key} has no rule`); assert.ok(G.G > m.E / 30 && G.G < m.E / 2, `${key}: G = ${G.G}`); }
   close(shearModulus('s355', 210e9).G, 210e9 / 2.6, 1e-12, 'steel: ν = 0.3');
   close(shearModulus('timber', 11e9).G, 11e9 / 16, 1e-12, 'softwood: E/16');
+  // and for plates, a Poisson's ratio: the metals' 0.3, concrete's 0.2, and 0.2 for timber and the like, which have no single one
+  for (const key of Object.keys(LAB.MATERIALS)) assert.ok(poisson(key) >= 0 && poisson(key) < 0.5, `${key}: ${poisson(key)}`);
+  assert.equal(poisson('s355'), 0.3); assert.equal(poisson('rc'), 0.2); assert.equal(poisson('clt'), 0.2); assert.equal(poisson('timber'), 0.2); assert.equal(poisson('a material nobody has heard of'), 0.3);
 });
 
 // ---- the lab's ready-made buildings

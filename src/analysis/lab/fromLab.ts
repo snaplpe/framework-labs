@@ -148,7 +148,7 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
     pts.push({ part: i, s, at: along(b.a, b.x, s), u: 0, v: 0 }); of.push(pts.length - 1); mine.push(pts.length - 1);
     return pts.length - 1;
   };
-  /** The point `at` of panel i's middle surface (the one already there, if there is one). */
+  /** The point of panel i's middle surface square under `at` (the one already there, if there is one). */
   const pointOnSlab = (i: number, at: Vec3): number => {
     const S = info[i].slab!, r = sub(at, S.o), u = dot(r, S.eu), v = dot(r, S.ev), mine = byPart.get(i)!;
     for (const k of mine) if (Math.abs(pts[k].u - u) < 1e-7 && Math.abs(pts[k].v - v) < 1e-7) return k;
@@ -156,20 +156,17 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
     return pts.length - 1;
   };
   /**
-   * Where panel x is joined, for a fixing at `s` to part y that touches it. Two panels that meet at an angle are joined on the line where
-   * their middle surfaces cross: the point of that line level with s. Otherwise (a bar, the ground, a panel lying flat against this one,
-   * or two panels at so slight an angle that the line is further off than they are thick): the point of x's middle surface square under s.
+   * Where panel x is joined, for a fixing at `s` to part y. Two panels that meet at an angle are joined on the line where their middle
+   * surfaces cross: the point of that line level with s. Otherwise (a bar, the ground, a panel lying in the same plane or flat against
+   * this one, or two panels at so slight an angle that the line is further off than they are thick): square under s itself.
    */
   const meet = (x: number, y: number, s: Vec3): Vec3 => {
-    const X = info[x].slab!, flat = (S: NonNullable<Info['slab']>): Vec3 => along(s, S.en, -dot(sub(s, S.o), S.en));
-    if (!isPlate(y)) return flat(X);
-    const Y = info[y].slab!, d = cross(X.en, Y.en), l = Math.hypot(d[0], d[1], d[2]);
-    if (l < 1e-6) return Math.abs(dot(sub(Y.o, X.o), X.en)) < 1e-4 && y < x ? flat(Y) : flat(X);       // side by side in one plane: both take the same point. Face to face: each its own
-    const rows = [X.en, Y.en, d], rhs = [dot(X.en, X.o), dot(Y.en, Y.o), dot(d, s)], det3 = (m: Vec3[]) => dot(m[0], cross(m[1], m[2])), D = det3(rows);
+    if (!isPlate(y)) return s;
+    const X = info[x].slab!, Y = info[y].slab!, d = cross(X.en, Y.en), rows = [X.en, Y.en, d], rhs = [dot(X.en, X.o), dot(Y.en, Y.o), dot(d, s)], det3 = (m: Vec3[]) => dot(m[0], cross(m[1], m[2])), D = det3(rows);
     const crossing = [0, 1, 2].map((c) => det3(rows.map((row, k) => row.map((v, j) => (j === c ? rhs[k] : v)) as Vec3)) / D) as Vec3;
-    return Math.hypot(...sub(crossing, s)) <= info[x].thick + info[y].thick ? crossing : flat(X);
+    return Math.hypot(...sub(crossing, s)) <= info[x].thick + info[y].thick ? crossing : s;       // parallel panels have no crossing: what comes out is not a number, and not near
   };
-  /** The point of part x (a bar or a panel) for a fixing at `s`: to part y, which touches it there, or to nothing in particular (y = -1). */
+  /** The point of part x (a bar or a panel) for a fixing at `s` to part y (-1: the ground, or something that lies on it). */
   const pointOf = (x: number, s: Vec3, y: number): number => (isPlate(x) ? pointOnSlab(x, meet(x, y, s)) : pointOnBar(x, s));
   /** A fixing cut into equal pieces no longer or wider than the mesh size: the middle of each. */
   const stations = (l: LabLink): Vec3[] => {
@@ -191,7 +188,7 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
       const t = unit(e.link.t), across = cross(e.n, t), d = sub(p, e.link.at), h = dot(d, e.n), reach = (info[m].slab ? info[m].thick : info[m].size) / 2;
       if (Math.abs(dot(d, t)) > e.link.len / 2 + reach || Math.abs(dot(d, across)) > e.link.wide / 2 + reach || Math.abs(h) > 1.5 * info[q].thick + 0.01) continue;
       const behind: Vec3 = [p[0] - e.n[0] * h, p[1] - e.n[1] * h, p[2] - e.n[2] * h];
-      if (inStructure(s)) join(pointOf(m, p, -1), pointOf(s, behind, -1));        // the two do not touch: each is joined at its own place, and the two places are linked
+      if (inStructure(s)) join(pointOf(m, p, s), pointOf(s, behind, m));
       else if (depth < 3) through(m, s, behind, neg(e.n), new Set([...seen, s]), depth + 1);
     }
   };
@@ -223,11 +220,11 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   interface Grid { U: number[]; V: number[]; node: number[] }
   /**
    * The lines of a grid one way, and which of them a joint at `v` is on. Joints within `w` of each other share a line, drawn where most of
-   * them are. An edge of the panel is a line too, unless a line through a joint runs within `w` of it: then the panel ends at that line
-   * instead (cut back, or carried on, to where it is joined). Gaps are cut down to the mesh size.
+   * them are, and no two lines are closer than half of `w`. An edge of the panel is a line too, unless a line through a joint runs within
+   * `w` of it: then the panel ends at that line instead (cut back, or carried on, to where it is joined). Gaps are cut down to the mesh size.
    */
   const linesOf = (edge: [number, number], joined: number[], w: number): { lines: number[]; on: (v: number) => number } => {
-    const sorted = [...joined].sort((a, b) => a - b), groups: { from: number; line: number; count: number }[] = [];
+    const sorted = [...joined].sort((a, b) => a - b), kept: { from: number; line: number }[] = [];
     for (let k = 0; k < sorted.length;) {
       const from = sorted[k], choice = { low: from, high: from, most: 0 };
       let end = k;
@@ -239,15 +236,9 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
         end = run;
       }
       // where as many joints sit at two places, the lower; in the last group the higher, so that a joint right at the far edge stays there
-      groups.push({ from, line: end === sorted.length ? choice.high : choice.low, count: end - k });
+      const line = end === sorted.length ? choice.high : choice.low, before = kept[kept.length - 1];
+      if (!before || line - before.line >= w / 2) kept.push({ from, line });       // a line that comes out less than half of w after the last one is not drawn: its joints go on that one
       k = end;
-    }
-    const kept: typeof groups = [];
-    for (const group of groups) {       // two lines that came out less than half of w apart are made one, where the more joints are
-      const before = kept[kept.length - 1];
-      if (!before || group.line - before.line >= w / 2) { kept.push(group); continue; }
-      if (group.count > before.count) before.line = group.line;
-      before.count += group.count;
     }
     const at = kept.map((group) => group.line), coarse = [...at, ...edge.filter((e) => !at.some((v) => Math.abs(v - e) <= w))].sort((a, b) => a - b), lines = [coarse[0]];
     for (let k = 1; k < coarse.length; k++) {
@@ -289,8 +280,8 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
     // link between their nodes. However short it is, it resists being stretched or slid by LINK newtons a metre, and being bent or twisted by
     // TURN newton metres a radian: hundreds of times what the parts it joins can.
     for (let q = 1; q < places.length; q++) {
-      const d = Math.hypot(...sub(places[q].at, places[0].at));
-      members.push({ id: `link-${++ties}`, from: nodes[places[0].node].id, to: nodes[places[q].node].id, material: { name: 'stiff link', E: 1, G: 1 }, section: { A: LINK * d, Asy: LINK * d, Asz: LINK * d, Iz: TURN * d, Iy: TURN * d, J: TURN * d } });
+      const d = Math.hypot(...sub(places[q].at, places[0].at)), area = LINK * d, second = TURN * d;       // of a material with E = G = 1
+      members.push({ id: `link-${++ties}`, from: nodes[places[0].node].id, to: nodes[places[q].node].id, material: { name: 'stiff link', E: 1, G: 1 }, section: { A: area, Asy: area, Asz: area, Iz: second, Iy: second, J: second } });
     }
     const main = places.length ? places[0].node : newNode(pts[list[0]].at);
     for (const k of list) if (!isPlate(pts[k].part)) nodeOf[k] = main;
@@ -344,7 +335,7 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   for (const n of new Set([...held].map((k) => nodeOf[k]))) supports.push({ node: nodes[n].id, fix: bases });
 
   // ---- weight: everything that is not part of the structure hands its weight to what holds it up
-  const carried = info.map((f, i) => (inStructure(i) ? 0 : f.mass * g)), weight = { structure: ownWeight, carried: 0, toGround: 0, leftOut: 0 };
+  const carried = info.map((f) => f.mass * g), weight = { structure: ownWeight, carried: 0, toGround: 0, leftOut: 0 };
   // Who can hold whom up. The frame, a foundation and the ground can hold anything; a panel can hold panels and fittings; a fitting
   // only other fittings (a floor does not rest on the light fixed beneath it, or on the glazing that stands under its edge).
   const rank = (i: number) => (i < 0 || info[i].role === 'frame' || info[i].role === 'foundation' ? 3 : info[i].role === 'panel' || info[i].role === 'not-held' ? 2 : 1);
@@ -467,7 +458,6 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   const kg = (N: number) => `${Math.round(N / g).toLocaleString('en')} kg`, s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`, analysed = report.frame + report.plates;
   if (analysed) notes.unshift(`${[report.frame ? `${s(report.frame, 'part', 'parts')} as frame members (beams, columns, posts)` : '', report.plates ? `${s(report.plates, 'floor, wall or roof panel', 'floor, wall and roof panels')} as ${plates.length} plates` : ''].filter(Boolean).join(' and ')} ${analysed === 1 ? 'is' : 'are'} analysed, weighing ${kg(weight.structure)}. Where the lab has two of them fixed together they are joined rigidly, and fixings are taken to be strong enough: this analysis does not check them.`);
   else notes.push('There is nothing here to analyse: no beams, columns, floors or walls that are held up.');
-  if (analysed && !supports.length) notes.push('Nothing holds the structure: no part of it is fixed to the ground.');
   if (report.plates) notes.push(`Panels are joined to each other and to members at points over each fixing, no more than ${hmax} m apart, and each panel's middle surface is cut back or carried on to where it meets its neighbour's. Joints of one panel closer together than ${+(hmax / 5).toFixed(3)} m are made one.`);
   if (report.plates) notes.push('Every panel is taken to be as stiff one way as the other. That is right for a solid slab, and too stiff across the cores of a hollow plank or the grain of a timber panel.');
   if (ties) notes.push(`${s(ties, 'joint links', 'joints link')} panels that do not meet in one place (fixed face to face, either side of a beam, or through a part between them): each is a short stiff link.`);
