@@ -98,7 +98,9 @@ def run_case(entry, case):
     for node, (held, spring, settle) in fix.items():
         for k in range(6):
             if settle[k]: ops.sp(tag[node], k + 1, settle[k])
-    ops.system('FullGeneral'); ops.numberer('Plain'); ops.constraints('Transformation')
+    if next_node > 300: ops.system('UmfPack'); ops.numberer('RCM')            # a whole building: a sparse solver
+    else: ops.system('FullGeneral'); ops.numberer('Plain')
+    ops.constraints('Transformation')
     ops.integrator('LoadControl', 1.0); ops.algorithm('Linear'); ops.analysis('Static')
     if ops.analyze(1) != 0: raise RuntimeError('the analysis did not finish')
     ops.reactions()

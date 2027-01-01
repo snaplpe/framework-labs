@@ -11,6 +11,9 @@ The other solvers are only **run**, as separate programs, to compare numbers. No
 | [OpenSees](https://opensees.berkeley.edu) (through OpenSeesPy) | its own (free for research and education) | everything except springs, loads that vary along a member, and loads on truss bars. The only one with stiff arms |
 | [Frame3DD](https://hpgavin.github.io/frame3dd/) | GPL | frames with point, uniform and trapezoidal loads, self-weight, shear deformation, settlements |
 
+Besides the benchmarks and the cross-check models, the export includes the lab's ready-made glass tower as the converter makes
+it (`LAB-tower`: 250 nodes, 314 members, stiff arms and shear deformation throughout). Only OpenSees can represent it.
+
 Their answers are kept in `src/analysis/crosscheck/reference/*.json`, so `npm run test:analysis` needs none of them installed.
 Each file says which version made it and, for every model it was not run on, why.
 

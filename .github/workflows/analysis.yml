@@ -1,0 +1,30 @@
+name: Analysis engine tests
+
+# Runs the Analysis engine's own tests (src/analysis) whenever it, or the lab data its converter reads, changes:
+# the textbook benchmarks, the comparisons with other solvers, and the converter on the lab's ready-made buildings.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/analysis/**'
+      - 'src/components/lab/engine/**'
+      - 'tools/analysis/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/analysis.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:analysis
