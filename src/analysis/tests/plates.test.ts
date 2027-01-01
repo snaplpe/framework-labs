@@ -114,6 +114,13 @@ test('the equations of a long strip of plates stay narrow, whatever order its no
   assert.ok(s.stats.stored < 24 * s.stats.free, `${s.stats.stored} numbers kept for ${s.stats.free} unknowns`);
 });
 
+test('a floor of 1600 plates is solved without keeping more than 90 numbers per unknown (a band solver would keep 250)', () => {
+  const n = 40, { nodes, plates } = mesh(4, 4, n, n, PLATE_STEEL, 0.05);
+  const s = solve({ nodes, members: [], plates, supports: nodes.filter((p) => p.id.startsWith('0_')).map((p) => ({ node: p.id, fix: 'fixed' as const })), cases: [{ id: 'c', gravity: [0, 0, -9.81] }] });
+  assert.ok(s.stats.stored < 90 * s.stats.free, `${s.stats.stored} numbers kept for ${s.stats.free} unknowns`);
+  assert.ok(s.cases.c.residual < 1e-10 && s.cases.c.balance.relative < 1e-10);
+});
+
 test('plates that are not proper plates are refused in plain words', () => {
   const ok = mesh(1, 1, 1, 1, PLATE_STEEL, 0.02), fixed = [{ node: '0_0', fix: 'fixed' as const }, { node: '0_1', fix: 'fixed' as const }], cases = [{ id: 'c', nodeLoads: [{ node: '1_1', force: [0, 0, -1] as Vec3 }] }];
   const refuse = (change: (m: Model) => void, says: RegExp) => { const m: Model = { nodes: ok.nodes.map((p) => ({ ...p, at: [...p.at] as Vec3 })), members: [], plates: ok.plates.map((p) => ({ ...p })), supports: fixed, cases }; change(m);

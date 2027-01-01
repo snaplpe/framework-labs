@@ -36,6 +36,11 @@ test('a very large, very thin box is answered on a coarser grid, in reasonable t
   assert.ok(j > bredt && j < 1.01 * bredt, `${j} against ${bredt}`);
   assert.ok(performance.now() - began < 20_000, `${performance.now() - began} ms`);
 });
+test('on a finer grid the answer for a shape with sloping sides closes in: the triangle within 0.1% at sixteen cells', () => {
+  const a = 0.2, h = a * Math.sqrt(3) / 2, exact = Math.sqrt(3) * a ** 4 / 80, tri = [[0, -a / 2], [h, 0], [0, a / 2]];
+  const off = [6, 10, 16].map((f) => Math.abs(torsionConstant(tri, [], f) - exact) / exact);
+  assert.ok(off[0] > off[1] && off[1] > off[2] && off[2] < 1e-3, `${off}`);
+});
 test('a thin flat strip: b t³ / 3, less the end effect', () => close(torsionConstant(rect(0.002, 0.3)), rectangleJ(0.3, 0.002), 0.005, 'strip'));
 test('a slit tube is far less stiff than a closed one', () => {
   const b = 0.1, t = 0.005, closed = torsionConstant(rect(b, b), [rect(b - 2 * t, b - 2 * t).reverse()]);

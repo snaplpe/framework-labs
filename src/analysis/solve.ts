@@ -5,7 +5,7 @@
 import { AnalysisError, DOFS, type CaseResult, type Dof, type LoadCase, type LocalLoad, type MemberResult, type Model, type PlateResult, type Six, type Solution, type Vec3 } from './model.ts';
 import { fixedEndForces, localAxes, localStiffness, release, type Axes, type Released, type Stiff } from './frame.ts';
 import { plateForces, plateGeometry, plateLoad, plateStiffness, type PlateGeom } from './plate.ts';
-import { add, createSkyline, factor, solveInPlace } from './skyline.ts';
+import { dissection, factorSparse, gather, put, solveSparse } from './sparse.ts';
 import { stationOf, stationPlaces } from './results.ts';
 
 export const ENGINE = 'analysis 0.3.0';
@@ -62,23 +62,6 @@ function withArms(k: Float64Array, arms: [Vec3, Vec3] | null): Float64Array {
   }
   for (let j = 0; j < 12; j++) { for (let i = 0; i < 12; i++) col[i] = half[i * 12 + j]; const n = atNodes(arms, col); for (let i = 0; i < 12; i++) out[i * 12 + j] = n[i]; }
   return out;
-}
-
-/** An order to number the nodes in that keeps connected nodes close together (reverse Cuthill-McKee), so the matrix stays narrow. */
-function ordering(n: number, pairs: [number, number][]): number[] {
-  const near: number[][] = Array.from({ length: n }, () => []);
-  for (const [a, b] of pairs) { near[a].push(b); near[b].push(a); }
-  const seen = new Uint8Array(n), order: number[] = [], byDegree = (a: number, b: number) => near[a].length - near[b].length || a - b;
-  const starts = Array.from({ length: n }, (_, i) => i).sort(byDegree);
-  for (const s of starts) {
-    if (seen[s]) continue;
-    seen[s] = 1; order.push(s);
-    for (let q = order.length - 1; q < order.length; q++) {
-      const next = near[order[q]].filter((k) => !seen[k]).sort(byDegree);
-      for (const k of next) if (!seen[k]) { seen[k] = 1; order.push(k); }
-    }
-  }
-  return order.reverse();
 }
 
 export function solve(model: Model, options: SolveOptions = {}): Solution {
@@ -224,26 +207,20 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
     if (q % 6 < 3) warnings.push(`nothing holds node ${model.nodes[(q / 6) | 0].id} along ${DOFS[q % 6]}: that direction is left out of the analysis`);
   }
   const where: number[] = [];
-  const joined: [number, number][] = [];
-  for (const piece of pieces) for (let a = 0; a < piece.at.length; a++) for (let b = a + 1; b < piece.at.length; b++) joined.push([piece.at[a], piece.at[b]]);
-  for (const i of ordering(N, joined)) for (let d = 0; d < 6; d++) if (!held[6 * i + d]) { eq[6 * i + d] = where.length; where.push(6 * i + d); }
+  const near: number[][] = model.nodes.map(() => []);
+  for (const piece of pieces) for (const a of piece.at) for (const b of piece.at) if (a !== b) near[a].push(b);
+  for (const i of dissection(near, model.nodes.map((p) => p.at))) for (let d = 0; d < 6; d++) if (!held[6 * i + d]) { eq[6 * i + d] = where.length; where.push(6 * i + d); }
   const free = where.length;
 
   // ---- the stiffness of the whole structure, and its factors
-  const first = Int32Array.from({ length: free }, (_, j) => j), idx = (bar: Bar, e: number) => 6 * (e < 6 ? bar.a : bar.b) + (e % 6);
-  for (const piece of pieces) {
-    const n = 6 * piece.at.length; let low = free;
-    for (let e = 0; e < n; e++) { const q = eq[dofOf(piece, e)]; if (q >= 0 && q < low) low = q; }
-    for (let e = 0; e < n; e++) { const q = eq[dofOf(piece, e)]; if (q >= 0 && low < first[q]) first[q] = low; }
-  }
-  const K = createSkyline(first);
+  const idx = (bar: Bar, e: number) => 6 * (e < 6 ? bar.a : bar.b) + (e % 6), G = gather(free);
   for (const piece of pieces) for (let e = 0, n = 6 * piece.at.length; e < n; e++) {
     const qe = eq[dofOf(piece, e)]; if (qe < 0) continue;
-    for (let f = e; f < n; f++) { const qf = eq[dofOf(piece, f)]; if (qf < 0) continue; const v = piece.k[e * n + f]; if (v !== 0 || e === f) add(K, qe, qf, qe === qf && e !== f ? 2 * v : v); }
+    for (let f = e; f < n; f++) { const qf = eq[dofOf(piece, f)]; if (qf < 0) continue; const v = piece.k[e * n + f]; if (v !== 0 || e === f) put(G, qe, qf, qe === qf && e !== f ? 2 * v : v); }
   }
-  for (let j = 0; j < free; j++) if (spring[where[j]] > 0) add(K, j, j, spring[where[j]]);
-  const done = factor(K);
-  if (done.bad >= 0) {
+  for (let j = 0; j < free; j++) if (spring[where[j]] > 0) put(G, j, j, spring[where[j]]);
+  const done = factorSparse(G), K = done.factors;
+  if (!K) {
     const q = where[done.bad], id = model.nodes[(q / 6) | 0].id, dof = DOFS[q % 6];
     throw new AnalysisError('mechanism', `the structure is free to move: the solver found nothing holding node ${id} in direction ${dof}. Look for a missing support, a missing brace or a hinge too many near there`, { node: id, dof });
   }
@@ -273,7 +250,7 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
       const more = Float64Array.from(where, (q) => left[q] - spring[q] * u[q]);
       let worst = 0; for (let j = 0; j < free; j++) worst = Math.max(worst, Math.abs(more[j]));
       if (pass === 0) largest = worst; else if (!(worst > 1e-14 * largest)) break;
-      solveInPlace(K, more);
+      solveSparse(K, more);
       for (let j = 0; j < free; j++) u[where[j]] += more[j];
     }
 
@@ -342,5 +319,5 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
     const bm: Vec3 = [applied.moment[0] + back.moment[0], applied.moment[1] + back.moment[1], applied.moment[2] + back.moment[2]];
     cases[c.id] = { id: c.id, u: displacement, reactions, members, plates, applied, balance: { force: bf, moment: bm, relative: Math.max(Math.hypot(...bf) / fScale, Math.hypot(...bm) / mScale) }, residual: scale > 0 ? residual / scale : 0 };
   }
-  return { engine: ENGINE, cases, inactive, stats: { nodes: N, members: bars.length, plates: slabs.length, dofs: 6 * N, free, stored: K.v.length, pivotRatio: done.minRatio }, warnings };
+  return { engine: ENGINE, cases, inactive, stats: { nodes: N, members: bars.length, plates: slabs.length, dofs: 6 * N, free, stored: K.stored, pivotRatio: done.minRatio }, warnings };
 }

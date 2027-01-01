@@ -13,7 +13,7 @@
 // Checked in tests/torsion.test.ts against closed-form answers (rectangles, round bar, tube, triangle, thin box, thin strip) and
 // against the values published for rolled steel sections.
 
-import { add, createSkyline, factor, solveInPlace } from './skyline.ts';
+import { dissection, factorSparse, gather, put, solveSparse } from './sparse.ts';
 
 type Ring = number[][];
 
@@ -49,65 +49,56 @@ export function torsionConstant(outer: Ring, holes: Ring[] = [], fineness = 10):
   const moved = rings.map((r) => r.map((p) => [p[0] - cy, p[1] - cz]));
 
   // 2A/P is the wall thickness of a thin section and half the width of a stocky one. A big thin-walled section can ask for more
-  // cells than is worth solving for: the grid is then made coarser until the work is within reason (`solveWith` says how much it is).
-  for (let h = 2 * A / P / fineness; ; h *= 1.4) {
-    const J = solveWith(moved, h, 3e9);
-    if (J !== null) return J;
-  }
-}
-
-/** J on a grid of cell size h, or null if solving it would take more than about `budget` multiplications. */
-function solveWith(moved: Ring[], h: number, budget: number): number | null {
+  // cells than is worth solving for: the grid is then no finer than gives about 30 000 of them (still five or six through the wall of
+  // the thinnest sections in the lab's catalogue).
+  const h = Math.max(2 * A / P / fineness, Math.sqrt(A / 30_000));
   const Y = gridLines(moved, 0, h), Z = gridLines(moved, 1, h), ny = Y.length - 1, nz = Z.length - 1;
 
-  // how much of each cell is inside: measured along the middle of every row of cells (no corner of the outline lies inside a row, so that is the row's average)
+  // how much of each cell is inside: measured along two lines through every row of cells
   const inside = new Map<number, number>(), edges: number[][] = [];
   for (const r of moved) for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; edges.push([p[0], p[1], q[0], q[1]]); }
   for (let j = 0; j < nz; j++) {
-    const zs = (Z[j] + Z[j + 1]) / 2, cuts: number[] = [];
-    for (const e of edges) if ((e[1] > zs) !== (e[3] > zs)) cuts.push(e[0] + (zs - e[1]) * (e[2] - e[0]) / (e[3] - e[1]));
-    cuts.sort((a, b) => a - b);
-    for (let c = 0; c + 1 < cuts.length; c += 2) {
-      const y0 = cuts[c], y1 = cuts[c + 1];
-      let lo = 0, hi = ny;                            // the first cell that ends beyond y0
-      while (lo < hi) { const m = (lo + hi) >> 1; if (Y[m + 1] > y0) hi = m; else lo = m + 1; }
-      for (let i = lo; i < ny && Y[i] < y1; i++) {
-        const covered = Math.min(y1, Y[i + 1]) - Math.max(y0, Y[i]);
-        if (covered > 0) inside.set(i + ny * j, (inside.get(i + ny * j) ?? 0) + covered / (Y[i + 1] - Y[i]));
+    const mid = (Z[j] + Z[j + 1]) / 2, half = (Z[j + 1] - Z[j]) / (2 * Math.sqrt(3));
+    for (const zs of [mid - half, mid + half]) {          // two lines, placed so that a sloping side is averaged correctly (one line through the middle is noticeably worse)
+      const cuts: number[] = [];
+      for (const e of edges) if ((e[1] > zs) !== (e[3] > zs)) cuts.push(e[0] + (zs - e[1]) * (e[2] - e[0]) / (e[3] - e[1]));
+      cuts.sort((a, b) => a - b);
+      for (let c = 0; c + 1 < cuts.length; c += 2) {
+        const y0 = cuts[c], y1 = cuts[c + 1];
+        let lo = 0, hi = ny;                            // the first cell that ends beyond y0
+        while (lo < hi) { const m = (lo + hi) >> 1; if (Y[m + 1] > y0) hi = m; else lo = m + 1; }
+        for (let i = lo; i < ny && Y[i] < y1; i++) {
+          const covered = Math.min(y1, Y[i + 1]) - Math.max(y0, Y[i]);
+          if (covered > 0) inside.set(i + ny * j, (inside.get(i + ny * j) ?? 0) + 0.5 * covered / (Y[i + 1] - Y[i]));
+        }
       }
     }
   }
   const cells = [...inside].filter(([, f]) => f > 1e-9);
 
-  // the corners of those cells are the unknowns, numbered along the longer side of the grid so that neighbours get numbers close together
-  const corner = (i: number, j: number) => i + (ny + 1) * j, used = new Set<number>();
-  for (const [key] of cells) { const i = key % ny, j = (key - i) / ny; used.add(corner(i, j)); used.add(corner(i + 1, j)); used.add(corner(i + 1, j + 1)); used.add(corner(i, j + 1)); }
-  const along = ny >= nz ? (c: number) => (c % (ny + 1)) * (nz + 1) + Math.floor(c / (ny + 1)) : (c: number) => c;
-  const order = [...used].sort((a, b) => along(a) - along(b)), index = new Map<number, number>(order.map((c, n) => [c, n]));
-
-  // ω is only fixed up to a constant: the first corner is held at nought
-  const cornersOf = (key: number): number[] => { const i = key % ny, j = (key - i) / ny; return [index.get(corner(i, j))!, index.get(corner(i + 1, j))!, index.get(corner(i + 1, j + 1))!, index.get(corner(i, j + 1))!]; };
-  const eq = Int32Array.from(order, (_, k) => k - 1), n = order.length - 1;
-
-  const first = Int32Array.from({ length: n }, (_, k) => k);
-  for (const [key] of cells) { const q = cornersOf(key).map((c) => eq[c]).filter((e) => e >= 0), low = Math.min(...q); for (const e of q) if (low < first[e]) first[e] = low; }
-  let work = 0;
-  for (let k = 0; k < n; k++) work += (k - first[k]) ** 2;
-  if (work > budget) return null;
-  const K = createSkyline(first), f = new Float64Array(n);
+  // the corners of those cells are the unknowns, taken in an order that keeps the solving cheap
+  const corner = (i: number, j: number) => i + (ny + 1) * j, index = new Map<number, number>(), where: number[][] = [], near: number[][] = [];
+  const known = (i: number, j: number): number => { const c = corner(i, j); let k = index.get(c); if (k === undefined) { k = where.length; index.set(c, k); where.push([Y[i], Z[j], 0]); near.push([]); } return k; };
+  const cornersOf = (key: number): number[] => { const i = key % ny, j = (key - i) / ny; return [known(i, j), known(i + 1, j), known(i + 1, j + 1), known(i, j + 1)]; };
+  for (const [key] of cells) { const c = cornersOf(key); for (const a of c) for (const b of c) if (a !== b) near[a].push(b); }
+  // ω is only fixed up to a constant: one corner is held at nought (the last in the order), the rest are numbered in it
+  const order = dissection(near, where), eq = new Int32Array(order.length), n = order.length - 1;
+  order.forEach((k, place) => { eq[k] = place < n ? place : -1; });
+  const K = gather(n), f = new Float64Array(n);
   let Ip = 0;
   const KY = [2, -2, -1, 1, -2, 2, 1, -1, -1, 1, 2, -2, 1, -1, -2, 2], KZ = [2, 1, -1, -2, 1, 2, -2, -1, -1, -2, 2, 1, -2, -1, 1, 2];
   for (const [key, share] of cells) {
     const i = key % ny, j = (key - i) / ny, y0 = Y[i], y1 = Y[i + 1], z0 = Z[j], z1 = Z[j + 1], a = y1 - y0, b = z1 - z0, q = cornersOf(key).map((c) => eq[c]);
     const ky = share * b / (6 * a), kz = share * a / (6 * b);
-    for (let r = 0; r < 4; r++) for (let c = r; c < 4; c++) if (q[r] >= 0 && q[c] >= 0) add(K, q[r], q[c], ky * KY[r * 4 + c] + kz * KZ[r * 4 + c]);
+    for (let r = 0; r < 4; r++) for (let c = r; c < 4; c++) if (q[r] >= 0 && q[c] >= 0) put(K, q[r], q[c], ky * KY[r * 4 + c] + kz * KZ[r * 4 + c]);
     const zl = b * (2 * z0 + z1) / 6, zh = b * (z0 + 2 * z1) / 6, yl = a * (2 * y0 + y1) / 6, yh = a * (y0 + 2 * y1) / 6, load = [-zl + yl, zl + yh, zh - yh, -zh - yl];
     for (let r = 0; r < 4; r++) if (q[r] >= 0) f[q[r]] += share * load[r];
     Ip += share * (b * (y1 ** 3 - y0 ** 3) + a * (z1 ** 3 - z0 ** 3)) / 3;
   }
-  if (factor(K).bad >= 0) throw new Error('the torsion problem for this outline could not be solved');
+  const done = factorSparse(K);
+  if (!done.factors) throw new Error('the torsion problem for this outline could not be solved');
   const w = Float64Array.from(f);
-  solveInPlace(K, w);
+  solveSparse(done.factors, w);
   let fw = 0;
   for (let k = 0; k < n; k++) fw += f[k] * w[k];
   return Ip - fw;
