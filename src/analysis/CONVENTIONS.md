@@ -53,7 +53,10 @@ Translations along, and right-handed rotations about, the global X, Y and Z axes
 A direction with no stiffness at all on it (for example the rotations of a joint where only truss bars meet) is left out of the
 solve and reported as `inactive`, with a rotation or displacement of zero.
 
-## 5. Members
+## 5. Members and plates
+
+The engine has two kinds of piece: **members** (beams, columns, truss bars), described first, and **plates**, at the end of
+this section.
 
 A member runs in a straight line from its `from` node to its `to` node (or between the ends of its stiff arms, see below).
 
@@ -111,6 +114,25 @@ column's depth), or a beam that sits on top of another (arm of half of each dept
 - Member end forces and movements in the results are those at the ends of the member. At the node the moment differs by
   the end force times the arm.
 
+### Plates
+
+A plate is a flat piece of floor, wall or roof with four corners, each at a node. It has a thickness and a material, and does
+two jobs: in its own plane it is stretched and sheared like a wall; across its plane it bends and twists like a floor.
+
+- **Corners** are given in order round the edge. All four have to lie in one plane, and no corner may point inwards.
+- **Local x** runs along the first side (from the first corner towards the second). **Local z** is square to the plate, on
+  the side from which the corners are seen to run anticlockwise. **Local y** = `z × x`, in the plane.
+- **Material**: `E`, `G` and Poisson's ratio `nu`. If `nu` is left out it is the one `E` and `G` imply (`E/2G − 1`), which
+  has to lie between 0 and 0.5; for wood-like materials, where it does not, `nu` has to be given. In-plane shear and the
+  shear across the thickness use `G`; the direct stresses use `E` and `nu`.
+- **Theory**: thick-plate (Mindlin) bending, with a shear factor of 5/6, so shear deformation is always counted. It stays
+  accurate for thin plates.
+- **Turning about the normal.** Each corner can turn about local z, and that turning is tied, weakly, to the turning of the
+  plate round the corner. A beam that frames into a wall at one node therefore finds almost nothing to resist its turning
+  in the wall's plane: join it to the wall at two nodes or more if it is to be held.
+- A plate's answer depends on how finely the floor or wall is cut into plates. The benchmarks say what a stated mesh has to
+  reach (section 10).
+
 ## 6. Supports
 
 A support holds chosen global directions of one node at zero (or at a given settlement), or holds them through a spring
@@ -125,9 +147,11 @@ Loads are grouped in load cases. A combination is a sum of cases, each times a f
 | Node load | force `[Fx, Fy, Fz]` in N and moment `[Mx, My, Mz]` in N·m, global axes |
 | Point load on a member | distance `a` from the `from` end in m, force and moment vectors, in `global` or `local` axes |
 | Line load on a member | from distance `a` to distance `b`, force per metre of member `w1` at `a` varying in a straight line to `w2` at `b`, in `global` or `local` axes |
-| Self-weight | a gravity vector for the case. Each member then carries `density × A × gravity` per metre. |
+| Area load on a plate | force per square metre `q`, spread evenly over the plate, in `global` axes or the plate's `local` ones (where z is square to it) |
+| Self-weight | a gravity vector for the case. Each member then carries `density × A × gravity` per metre, each plate `density × thickness × gravity` per square metre. |
 
-A line load is per metre measured along the member, whatever direction it acts in.
+A line load is per metre measured along the member, whatever direction it acts in. An area load is per square metre of plate,
+whatever direction it acts in.
 
 ## 8. Results and their signs
 
@@ -166,6 +190,20 @@ Textbooks often draw shear with the opposite sign to `Vy`. Moments agree with th
 `ux, uy, uz` of each station in the member's local axes, measured from where the member was before loading (so they include the
 movement of its ends), and the same as a global vector.
 
+### Inside a plate (local axes)
+
+Given at the middle of each plate, per metre of width.
+
+| Name | What it is | Positive when |
+|---|---|---|
+| `N = [Nx, Ny, Nxy]` | forces in the plate's plane, N/m | the plate is stretched along x, along y; sheared so that a square leans towards +x at its +y side |
+| `M = [Mx, My, Mxy]` | bending along x, bending along y, twist, N·m/m | the face on the **+z side is in tension** along x (or y) |
+| `Q = [Qx, Qy]` | shear forces across the plate, on the faces square to x and to y, N/m | that force on the +x (or +y) face points along +z |
+
+So a floor slab whose corners are ordered to face upwards (z up), sagging under its own weight, has **negative** Mx and My:
+its top is squeezed. `Mx` is the moment that goes with stress along x, which is bending about the local y axis.
+The stress at the faces is `σx = Nx/t ± 6·Mx/t²` (plus at the +z face).
+
 ## 9. Checks made on every solve
 
 A solve never returns numbers silently when something is wrong.
@@ -189,5 +227,8 @@ Tolerances:
 
 - against a closed-form answer for a model the method solves exactly: relative error 1e-9
 - against another solver (Frame3DD, PyNite, OpenSees): relative error 1e-6, or the number of digits that solver prints
+- plates (`benchmarks/plates.ts`): a field of constant stress or constant curvature is met to 1e-9 whatever the shape of the
+  plates (the "patch tests"). A textbook plate is only approached as the mesh is made finer, so each of those benchmarks
+  states its mesh and what that mesh has to reach: 0.2% or better for the deflection of a square plate cut 16 by 16.
 
 Other solvers are run only to compare numbers. None of their code is copied into this project.

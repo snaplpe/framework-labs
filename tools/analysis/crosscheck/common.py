@@ -67,6 +67,7 @@ def uses(model):
         if m['section'].get('Asy') or m['section'].get('Asz'): f.add('shear')
         if m.get('roll'): f.add('roll')
         if m.get('offset') and (m['offset'].get('from') or m['offset'].get('to')): f.add('arm')
+    if model.get('plates'): f.add('plate')
     for s in model['supports']:
         if s.get('spring'): f.add('spring')
         if s.get('settle'): f.add('settle')
@@ -86,3 +87,41 @@ def write(path, tool, version, notes, models):
         json.dump({'tool': tool, 'version': version, 'notes': notes, 'models': models}, f, separators=(',', ':'))
     done = sum(1 for m in models.values() if 'cases' in m)
     print(f'{tool} {version}: {done} models run, {len(models) - done} left out -> {path}')
+
+
+def plate_loads(model, case):
+    """node id -> [Fx, Fy, Fz]: each plate's area loads and own weight as forces at its four corners (an even load spread by the
+    plate's bilinear shapes, worked out here on its own with two-by-two Gauss points)."""
+    at = {p['id']: p['at'] for p in model['nodes']}
+    out = {}
+    g = 1 / math.sqrt(3)
+    for pl in model.get('plates') or []:
+        q = [0.0, 0.0, 0.0]
+        P = [at[n] for n in pl['nodes']]
+        e1 = [P[1][k] - P[0][k] for k in range(3)]
+        d1 = [P[2][k] - P[0][k] for k in range(3)]; d2 = [P[3][k] - P[1][k] for k in range(3)]
+        nrm = [d1[1] * d2[2] - d1[2] * d2[1], d1[2] * d2[0] - d1[0] * d2[2], d1[0] * d2[1] - d1[1] * d2[0]]
+        nl = math.sqrt(sum(v * v for v in nrm)); z = [v / nl for v in nrm]
+        xl = math.sqrt(sum(v * v for v in e1)); x = [v / xl for v in e1]
+        y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
+        for l in case.get('areaLoads') or []:
+            if l['plate'] != pl['id']: continue
+            v = l['q'] if l.get('axes') != 'local' else [x[k] * l['q'][0] + y[k] * l['q'][1] + z[k] * l['q'][2] for k in range(3)]
+            q = [q[k] + v[k] for k in range(3)]
+        rho = pl['material'].get('density')
+        if case.get('gravity') and rho is not None:
+            q = [q[k] + rho * pl['thickness'] * case['gravity'][k] for k in range(3)]
+        if not any(q): continue
+        xy = [(sum((p[k] - P[0][k]) * x[k] for k in range(3)), sum((p[k] - P[0][k]) * y[k] for k in range(3))) for p in P]
+        XI, ETA = [-1, 1, 1, -1], [-1, -1, 1, 1]
+        share = [0.0] * 4
+        for xi in (-g, g):
+            for eta in (-g, g):
+                N = [(1 + XI[i] * xi) * (1 + ETA[i] * eta) / 4 for i in range(4)]
+                a = [XI[i] * (1 + ETA[i] * eta) / 4 for i in range(4)]; b = [ETA[i] * (1 + XI[i] * xi) / 4 for i in range(4)]
+                det = sum(a[i] * xy[i][0] for i in range(4)) * sum(b[i] * xy[i][1] for i in range(4)) - sum(a[i] * xy[i][1] for i in range(4)) * sum(b[i] * xy[i][0] for i in range(4))
+                for i in range(4): share[i] += N[i] * det
+        for i, n in enumerate(pl['nodes']):
+            f = out.setdefault(n, [0.0, 0.0, 0.0])
+            for k in range(3): f[k] += share[i] * q[k]
+    return out

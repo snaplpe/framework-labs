@@ -11,7 +11,7 @@ such a member gets a node of its own at the end of each arm, tied rigidly to the
 """
 import sys, importlib.metadata
 import openseespy.opensees as ops
-from common import DOFS, load_models, fixity, member_loads, self_weight, uses, write
+from common import DOFS, load_models, fixity, member_loads, plate_loads, self_weight, uses, write
 
 
 def run_case(entry, case):
@@ -87,8 +87,14 @@ def run_case(entry, case):
             if q[0] == 'point':
                 j = min(range(len(cuts)), key=lambda k: abs(cuts[k] - q[1]))
                 at_node.append((ids[j], glob(q[2]), glob(q[3])))
+    for i, pl in enumerate(model.get('plates') or []):        # plates: OpenSees's four-node shell, which bends by the same MITC4 rule
+        mat = pl['material']; nu = mat['nu'] if mat.get('nu') is not None else mat['E'] / (2 * mat['G']) - 1
+        ops.section('ElasticMembranePlateSection', 5000 + i, mat['E'], nu, pl['thickness'], 0.0)
+        ops.element('ShellMITC4', next_el, *[tag[n] for n in pl['nodes']], 5000 + i); next_el += 1
     ops.timeSeries('Linear', 1)
     ops.pattern('Plain', 1, 1)
+    for node, f in plate_loads(model, case).items():
+        ops.load(tag[node], *f, 0.0, 0.0, 0.0)
     for l in case.get('nodeLoads') or []:
         ops.load(tag[l['node']], *(l.get('force') or [0, 0, 0]), *(l.get('moment') or [0, 0, 0]))
     for node, f, mo in at_node:

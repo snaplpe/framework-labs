@@ -13,6 +13,7 @@ export interface Material {
   E: number;          // Young's modulus, Pa
   G: number;          // shear modulus, Pa
   density?: number;   // kg/m3 (needed only for self-weight)
+  nu?: number;        // Poisson's ratio: used by plates only. Left out, it is the one that E and G imply (E/2G - 1)
 }
 
 export interface Section {
@@ -38,6 +39,14 @@ export interface MemberDef {
   offset?: { from?: Vec3; to?: Vec3 };  // a stiff arm at that end: from the node to where the member itself ends, global axes, m
 }
 
+/** A flat plate with four corners: a piece of floor, wall or roof. Its corners are given in order round its edge. */
+export interface PlateDef {
+  id: string;
+  nodes: [string, string, string, string];      // local x runs along the first side; seen from the side local z points to, the corners run anticlockwise
+  material: Material;
+  thickness: number;                    // m
+}
+
 export interface SupportDef {
   node: string;
   fix?: Dof[] | 'fixed' | 'pinned';     // held at zero: all six, the three translations, or the ones listed
@@ -51,17 +60,22 @@ export interface PointLoad { member: string; a: number; force?: Vec3; moment?: V
 /** Force per metre of member from distance `a` (default 0) to `b` (default the whole length): `w1` at a, in a straight line to `w2` (default w1) at b. */
 export interface LineLoad { member: string; a?: number; b?: number; w1: Vec3; w2?: Vec3; axes?: 'global' | 'local' }
 
+/** Force per square metre spread evenly over a plate: in global axes unless said to be in the plate's own (where z is square to it). */
+export interface AreaLoad { plate: string; q: Vec3; axes?: 'global' | 'local' }
+
 export interface LoadCase {
   id: string;
-  gravity?: Vec3;                       // m/s2: every member with a density then carries its own weight
+  gravity?: Vec3;                       // m/s2: every member and plate with a density then carries its own weight
   nodeLoads?: NodeLoad[];
   pointLoads?: PointLoad[];
   lineLoads?: LineLoad[];
+  areaLoads?: AreaLoad[];
 }
 
 export interface Model {
   nodes: NodeDef[];
   members: MemberDef[];
+  plates?: PlateDef[];
   supports: SupportDef[];
   cases: LoadCase[];
 }
@@ -92,11 +106,21 @@ export interface MemberResult {
   stations: Station[];
 }
 
+/** What is inside a plate at its middle, in the plate's own axes, each per metre of width (signs as in CONVENTIONS.md section 8). */
+export interface PlateResult {
+  axes: [Vec3, Vec3, Vec3];             // local x, y, z as global unit vectors
+  area: number;                         // m2
+  N: Vec3;                              // forces in its plane: along x, along y, shear. N/m
+  M: Vec3;                              // moments: bending along x, bending along y, twist. N.m/m
+  Q: [number, number];                  // shear forces across its plane, on the faces square to x and to y. N/m
+}
+
 export interface CaseResult {
   id: string;
   u: Record<string, Six>;               // node id -> displacement, global
   reactions: Record<string, Six>;       // supported node id -> what the support puts on the structure, global
   members: Record<string, MemberResult>;
+  plates: Record<string, PlateResult>;
   applied: { force: Vec3; moment: Vec3 };       // the sum of every load of the case, and its moment about the origin
   balance: { force: Vec3; moment: Vec3; relative: number };    // loads plus reactions: should be nothing. relative: as a share of the loads
   residual: number;                     // the largest force left unbalanced at a joint that is free to move, as a share of the largest forces that meet at such a joint
@@ -106,7 +130,7 @@ export interface Solution {
   engine: string;                       // engine version
   cases: Record<string, CaseResult>;
   inactive: { node: string; dof: Dof }[];   // directions nothing is stiff in: left out, and zero
-  stats: { nodes: number; members: number; dofs: number; free: number; stored: number; pivotRatio: number };
+  stats: { nodes: number; members: number; plates: number; dofs: number; free: number; stored: number; pivotRatio: number };
   warnings: string[];
 }
 

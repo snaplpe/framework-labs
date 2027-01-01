@@ -16,6 +16,8 @@ def run(entry):
         return {'skipped': 'shear deformation'}
     if 'arm' in need:
         return {'skipped': 'stiff arms at member ends'}
+    if 'plate' in need:
+        return {'skipped': 'plates'}
     fe = FEModel3D()
     for p in model['nodes']:
         fe.add_node(p['id'], *p['at'])

@@ -3,6 +3,7 @@
 import { writeFileSync } from 'node:fs';
 import { BENCHMARKS } from '../../../src/analysis/benchmarks/catalog.ts';
 import { CROSS } from '../../../src/analysis/crosscheck/models.ts';
+import { PLATE_BENCHMARKS } from '../../../src/analysis/benchmarks/plates.ts';
 import { localAxes } from '../../../src/analysis/frame.ts';
 import { solve } from '../../../src/analysis/solve.ts';
 import { fromLab } from '../../../src/analysis/lab/fromLab.ts';
@@ -11,7 +12,7 @@ import { LAB, labScene } from '../../../src/analysis/tests/labScenes.ts';
 const plus = (p, o) => (o ? [p[0] + o[0], p[1] + o[1], p[2] + o[2]] : p);      // a member with a stiff arm starts where the arm ends
 // the lab's ready-made tower, as the converter makes it
 const tower = await labScene('tower'), converted = fromLab(tower.scene, LAB, { mass: tower.mass });
-const out = [...BENCHMARKS.map((b) => ({ id: b.id, title: b.title, model: b.model })), ...CROSS, { id: 'LAB-tower', title: 'The steel frame of the lab\'s glass tower under its own weight and what it carries', model: converted.model }].map(({ id, title, model }) => {
+const out = [...BENCHMARKS.map((b) => ({ id: b.id, title: b.title, model: b.model })), ...PLATE_BENCHMARKS.map((b) => ({ id: b.id, title: b.title, model: b.model })), ...CROSS, { id: 'LAB-tower', title: 'The steel frame of the lab\'s glass tower under its own weight and what it carries', model: converted.model }].map(({ id, title, model }) => {
   const at = new Map(model.nodes.map((p) => [p.id, p.at]));
   // `inactive`: the directions nothing is stiff in (the rotations of a joint where only truss bars meet, say). Most solvers need those held by hand.
   return { id, title, inactive: solve(model).inactive, model: { ...model, members: model.members.map((m) => ({ ...m, axes: localAxes(plus(at.get(m.from), m.offset?.from), plus(at.get(m.to), m.offset?.to), m.roll ?? 0) })) } };

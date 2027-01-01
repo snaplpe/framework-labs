@@ -108,7 +108,7 @@ def run_case(exe, entry, case, work):
 
 def run(exe, entry, work):
     need = uses(entry['model'])
-    for f, why in (('truss', 'truss bars'), ('release', 'releases'), ('spring', 'springs'), ('arm', 'stiff arms at member ends')):
+    for f, why in (('truss', 'truss bars'), ('release', 'releases'), ('spring', 'springs'), ('arm', 'stiff arms at member ends'), ('plate', 'plates')):
         if f in need: return {'skipped': why}, {}
     cases, left, res = {}, [], {}
     for c in entry['model']['cases']:

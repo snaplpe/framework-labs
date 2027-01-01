@@ -2,12 +2,13 @@
 // carries, for each load case. The method is the direct stiffness method, the one the established frame programs use.
 // What is reported, and with which signs, is in CONVENTIONS.md.
 
-import { AnalysisError, DOFS, type CaseResult, type Dof, type LoadCase, type LocalLoad, type MemberResult, type Model, type Six, type Solution, type Vec3 } from './model.ts';
+import { AnalysisError, DOFS, type CaseResult, type Dof, type LoadCase, type LocalLoad, type MemberResult, type Model, type PlateResult, type Six, type Solution, type Vec3 } from './model.ts';
 import { fixedEndForces, localAxes, localStiffness, release, type Axes, type Released, type Stiff } from './frame.ts';
+import { plateForces, plateGeometry, plateLoad, plateStiffness, type PlateGeom } from './plate.ts';
 import { add, createSkyline, factor, solveInPlace } from './skyline.ts';
 import { stationOf, stationPlaces } from './results.ts';
 
-export const ENGINE = 'analysis 0.2.0';
+export const ENGINE = 'analysis 0.3.0';
 export interface SolveOptions { stations?: number }       // how many evenly spaced places along each member results are kept at (11)
 
 const bad = (message: string, where: { node?: string; member?: string } = {}) => new AnalysisError('bad-model', message, where);
@@ -15,22 +16,25 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 const vec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(finite);
 const dofIndex = (d: Dof, what: string): number => { const i = DOFS.indexOf(d); if (i < 0) throw bad(`${what}: "${d}" is not one of ${DOFS.join(', ')}`); return i; };
 
+interface Slab { id: string; at: number[]; geom: PlateGeom; R: number[]; E: number; nu: number; G: number; t: number; kg: Float64Array; wt: number }
+/** Anything with a stiffness between some nodes: a member (two nodes) or a plate (four). k is square, six directions per node, global axes. */
+interface Piece { at: number[]; k: Float64Array }
 interface Bar { id: string; a: number; b: number; A: Vec3; arms: [Vec3, Vec3] | null; ax: Axes; R: number[]; stiff: Stiff; k0: Float64Array; rel: Released; kg: Float64Array; wt: number }
 
-/** d (twelve, global) to local axes, or with `back` the other way. R: the local axes as rows. */
+/** d (six numbers per node, global) to local axes, or with `back` the other way. R: the local axes as rows. */
 function turn(R: number[], v: ArrayLike<number>, back = false): Float64Array {
-  const o = new Float64Array(12);
-  for (let b = 0; b < 12; b += 3) for (let i = 0; i < 3; i++)
+  const o = new Float64Array(v.length);
+  for (let b = 0; b < v.length; b += 3) for (let i = 0; i < 3; i++)
     o[b + i] = back ? R[i] * v[b] + R[3 + i] * v[b + 1] + R[6 + i] * v[b + 2] : R[i * 3] * v[b] + R[i * 3 + 1] * v[b + 1] + R[i * 3 + 2] * v[b + 2];
   return o;
 }
 /** Tᵀ·k·T: a member's stiffness in global axes. */
 function toGlobal(k: Float64Array, R: number[]): Float64Array {
-  const t = new Float64Array(144), g = new Float64Array(144);
-  for (let i = 0; i < 12; i++) for (let b = 0; b < 12; b += 3) for (let c = 0; c < 3; c++)
-    t[i * 12 + b + c] = k[i * 12 + b] * R[c] + k[i * 12 + b + 1] * R[3 + c] + k[i * 12 + b + 2] * R[6 + c];
-  for (let a = 0; a < 12; a += 3) for (let r = 0; r < 3; r++) for (let j = 0; j < 12; j++)
-    g[(a + r) * 12 + j] = R[r] * t[a * 12 + j] + R[3 + r] * t[(a + 1) * 12 + j] + R[6 + r] * t[(a + 2) * 12 + j];
+  const n = Math.round(Math.sqrt(k.length)), t = new Float64Array(n * n), g = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) for (let b = 0; b < n; b += 3) for (let c = 0; c < 3; c++)
+    t[i * n + b + c] = k[i * n + b] * R[c] + k[i * n + b + 1] * R[3 + c] + k[i * n + b + 2] * R[6 + c];
+  for (let a = 0; a < n; a += 3) for (let r = 0; r < 3; r++) for (let j = 0; j < n; j++)
+    g[(a + r) * n + j] = R[r] * t[a * n + j] + R[3 + r] * t[(a + 1) * n + j] + R[6 + r] * t[(a + 2) * n + j];
   return g;
 }
 
@@ -116,6 +120,27 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
     return { id: m.id, a, b, A, arms, ax, R, stiff, k0, rel, kg: withArms(toGlobal(rel.k, R), arms), wt: (M.density ?? -1) * S.A };
   });
 
+  // ---- the plates
+  const slabAt = new Map<string, number>();
+  const slabs: Slab[] = (model.plates ?? []).map((p, i) => {
+    const where = { member: p.id };
+    if (slabAt.has(p.id)) throw bad(`two plates are called ${p.id}`, where);
+    slabAt.set(p.id, i);
+    if (!Array.isArray(p.nodes) || p.nodes.length !== 4) throw bad(`plate ${p.id} needs four corners`, where);
+    const at = p.nodes.map((id) => { const k = nodeAt.get(id); if (k === undefined) throw bad(`plate ${p.id} has a corner at node ${id}, which does not exist`, where); return k; });
+    if (new Set(at).size !== 4) throw bad(`plate ${p.id} uses a node for two of its corners`, where);
+    if (!(finite(p.thickness) && p.thickness > 0)) throw bad(`plate ${p.id}: its thickness has to be above nought`, where);
+    const M = p.material;
+    if (!M || !(finite(M.E) && M.E > 0) || !(finite(M.G) && M.G > 0)) throw bad(`plate ${p.id}: its material needs E and G above nought`, where);
+    const nu = M.nu ?? M.E / (2 * M.G) - 1;
+    if (!(finite(nu) && nu >= 0 && nu < 0.5)) throw bad(`plate ${p.id}: its material needs a Poisson's ratio (nu) between 0 and 0.5` + (M.nu === undefined ? `; the one its E and G imply is ${nu.toFixed(2)}, so give one` : ''), where);
+    if (M.density !== undefined && !(finite(M.density) && M.density >= 0)) throw bad(`plate ${p.id}: its density is not a proper number`, where);
+    const geom = plateGeometry(at.map(P), p.id), R = [...geom.axes[0], ...geom.axes[1], ...geom.axes[2]];
+    return { id: p.id, at, geom, R, E: M.E, nu, G: M.G, t: p.thickness, kg: toGlobal(plateStiffness(geom, M.E, nu, M.G, p.thickness), R), wt: (M.density ?? -1) * p.thickness };
+  });
+  const pieces: Piece[] = [...bars.map((b) => ({ at: [b.a, b.b], k: b.kg })), ...slabs.map((p) => ({ at: p.at, k: p.kg }))];
+  const dofOf = (piece: Piece, e: number) => 6 * piece.at[(e / 6) | 0] + (e % 6);
+
   // ---- the supports
   const held = new Uint8Array(6 * N), spring = new Float64Array(6 * N), settle = new Float64Array(6 * N), supported = new Set<number>();
   for (const s of model.supports ?? []) {
@@ -139,7 +164,12 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
   const prepared = model.cases.map((c: LoadCase) => {
     if (caseIds.has(c.id)) throw bad(`two load cases are called ${c.id}`);
     caseIds.add(c.id);
-    const node = new Float64Array(6 * N), onBar: LocalLoad[][] = bars.map(() => []);
+    const node = new Float64Array(6 * N), onBar: LocalLoad[][] = bars.map(() => []), onSlab: (Float64Array | null)[] = slabs.map(() => null);       // onSlab: a plate's loads as forces at its corners, global
+    const spread = (i: number, q: Vec3, axes: 'global' | 'local' | undefined) => {
+      const p = slabs[i], R = p.R, local: Vec3 = axes === 'local' ? q : [R[0] * q[0] + R[1] * q[1] + R[2] * q[2], R[3] * q[0] + R[4] * q[1] + R[5] * q[2], R[6] * q[0] + R[7] * q[1] + R[8] * q[2]];
+      const f = turn(R, plateLoad(p.geom, local), true), had = onSlab[i];
+      if (had) for (let e = 0; e < 24; e++) had[e] += f[e]; else onSlab[i] = f;
+    };
     for (const l of c.nodeLoads ?? []) {
       const i = nodeAt.get(l.node);
       if (i === undefined) throw bad(`load case ${c.id}: a load is at node ${l.node}, which does not exist`, { node: l.node });
@@ -162,20 +192,30 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
       if (!finite(a) || !finite(b) || a < -1e-9 * L || b > L * (1 + 1e-9) || !(b > a)) throw bad(`load case ${c.id}: a line load on member ${l.member} runs from ${a} m to ${b} m, which is not a stretch of the member (it is ${L} m long)`, { member: l.member });
       onBar[barAt.get(l.member)!].push({ type: 'line', a: Math.max(a, 0), b: Math.min(b, L), w1: local(bar, l.w1, l.axes, 'a line load'), w2: local(bar, l.w2 ?? l.w1, l.axes, 'a line load') });
     }
+    for (const l of c.areaLoads ?? []) {
+      const i = slabAt.get(l.plate);
+      if (i === undefined) throw bad(`load case ${c.id}: a load is on plate ${l.plate}, which does not exist`, { member: l.plate });
+      if (!vec(l.q)) throw bad(`load case ${c.id}: the load on plate ${l.plate} is not three numbers`, { member: l.plate });
+      spread(i, l.q, l.axes);
+    }
     if (c.gravity !== undefined) {
       if (!vec(c.gravity)) throw bad(`load case ${c.id}: gravity is not three numbers`);
+      slabs.forEach((p, i) => {
+        if (p.wt < 0) { const w = `plate ${p.id} has no density: it carries no weight of its own`; if (!warnings.includes(w)) warnings.push(w); return; }
+        if (p.wt > 0) spread(i, [p.wt * c.gravity![0], p.wt * c.gravity![1], p.wt * c.gravity![2]], 'global');
+      });
       bars.forEach((bar, i) => {
         if (bar.wt < 0) { const w = `member ${bar.id} has no density: it carries no weight of its own`; if (!warnings.includes(w)) warnings.push(w); return; }
         const g = c.gravity!, w = local(bar, [bar.wt * g[0], bar.wt * g[1], bar.wt * g[2]], 'global', 'gravity');
         if (w[0] || w[1] || w[2]) onBar[i].push({ type: 'line', a: 0, b: bar.ax.L, w1: w, w2: w });
       });
     }
-    return { id: c.id, node, onBar };
+    return { id: c.id, node, onBar, onSlab };
   });
 
   // ---- which directions take part
   const diag = new Float64Array(6 * N);
-  for (const bar of bars) for (let e = 0; e < 12; e++) diag[6 * (e < 6 ? bar.a : bar.b) + (e % 6)] += bar.kg[e * 13];
+  for (const piece of pieces) for (let e = 0, n = 6 * piece.at.length; e < n; e++) diag[dofOf(piece, e)] += piece.k[e * (n + 1)];
   const inactive: { node: string; dof: Dof }[] = [], eq = new Int32Array(6 * N).fill(-1);
   for (let q = 0; q < 6 * N; q++) if (!held[q] && diag[q] === 0 && spring[q] === 0) {
     inactive.push({ node: model.nodes[(q / 6) | 0].id, dof: DOFS[q % 6] });
@@ -184,20 +224,22 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
     if (q % 6 < 3) warnings.push(`nothing holds node ${model.nodes[(q / 6) | 0].id} along ${DOFS[q % 6]}: that direction is left out of the analysis`);
   }
   const where: number[] = [];
-  for (const i of ordering(N, bars.map((b): [number, number] => [b.a, b.b]))) for (let d = 0; d < 6; d++) if (!held[6 * i + d]) { eq[6 * i + d] = where.length; where.push(6 * i + d); }
+  const joined: [number, number][] = [];
+  for (const piece of pieces) for (let a = 0; a < piece.at.length; a++) for (let b = a + 1; b < piece.at.length; b++) joined.push([piece.at[a], piece.at[b]]);
+  for (const i of ordering(N, joined)) for (let d = 0; d < 6; d++) if (!held[6 * i + d]) { eq[6 * i + d] = where.length; where.push(6 * i + d); }
   const free = where.length;
 
   // ---- the stiffness of the whole structure, and its factors
   const first = Int32Array.from({ length: free }, (_, j) => j), idx = (bar: Bar, e: number) => 6 * (e < 6 ? bar.a : bar.b) + (e % 6);
-  for (const bar of bars) {
-    let low = free;
-    for (let e = 0; e < 12; e++) { const q = eq[idx(bar, e)]; if (q >= 0 && q < low) low = q; }
-    for (let e = 0; e < 12; e++) { const q = eq[idx(bar, e)]; if (q >= 0 && low < first[q]) first[q] = low; }
+  for (const piece of pieces) {
+    const n = 6 * piece.at.length; let low = free;
+    for (let e = 0; e < n; e++) { const q = eq[dofOf(piece, e)]; if (q >= 0 && q < low) low = q; }
+    for (let e = 0; e < n; e++) { const q = eq[dofOf(piece, e)]; if (q >= 0 && low < first[q]) first[q] = low; }
   }
   const K = createSkyline(first);
-  for (const bar of bars) for (let e = 0; e < 12; e++) {
-    const qe = eq[idx(bar, e)]; if (qe < 0) continue;
-    for (let f = e; f < 12; f++) { const qf = eq[idx(bar, f)]; if (qf < 0) continue; const v = bar.kg[e * 12 + f]; if (v !== 0 || e === f) add(K, qe, qf, qe === qf && e !== f ? 2 * v : v); }
+  for (const piece of pieces) for (let e = 0, n = 6 * piece.at.length; e < n; e++) {
+    const qe = eq[dofOf(piece, e)]; if (qe < 0) continue;
+    for (let f = e; f < n; f++) { const qf = eq[dofOf(piece, f)]; if (qf < 0) continue; const v = piece.k[e * n + f]; if (v !== 0 || e === f) add(K, qe, qf, qe === qf && e !== f ? 2 * v : v); }
   }
   for (let j = 0; j < free; j++) if (spring[where[j]] > 0) add(K, j, j, spring[where[j]]);
   const done = factor(K);
@@ -221,12 +263,13 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
     let largest = 0;
     for (let pass = 0; pass < 3; pass++) {
       const left = new Float64Array(6 * N); left.set(c.node);
-      bars.forEach((bar, i) => {
-        const dg = new Float64Array(12); let moved = false;
-        for (let e = 0; e < 12; e++) { dg[e] = u[idx(bar, e)]; if (dg[e] !== 0) moved = true; }
-        if (moved) for (let e = 0; e < 12; e++) { let v = 0; for (let j = 0; j < 12; j++) v += bar.kg[e * 12 + j] * dg[j]; left[idx(bar, e)] -= v; }
-        if (felt[i]) { const g = atNodes(bar.arms, turn(bar.R, felt[i]!, true)); for (let e = 0; e < 12; e++) left[idx(bar, e)] -= g[e]; }
-      });
+      for (const piece of pieces) {
+        const n = 6 * piece.at.length, dg = new Float64Array(n); let moved = false;
+        for (let e = 0; e < n; e++) { dg[e] = u[dofOf(piece, e)]; if (dg[e] !== 0) moved = true; }
+        if (moved) for (let e = 0; e < n; e++) { let v = 0; for (let j = 0; j < n; j++) v += piece.k[e * n + j] * dg[j]; left[dofOf(piece, e)] -= v; }
+      }
+      bars.forEach((bar, i) => { if (felt[i]) { const g = atNodes(bar.arms, turn(bar.R, felt[i]!, true)); for (let e = 0; e < 12; e++) left[idx(bar, e)] -= g[e]; } });
+      slabs.forEach((p, i) => { const f = c.onSlab[i]; if (f) for (let e = 0; e < 24; e++) left[6 * p.at[(e / 6) | 0] + (e % 6)] += f[e]; });
       const more = Float64Array.from(where, (q) => left[q] - spring[q] * u[q]);
       let worst = 0; for (let j = 0; j < free; j++) worst = Math.max(worst, Math.abs(more[j]));
       if (pass === 0) largest = worst; else if (!(worst > 1e-14 * largest)) break;
@@ -269,6 +312,17 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
         else { const h = (q.b - q.a) / 2, mid = (q.a + q.b) / 2; for (const [gp, wt] of [[-Math.sqrt(0.6), 5 / 9], [0, 8 / 9], [Math.sqrt(0.6), 5 / 9]]) { const s = mid + h * gp, r = (s - q.a) / (q.b - q.a), k = wt * h; globalOf(s, [k * (q.w1[0] + r * (q.w2[0] - q.w1[0])), k * (q.w1[1] + r * (q.w2[1] - q.w1[1])), k * (q.w1[2] + r * (q.w2[2] - q.w1[2]))], null); } }
       }
     });
+    const plates: Record<string, PlateResult> = {};
+    slabs.forEach((p, i) => {
+      const dg = new Float64Array(24), f = c.onSlab[i]; for (let e = 0; e < 24; e++) dg[e] = u[6 * p.at[(e / 6) | 0] + (e % 6)];
+      for (let e = 0; e < 24; e++) {       // what the plate takes from its corners: its stiffness times their movement, less the share of its own load each corner was given
+        let v = f ? -f[e] : 0, size = 0;
+        for (let j = 0; j < 24; j++) { v += p.kg[e * 24 + j] * dg[j]; size += Math.abs(p.kg[e * 24 + j] * dg[j]); }
+        given[6 * p.at[(e / 6) | 0] + (e % 6)] += v; summed[6 * p.at[(e / 6) | 0] + (e % 6)] += size;
+      }
+      plates[p.id] = { axes: p.geom.axes, area: p.geom.area, ...plateForces(p.geom, p.E, p.nu, p.G, p.t, turn(p.R, dg)) };
+      if (f) for (let k = 0; k < 4; k++) sum(P(p.at[k]), f, 6 * k, applied, false);
+    });
     for (let i = 0; i < N; i++) sum(P(i), c.node, 6 * i, applied, true);
 
     const displacement: Record<string, Six> = {}, reactions: Record<string, Six> = {}, back = { force: [0, 0, 0] as Vec3, moment: [0, 0, 0] as Vec3 };
@@ -283,10 +337,10 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
       }
       if (supported.has(i)) { reactions[model.nodes[i].id] = r; sum(P(i), r, 0, back, true); }
     }
-    const fScale = Math.max(sizeF, 1e-300), mScale = Math.max(sizeM, fScale * size);
+    const fScale = Math.max(sizeF, sizeM / size, 1e-300), mScale = Math.max(sizeM, fScale * size);       // where everything is moments (a plate bent by couples), the forces are rounding and are measured against the moments
     const bf: Vec3 = [applied.force[0] + back.force[0], applied.force[1] + back.force[1], applied.force[2] + back.force[2]];
     const bm: Vec3 = [applied.moment[0] + back.moment[0], applied.moment[1] + back.moment[1], applied.moment[2] + back.moment[2]];
-    cases[c.id] = { id: c.id, u: displacement, reactions, members, applied, balance: { force: bf, moment: bm, relative: Math.max(Math.hypot(...bf) / fScale, Math.hypot(...bm) / mScale) }, residual: scale > 0 ? residual / scale : 0 };
+    cases[c.id] = { id: c.id, u: displacement, reactions, members, plates, applied, balance: { force: bf, moment: bm, relative: Math.max(Math.hypot(...bf) / fScale, Math.hypot(...bm) / mScale) }, residual: scale > 0 ? residual / scale : 0 };
   }
-  return { engine: ENGINE, cases, inactive, stats: { nodes: N, members: bars.length, dofs: 6 * N, free, stored: K.v.length, pivotRatio: done.minRatio }, warnings };
+  return { engine: ENGINE, cases, inactive, stats: { nodes: N, members: bars.length, plates: slabs.length, dofs: 6 * N, free, stored: K.v.length, pivotRatio: done.minRatio }, warnings };
 }

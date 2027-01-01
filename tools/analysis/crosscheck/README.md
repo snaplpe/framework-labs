@@ -8,7 +8,7 @@ The other solvers are only **run**, as separate programs, to compare numbers. No
 | Solver | Licence | What it is compared on |
 |---|---|---|
 | [PyNite](https://github.com/JWock82/Pynite) | MIT | everything except shear deformation, which it does not have |
-| [OpenSees](https://opensees.berkeley.edu) (through OpenSeesPy) | its own (free for research and education) | everything except springs, loads that vary along a member, and loads on truss bars. The only one with stiff arms |
+| [OpenSees](https://opensees.berkeley.edu) (through OpenSeesPy) | its own (free for research and education) | everything except springs, loads that vary along a member, and loads on truss bars. The only one with stiff arms, and the only one the plates are compared with |
 | [Frame3DD](https://hpgavin.github.io/frame3dd/) | GPL | frames with point, uniform and trapezoidal loads, self-weight, shear deformation, settlements |
 
 Besides the benchmarks and the cross-check models, the export includes the lab's ready-made glass tower as the converter makes
@@ -51,4 +51,8 @@ node tools/analysis/crosscheck/report.mjs src/analysis/crosscheck/reference/pyni
 - **Stiff arms.** Only OpenSees has them (as "joint offsets"), so that is the one solver the stiff-arm models are compared with.
   Its Timoshenko element ignores them without saying so: a member with both shear deformation and arms is therefore given
   a node of its own at the end of each arm, tied rigidly to the joint. Done that way the two agree to thirteen figures.
+- **Plates.** OpenSees's four-node shell (`ShellMITC4`) bends by the same rule as this engine's plate, and on rectangular plates
+  the two agree to eleven figures or better. In its own plane OpenSees's is the plain four-node element: bent in-plane with one
+  element through the depth it is about 20% too stiff, where this engine's is within 0.01% of the closed form. On plates that
+  are not parallelograms the two differ in detail (0.1% in movement at the benchmark meshes) and both approach the same answer.
 - **OpenSees stops if no joint is free to move**, so the script cuts every member at its middle.
