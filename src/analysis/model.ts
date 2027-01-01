@@ -45,6 +45,7 @@ export interface PlateDef {
   nodes: [string, string, string, string];      // local x runs along the first side; seen from the side local z points to, the corners run anticlockwise
   material: Material;
   thickness: number;                    // m
+  bendingThickness?: number;            // m: the thickness to bend as, where that is not the thickness it stretches and weighs as (a plank with hollow cores)
 }
 
 export interface SupportDef {

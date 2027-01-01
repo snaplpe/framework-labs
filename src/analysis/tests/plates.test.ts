@@ -121,6 +121,27 @@ test('a floor of 1600 plates is solved without keeping more than 90 numbers per 
   assert.ok(s.cases.c.residual < 1e-10 && s.cases.c.balance.relative < 1e-10);
 });
 
+test('a cored plate bends as its bending thickness, and stretches, shears and weighs as its own', () => {
+  // a strip 2 m long and half a metre wide, built in at one end, of a material with no sideways strain: exactly a beam
+  const mat = { name: 'cored', E: 30e9, G: 15e9, nu: 0, density: 2400 }, L = 2, b = 0.5, t = 0.1, tb = 0.2, m = mesh(L, b, 4, 1, mat, t), EI = mat.E * b * tb ** 3 / 12, M = 4000, F = 6000, P = 500;
+  for (const p of m.plates) p.bendingThickness = tb;
+  const tip = ['4_0', '4_1'], s = solve({ ...m, members: [], supports: [{ node: '0_0', fix: 'fixed' }, { node: '0_1', fix: 'fixed' }], cases: [
+    { id: 'turned', nodeLoads: tip.map((node) => ({ node, moment: [0, -M / 2, 0] as Vec3 })) },
+    { id: 'pulled', nodeLoads: tip.map((node) => ({ node, force: [F / 2, 0, 0] as Vec3 })) },
+    { id: 'pushed', nodeLoads: tip.map((node) => ({ node, force: [0, 0, P / 2] as Vec3 })) },
+    { id: 'weight', gravity: [0, 0, -9.81] }] });
+  const near = (got: number, want: number, what: string) => assert.ok(Math.abs(got - want) <= 1e-9 * Math.abs(want), `${what}: got ${got}, expected ${want}`);
+  near(s.cases.turned.u['4_0'][2], M * L * L / (2 * EI), 'it bends as a plate of its bending thickness');
+  near(Math.abs(s.cases.turned.plates['1_0'].M[0]), M / b, 'and reports the moment that bends it');
+  near(s.cases.pulled.u['4_0'][0], F * L / (mat.E * b * t), 'it stretches as a plate of its own thickness');
+  // pushed across at its end: bending, which four plates get to within 2%, and shear, which goes by its own thickness
+  const shear = P * L / (5 / 6 * mat.G * b * t), bending = P * L ** 3 / (3 * EI), got = s.cases.pushed.u['4_0'][2];
+  assert.ok(Math.abs(got - (bending + shear)) < 0.02 * bending, `pushed: got ${got}, expected about ${bending + shear}`);
+  const solid = solve({ ...mesh(L, b, 4, 1, mat, tb), members: [], supports: [{ node: '0_0', fix: 'fixed' }, { node: '0_1', fix: 'fixed' }], cases: [{ id: 'pushed', nodeLoads: tip.map((node) => ({ node, force: [0, 0, P / 2] as Vec3 })) }] });
+  near(got - solid.cases.pushed.u['4_0'][2], shear - P * L / (5 / 6 * mat.G * b * tb), 'it shears over its own thickness: softer in shear than a solid plate as thick as it bends, by exactly the difference');
+  near(Object.values(s.cases.weight.reactions).reduce((sum, r) => sum + r[2], 0), mat.density * t * b * L * 9.81, 'it weighs as a plate of its own thickness');
+  assert.throws(() => solve({ ...mesh(1, 1, 1, 1, mat, t), plates: [{ ...mesh(1, 1, 1, 1, mat, t).plates[0], bendingThickness: 0 }], members: [], supports: [{ node: '0_0', fix: 'fixed' }], cases: [{ id: 'c' }] }), /bending thickness/);
+});
 test('plates that are not proper plates are refused in plain words', () => {
   const ok = mesh(1, 1, 1, 1, PLATE_STEEL, 0.02), fixed = [{ node: '0_0', fix: 'fixed' as const }, { node: '0_1', fix: 'fixed' as const }], cases = [{ id: 'c', nodeLoads: [{ node: '1_1', force: [0, 0, -1] as Vec3 }] }];
   const refuse = (change: (m: Model) => void, says: RegExp) => { const m: Model = { nodes: ok.nodes.map((p) => ({ ...p, at: [...p.at] as Vec3 })), members: [], plates: ok.plates.map((p) => ({ ...p })), supports: fixed, cases }; change(m);

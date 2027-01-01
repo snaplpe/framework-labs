@@ -72,9 +72,9 @@ function shearRows(g: PlateGeom, s: ReturnType<typeof shapes>, xi: number, eta: 
   return [a.map((v, k) => (s.yb * v - s.ya * b[k]) / s.det), a.map((v, k) => (-s.xb * v + s.xa * b[k]) / s.det)];
 }
 
-/** The 24 x 24 stiffness of the plate in its own axes, row by row. */
-export function plateStiffness(g: PlateGeom, E: number, nu: number, G: number, t: number): Float64Array {
-  const K = new Float64Array(576), Dm = law(E, nu, G, t), Db = law(E, nu, G, t ** 3 / 12), Ds = 5 / 6 * G * t, turn = TURNING * G * t;
+/** The 24 x 24 stiffness of the plate in its own axes, row by row. t: its thickness; tb: the thickness it bends as, where that differs. */
+export function plateStiffness(g: PlateGeom, E: number, nu: number, G: number, t: number, tb = t): Float64Array {
+  const K = new Float64Array(576), Dm = law(E, nu, G, t), Db = law(E, nu, G, tb ** 3 / 12), Ds = 5 / 6 * G * t, turn = TURNING * G * t;
   const Kuu = new Float64Array(64), Kua = new Float64Array(32), Kaa = new Float64Array(16), centre = shapes(g, 0, 0);
   const put = (i: number, j: number, v: number) => { K[i * 24 + j] += v; };
   for (const xi of [-GAUSS, GAUSS]) for (const eta of [-GAUSS, GAUSS]) {
@@ -134,8 +134,8 @@ export function plateLoad(g: PlateGeom, q: Vec3): Float64Array {
 }
 
 /** What is inside the plate at its middle, for corner movements d (twenty-four, in the plate's axes): forces in its plane, moments, and shear forces, each per unit width. */
-export function plateForces(g: PlateGeom, E: number, nu: number, G: number, t: number, d: ArrayLike<number>): { N: Vec3; M: Vec3; Q: [number, number] } {
-  const s = shapes(g, 0, 0), Dm = law(E, nu, G, t), Db = law(E, nu, G, t ** 3 / 12), e = [0, 0, 0], k = [0, 0, 0], [gx, gy] = shearRows(g, s, 0, 0);
+export function plateForces(g: PlateGeom, E: number, nu: number, G: number, t: number, d: ArrayLike<number>, tb = t): { N: Vec3; M: Vec3; Q: [number, number] } {
+  const s = shapes(g, 0, 0), Dm = law(E, nu, G, t), Db = law(E, nu, G, tb ** 3 / 12), e = [0, 0, 0], k = [0, 0, 0], [gx, gy] = shearRows(g, s, 0, 0);
   let qx = 0, qy = 0;
   for (let i = 0; i < 4; i++) {
     const u = d[6 * i], v = d[6 * i + 1], rx = d[6 * i + 3], ry = d[6 * i + 4];

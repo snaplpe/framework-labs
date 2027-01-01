@@ -95,3 +95,11 @@ export const CROSS: CrossModel[] = [];
     cases: [{ id: 'nodes', nodeLoads: [{ node: 'B', force: [12e3, -20e3, 4e3] }, { node: 'F', force: [-3e3, -15e3, 6e3], moment: [500, -300, 800] }, { node: 'G', force: [0, -9e3, -5e3] }] },
       { id: 'spread', gravity: [0, -9.81, 0], lineLoads: [{ member: 'BD', w1: [0, -14e3, 0] }, { member: 'DF', w1: [0, -6e3, 1e3], axes: 'local' }, { member: 'FG', a: 0.8, b: 3.1, w1: [0, -3e3, 0] }],
         pointLoads: [{ member: 'GB', a: 1.3, force: [2e3, -7e3, 0] }, { member: 'BD', a: 2.0, force: [0, -4e3, 1e3], moment: [0, 600, 0] }] }] } }); }
+
+/**
+ * The same model with every cored plate taken as solid: as thick in bending as it is in stretching. The other solvers have no
+ * plate that bends as a thicker one without also shearing as one, so a building with hollow planks is compared in this form.
+ */
+export function withSolidPlates(model: Model): Model {
+  return { ...model, plates: model.plates?.map(({ bendingThickness: _, ...plate }) => plate) };
+}

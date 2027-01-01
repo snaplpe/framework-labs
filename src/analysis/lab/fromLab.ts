@@ -1,25 +1,25 @@
 // From a lab scene to an engineering model.
 //
 // The lab knows a building as parts (each a kind, a place and a turn) and fixings (where two parts touch and are held together).
-// The Analysis engine wants nodes, members, supports and loads. This file makes the second from the first, and says in plain
-// words what it took in, what it left out and what it assumed (the report).
+// The Analysis engine wants nodes, members, plates, supports and loads. This file makes the second from the first, and says in
+// plain words what it took in, what it left out and what it assumed (the report).
 //
 // What it does, in short:
 //   * Bar-shaped structural parts (roles.ts) become frame members along their centre lines, with the section the lab gives them.
-//   * Where two of them are fixed together they are joined rigidly. Each is joined at the point of its own centre line nearest
-//     the fixing, and the gap between the two points is a stiff arm (a beam sitting on a post is joined half its depth above it).
+//   * Floor, wall and roof panels become plates: each panel is cut into a grid of them along its middle surface.
+//   * Where two structural parts are fixed together they are joined rigidly, at points along the fixing about every 0.75 m.
+//     A member is joined at the point of its own centre line nearest the fixing, across a stiff arm. A panel's middle surface is
+//     carried on to the line where it meets the other panel's (a wall runs down to the middle of the floor it stands on).
 //   * A part fixed to the ground, or standing on something that lies on the ground, is supported there.
-//   * Floors, walls and roof panels are not analysed yet. Each is weight on what holds it up, and a member standing on one is
-//     tied straight through it to the member underneath.
-//   * Everything else that is fixed on is weight, passed down to whatever holds it until it reaches the frame or the ground.
+//   * Everything else that is fixed on is weight, passed down to whatever holds it until it reaches the structure or the ground.
 //
 // It reads the lab's data and changes nothing in it.
 
 import { localAxes } from '../frame.ts';
-import type { LineLoad, Material, MemberDef, Model, NodeDef, NodeLoad, PointLoad, Section, SupportDef, Vec3 } from '../model.ts';
+import type { LineLoad, Material, MemberDef, Model, NodeDef, NodeLoad, PlateDef, PointLoad, Section, SupportDef, Vec3 } from '../model.ts';
 import { solve } from '../solve.ts';
 import { torsionConstant } from '../torsion.ts';
-import { shearModulus } from './materials.ts';
+import { poisson, shearModulus } from './materials.ts';
 import { roleOf, type LabCatalogue, type LabSection } from './roles.ts';
 
 export interface LabPart { kind: string; pos: number[]; quat: { x: number; y: number; z: number; w: number }; L?: number; scale?: number[]; k?: { s: number; e: number }; broken?: boolean; piece?: unknown }
@@ -29,21 +29,28 @@ export interface LabScene { parts: LabPart[]; links: LabLink[] }
 export interface Options {
   mass?: number[];                  // the lab's own mass for each part, kg. Without it: density times size
   g?: number;                       // 9.81
-  bases?: 'fixed' | 'pinned';       // how a member is held where it meets the ground: fixed unless said
+  bases?: 'fixed' | 'pinned';       // how the structure is held where it meets the ground: fixed unless said
+  mesh?: number;                    // the largest a plate may be along a side, and how far apart a long fixing is joined, m: 0.75 unless said
 }
-export type PartRole = 'frame' | 'panel' | 'carried' | 'foundation' | 'not-held' | 'loose' | 'broken';
+export type PartRole = 'frame' | 'plate' | 'panel' | 'carried' | 'foundation' | 'not-held' | 'loose' | 'broken';
 export interface Report {
-  frame: number; panels: number; carried: number; foundations: number; notHeld: number; loose: number; broken: number;      // how many parts of each
-  weight: { frame: number; onFrame: number; toGround: number; leftOut: number };      // N. frame: the members' own; onFrame: put on them by what they carry; toGround: reaches the ground without passing through the frame
+  // How many parts of each. frame: bars analysed as members. plates: panels analysed as plates. panels: panels that cannot be analysed (an
+  // odd shape, or held by nothing that is). loose: left out, fixed to nothing or only to other things that nothing holds.
+  frame: number; plates: number; panels: number; carried: number; foundations: number; notHeld: number; loose: number; broken: number;
+  // N. structure: the members' and plates' own weight. carried: put on them by what they carry. toGround: reaches the ground without passing through the structure.
+  weight: { structure: number; carried: number; toGround: number; leftOut: number };
   notes: string[];                  // what was assumed and what was left out, in plain words
 }
 export interface Converted {
-  model: Model | null;              // null when the scene has nothing a frame analysis can take
+  model: Model | null;              // null when the scene has nothing the engine can analyse
   report: Report;
-  parts: { role: PartRole; weight: number; members: { id: string; from: number; to: number }[] }[];      // one per lab part. members: the model's members made from it, with where each starts and ends along the part, m
+  // One per lab part. members: the model's members made from it, with where each starts and ends along the part, m. plates: the model's plates made from it.
+  parts: { role: PartRole; weight: number; members: { id: string; from: number; to: number }[]; plates: string[] }[];
 }
 
+const LINK = 1e12, TURN = 1e10;      // how stiff a link between two panels is: N/m, and N m/rad
 const sub = (a: ArrayLike<number>, b: ArrayLike<number>): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const neg = (a: Vec3): Vec3 => [-a[0], -a[1], -a[2]];
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: ArrayLike<number>, b: ArrayLike<number>): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const along = (a: ArrayLike<number>, x: ArrayLike<number>, s: number): Vec3 => [a[0] + x[0] * s, a[1] + x[1] * s, a[2] + x[2] * s];
@@ -56,6 +63,16 @@ interface Info {
   role: PartRole; mass: number; links: { link: LabLink; other: number; n: Vec3 }[]; grounded: boolean;
   thick: number; size: number;      // the smallest and the largest way across it
   bar?: { a: Vec3; x: Vec3; y: Vec3; L: number; A: number; base: LabSection; scale: [number, number]; material: string; soft: number };      // bar-shaped parts: start, axis, the section's own "up", length, area
+}
+
+
+interface Info {
+  role: PartRole; mass: number; links: { link: LabLink; other: number; n: Vec3 }[]; grounded: boolean;
+  thick: number; size: number;      // the smallest and the largest way across it
+  bar?: { a: Vec3; x: Vec3; y: Vec3; L: number; A: number; base: LabSection; scale: [number, number]; material: string; soft: number };      // bar-shaped parts: start, axis, the section's own "up", length, area
+  // A panel that can be cut into plates: its middle, the two directions it spreads in and the one it is thin in, how far it reaches each
+  // way from its middle, and its thickness: for stretching and weight (its area over its width), and for bending (from its second moment).
+  slab?: { o: Vec3; eu: Vec3; ev: Vec3; en: Vec3; u: [number, number]; v: [number, number]; t: number; tb: number };
 }
 
 const made = new WeakMap<LabSection, Map<string, { section: Section; turn: number }>>();
@@ -79,16 +96,24 @@ function sectionOf(cat: LabCatalogue, base: LabSection, sy: number, sz: number):
 }
 
 export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {}): Converted {
-  const g = options.g ?? 9.81, bases = options.bases ?? 'fixed', DOWN: Vec3 = [0, -1, 0], notes: string[] = [];
+  const g = options.g ?? 9.81, bases = options.bases ?? 'fixed', hmax = options.mesh ?? 0.75, DOWN: Vec3 = [0, -1, 0], notes: string[] = [];
 
   // ---- what each part is
   const info: Info[] = scene.parts.map((p, i): Info => {
     const M = cat.MEMBERS[p.kind], S = cat.SOLIDS[p.kind];
     if (M) {
-      const L = p.L ?? M.L, scale: [number, number] = [p.scale?.[0] ?? 1, p.scale?.[1] ?? 1], sec = cat.scaleSection(M.section, scale[0], scale[1]), mat = cat.MATERIALS[M.material], x = turned(p.quat, [1, 0, 0]);
-      const wide = [2 * sec.box[2], 2 * sec.box[3]];
-      return { role: p.broken || p.piece ? 'broken' : roleOf(p.kind, cat).role, mass: options.mass?.[i] ?? mat.density * sec.A * L, links: [], grounded: false, thick: Math.min(...wide), size: Math.max(...wide),
-        bar: { a: along(p.pos, x, -L / 2), x, y: turned(p.quat, [0, 1, 0]), L, A: sec.A, base: M.section, scale, material: M.material, soft: p.k?.e ?? 1 } };
+      const L = p.L ?? M.L, scale: [number, number] = [p.scale?.[0] ?? 1, p.scale?.[1] ?? 1], sec = cat.scaleSection(M.section, scale[0], scale[1]), mat = cat.MATERIALS[M.material], x = turned(p.quat, [1, 0, 0]), y = turned(p.quat, [0, 1, 0]);
+      const wide = [2 * sec.box[2], 2 * sec.box[3]], role: PartRole = p.broken || p.piece ? 'broken' : roleOf(p.kind, cat).role, thin = wide[0] <= wide[1] ? 0 : 1, across = 1 - thin;
+      const f: Info = { role, mass: options.mass?.[i] ?? mat.density * sec.A * L, links: [], grounded: false, thick: Math.min(L, ...wide), size: Math.max(...wide),
+        bar: { a: along(p.pos, x, -L / 2), x, y, L, A: sec.A, base: M.section, scale, material: M.material, soft: p.k?.e ?? 1 } };
+      // A panel can be cut into plates if it is a flat sheet lying along its own length: wide and long compared with its depth, and solid or
+      // cored. A folded sheet (corrugated, decking, piling) bends many times more stiffly along its folds than a flat plate of its metal,
+      // and hardly at all across them: no one thickness stands for it.
+      if (role === 'panel' && wide[across] >= 1.5 * wide[thin] && L >= 1.5 * wide[thin]) {
+        const z = cross(x, y), c = sec.box[across], h = sec.box[2 + across], t = sec.A / wide[across], tb = Math.cbrt(12 * (thin === 0 ? sec.Izz : sec.Iyy) / wide[across]);
+        if (tb <= 2 * t) f.slab = { o: [p.pos[0], p.pos[1], p.pos[2]], eu: x, ev: across === 0 ? y : z, en: thin === 0 ? y : z, u: [-L / 2, L / 2], v: [c - h, c + h], t, tb };
+      }
+      return f;
     }
     if (S) {
       const d = S.dims.map((v, k) => v * (p.scale?.[k] ?? 1));
@@ -99,80 +124,199 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   for (const l of scene.links) {
     const n = unit(l.n);
     info[l.a].links.push({ link: l, other: l.b, n });
-    if (l.b >= 0) info[l.b].links.push({ link: l, other: l.a, n: [-n[0], -n[1], -n[2]] }); else info[l.a].grounded = true;
+    if (l.b >= 0) info[l.b].links.push({ link: l, other: l.a, n: neg(n) }); else info[l.a].grounded = true;
   }
   for (const f of info) {
     if (f.role === 'broken') continue;
+    const S = f.slab, low = !S || Math.abs(S.eu[1]) * (S.u[1] - S.u[0]) + Math.abs(S.ev[1]) * (S.v[1] - S.v[0]) + Math.abs(S.en[1]) * S.t <= 0.6;
     if (!f.links.length) f.role = 'loose';
-    else if (f.role !== 'frame' && f.grounded) f.role = 'foundation';
+    else if (f.role !== 'frame' && f.grounded && low) f.role = 'foundation';        // something low lying on the ground (a slab, a plinth course): it holds what stands on it
+    else if (f.role === 'panel' && S) f.role = 'plate';
   }
 
-  // ---- the frame: which bars are in it, and where they are joined
-  interface Point { part: number; s: number; at: Vec3 }
+  // ---- the structure: which bars and panels are in it, and where they are joined
+  interface Point { part: number; at: Vec3; s: number; u: number; v: number }      // on a bar: s along it. On a panel: u, v across it
   let pts: Point[] = [], of: number[] = [], held = new Set<number>(), byPart = new Map<number, number[]>();
   const top = (k: number): number => { while (of[k] !== k) { of[k] = of[of[k]]; k = of[k]; } return k; };
   const join = (a: number, b: number) => { const ra = top(a), rb = top(b); if (ra !== rb) of[Math.max(ra, rb)] = Math.min(ra, rb); };      // the lowest point of a group speaks for it
+  const isFrame = (i: number) => i >= 0 && info[i].role === 'frame', isPlate = (i: number) => i >= 0 && info[i].role === 'plate', inStructure = (i: number) => isFrame(i) || isPlate(i);
   /** The point on bar i's centre line nearest to `where` (a point already there, if one is close by). */
-  const pointOn = (i: number, where: ArrayLike<number>): number => {
+  const pointOnBar = (i: number, where: ArrayLike<number>): number => {
     const b = info[i].bar!, snap = Math.min(Math.max(0.01, info[i].thick / 2), b.L / 10), mine = byPart.get(i)!;
     const s = clamp(dot(sub(where, b.a), b.x), 0, b.L);
     for (const k of mine) if (Math.abs(pts[k].s - s) <= snap) return k;
-    pts.push({ part: i, s, at: along(b.a, b.x, s) }); of.push(pts.length - 1); mine.push(pts.length - 1);
+    pts.push({ part: i, s, at: along(b.a, b.x, s), u: 0, v: 0 }); of.push(pts.length - 1); mine.push(pts.length - 1);
     return pts.length - 1;
   };
-  const isFrame = (i: number) => i >= 0 && info[i].role === 'frame';
-  /** Bar m is fixed at `p` to q, which is not analysed. If q lies on the ground m is held there; otherwise m is tied to whatever frame member q is fixed to right behind that spot. */
-  const through = (m: number, q: number, p: Vec3, seen: Set<number>, depth: number): void => {
-    if (info[q].grounded) { held.add(pointOn(m, p)); return; }
+  /** The point `at` of panel i's middle surface (the one already there, if there is one). */
+  const pointOnSlab = (i: number, at: Vec3): number => {
+    const S = info[i].slab!, r = sub(at, S.o), u = dot(r, S.eu), v = dot(r, S.ev), mine = byPart.get(i)!;
+    for (const k of mine) if (Math.abs(pts[k].u - u) < 1e-7 && Math.abs(pts[k].v - v) < 1e-7) return k;
+    pts.push({ part: i, s: 0, at, u, v }); of.push(pts.length - 1); mine.push(pts.length - 1);
+    return pts.length - 1;
+  };
+  /**
+   * Where panel x is joined, for a fixing at `s` to part y that touches it. Two panels that meet at an angle are joined on the line where
+   * their middle surfaces cross: the point of that line level with s. Otherwise (a bar, the ground, a panel lying flat against this one,
+   * or two panels at so slight an angle that the line is further off than they are thick): the point of x's middle surface square under s.
+   */
+  const meet = (x: number, y: number, s: Vec3): Vec3 => {
+    const X = info[x].slab!, flat = (S: NonNullable<Info['slab']>): Vec3 => along(s, S.en, -dot(sub(s, S.o), S.en));
+    if (!isPlate(y)) return flat(X);
+    const Y = info[y].slab!, d = cross(X.en, Y.en), l = Math.hypot(d[0], d[1], d[2]);
+    if (l < 1e-6) return Math.abs(dot(sub(Y.o, X.o), X.en)) < 1e-4 && y < x ? flat(Y) : flat(X);       // side by side in one plane: both take the same point. Face to face: each its own
+    const rows = [X.en, Y.en, d], rhs = [dot(X.en, X.o), dot(Y.en, Y.o), dot(d, s)], det3 = (m: Vec3[]) => dot(m[0], cross(m[1], m[2])), D = det3(rows);
+    const crossing = [0, 1, 2].map((c) => det3(rows.map((row, k) => row.map((v, j) => (j === c ? rhs[k] : v)) as Vec3)) / D) as Vec3;
+    return Math.hypot(...sub(crossing, s)) <= info[x].thick + info[y].thick ? crossing : flat(X);
+  };
+  /** The point of part x (a bar or a panel) for a fixing at `s`: to part y, which touches it there, or to nothing in particular (y = -1). */
+  const pointOf = (x: number, s: Vec3, y: number): number => (isPlate(x) ? pointOnSlab(x, meet(x, y, s)) : pointOnBar(x, s));
+  /** A fixing cut into equal pieces no longer or wider than the mesh size: the middle of each. */
+  const stations = (l: LabLink): Vec3[] => {
+    const t = unit(l.t), across = cross(unit(l.n), t), n = Math.max(1, Math.ceil(l.len / hmax - 1e-9)), m = Math.max(1, Math.ceil(l.wide / hmax - 1e-9)), at: Vec3[] = [];
+    for (let k = 0; k < n; k++) for (let q = 0; q < m; q++) at.push(along(along(l.at, t, l.len * ((k + 0.5) / n - 0.5)), across, l.wide * ((q + 0.5) / m - 0.5)));
+    return at;
+  };
+  /** The places over a fixing where the two parts are joined: its middle if it joins two bars, otherwise the middle of each mesh-sized piece of it. */
+  const seam = (l: LabLink): Vec3[] => (isPlate(l.a) || isPlate(l.b) ? stations(l) : [l.at as Vec3]);
+  /**
+   * Part m of the structure is fixed at `p` to q, which is not analysed; `towards` points from q to m. If q lies on the ground m is held
+   * there. Otherwise m is tied to whatever part of the structure q is fixed to on its other side, right behind that spot.
+   */
+  const through = (m: number, q: number, p: Vec3, towards: Vec3, seen: Set<number>, depth: number): void => {
+    if (info[q].grounded) { held.add(pointOf(m, p, -1)); return; }
     for (const e of info[q].links) {
       const s = e.other;
-      if (s < 0 || s === m || seen.has(s)) continue;
-      const t = unit(e.link.t), across = cross(e.n, t), d = sub(p, e.link.at), h = dot(d, e.n), reach = info[m].size / 2;
+      if (s < 0 || s === m || seen.has(s) || dot(e.n, towards) > -0.5) continue;      // only what is on the far side of q from m
+      const t = unit(e.link.t), across = cross(e.n, t), d = sub(p, e.link.at), h = dot(d, e.n), reach = (info[m].slab ? info[m].thick : info[m].size) / 2;
       if (Math.abs(dot(d, t)) > e.link.len / 2 + reach || Math.abs(dot(d, across)) > e.link.wide / 2 + reach || Math.abs(h) > 1.5 * info[q].thick + 0.01) continue;
       const behind: Vec3 = [p[0] - e.n[0] * h, p[1] - e.n[1] * h, p[2] - e.n[2] * h];
-      if (isFrame(s)) join(pointOn(m, p), pointOn(s, behind));
-      else if (depth < 3) through(m, s, behind, new Set([...seen, s]), depth + 1);
+      if (inStructure(s)) join(pointOf(m, p, -1), pointOf(s, behind, -1));        // the two do not touch: each is joined at its own place, and the two places are linked
+      else if (depth < 3) through(m, s, behind, neg(e.n), new Set([...seen, s]), depth + 1);
     }
   };
   for (;;) {
     pts = []; of = []; held = new Set(); byPart = new Map();
-    info.forEach((f, i) => { if (f.role === 'frame') { byPart.set(i, []); pts.push({ part: i, s: 0, at: f.bar!.a }, { part: i, s: f.bar!.L, at: along(f.bar!.a, f.bar!.x, f.bar!.L) }); of.push(pts.length - 2, pts.length - 1); byPart.get(i)!.push(pts.length - 2, pts.length - 1); } });
+    info.forEach((f, i) => {
+      if (f.role === 'frame') { byPart.set(i, []); pts.push({ part: i, s: 0, at: f.bar!.a, u: 0, v: 0 }, { part: i, s: f.bar!.L, at: along(f.bar!.a, f.bar!.x, f.bar!.L), u: 0, v: 0 }); of.push(pts.length - 2, pts.length - 1); byPart.get(i)!.push(pts.length - 2, pts.length - 1); }
+      else if (f.role === 'plate') byPart.set(i, []);
+    });
     for (const l of scene.links) {
-      const fa = isFrame(l.a), fb = isFrame(l.b), at = l.at as Vec3;
-      if (l.b < 0) { if (fa) held.add(pointOn(l.a, at)); }
-      else if (fa && fb) join(pointOn(l.a, at), pointOn(l.b, at));
-      else if (fa) through(l.a, l.b, at, new Set([l.b]), 0);
-      else if (fb) through(l.b, l.a, at, new Set([l.a]), 0);
+      const sa = inStructure(l.a), sb = inStructure(l.b);
+      if (l.b < 0) { if (sa) for (const s of seam(l)) held.add(pointOf(l.a, s, -1)); }
+      else if (sa && sb) for (const s of seam(l)) join(pointOf(l.a, s, l.b), pointOf(l.b, s, l.a));
+      else if (sa) for (const s of seam(l)) through(l.a, l.b, s, neg(unit(l.n)), new Set([l.b]), 0);
+      else if (sb) for (const s of seam(l)) through(l.b, l.a, s, unit(l.n), new Set([l.a]), 0);
     }
-    // a bar is in the frame only if it is joined, through other bars, to somewhere the frame is held
+    // a part is in the structure only if it is joined, through other parts of it, to somewhere the structure is held
     const group = new Map<number, number>(), g0 = (k: number): number => { let r = k; while (group.get(r) !== r) r = group.get(r)!; return r; };
     for (let k = 0; k < pts.length; k++) group.set(top(k), top(k));
     for (const mine of byPart.values()) for (const k of mine) { const a = g0(top(mine[0])), b = g0(top(k)); if (a !== b) group.set(b, a); }
     const firm = new Set([...held].map((k) => g0(top(k))));
     let dropped = 0;
-    for (const [i, mine] of byPart) if (!firm.has(g0(top(mine[0])))) { info[i].role = 'not-held'; dropped++; }
+    for (const [i, mine] of byPart) if (!mine.length || !firm.has(g0(top(mine[0])))) { info[i].role = info[i].role === 'plate' ? 'panel' : 'not-held'; dropped++; }
     if (!dropped) break;
   }
 
-  // ---- nodes and members
-  const nodes: NodeDef[] = [], nodeOf = new Map<number, number>(), members: MemberDef[] = [], supports: SupportDef[] = [], nodeLoads: NodeLoad[] = [], lineLoads: LineLoad[] = [], pointLoads: PointLoad[] = [];
-  const node = (k: number): number => { const r = top(k); let n = nodeOf.get(r); if (n === undefined) { n = nodes.length; nodes.push({ id: `N${n + 1}`, at: pts[r].at }); nodeOf.set(r, n); } return n; };
-  const out: Converted['parts'] = info.map((f) => ({ role: f.role, weight: f.mass * g, members: [] }));
+  // ---- each panel's grid: a line through every place it is joined. Lines closer together than a fifth of the mesh size are made one,
+  // and joints of one panel that land on the same crossing of its grid are one joint.
+  interface Grid { U: number[]; V: number[]; node: number[] }
+  /**
+   * The lines of a grid one way, and which of them a joint at `v` is on. Joints within `w` of each other share a line, drawn where most of
+   * them are. An edge of the panel is a line too, unless a line through a joint runs within `w` of it: then the panel ends at that line
+   * instead (cut back, or carried on, to where it is joined). Gaps are cut down to the mesh size.
+   */
+  const linesOf = (edge: [number, number], joined: number[], w: number): { lines: number[]; on: (v: number) => number } => {
+    const sorted = [...joined].sort((a, b) => a - b), groups: { from: number; line: number; count: number }[] = [];
+    for (let k = 0; k < sorted.length;) {
+      const from = sorted[k], choice = { low: from, high: from, most: 0 };
+      let end = k;
+      while (end < sorted.length && sorted[end] <= from + w) {
+        let run = end;
+        while (run < sorted.length && sorted[run] - sorted[end] < 1e-7) run++;
+        if (run - end > choice.most) { choice.most = run - end; choice.low = sorted[end]; }
+        if (run - end >= choice.most) choice.high = sorted[end];
+        end = run;
+      }
+      // where as many joints sit at two places, the lower; in the last group the higher, so that a joint right at the far edge stays there
+      groups.push({ from, line: end === sorted.length ? choice.high : choice.low, count: end - k });
+      k = end;
+    }
+    const kept: typeof groups = [];
+    for (const group of groups) {       // two lines that came out less than half of w apart are made one, where the more joints are
+      const before = kept[kept.length - 1];
+      if (!before || group.line - before.line >= w / 2) { kept.push(group); continue; }
+      if (group.count > before.count) before.line = group.line;
+      before.count += group.count;
+    }
+    const at = kept.map((group) => group.line), coarse = [...at, ...edge.filter((e) => !at.some((v) => Math.abs(v - e) <= w))].sort((a, b) => a - b), lines = [coarse[0]];
+    for (let k = 1; k < coarse.length; k++) {
+      const parts = Math.max(1, Math.ceil((coarse[k] - coarse[k - 1]) / hmax - 1e-9));
+      for (let q = 1; q <= parts; q++) lines.push(q === parts ? coarse[k] : coarse[k - 1] + (coarse[k] - coarse[k - 1]) * q / parts);
+    }
+    return { lines, on: (v) => { let k = kept.length - 1; while (v < kept[k].from) k--; return lines.indexOf(at[k]); } };
+  };
+  const grids = new Map<number, Grid>(), cellOf = new Int32Array(pts.length).fill(-1);
+  for (const [i, mine] of byPart) {
+    if (!isPlate(i)) continue;
+    const S = info[i].slab!, w = Math.min(hmax / 5, (S.u[1] - S.u[0]) / 4, (S.v[1] - S.v[0]) / 4), gu = linesOf(S.u, mine.map((k) => pts[k].u), w), gv = linesOf(S.v, mine.map((k) => pts[k].v), w), first = new Map<number, number>();
+    for (const k of mine) { const cell = gu.on(pts[k].u) * gv.lines.length + gv.on(pts[k].v), before = first.get(cell); cellOf[k] = cell; if (before === undefined) first.set(cell, k); else join(k, before); }
+    grids.set(i, { U: gu.lines, V: gv.lines, node: new Array<number>(gu.lines.length * gv.lines.length).fill(-1) });
+  }
+  const gridAt = (i: number, cell: number): Vec3 => { const S = info[i].slab!, G = grids.get(i)!, u = G.U[Math.floor(cell / G.V.length)], v = G.V[cell % G.V.length]; return [S.o[0] + S.eu[0] * u + S.ev[0] * v, S.o[1] + S.eu[1] * u + S.ev[1] * v, S.o[2] + S.eu[2] * u + S.ev[2] * v]; };
+
+  // ---- nodes: one where the panels of a joint meet, with the bars of the joint on stiff arms from it
+  const nodes: NodeDef[] = [], members: MemberDef[] = [], plates: PlateDef[] = [], supports: SupportDef[] = [], nodeLoads: NodeLoad[] = [], lineLoads: LineLoad[] = [], pointLoads: PointLoad[] = [];
+  const newNode = (at: Vec3): number => { nodes.push({ id: `N${nodes.length + 1}`, at }); return nodes.length - 1; };
+  const nodeOf = new Int32Array(pts.length).fill(-1), joints = new Map<number, number[]>();
+  pts.forEach((_, k) => { const r = top(k); if (!joints.has(r)) joints.set(r, []); joints.get(r)!.push(k); });
+  let ties = 0;
+  for (const list of joints.values()) {
+    const places: { at: Vec3; node: number }[] = [];
+    for (const k of list) {
+      const i = pts[k].part;
+      if (!isPlate(i)) continue;
+      const G = grids.get(i)!, cell = cellOf[k];
+      if (G.node[cell] < 0) {
+        const at = gridAt(i, cell);
+        let here = places.find((q) => Math.hypot(...sub(q.at, at)) < 1e-7);
+        if (!here) { here = { at, node: newNode(at) }; places.push(here); }
+        G.node[cell] = here.node;
+      }
+      nodeOf[k] = G.node[cell];
+    }
+    // Panels that are joined but do not meet in one place (fixed face to face, either side of a beam, or moved onto their own grids): a short
+    // link between their nodes. However short it is, it resists being stretched or slid by LINK newtons a metre, and being bent or twisted by
+    // TURN newton metres a radian: hundreds of times what the parts it joins can.
+    for (let q = 1; q < places.length; q++) {
+      const d = Math.hypot(...sub(places[q].at, places[0].at));
+      members.push({ id: `link-${++ties}`, from: nodes[places[0].node].id, to: nodes[places[q].node].id, material: { name: 'stiff link', E: 1, G: 1 }, section: { A: LINK * d, Asy: LINK * d, Asz: LINK * d, Iz: TURN * d, Iy: TURN * d, J: TURN * d } });
+    }
+    const main = places.length ? places[0].node : newNode(pts[list[0]].at);
+    for (const k of list) if (!isPlate(pts[k].part)) nodeOf[k] = main;
+  }
+  const out: Converted['parts'] = info.map((f) => ({ role: f.role, weight: f.mass * g, members: [], plates: [] }));
+
+  // ---- members
   /** For each frame part, its stretches in order: where each starts and ends, and the member made of it (or the node it is part of, inside a stiff joint). */
   interface Stretch { from: number; to: number; id?: string; node: number }
   const stretches = new Map<number, Stretch[]>();
   const onNode = (n: number, at: Vec3, W: number) => { const r = sub(at, nodes[n].at); nodeLoads.push({ node: nodes[n].id, force: [0, -W, 0], moment: cross(r, [0, -W, 0]) }); };
-  let weightFrame = 0, softened = 0;
+  let ownWeight = 0, softened = 0;
+  const materialOf = (name: string, soft: number): { material: Material; spec: LabCatalogue['MATERIALS'][string] } => {
+    const spec = cat.MATERIALS[name], G = shearModulus(name, spec.E);
+    if (!G.decided) { const note = `The shear stiffness of ${spec.name} is not in the engine's tables: the usual ratio for metals was used.`; if (!notes.includes(note)) notes.push(note); }
+    if (soft < 1) softened++;
+    return { spec, material: { name: spec.name, E: spec.E * soft, G: G.G * soft, density: spec.density } };
+  };
   for (const [i, mine] of byPart) {
-    const f = info[i], b = f.bar!, spec = cat.MATERIALS[b.material], G = shearModulus(b.material, spec.E), { section, turn } = sectionOf(cat, b.base, b.scale[0], b.scale[1]);
-    if (!G.decided) notes.push(`The shear stiffness of ${spec.name} is not in the engine's tables: the usual ratio for metals was used.`);
-    if (b.soft < 1) softened++;
-    const material: Material = { name: spec.name, E: spec.E * b.soft, G: G.G * b.soft, density: spec.density };
+    if (!isFrame(i)) continue;
+    const f = info[i], b = f.bar!, { material, spec } = materialOf(b.material, b.soft), { section, turn } = sectionOf(cat, b.base, b.scale[0], b.scale[1]);
     const flat = localAxes(b.a, along(b.a, b.x, b.L)), roll = Math.atan2(dot(b.y, flat.z), dot(b.y, flat.y)) + turn;
     const order = [...mine].sort((p, q) => pts[p].s - pts[q].s), list: Stretch[] = [];
-    weightFrame += spec.density * b.A * b.L * g;
+    ownWeight += spec.density * b.A * b.L * g;
     for (let k = 0; k + 1 < order.length; k++) {
-      const p = pts[order[k]], q = pts[order[k + 1]], na = node(order[k]), nb = node(order[k + 1]);
+      const p = pts[order[k]], q = pts[order[k + 1]], na = nodeOf[order[k]], nb = nodeOf[order[k + 1]];
       if (na === nb) { list.push({ from: p.s, to: q.s, node: na }); onNode(na, along(b.a, b.x, (p.s + q.s) / 2), spec.density * b.A * (q.s - p.s) * g); continue; }      // inside a stiff joint: nothing to analyse, only its weight
       const id = `${scene.parts[i].kind}-${i + 1}` + (order.length > 2 ? `.${k + 1}` : ''), oa = sub(p.at, nodes[na].at), ob = sub(q.at, nodes[nb].at), offset: MemberDef['offset'] = {};
       if (Math.hypot(...oa) > 1e-9) offset.from = oa;
@@ -183,10 +327,24 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
     }
     stretches.set(i, list);
   }
-  for (const n of new Set([...held].map(node))) supports.push({ node: nodes[n].id, fix: bases });
 
-  // ---- weight: everything that is not a frame member hands its weight to what holds it up
-  const carried = info.map((f) => (f.role === 'frame' ? 0 : f.mass * g)), weight = { frame: weightFrame, onFrame: 0, toGround: 0, leftOut: 0 };
+  // ---- plates: each panel cut along the lines of its grid
+  for (const [i, G] of grids) {
+    const f = info[i], S = f.slab!, nu = G.U.length, nv = G.V.length, { material } = materialOf(f.bar!.material, f.bar!.soft);
+    // together the plates weigh what the lab says the panel weighs (its middle surface is a little larger than the panel where it was carried on to a joint)
+    const plateMaterial: Material = { ...material, nu: poisson(f.bar!.material), density: f.mass / (S.t * (G.U[nu - 1] - G.U[0]) * (G.V[nv - 1] - G.V[0])) };
+    ownWeight += f.mass * g;
+    for (let cell = 0; cell < nu * nv; cell++) if (G.node[cell] < 0) G.node[cell] = newNode(gridAt(i, cell));
+    for (let a = 0; a + 1 < nu; a++) for (let b = 0; b + 1 < nv; b++) {
+      const id = `${scene.parts[i].kind}-${i + 1}.${a + 1}.${b + 1}`, corner = (p: number, q: number) => nodes[G.node[p * nv + q]].id;
+      plates.push({ id, nodes: [corner(a, b), corner(a + 1, b), corner(a + 1, b + 1), corner(a, b + 1)], material: plateMaterial, thickness: S.t, ...(Math.abs(S.tb - S.t) > 1e-9 * S.t ? { bendingThickness: S.tb } : {}) });
+      out[i].plates.push(id);
+    }
+  }
+  for (const n of new Set([...held].map((k) => nodeOf[k]))) supports.push({ node: nodes[n].id, fix: bases });
+
+  // ---- weight: everything that is not part of the structure hands its weight to what holds it up
+  const carried = info.map((f, i) => (inStructure(i) ? 0 : f.mass * g)), weight = { structure: ownWeight, carried: 0, toGround: 0, leftOut: 0 };
   // Who can hold whom up. The frame, a foundation and the ground can hold anything; a panel can hold panels and fittings; a fitting
   // only other fittings (a floor does not rest on the light fixed beneath it, or on the glazing that stands under its edge).
   const rank = (i: number) => (i < 0 || info[i].role === 'frame' || info[i].role === 'foundation' ? 3 : info[i].role === 'panel' || info[i].role === 'not-held' ? 2 : 1);
@@ -227,15 +385,20 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
       if (!spread) break;
     }
   };
-  /** W newtons from the fixing `l` onto frame part r: spread along as much of r as the fixing covers. */
+  /** W newtons from the fixing `l` onto part r of the structure: spread along as much of a member as the fixing covers, or put on the nodes of a panel nearest the fixing. */
   const putOn = (r: number, l: LabLink, W: number) => {
+    weight.carried += W;
+    if (isPlate(r)) {
+      const S = info[r].slab!, G = grids.get(r)!, at = stations(l), nearest = (lines: number[], v: number) => lines.reduce((best, x, k) => (Math.abs(x - v) < Math.abs(lines[best] - v) ? k : best), 0);
+      for (const p of at) { const d = sub(p, S.o); nodeLoads.push({ node: nodes[G.node[nearest(G.U, dot(d, S.eu)) * G.V.length + nearest(G.V, dot(d, S.ev))]].id, force: [0, -W / at.length, 0] }); }
+      return;
+    }
     const b = info[r].bar!, [lo, hi] = spanOf(b, l);
-    weight.onFrame += W;
     place(stretches.get(r)!, lo, hi, W, lineLoads, pointLoads, (st, at, share) => onNode(st.node, along(b.a, b.x, at), share));
   };
-  const waiting = info.map(() => 0), hold = info.map((f, q) => (f.role === 'frame' || f.role === 'loose' ? [] : holders(q)));
-  hold.forEach((h) => { for (const { e } of h) if (e.other >= 0 && !isFrame(e.other)) waiting[e.other]++; });
-  const ready = info.map((_, q) => q).filter((q) => !isFrame(q) && info[q].role !== 'loose' && waiting[q] === 0);
+  const waiting = info.map(() => 0), hold = info.map((f, q) => (inStructure(q) || f.role === 'loose' ? [] : holders(q)));
+  hold.forEach((h) => { for (const { e } of h) if (e.other >= 0 && !inStructure(e.other)) waiting[e.other]++; });
+  const ready = info.map((_, q) => q).filter((q) => !inStructure(q) && info[q].role !== 'loose' && waiting[q] === 0);
   const adrift: number[] = [];
   const arriving: { link: LabLink; W: number }[][] = info.map(() => []);        // what has been passed to each part, and through which fixing
   /**
@@ -286,38 +449,41 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
     const each = takeDown(q) ?? hold[q].map((h) => carried[q] * h.share);
     hold[q].forEach(({ e }, h) => {
       const W = each[h];
-      if (W === 0) { if (e.other >= 0 && !isFrame(e.other) && --waiting[e.other] === 0) ready.push(e.other); return; }
+      if (W === 0) { if (e.other >= 0 && !inStructure(e.other) && --waiting[e.other] === 0) ready.push(e.other); return; }
       if (e.other < 0) weight.toGround += W;
-      else if (isFrame(e.other)) putOn(e.other, e.link, W);
+      else if (inStructure(e.other)) putOn(e.other, e.link, W);
       else { carried[e.other] += W; arriving[e.other].push({ link: e.link, W }); if (--waiting[e.other] === 0) ready.push(e.other); }
     });
   }
   const count = (role: PartRole) => info.filter((f) => f.role === role).length;
   // left out: what stands loose, and what is fixed only to other things that nothing holds (with whatever had been passed to it)
-  const loose = info.filter((f) => f.role === 'loose'), cut = info.filter((f, q) => adrift.includes(q) || (!isFrame(q) && f.role !== 'loose' && !ready.includes(q)));
+  const loose = info.filter((f) => f.role === 'loose'), cut = info.filter((f, q) => adrift.includes(q) || (!inStructure(q) && f.role !== 'loose' && !ready.includes(q)));
   const looseWeight = loose.reduce((t, f) => t + f.mass * g, 0), cutWeight = info.reduce((t, f, q) => t + (cut.includes(f) ? carried[q] : 0), 0);
   weight.leftOut = looseWeight + cutWeight;
   cut.forEach((f) => { f.role = 'loose'; });
 
   // ---- the report
-  const report: Report = { frame: count('frame'), panels: count('panel'), carried: count('carried'), foundations: count('foundation'), notHeld: count('not-held'), loose: loose.length + cut.length, broken: count('broken'), weight, notes };
-  const kg = (N: number) => `${Math.round(N / g).toLocaleString('en')} kg`, s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  if (report.frame) notes.unshift(`${s(report.frame, 'part is', 'parts are')} analysed as a frame (beams, columns, posts), weighing ${kg(weight.frame)}. Where the lab has two of them fixed together they are joined rigidly, and fixings are taken to be strong enough: this analysis does not check them.`);
-  else notes.push(report.panels || report.foundations ? 'There is nothing here for a frame analysis: the building is made of floors, walls and panels, which the engine cannot analyse until it has plate elements.' : 'There is nothing here for a frame analysis: no beams, columns or posts that are held up.');
-  if (report.frame && !supports.length) notes.push('Nothing holds the frame: no part of it is fixed to the ground.');
-  if (report.panels) notes.push(`${s(report.panels, 'floor, wall or roof panel is', 'floor, wall and roof panels are')} not analysed yet (that needs plate elements). Each counts as weight on whatever holds it up, and a member standing on one is tied straight through it to the member underneath. Panels do not yet stiffen the building sideways.`);
+  const report: Report = { frame: count('frame'), plates: count('plate'), panels: count('panel'), carried: count('carried'), foundations: count('foundation'), notHeld: count('not-held'), loose: loose.length + cut.length, broken: count('broken'), weight, notes };
+  const kg = (N: number) => `${Math.round(N / g).toLocaleString('en')} kg`, s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`, analysed = report.frame + report.plates;
+  if (analysed) notes.unshift(`${[report.frame ? `${s(report.frame, 'part', 'parts')} as frame members (beams, columns, posts)` : '', report.plates ? `${s(report.plates, 'floor, wall or roof panel', 'floor, wall and roof panels')} as ${plates.length} plates` : ''].filter(Boolean).join(' and ')} ${analysed === 1 ? 'is' : 'are'} analysed, weighing ${kg(weight.structure)}. Where the lab has two of them fixed together they are joined rigidly, and fixings are taken to be strong enough: this analysis does not check them.`);
+  else notes.push('There is nothing here to analyse: no beams, columns, floors or walls that are held up.');
+  if (analysed && !supports.length) notes.push('Nothing holds the structure: no part of it is fixed to the ground.');
+  if (report.plates) notes.push(`Panels are joined to each other and to members at points over each fixing, no more than ${hmax} m apart, and each panel's middle surface is cut back or carried on to where it meets its neighbour's. Joints of one panel closer together than ${+(hmax / 5).toFixed(3)} m are made one.`);
+  if (report.plates) notes.push('Every panel is taken to be as stiff one way as the other. That is right for a solid slab, and too stiff across the cores of a hollow plank or the grain of a timber panel.');
+  if (ties) notes.push(`${s(ties, 'joint links', 'joints link')} panels that do not meet in one place (fixed face to face, either side of a beam, or through a part between them): each is a short stiff link.`);
+  if (report.panels) notes.push(`${s(report.panels, 'panel is', 'panels are')} not analysed: a folded sheet (corrugated, decking, piling) or a gable, which one flat four-cornered plate cannot stand for yet, or a panel held up by nothing that is analysed. ${report.panels === 1 ? 'It counts' : 'They count'} as weight on whatever holds ${report.panels === 1 ? 'it' : 'them'} up.`);
   if (report.foundations) notes.push(`${s(report.foundations, 'part lies', 'parts lie')} on the ground and ${report.foundations === 1 ? 'acts as a foundation' : 'act as foundations'}: what stands on ${report.foundations === 1 ? 'it' : 'them'} is held there${bases === 'fixed' ? ', unable to turn' : ', free to turn'}.`);
   if (report.carried) notes.push(`${s(report.carried, 'other part counts', 'other parts count')} as weight only (cladding, fittings, loads).`);
-  if (report.notHeld) notes.push(`${s(report.notHeld, 'bar-shaped part is', 'bar-shaped parts are')} held up only by panels or fittings, which are not analysed yet, so the frame cannot include ${report.notHeld === 1 ? 'it' : 'them'}: ${report.notHeld === 1 ? 'it counts' : 'they count'} as weight.`);
-  if (report.broken) notes.push(`${s(report.broken, 'broken part or fragment is', 'broken parts or fragments are')} not part of the frame: weight only.`);
-  if (softened) notes.push(`${s(softened, 'member has', 'members have')} lost stiffness to heat, and ${softened === 1 ? 'is' : 'are'} analysed as soft as the lab has ${softened === 1 ? 'it' : 'them'}.`);
+  if (report.notHeld) notes.push(`${s(report.notHeld, 'bar-shaped part is', 'bar-shaped parts are')} held up only by parts that are not analysed, so the structure cannot include ${report.notHeld === 1 ? 'it' : 'them'}: ${report.notHeld === 1 ? 'it counts' : 'they count'} as weight.`);
+  if (report.broken) notes.push(`${s(report.broken, 'broken part or fragment is', 'broken parts or fragments are')} not part of the structure: weight only.`);
+  if (softened) notes.push(`${s(softened, 'part has', 'parts have')} lost stiffness to heat, and ${softened === 1 ? 'is' : 'are'} analysed as soft as the lab has ${softened === 1 ? 'it' : 'them'}.`);
   if (loose.length) notes.push(`${s(loose.length, 'part stands', 'parts stand')} loose, fixed to nothing: left out (${kg(looseWeight)}).`);
-  if (cut.length) notes.push(`${s(cut.length, 'part is', 'parts are')} fixed only to other parts that nothing holds up, with no way down to the frame or the ground: left out, with what ${cut.length === 1 ? 'it carries' : 'they carry'} (${kg(cutWeight)}).`);
-  if (weight.onFrame) notes.push(`${kg(weight.onFrame)} of carried weight is put on the frame, each on the centre line of the member that holds it, spread along the length it is fixed over.`);
-  if (weight.toGround) notes.push(`${kg(weight.toGround)} reaches the ground through parts that are not analysed (foundations, walls, floors on the ground).`);
+  if (cut.length) notes.push(`${s(cut.length, 'part is', 'parts are')} fixed only to other parts that nothing holds up, with no way down to the structure or the ground: left out, with what ${cut.length === 1 ? 'it carries' : 'they carry'} (${kg(cutWeight)}).`);
+  if (weight.carried) notes.push(`${kg(weight.carried)} of carried weight is put on the structure: on the centre line of the member that holds it, spread along the length it is fixed over, or on the nodes of the panel nearest the fixing.`);
+  if (weight.toGround) notes.push(`${kg(weight.toGround)} reaches the ground through parts that are not analysed (foundations and what stands only on them).`);
   if (!options.mass) notes.push('Weights are worked out from size and density. For made-up units (windows, curtain wall) the lab\'s own figure can differ by a few percent.');
 
   info.forEach((f, i) => { out[i].role = f.role; });
-  const model: Model | null = members.length ? { nodes, members, supports, cases: [{ id: 'weight', gravity: [0, -g, 0], ...(nodeLoads.length ? { nodeLoads } : {}), ...(pointLoads.length ? { pointLoads } : {}), ...(lineLoads.length ? { lineLoads } : {}) }] } : null;
+  const model: Model | null = analysed ? { nodes, members, plates, supports, cases: [{ id: 'weight', gravity: [0, -g, 0], ...(nodeLoads.length ? { nodeLoads } : {}), ...(pointLoads.length ? { pointLoads } : {}), ...(lineLoads.length ? { lineLoads } : {}) }] } : null;
   return { model, report, parts: out };
 }

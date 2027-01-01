@@ -15,9 +15,10 @@ c.parts.forEach((p, i) => { const k = (kinds[p.role] ??= {}); k[scene.parts[i].k
 for (const [role, k] of Object.entries(kinds)) console.log(role.padEnd(11), Object.entries(k).map(([kind, n]) => `${n} ${kind}`).join(', '));
 if (c.model) {
   const began = performance.now(), s = solve(c.model), k = s.cases.weight, t = (N: number) => `${(N / 9810).toFixed(1)} t`;
-  console.log(`model: ${s.stats.nodes} nodes, ${s.stats.members} members, ${c.model.supports.length} supports; solved in ${(performance.now() - began).toFixed(0)} ms`);
+  console.log(`model: ${s.stats.nodes} nodes, ${s.stats.members} members, ${s.stats.plates} plates, ${c.model.supports.length} supports; solved in ${(performance.now() - began).toFixed(0)} ms`);
   console.log(`balance ${k.balance.relative.toExponential(1)}, residual ${k.residual.toExponential(1)}, warnings: ${s.warnings.length ? s.warnings.join(' | ') : 'none'}`);
-  console.log(`supports carry ${t(Object.values(k.reactions).reduce((a, r) => a + r[1], 0))} (frame ${t(c.report.weight.frame)} + carried ${t(c.report.weight.onFrame)})`);
+  console.log(`supports carry ${t(Object.values(k.reactions).reduce((a, r) => a + r[1], 0))} (structure ${t(c.report.weight.structure)} + carried ${t(c.report.weight.carried)})`);
   const most = Object.entries(k.u).map(([id, u]) => [id, Math.hypot(u[0], u[1], u[2])] as const).sort((a, b) => b[1] - a[1])[0];
-  console.log(`moves most: node ${most[0]}, ${(most[1] * 1000).toFixed(1)} mm`);
+  const at = c.model.nodes.find((n) => n.id === most[0])!.at, mm = (v: number) => (v * 1000).toFixed(1);
+  console.log(`moves most: node ${most[0]} at (${at.map((v) => v.toFixed(2)).join(', ')}), ${mm(most[1])} mm (${k.u[most[0]].slice(0, 3).map(mm).join(', ')})`);
 }

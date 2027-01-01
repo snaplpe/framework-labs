@@ -8,10 +8,19 @@ truss bars, springs, and releases other than a hinge (rz or ry).
 
 Stiff arms are OpenSees's joint offsets. Its Timoshenko element (used where shear deformation is counted) ignores those, so
 such a member gets a node of its own at the end of each arm, tied rigidly to the joint.
+
+Plates are OpenSees's ASDShellQ4 with an elastic section. Left out: plates of a material whose shear stiffness does not follow
+from E and Poisson's ratio (timber), and cored plates. For a model with thousands of nodes the answers at about three hundred
+of them, evenly spread, are kept.
 """
 import sys, importlib.metadata
 import openseespy.opensees as ops
 from common import DOFS, load_models, fixity, member_loads, plate_loads, self_weight, uses, write
+
+
+# Plates: OpenSees's ASDShellQ4. Like this engine's plate it bends by the MITC4 rule and has extra ways of deforming in its own plane,
+# so a wall bent in its plane comes out right (the plainer ShellMITC4 is a fifth too stiff there).
+SHELL = 'ASDShellQ4'
 
 
 def run_case(entry, case):
@@ -87,10 +96,13 @@ def run_case(entry, case):
             if q[0] == 'point':
                 j = min(range(len(cuts)), key=lambda k: abs(cuts[k] - q[1]))
                 at_node.append((ids[j], glob(q[2]), glob(q[3])))
-    for i, pl in enumerate(model.get('plates') or []):        # plates: OpenSees's four-node shell, which bends by the same MITC4 rule
+    for i, pl in enumerate(model.get('plates') or []):        # plates: an OpenSees four-node shell (see SHELL above)
         mat = pl['material']; nu = mat['nu'] if mat.get('nu') is not None else mat['E'] / (2 * mat['G']) - 1
+        if abs(mat['E'] / (2 * (1 + nu)) - mat['G']) > 1e-6 * mat['G']: raise NotImplementedError('a plate material whose shear stiffness is its own (timber)')
+        # OpenSees can make a plate bend as a thicker one, but it stiffens the plate in shear by the same factor; this engine leaves the shear as it is
+        if pl.get('bendingThickness'): raise NotImplementedError('a cored plate, which bends as a thicker one')
         ops.section('ElasticMembranePlateSection', 5000 + i, mat['E'], nu, pl['thickness'], 0.0)
-        ops.element('ShellMITC4', next_el, *[tag[n] for n in pl['nodes']], 5000 + i); next_el += 1
+        ops.element(SHELL, next_el, *[tag[n] for n in pl['nodes']], 5000 + i); next_el += 1
     ops.timeSeries('Linear', 1)
     ops.pattern('Plain', 1, 1)
     for node, f in plate_loads(model, case).items():
@@ -110,7 +122,9 @@ def run_case(entry, case):
     ops.integrator('LoadControl', 1.0); ops.algorithm('Linear'); ops.analysis('Static')
     if ops.analyze(1) != 0: raise RuntimeError('the analysis did not finish')
     ops.reactions()
-    u = {p['id']: [float(v) for v in ops.nodeDisp(tag[p['id']])] for p in model['nodes']}
+    # a whole building has thousands of nodes: every one is solved, and the answers at an even spread of about three hundred are kept
+    step = max(1, len(model['nodes']) // 300)
+    u = {p['id']: [float(v) for v in ops.nodeDisp(tag[p['id']])] for i, p in enumerate(model['nodes']) if i % step == 0}
     r = {node: [float(v) for v in ops.nodeReaction(tag[node])] for node in fixity(model)}
     return {'u': u, 'reactions': r}
 
@@ -133,4 +147,4 @@ if __name__ == '__main__':
         except Exception as e:
             results[entry['id']] = {'skipped': f'{type(e).__name__}: {e}'[:200]}
     ops.wipe()
-    write(sys.argv[2], 'OpenSees', ops.version(), 'Members are cut where loads start, stop or sit. Left out: loads that vary along a member, loads on truss bars, springs, releases other than hinges.', results)
+    write(sys.argv[2], 'OpenSees', ops.version(), 'Members are cut where loads start, stop or sit. Plates are ASDShellQ4. Left out: loads that vary along a member, loads on truss bars, springs, releases other than hinges, timber and cored plates.', results)

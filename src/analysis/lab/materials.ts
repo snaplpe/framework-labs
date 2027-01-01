@@ -37,3 +37,8 @@ export function shearModulus(key: string, E: number): { G: number; decided: bool
   if (key in NU) return { G: E / (2 * (1 + NU[key])), decided: true };
   return { G: E / 2.6, decided: false };
 }
+
+/** Poisson's ratio for a plate of the lab material `key`. Wood and fibre composites, which have no single value, are given 0.2. */
+export function poisson(key: string): number {
+  return key in NU ? NU[key] : key in E_OVER_G ? 0.2 : 0.3;
+}
