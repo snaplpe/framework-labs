@@ -1,0 +1,15 @@
+// Writes every benchmark and cross-check model as plain JSON for the other solvers' scripts to read, with each member's
+// length and local axes as this engine has them.   node tools/analysis/crosscheck/export.mjs <file>
+import { writeFileSync } from 'node:fs';
+import { BENCHMARKS } from '../../../src/analysis/benchmarks/catalog.ts';
+import { CROSS } from '../../../src/analysis/crosscheck/models.ts';
+import { localAxes } from '../../../src/analysis/frame.ts';
+import { solve } from '../../../src/analysis/solve.ts';
+
+const out = [...BENCHMARKS.map((b) => ({ id: b.id, title: b.title, model: b.model })), ...CROSS].map(({ id, title, model }) => {
+  const at = new Map(model.nodes.map((p) => [p.id, p.at]));
+  // `inactive`: the directions nothing is stiff in (the rotations of a joint where only truss bars meet, say). Most solvers need those held by hand.
+  return { id, title, inactive: solve(model).inactive, model: { ...model, members: model.members.map((m) => ({ ...m, axes: localAxes(at.get(m.from), at.get(m.to), m.roll ?? 0) })) } };
+});
+writeFileSync(process.argv[2], JSON.stringify(out));
+console.log(`${out.length} models written to ${process.argv[2]}`);

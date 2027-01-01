@@ -1,0 +1,112 @@
+"""Runs the exported models in OpenSees (https://opensees.berkeley.edu, through OpenSeesPy) and writes its answers.
+python3 run_opensees.py models.json out.json
+
+OpenSees takes loads on a member only as a uniform load over its whole length or a point force, so here each member is
+cut wherever a load starts, stops or sits: a load over part of a member becomes a uniform load on one of the pieces, and a
+point force or moment becomes a load on the joint between two pieces. Left out: loads that vary along a member, loads on
+truss bars, springs, and releases other than a hinge (rz or ry).
+"""
+import sys, importlib.metadata
+import openseespy.opensees as ops
+from common import DOFS, load_models, fixity, member_loads, self_weight, uses, write
+
+
+def run_case(entry, case):
+    model = entry['model']
+    ops.wipe()
+    ops.model('basic', '-ndm', 3, '-ndf', 6)
+    tag = {p['id']: i + 1 for i, p in enumerate(model['nodes'])}
+    for p in model['nodes']:
+        ops.node(tag[p['id']], *p['at'])
+    fix = fixity(model)
+    for d in entry['inactive']:
+        fix.setdefault(d['node'], ([False] * 6, [0.0] * 6, [0.0] * 6))[0][DOFS.index(d['dof'])] = True
+    for node, (held, spring, settle) in fix.items():
+        if any(spring): raise NotImplementedError('spring')
+        ops.fix(tag[node], *[int(h) for h in held])
+    loads = member_loads(model, case)
+    next_node, next_el = len(tag) + 1, 1
+    uniform, point, at_node = [], [], []       # (element, local w), (element, local f, fraction), (node tag, global force, global moment)
+    for i, m in enumerate(model['members']):
+        ax, L, sec, mat = m['axes'], m['axes']['L'], m['section'], m['material']
+        mine = list(loads[m['id']])
+        w = self_weight(m, case.get('gravity'))
+        if w: mine.append(('line', 0.0, L, w, w))
+        if m.get('kind') == 'truss':
+            if mine: raise NotImplementedError('a load on a truss bar')
+            ops.uniaxialMaterial('Elastic', 1000 + i, mat['E'])
+            ops.element('Truss', next_el, tag[m['from']], tag[m['to']], sec['A'], 1000 + i); next_el += 1
+            continue
+        rel = m.get('release') or {}
+        for d in (rel.get('from') or []) + (rel.get('to') or []):
+            if d not in ('ry', 'rz'): raise NotImplementedError('a release other than a hinge')
+        cuts = {0.0, L / 2, L}          # a cut at the middle too: OpenSees stops if a model has no joint free to move
+        for q in mine:
+            if q[0] == 'point': cuts.add(min(max(q[1], 0.0), L))
+            else:
+                if q[3] != q[4]: raise NotImplementedError('a load that varies along a member')
+                cuts.update((q[1], q[2]))
+        cuts = sorted(cuts)
+        cuts = [c for k, c in enumerate(cuts) if k == 0 or c - cuts[k - 1] > 1e-9 * L]
+        ids = [tag[m['from']]]
+        for c in cuts[1:-1]:
+            ops.node(next_node, *[model['nodes'][tag[m['from']] - 1]['at'][k] + ax['x'][k] * c for k in range(3)]); ids.append(next_node); next_node += 1
+        ids.append(tag[m['to']])
+        ops.geomTransf('Linear', i + 1, *ax['z'])
+        for k in range(len(cuts) - 1):
+            extra = []
+            code = lambda d: (1 if k == 0 and d in (rel.get('from') or []) else 0) + (2 if k == len(cuts) - 2 and d in (rel.get('to') or []) else 0)
+            if code('rz'): extra += ['-releasez', code('rz')]
+            if code('ry'): extra += ['-releasey', code('ry')]
+            if sec.get('Asy') or sec.get('Asz'):
+                if extra: raise NotImplementedError('a hinge on a member with shear deformation')
+                ops.element('ElasticTimoshenkoBeam', next_el, ids[k], ids[k + 1], mat['E'], mat['G'], sec['A'], sec['J'], sec['Iy'], sec['Iz'], sec['Asy'], sec['Asz'], i + 1)
+            else:
+                ops.element('elasticBeamColumn', next_el, ids[k], ids[k + 1], sec['A'], mat['E'], mat['G'], sec['J'], sec['Iy'], sec['Iz'], i + 1, *extra)
+            for q in mine:
+                if q[0] == 'line' and q[1] <= cuts[k] + 1e-12 and q[2] >= cuts[k + 1] - 1e-12: uniform.append((next_el, q[3]))
+            next_el += 1
+        glob = lambda v: [ax['x'][k] * v[0] + ax['y'][k] * v[1] + ax['z'][k] * v[2] for k in range(3)]
+        for q in mine:
+            if q[0] == 'point':
+                j = min(range(len(cuts)), key=lambda k: abs(cuts[k] - q[1]))
+                at_node.append((ids[j], glob(q[2]), glob(q[3])))
+    ops.timeSeries('Linear', 1)
+    ops.pattern('Plain', 1, 1)
+    for l in case.get('nodeLoads') or []:
+        ops.load(tag[l['node']], *(l.get('force') or [0, 0, 0]), *(l.get('moment') or [0, 0, 0]))
+    for node, f, mo in at_node:
+        ops.load(node, *f, *mo)
+    for el, w in uniform:
+        ops.eleLoad('-ele', el, '-type', '-beamUniform', w[1], w[2], w[0])
+    for node, (held, spring, settle) in fix.items():
+        for k in range(6):
+            if settle[k]: ops.sp(tag[node], k + 1, settle[k])
+    ops.system('FullGeneral'); ops.numberer('Plain'); ops.constraints('Transformation')
+    ops.integrator('LoadControl', 1.0); ops.algorithm('Linear'); ops.analysis('Static')
+    if ops.analyze(1) != 0: raise RuntimeError('the analysis did not finish')
+    ops.reactions()
+    u = {p['id']: [float(v) for v in ops.nodeDisp(tag[p['id']])] for p in model['nodes']}
+    r = {node: [float(v) for v in ops.nodeReaction(tag[node])] for node in fixity(model)}
+    return {'u': u, 'reactions': r}
+
+
+def run(entry):
+    cases, left = {}, []
+    for c in entry['model']['cases']:
+        try:
+            cases[c['id']] = run_case(entry, c)
+        except NotImplementedError as e:
+            left.append(f"{c['id']}: {e}")
+    return {'cases': cases, 'left': left} if cases else {'skipped': '; '.join(left)}
+
+
+if __name__ == '__main__':
+    results = {}
+    for entry in load_models(sys.argv[1]):
+        try:
+            results[entry['id']] = run(entry)
+        except Exception as e:
+            results[entry['id']] = {'skipped': f'{type(e).__name__}: {e}'[:200]}
+    ops.wipe()
+    write(sys.argv[2], 'OpenSees', ops.version(), 'Members are cut where loads start, stop or sit. Left out: loads that vary along a member, loads on truss bars, springs, releases other than hinges.', results)
