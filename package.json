@@ -12,7 +12,8 @@
     "db:pull": "supabase db pull",
     "db:reset": "supabase db reset",
     "db:types": "supabase gen types typescript --project-id $NEXT_PUBLIC_SUPABASE_PROJECT_ID > types/supabase.ts",
-    "test:lab": "node tools/lab/tests/physics.test.mjs"
+    "test:lab": "node tools/lab/tests/physics.test.mjs",
+    "test:analysis": "node --test \"src/analysis/tests/*.test.ts\""
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",
