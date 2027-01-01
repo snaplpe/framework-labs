@@ -417,6 +417,7 @@ test('two floor panels butted over a beam with a gap between them are held toget
   assert.ok(under[2] > 0.1 && under[0] > 1, 'the block is off to one side');
   close(up(k), w * 3 + 2 * weigh('clt', 3) + block, 1e-9, 'all of the weight');
   assert.ok(c.report.notes.some((n) => /1 joint links panels/.test(n)), c.report.notes.join(' | '));
+  assert.deepEqual(solve(c.model!).warnings, [], 'a link weighs nothing, and the solver is not left to wonder');
 });
 test('a sheet fixed flat against a wall is linked to it all over the fixing, not along one line', () => {
   const s = wallOnGround(); s.parts.push(part('ply', [0.079, 1.2, 0], UP)); s.links.push(link(1, 0, [0.07, 1.2, 0], [-1, 0, 0], [0, 1, 0], 2.4, 1.2));

@@ -281,7 +281,7 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
     // TURN newton metres a radian: hundreds of times what the parts it joins can.
     for (let q = 1; q < places.length; q++) {
       const d = Math.hypot(...sub(places[q].at, places[0].at)), area = LINK * d, second = TURN * d;       // of a material with E = G = 1
-      members.push({ id: `link-${++ties}`, from: nodes[places[0].node].id, to: nodes[places[q].node].id, material: { name: 'stiff link', E: 1, G: 1 }, section: { A: area, Asy: area, Asz: area, Iz: second, Iy: second, J: second } });
+      members.push({ id: `link-${++ties}`, from: nodes[places[0].node].id, to: nodes[places[q].node].id, material: { name: 'stiff link', E: 1, G: 1, density: 0 }, section: { A: area, Asy: area, Asz: area, Iz: second, Iy: second, J: second } });
     }
     const main = places.length ? places[0].node : newNode(pts[list[0]].at);
     for (const k of list) if (!isPlate(pts[k].part)) nodeOf[k] = main;

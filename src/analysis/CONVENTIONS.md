@@ -13,7 +13,8 @@ A structural analysis engine, separate from the lab's physics (`src/components/l
   The one bridge is `fromLab.ts`, which only reads the lab's saved data.
 - Every number it gives is labelled as coming from "Analysis". A number from the lab's physics is never shown under that label.
 
-What it does today: linear elastic, small displacements, static loads, on 3D frame members (beams, columns) and truss bars.
+What it does today: linear elastic, small displacements, static loads, on 3D frame members (beams, columns), truss bars and
+flat plates (floors, walls, roof panels).
 What it does not do yet is listed in `HANDOFF.md`.
 
 ## 2. Units
@@ -127,9 +128,15 @@ two jobs: in its own plane it is stretched and sheared like a wall; across its p
   shear across the thickness use `G`; the direct stresses use `E` and `nu`.
 - **Theory**: thick-plate (Mindlin) bending, with a shear factor of 5/6, so shear deformation is always counted. It stays
   accurate for thin plates.
+- **Cored plates.** `thickness` is what the plate stretches, shears and weighs as. A plate that bends more stiffly than a solid
+  one of that thickness (a plank with hollow cores) also has `bendingThickness`: the thickness of the solid plate that bends
+  as it does. Left out, it is the thickness. Both stand for a plate that is as stiff one way as the other: a sheet folded
+  into ribs or waves is not one, and is not to be modelled as a plate.
 - **Turning about the normal.** Each corner can turn about local z, and that turning is tied, weakly, to the turning of the
   plate round the corner. A beam that frames into a wall at one node therefore finds almost nothing to resist its turning
-  in the wall's plane: join it to the wall at two nodes or more if it is to be held.
+  in the wall's plane: join it to the wall at two nodes or more if it is to be held. How stiff that tie should be is a matter
+  of choice, and programs choose differently. In a whole building it moves the answers by about one part in a thousand
+  (section 10).
 - A plate's answer depends on how finely the floor or wall is cut into plates. The benchmarks say what a stated mesh has to
   reach (section 10).
 
@@ -230,5 +237,18 @@ Tolerances:
 - plates (`benchmarks/plates.ts`): a field of constant stress or constant curvature is met to 1e-9 whatever the shape of the
   plates (the "patch tests"). A textbook plate is only approached as the mesh is made finer, so each of those benchmarks
   states its mesh and what that mesh has to reach: 0.2% or better for the deflection of a square plate cut 16 by 16.
+- plates against OpenSees (its `ASDShellQ4`, which bends by the same rule and also has extra ways of deforming in its own
+  plane). Bent or loaded across, on plates that are rectangles: 1e-6, like any other model. Three cases are looser, each set
+  from what was measured with room to spare:
+  - a wall bent in its own plane: movements 2e-4 (measured 9e-5). The two programs' extra in-plane modes are not the same
+    ones. How far a corner turns in the plane of the plate is not compared;
+  - plates that are not parallelograms: movements 2e-3, rotations 4e-3. Reactions are not compared;
+  - a whole building, with members fixed to single corners of plates: movements 2e-3 (measured 1.0e-3), reactions 1e-2
+    (measured 3.6e-3). Rotations are not compared. This is the difference in how each program ties the turning of a plate in
+    its own plane. Changing this engine's tie tenfold moves its own answers for the same building by 1e-3 to 6e-3.
+  OpenSees cannot model a cored plate the way this engine does (it stiffens the shear along with the bending), so a
+  building with hollow planks is compared with the planks taken as solid. Nor can its elastic shell take a material whose
+  shear stiffness is its own (timber), so a timber building is not compared. `bendingThickness` itself is checked against
+  closed forms.
 
 Other solvers are run only to compare numbers. None of their code is copied into this project.
