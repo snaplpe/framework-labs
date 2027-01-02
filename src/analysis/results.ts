@@ -118,3 +118,30 @@ export function principal(stress: number[][]): [number, number, number] {
   }
   return [a[0][0], a[1][1], a[2][2]].sort((x, y) => y - x) as [number, number, number];
 }
+
+/**
+ * How a place on a plate moves: read between the plate's corners, as the plate itself moves between them. Null if the place is
+ * on no plate (further than a millimetre from every plate's surface, or off its edge).
+ */
+export function movementAt(model: Model, k: CaseResult, place: Vec3): { u: Vec3; plate: string } | null {
+  const at = new Map(model.nodes.map((n) => [n.id, n.at]));
+  for (const p of model.plates ?? []) {
+    const r = k.plates[p.id], c = p.nodes.map((id) => at.get(id)!), [ex, ey, ez] = r.axes, rel = [place[0] - c[0][0], place[1] - c[0][1], place[2] - c[0][2]];
+    if (Math.abs(rel[0] * ez[0] + rel[1] * ez[1] + rel[2] * ez[2]) > 1e-3) continue;
+    // the corners and the place in the plate's own plane, then the place as (xi, eta) in it: found by stepping (the plate's shape is straight-sided, so a few steps settle it)
+    const flat = c.map((q) => [(q[0] - c[0][0]) * ex[0] + (q[1] - c[0][1]) * ex[1] + (q[2] - c[0][2]) * ex[2], (q[0] - c[0][0]) * ey[0] + (q[1] - c[0][1]) * ey[1] + (q[2] - c[0][2]) * ey[2]]);
+    const x = rel[0] * ex[0] + rel[1] * ex[1] + rel[2] * ex[2], y = rel[0] * ey[0] + rel[1] * ey[1] + rel[2] * ey[2];
+    let xi = 0, eta = 0, N = [0.25, 0.25, 0.25, 0.25];
+    for (let step = 0; step < 12; step++) {
+      N = CORNER_XI.map((a, q) => (1 + a * xi) * (1 + CORNER_ETA[q] * eta) / 4);
+      const dxi = CORNER_XI.map((a, q) => a * (1 + CORNER_ETA[q] * eta) / 4), deta = CORNER_ETA.map((b, q) => b * (1 + CORNER_XI[q] * xi) / 4);
+      const fx = flat.reduce((t, f, q) => t + N[q] * f[0], 0) - x, fy = flat.reduce((t, f, q) => t + N[q] * f[1], 0) - y;
+      const a11 = flat.reduce((t, f, q) => t + dxi[q] * f[0], 0), a12 = flat.reduce((t, f, q) => t + deta[q] * f[0], 0), a21 = flat.reduce((t, f, q) => t + dxi[q] * f[1], 0), a22 = flat.reduce((t, f, q) => t + deta[q] * f[1], 0), det = a11 * a22 - a12 * a21;
+      xi -= (a22 * fx - a12 * fy) / det; eta -= (-a21 * fx + a11 * fy) / det;
+    }
+    if (!(Math.abs(xi) <= 1 + 1e-9 && Math.abs(eta) <= 1 + 1e-9)) continue;
+    N = CORNER_XI.map((a, q) => (1 + a * xi) * (1 + CORNER_ETA[q] * eta) / 4);
+    return { u: [0, 1, 2].map((d) => p.nodes.reduce((t, id, q) => t + N[q] * k.u[id][d], 0)) as Vec3, plate: p.id };
+  }
+  return null;
+}

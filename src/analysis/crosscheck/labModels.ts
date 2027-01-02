@@ -9,12 +9,15 @@ import { withSolidPlates, type CrossModel } from './models.ts';
 /** The lab's catalogue with a hole put in every gable, which leaves the gables as weight: every plate of the house is then a rectangle. */
 const GABLES_AS_WEIGHT = { ...LAB, MEMBERS: Object.fromEntries(Object.entries(LAB.MEMBERS).map(([kind, m]) => [kind, kind.startsWith('gable') ? { ...m, section: { ...m.section, holes: [[[0, -0.1], [0, 0.1], [0.1, 0]]] } } : m])) } as typeof LAB;
 
-/** A wall panel standing on the ground with a gable on it, in the wall's plane, cut at the mesh size given: under its own weight, and pushed at its top in and out of its plane. */
-export function gableOnWall(mesh: number): Model {
+/** A wall panel standing on the ground with a gable on it, in the wall's plane: the lab scene. */
+export function gableOnWallScene(): LabScene {
   const s = Math.SQRT1_2, part = (kind: string, pos: number[], quat = { x: 0, y: 0, z: 0, w: 1 }) => ({ kind, pos, quat, k: { s: 1, e: 1 }, scale: [1, 1] });
   const link = (a: number, b: number, at: number[]) => ({ a, b, at, n: [0, -1, 0], t: [0, 0, 1], len: 1.2, wide: 0.14, T: 1e5, V: 1e5 });
-  const scene = { parts: [part('wall_render', [0, 1.2, 0], { x: 0, y: 0, z: s, w: s }), part('gable', [0, 2.8, 0])], links: [link(0, -1, [0, 0, 0]), link(1, 0, [0, 2.4, 0])] } as unknown as LabScene;
-  const model = fromLab(scene, LAB, { mesh }).model!, top = model.nodes.reduce((best, n) => (n.at[1] > best.at[1] ? n : best));
+  return { parts: [part('wall_render', [0, 1.2, 0], { x: 0, y: 0, z: s, w: s }), part('gable', [0, 2.8, 0])], links: [link(0, -1, [0, 0, 0]), link(1, 0, [0, 2.4, 0])] } as unknown as LabScene;
+}
+/** That scene converted, cut at the mesh size given: under its own weight, and pushed at its top in and out of its plane. */
+export function gableOnWall(mesh: number): Model {
+  const model = fromLab(gableOnWallScene(), LAB, { mesh }).model!, top = model.nodes.reduce((best, n) => (n.at[1] > best.at[1] ? n : best));
   return { ...model, cases: [...model.cases, { id: 'push', nodeLoads: [{ node: top.id, force: [800, 0, 300] }] }] };
 }
 
