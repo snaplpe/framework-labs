@@ -173,14 +173,29 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   };
   /** The point of part x (a bar or a panel) for a fixing at `s` to part y (-1: the ground, or something that lies on it). */
   const pointOf = (x: number, s: Vec3, y: number): number => (isPlate(x) ? pointOnSlab(x, meet(x, y, s)) : pointOnBar(x, s));
-  /** A fixing cut into equal pieces no longer or wider than the mesh size: the middle of each. */
+  /** A fixing cut into equal pieces no longer or wider than the mesh size: the middle of each. This is where weight that comes through the fixing is put. */
   const stations = (l: LabLink): Vec3[] => {
     const t = unit(l.t), across = cross(unit(l.n), t), n = Math.max(1, Math.ceil(l.len / hmax - 1e-9)), m = Math.max(1, Math.ceil(l.wide / hmax - 1e-9)), at: Vec3[] = [];
     for (let k = 0; k < n; k++) for (let q = 0; q < m; q++) at.push(along(along(l.at, t, l.len * ((k + 0.5) / n - 0.5)), across, l.wide * ((q + 0.5) / m - 0.5)));
     return at;
   };
-  /** The places over a fixing where the two parts are joined: its middle if it joins two bars, otherwise the middle of each mesh-sized piece of it. */
-  const seam = (l: LabLink): Vec3[] => (isPlate(l.a) || isPlate(l.b) ? stations(l) : [l.at as Vec3]);
+  /**
+   * Where two parts are joined along one way of a fixing (its length, or its width), measured from its middle: at its two ends and at
+   * each cut between its mesh-sized pieces, so that it is joined from end to end. One shorter than a fifth of the mesh size, within
+   * which joints are made one anyway, is joined at its middle.
+   */
+  const cuts = (extent: number): number[] => {
+    if (extent <= hmax / 5 + 1e-9) return [0];
+    const n = Math.max(1, Math.ceil(extent / hmax - 1e-9));
+    return Array.from({ length: n + 1 }, (_, k) => extent * (k / n - 0.5));
+  };
+  /** The places over a fixing where the two parts are joined: its middle if it joins two bars, otherwise from end to end of it both ways (see cuts). */
+  const seam = (l: LabLink): Vec3[] => {
+    if (!isPlate(l.a) && !isPlate(l.b)) return [l.at as Vec3];
+    const t = unit(l.t), across = cross(unit(l.n), t), at: Vec3[] = [];
+    for (const a of cuts(l.len)) for (const b of cuts(l.wide)) at.push(along(along(l.at, t, a), across, b));
+    return at;
+  };
   /**
    * Part m of the structure is fixed at `p` to q, which is not analysed; `towards` points from q to m. If q lies on the ground m is held
    * there. Otherwise m is tied to whatever part of the structure q is fixed to on its other side, right behind that spot.
@@ -399,13 +414,38 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
       if (!spread) break;
     }
   };
-  /** W newtons from the fixing `l` onto part r of the structure: spread along as much of a member as the fixing covers, or put on the nodes of a panel nearest the fixing. */
+  /**
+   * A load at (u, v) on a panel, shared among the corners of the plate it falls on by how near each is, so that together the shares
+   * act at that place: the grid crossings it goes to, each with its share. A place beyond the panel's edge counts as on the edge.
+   */
+  const sharesOn = (G: Grid, u: number, v: number): [number, number][] => {
+    if (G.cut) {
+      // not a rectangle: find the plate the place is in, and where in it (stepping, as the plate's sides are straight)
+      for (const q of G.cut.quads) {
+        const c = q.map((cell) => G.cut!.at[cell]);
+        let xi = 0, eta = 0;
+        const N = () => [(1 - xi) * (1 - eta) / 4, (1 + xi) * (1 - eta) / 4, (1 + xi) * (1 + eta) / 4, (1 - xi) * (1 + eta) / 4];
+        for (let step = 0; step < 12; step++) {
+          const n = N(), dxi = [-(1 - eta) / 4, (1 - eta) / 4, (1 + eta) / 4, -(1 + eta) / 4], deta = [-(1 - xi) / 4, -(1 + xi) / 4, (1 + xi) / 4, (1 - xi) / 4];
+          const f = [0, 1].map((k) => c.reduce((t, p, i) => t + n[i] * p[k], 0) - (k ? v : u)), a = [0, 1].map((k) => c.reduce((t, p, i) => t + dxi[i] * p[k], 0)), b = [0, 1].map((k) => c.reduce((t, p, i) => t + deta[i] * p[k], 0)), det = a[0] * b[1] - b[0] * a[1];
+          xi -= (b[1] * f[0] - b[0] * f[1]) / det; eta -= (-a[1] * f[0] + a[0] * f[1]) / det;
+        }
+        if (Math.abs(xi) <= 1 + 1e-9 && Math.abs(eta) <= 1 + 1e-9) return N().map((w, i): [number, number] => [q[i], w]).filter(([, w]) => Math.abs(w) > 1e-12);
+      }
+      return [[G.cut.at.reduce((best, q, k) => (Math.hypot(q[0] - u, q[1] - v) < Math.hypot(G.cut!.at[best][0] - u, G.cut!.at[best][1] - v) ? k : best), 0), 1]];      // on no plate: the nearest node has it all
+    }
+    // between which two lines each way, and how far from the first to the second
+    const between = (lines: number[], x: number): [number, number] => { const at = clamp(x, lines[0], lines[lines.length - 1]); let k = 0; while (k + 2 < lines.length && at > lines[k + 1]) k++; return [k, (at - lines[k]) / (lines[k + 1] - lines[k])]; };
+    const [a, s] = between(G.U, u), [b, r] = between(G.V, v), nv = G.V.length;
+    return ([[a * nv + b, (1 - s) * (1 - r)], [(a + 1) * nv + b, s * (1 - r)], [(a + 1) * nv + b + 1, s * r], [a * nv + b + 1, (1 - s) * r]] as [number, number][]).filter(([, w]) => w > 1e-12);
+  };
+  const onPlates = new Map<string, number>();       // node -> the weight put on it through panels, N
+  /** W newtons from the fixing `l` onto part r of the structure: spread along as much of a member as the fixing covers, or shared among the corners of the plates of a panel that the fixing lies on. */
   const putOn = (r: number, l: LabLink, W: number) => {
     weight.carried += W;
     if (isPlate(r)) {
-      const S = info[r].slab!, G = grids.get(r)!, at = stations(l), nearest = (lines: number[], v: number) => lines.reduce((best, x, k) => (Math.abs(x - v) < Math.abs(lines[best] - v) ? k : best), 0);
-      const nearestOf = (cut: Cut, u: number, v: number) => cut.at.reduce((best, q, k) => (Math.hypot(q[0] - u, q[1] - v) < Math.hypot(cut.at[best][0] - u, cut.at[best][1] - v) ? k : best), 0);
-      for (const p of at) { const d = sub(p, S.o), u = dot(d, S.eu), v = dot(d, S.ev); nodeLoads.push({ node: nodes[G.node[G.cut ? nearestOf(G.cut, u, v) : nearest(G.U, u) * G.V.length + nearest(G.V, v)]].id, force: [0, -W / at.length, 0] }); }
+      const S = info[r].slab!, G = grids.get(r)!, at = stations(l);
+      for (const p of at) { const d = sub(p, S.o); for (const [cell, share] of sharesOn(G, dot(d, S.eu), dot(d, S.ev))) { const id = nodes[G.node[cell]].id; onPlates.set(id, (onPlates.get(id) ?? 0) + W / at.length * share); } }
       return;
     }
     const b = info[r].bar!, [lo, hi] = spanOf(b, l);
@@ -482,7 +522,7 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   const kg = (N: number) => `${Math.round(N / g).toLocaleString('en')} kg`, s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`, analysed = report.frame + report.plates;
   if (analysed) notes.unshift(`${[report.frame ? `${s(report.frame, 'part', 'parts')} as frame members (beams, columns, posts)` : '', report.plates ? `${s(report.plates, 'floor, wall or roof panel', 'floor, wall and roof panels')} as ${plates.length} plates` : ''].filter(Boolean).join(' and ')} ${analysed === 1 ? 'is' : 'are'} analysed, weighing ${kg(weight.structure)}. Where the lab has two of them fixed together they are joined rigidly, and fixings are taken to be strong enough: this analysis does not check them.`);
   else notes.push('There is nothing here to analyse: no beams, columns, floors or walls that are held up.');
-  if (report.plates) notes.push(`Panels are joined to each other and to members at points over each fixing, no more than ${hmax} m apart, and each panel's middle surface is cut back or carried on to where it meets its neighbour's. Joints of one panel closer together than ${+(hmax / 5).toFixed(3)} m are made one.`);
+  if (report.plates) notes.push(`Panels are joined to each other and to members along each fixing from end to end, at points no more than ${hmax} m apart, and each panel's middle surface is cut back or carried on to where it meets its neighbour's. Joints of one panel closer together than ${+(hmax / 5).toFixed(3)} m are made one.`);
   if (laminated) notes.push(`${s(laminated, 'panel is', 'panels are')} cross-laminated timber, taken as layers of boards: the layup the makers use for the nearest standard thickness (${LAYUPS.map(([t, mm]) => `${t * 1000} mm as ${mm.join('-')}`).join(', ')}), outer boards along its length. The boards are taken to carry nothing across their grain, to have 0.7 of their shear stiffness in the plane of the panel (they are not glued edge to edge), and a rolling shear stiffness of E/220. These are the makers' usual design figures, not a test of these panels.`);
   if (report.plates > laminated) notes.push(`Every ${laminated ? 'other ' : ''}panel is taken to be as stiff one way as the other. That is right for a solid slab; it is too stiff across the cores of a hollow plank, and takes no account of the grain of a sheet of plywood or board.`);
   if (ties) notes.push(`${s(ties, 'joint links', 'joints link')} panels that do not meet in one place (fixed face to face, either side of a beam, or through a part between them): each is a short stiff link.`);
@@ -495,11 +535,12 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   if (softened) notes.push(`${s(softened, 'part has', 'parts have')} lost stiffness to heat, and ${softened === 1 ? 'is' : 'are'} analysed as soft as the lab has ${softened === 1 ? 'it' : 'them'}.`);
   if (loose.length) notes.push(`${s(loose.length, 'part stands', 'parts stand')} loose, fixed to nothing: left out (${kg(looseWeight)}).`);
   if (cut.length) notes.push(`${s(cut.length, 'part is', 'parts are')} fixed only to other parts that nothing holds up, with no way down to the structure or the ground: left out, with what ${cut.length === 1 ? 'it carries' : 'they carry'} (${kg(cutWeight)}).`);
-  if (weight.carried) notes.push(`${kg(weight.carried)} of carried weight is put on the structure: on the centre line of the member that holds it, spread along the length it is fixed over, or on the nodes of the panel nearest the fixing.`);
+  if (weight.carried) notes.push(`${kg(weight.carried)} of carried weight is put on the structure: on the centre line of the member that holds it, spread along the length it is fixed over, or shared among the corners of the plates of a panel that it is fixed over.`);
   if (weight.toGround) notes.push(`${kg(weight.toGround)} reaches the ground through parts that are not analysed (foundations and what stands only on them).`);
   if (!options.mass) notes.push('Weights are worked out from size and density. For made-up units (windows, curtain wall) the lab\'s own figure can differ by a few percent.');
 
   info.forEach((f, i) => { out[i].role = f.role; });
+  for (const [node, W] of onPlates) nodeLoads.push({ node, force: [0, -W, 0] });
   const model: Model | null = analysed ? { nodes, members, plates, supports, cases: [{ id: 'weight', gravity: [0, -g, 0], ...(nodeLoads.length ? { nodeLoads } : {}), ...(pointLoads.length ? { pointLoads } : {}), ...(lineLoads.length ? { lineLoads } : {}) }] } : null;
   return { model, report, parts: out };
 }

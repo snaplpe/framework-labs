@@ -3,10 +3,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { BENCHMARKS } from '../benchmarks/catalog.ts';
 import { PLATE_BENCHMARKS } from '../benchmarks/plates.ts';
 import { gableOnWallScene } from '../crosscheck/labModels.ts';
+import { CROSS } from '../crosscheck/models.ts';
 import { meshCheck } from '../lab/meshCheck.ts';
-import { movementAt } from '../results.ts';
+import { movementAt, stationAt } from '../results.ts';
 import { solve } from '../solve.ts';
 import { LAB } from './labScenes.ts';
 
@@ -23,6 +25,23 @@ test('the movement at any place on a plate is read between its corners: exact wh
   assert.ok(movementAt(b.model, r, [1, 1, 0.0004]), 'within a millimetre of the surface counts as on it');
 });
 
+test('a place on a member is read along the member, as the member itself moves there', () => {
+  const b = BENCHMARKS.find((x) => x.model.members.length === 1 && x.model.cases.some((c) => c.lineLoads?.length))!, r = solve(b.model).cases[b.model.cases[0].id], m = b.model.members[0];
+  const from = b.model.nodes.find((n) => n.id === m.from)!.at, to = b.model.nodes.find((n) => n.id === m.to)!.at, L = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+  for (const f of [0, 0.3, 0.5, 1]) {
+    const here = movementAt(b.model, r, [0, 1, 2].map((k) => from[k] + (to[k] - from[k]) * f) as [number, number, number])!, want = stationAt(r, m.id, f * L).d;
+    assert.ok(here && here.member === m.id && here.plate === undefined); for (const k of [0, 1, 2]) assert.ok(Math.abs(here.u[k] - want[k]) <= 1e-12 * Math.hypot(...want) + 1e-18, `${f} along: ${here.u} against ${want}`);
+  }
+  assert.ok(Math.hypot(...movementAt(b.model, r, [0, 1, 2].map((k) => from[k] + (to[k] - from[k]) * 0.5) as [number, number, number])!.u) > 0, 'and it does move at its middle');
+  assert.equal(movementAt(b.model, r, [from[0] + 0.3 * (to[0] - from[0]), from[1] + 0.3 * (to[1] - from[1]) + 0.05, from[2] + 0.3 * (to[2] - from[2]) + 0.05]), null, '50 mm off its line');
+  assert.equal(movementAt(b.model, r, [0, 1, 2].map((k) => to[k] + (to[k] - from[k]) * 0.2) as [number, number, number]), null, 'past its end');
+  // a member that starts at the end of a stiff arm is found where it is, not where its node is (X6: beams ending on arms)
+  const x6 = CROSS.find((c) => c.id === 'X6')!.model, armed = x6.members.find((q) => q.offset?.from && Math.hypot(...q.offset.from) > 0.05)!, rr = solve(x6).cases[x6.cases[0].id], res = rr.members[armed.id];
+  const node = x6.nodes.find((n) => n.id === armed.from)!.at, start = [0, 1, 2].map((k) => node[k] + armed.offset!.from![k]), there = [0, 1, 2].map((k) => start[k] + res.axes[0][k] * 0.4 * res.L) as [number, number, number];
+  const got = movementAt(x6, rr, there)!, want = stationAt(rr, armed.id, 0.4 * res.L).d;
+  assert.ok(got && got.member === armed.id, `found ${got?.member}`); for (const k of [0, 1, 2]) assert.ok(Math.abs(got.u[k] - want[k]) <= 1e-12 * Math.hypot(...want));
+});
+
 test('a gable on a wall, cut at three sizes: the same weight reaches the ground each time, and the report says how far each answer moved', () => {
   const check = meshCheck(gableOnWallScene(), LAB, {}, [0.75, 0.375, 0.1875]);
   assert.deepEqual(check.runs.map((r) => r.mesh), [0.75, 0.375, 0.1875]);
@@ -36,12 +55,14 @@ test('a gable on a wall, cut at three sizes: the same weight reaches the ground 
   assert.equal(check.change.length, 2);
   const byHand = (k: number) => Math.max(...[0, 1].map((p) => Math.abs(check.runs[k + 1].probes[p] - check.runs[k].probes[p]) / check.runs[2].probes[p]), Math.abs(check.runs[k + 1].most.moved - check.runs[k].most.moved) / check.runs[2].most.moved);
   for (const k of [0, 1]) assert.ok(Math.abs(check.change[k] - byHand(k)) < 1e-12);
-  assert.ok(check.change[1] < check.change[0], `it settles: ${check.change}`);
+  // a fixing is joined from end to end whatever the mesh size, so cutting finer changes little: under 2% each time
+  // (joined only at points part way along, as fixings used to be, this gable's answers moved by 10% and then 4%)
+  assert.ok(check.change.every((c) => c < 0.02), `it has settled: ${check.change}`);
 });
 
 test('probes can be given, and a place that is on no plate at some size is reported as not a number rather than guessed', () => {
   const check = meshCheck(gableOnWallScene(), LAB, {}, [0.75, 0.375], [[0, 2.4, 2.4], [5, 5, 5]]);
-  assert.ok(check.runs.every((r) => r.probes[0] > 0 && Number.isNaN(r.probes[1])));
+  assert.ok(check.runs.every((r) => r.probes[0] > 0 && Number.isNaN(r.probes[1]))); assert.ok(check.change.every((c) => Number.isFinite(c)), 'the place that is nowhere does not spoil the rest');
   assert.throws(() => meshCheck(gableOnWallScene(), LAB, {}, [0.75]), /two mesh sizes or more/);
   assert.throws(() => meshCheck({ parts: [], links: [] }, LAB, {}, [0.75, 0.375]), /nothing here to analyse/);
 });

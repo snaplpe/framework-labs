@@ -120,10 +120,11 @@ export function principal(stress: number[][]): [number, number, number] {
 }
 
 /**
- * How a place on a plate moves: read between the plate's corners, as the plate itself moves between them. Null if the place is
- * on no plate (further than a millimetre from every plate's surface, or off its edge).
+ * How a place on the structure moves. On a plate: read between the plate's corners, as the plate itself moves between them. On a
+ * member: as the member moves at that distance along it. Null if the place is on neither (further than a millimetre from every
+ * plate's surface and every member's line, or off their ends and edges).
  */
-export function movementAt(model: Model, k: CaseResult, place: Vec3): { u: Vec3; plate: string } | null {
+export function movementAt(model: Model, k: CaseResult, place: Vec3): { u: Vec3; plate?: string; member?: string } | null {
   const at = new Map(model.nodes.map((n) => [n.id, n.at]));
   for (const p of model.plates ?? []) {
     const r = k.plates[p.id], c = p.nodes.map((id) => at.get(id)!), [ex, ey, ez] = r.axes, rel = [place[0] - c[0][0], place[1] - c[0][1], place[2] - c[0][2]];
@@ -142,6 +143,11 @@ export function movementAt(model: Model, k: CaseResult, place: Vec3): { u: Vec3;
     if (!(Math.abs(xi) <= 1 + 1e-9 && Math.abs(eta) <= 1 + 1e-9)) continue;
     N = CORNER_XI.map((a, q) => (1 + a * xi) * (1 + CORNER_ETA[q] * eta) / 4);
     return { u: [0, 1, 2].map((d) => p.nodes.reduce((t, id, q) => t + N[q] * k.u[id][d], 0)) as Vec3, plate: p.id };
+  }
+  for (const m of model.members) {
+    const r = k.members[m.id], a = at.get(m.from)!, start = [0, 1, 2].map((d) => a[d] + (m.offset?.from?.[d] ?? 0)), rel = [place[0] - start[0], place[1] - start[1], place[2] - start[2]], ax = r.axes[0];
+    const s = rel[0] * ax[0] + rel[1] * ax[1] + rel[2] * ax[2], off = Math.hypot(rel[0] - s * ax[0], rel[1] - s * ax[1], rel[2] - s * ax[2]);
+    if (off <= 1e-3 && s >= -1e-9 && s <= r.L + 1e-9) return { u: stationOf(r, Math.min(Math.max(s, 0), r.L)).d, member: m.id };
   }
   return null;
 }
