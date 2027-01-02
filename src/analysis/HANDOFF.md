@@ -71,7 +71,7 @@ It is linear and static. No buckling, no second-order effects, no dynamics, no m
 
 ## What passes
 
-`npm run test:analysis`: 708 checks at hand-off, all passing.
+`npm run test:analysis`: 720 checks at hand-off, all passing.
 
 - **41 member benchmarks**, each within one part in a billion of the formula (two are within one in a million, where
   the formula leaves out something the model includes).
@@ -95,8 +95,9 @@ It is linear and static. No buckling, no second-order effects, no dynamics, no m
 - **Converter**: small scenes held against closed-form answers or against the same structure built by hand (a wall on the
   ground, two walls at a corner, a floor on two walls, a floor on two beams, a gable on a wall, a post on a gable), then
   the lab's two ready-made buildings. A wall held along its foot shortens by the textbook amount to nine figures at four
-  different mesh sizes.
-- The tests were themselves tested: the code was broken on purpose in about 290 small ways in session 1 and about 200 more
+  different mesh sizes; so do three storeys of wall whose joints are at different places at each seam, at four.
+- **Both buildings give the same answers at two mesh sizes**, within 1.5% (measured 0.3% and 0.5%): `tests/meshCheck.test.ts`.
+- The tests were themselves tested: the code was broken on purpose in about 290 small ways in session 1 and about 270 more
   in session 2, and every breakage that changes an answer is caught. Code that no breakage could be made to matter in was
   removed.
 - One departure from "tests first", in session 1: the converter's plate code was written before its tests. The tests were
@@ -112,37 +113,46 @@ targets, and CalculiX's solids.
 
 ## The lab's two ready-made buildings
 
-**The answers for both changed in session 2, and the old ones were wrong.** The mesh check (new) showed both buildings'
-answers moving 10 to 20% every time the panels were cut finer. Cause: a fixing was joined at the middles of its pieces,
-which left its two ends loose, so every panel was held a little short of its corners and the shortfall depended on the mesh.
-A fixing is now joined from end to end. At the usual mesh the tower's largest movement was 5.9 mm and is 4.2 mm; the
-house's was 0.61 mm and is 0.54 mm.
+**The answers for both changed in session 2, and the old ones were wrong.** A mesh check (new) showed both buildings'
+answers moving 4 to 20% every time the panels were cut finer. Three causes were found, each by experiment, and removed:
+
+1. A fixing was joined at the middles of its pieces, which left its two ends loose. It is now joined from end to end.
+2. A line of a panel's grid drawn through some other joint could cross a fixing between two of its joints, and the node
+   there was left loose: about one node in five on the seams of both buildings. Every node of a panel that lies on a
+   fixing is now joined across it.
+3. The distance within which two joints count as one place was a fifth of the mesh size, so the same building cut finer
+   was joined differently. It is now 150 mm whatever the mesh (for any mesh of 0.75 m or finer).
+
+At the usual mesh the tower's largest movement was 5.9 mm and is 4.1 mm; the house's was 0.61 mm and is 0.51 mm.
 
 **Glass tower** (546 parts, 592 tonnes). Converts in under a second and solves in under four.
 
-- Analysed: 108 columns, 80 beams and 40 corner posts as members; 48 floor planks and 41 concrete core walls as 5,022
-  plates. 6,165 nodes, 1,281 members (521 of them stiff links between panels), 35 supports.
+- Analysed: 108 columns, 80 beams and 40 corner posts as members; 48 floor planks and 41 concrete core walls as 5,452
+  plates. 6,498 nodes, 1,412 members (535 of them stiff links between panels), 38 supports.
 - Where the weight goes: the structure weighs 493 t and carries another 28 t (glazing, fittings). 68 t reaches the ground
   through the ground slabs and what stands only on them. 3.6 t of loose furniture is left out and listed. Every kilogram
   is accounted for, and the supports carry what the report says they carry (520.8 t).
-- Under its own weight nothing moves more than 4.2 mm (a point at the top, 36.6 m up: 4.0 mm sideways and 1.1 mm down).
+- Under its own weight nothing moves more than 4.1 mm (a point at the top, 36.6 m up: 3.9 mm one way sideways, 1.0 mm the
+  other, and 1.1 mm down).
 - OpenSees on the same model, with the hollow planks taken as solid plates (see `withSolidPlates`): movements, rotations
-  and reactions agree to 3 parts in a hundred billion at 309 nodes spread through the building (model `LAB-tower-solid`).
-  In session 1 the two differed by 0.1%, put down to "how each program ties the turning of a plate in its own plane".
-  That was the cause, now proven and removed: this engine uses the same tie.
-- With the mesh: 4.17, 4.43 and 4.20 mm at 0.75, 0.5 and 0.375 m. It does not settle steadily: see limit 3.
+  and reactions agree to 2 parts in ten billion or better at 300-odd nodes spread through the building (model
+  `LAB-tower-solid`). In session 1 the two differed by 0.1%, put down to "how each program ties the turning of a plate in
+  its own plane". That was the cause, now proven and removed: this engine uses the same tie.
+- With the mesh: 4.14, 4.16 and 4.21 mm at 0.75, 0.5 and 0.375 m (0.5%, then 1.1%). Before these three fixes, three mesh
+  sizes gave 5.90, 5.65 and 4.85 mm.
 
 **Modern house** (145 parts, 44 tonnes). All panels, no beams or columns.
 
-- Analysed: all 30 of its panels (22 walls, 6 roof panels and, new in session 2, its 2 gables) as 895 plates of
-  cross-laminated timber in layers. 1,076 nodes, 70 stiff links, 63 supports.
+- Analysed: all 30 of its panels (22 walls, 6 roof panels and, new in session 2, its 2 gables) as 1,244 plates of
+  cross-laminated timber in layers. 1,416 nodes, 105 stiff links, 73 supports.
 - 12.3 t of structure carrying 2.9 t of tiles, windows and fittings; 28 t goes to the ground through the slab, plinths
   and porch. The supports carry 15.2 t.
-- Under its own weight nothing moves more than 0.54 mm (a point 4 m up, straight down).
-- OpenSees on the same model: 6 parts in a hundred billion with the gables left as weight, so that every plate is a
-  rectangle (`LAB-house-walls`). With the gables cut into plates (`LAB-house`): 2 parts in 100,000 in movement, 4 in 1,000
-  in rotation, 3 in 10,000 in reactions, which is the two programs' proven difference on plates that are not rectangles.
-- With the mesh: 0.542, 0.532 and 0.509 mm at 0.75, 0.375 and 0.19 m.
+- Under its own weight nothing moves more than 0.51 mm (a point 4 m up, straight down).
+- OpenSees on the same model: movements to 7 parts in a hundred billion, and everything to 5 parts in a billion, with the
+  gables left as weight, so that every plate is a rectangle (`LAB-house-walls`). With the gables cut into plates (`LAB-house`): 2 parts in 100,000 in movement, 2 in 1,000
+  in rotation, 1 in 10,000 in reactions, which is the two programs' proven difference on plates that are not rectangles.
+- With the mesh: 0.509, 0.510 and 0.500 mm at 0.75, 0.375 and 0.19 m (0.3%, then 2.6%: limit 3). Before these three fixes,
+  three mesh sizes gave 0.614, 0.559 and 0.522 mm.
 
 ## How the converter reads a lab scene
 
@@ -162,16 +172,23 @@ In full at the top of `lab/fromLab.ts`. The points a later session must know:
   Every other panel is as stiff one way as the other.
 - Parts fixed together are joined **rigidly**. Fixing strength and stiffness are not looked at.
   - **A fixing that touches a panel is joined from end to end.** Along its length, and across its width: if it is no longer
-    than a fifth of the mesh size it is joined at its middle; otherwise at its two ends and at each cut between its pieces,
-    the pieces being equal and no longer than the mesh size (0.75 m unless `mesh` is given). A fixing between two bars is
-    joined at its middle.
+    than 150 mm (`ONE_PLACE`) it is joined at its middle; otherwise at its two ends and at each cut between its pieces,
+    the pieces being equal, no longer than the mesh size (0.75 m unless `mesh` is given) and no shorter than 300 mm. A
+    fixing between two bars is joined at its middle.
+  - **Every node of a panel that lies on a fixing is joined across it too**, as the fixing's own joints are: to the other
+    panel (which gets a line through the place, or uses one it has within a fifth of the mesh size), to the bar (which
+    is cut there), or to the ground. That goes on until no node is left loose. It applies to a fixing that runs along
+    the lines of the panel's grid, and along the sides of a gable; a bar lying slantwise across a floor is joined where it
+    is fixed and nowhere else.
+  - **One place is 150 mm.** Two joints of a panel closer together than that are one joint, whatever the mesh (on a mesh
+    coarser than 0.75 m: a fifth of the mesh size). It is a length of the building, about what a panel is thick.
   - A bar is joined at the point of its own centre line nearest the fixing, on a stiff arm.
   - Two panels at an angle are joined on the line where their middle surfaces cross. So a wall is carried up to the middle
     of the floor it holds, and a floor is cut back to the middle of the wall it sits on. Each keeps its weight.
   - Panels that do not meet in one place (face to face, either side of a beam, a roof panel on a gable's slope) are joined
     by a stiff link: a short member that gives 1 m per 10¹² N and 1 radian per 10¹⁰ N m however short it is.
-  - A panel's grid has a line through every joint. Joints within a fifth of the mesh size of each other share a line, put
-    where most of them are. Joints of one panel that land on the same crossing of its grid become one joint.
+  - A panel's grid has a line through every joint. Joints within 150 mm of each other share a line, put where most of
+    them are. Joints of one panel that land on the same crossing of its grid become one joint.
 - Anything fixed to the ground, or standing on a part that lies on the ground, is supported there (fixed by default). A
   panel lying on the ground no more than 0.6 m tall is a foundation, not a wall.
 - Everything else is weight. Weight goes down to whatever a part rests on (or hangs from), shared by bearing size; a bar
@@ -190,16 +207,19 @@ In full at the top of `lab/fromLab.ts`. The points a later session must know:
    along them (too stiff across), and plywood and boards have no grain.
 2. **Folded sheets, and flat shapes with a dent or a hole, are weight only.** A corrugated or decking sheet is nothing like
    a flat plate across its folds.
-3. **The answers still move with the mesh, by about 5% for the house and 7% for the tower.** Panels are joined at points
-   along each fixing, and joints closer than a fifth of the mesh size are made one, so where exactly two panels are held
-   together shifts a little with the mesh. The house settles steadily (2%, then 4.5%, over two halvings). The tower does
-   not: 4.17, 4.43, 4.20 mm at 0.75, 0.5 and 0.375 m. Quote the tower's movement as 4.2 mm give or take 0.3, not to three
-   figures. Joining panels along lines instead of at points would remove this. (A single panel has no such trouble: a wall
-   held along its foot is exact at any mesh, and a gable on a wall moves 0.3 to 0.6% per halving.)
+3. **What is left of the mesh's effect.** From the usual 0.75 m to half that, the house's answers move 0.3% and the
+   tower's 0.5 to 1.1%; a gable on a wall 0.3 to 0.6% per halving. Three things are not closed:
+   - Below about 0.3 m the house's answers move another 2.6% (0.510 to 0.500 mm at 0.19 m). Not run down.
+   - A part tied *through* a part that is not analysed (a floor on packers, a wall on decking) is tied at whichever of
+     its nodes fall within reach of what is behind, and how many do depends on the mesh. Neither building leans on this,
+     but the house with its gables left as weight (used only for the OpenSees comparison) does: its answers move 10%
+     from 0.75 to 0.375 m.
+   - A fixing that does not run along the lines of a panel's grid (a bar lying slantwise on a floor), and the second row
+     of a two-row fixing along a gable's side, are joined at the fixing's own joints only.
 4. **Turning in the plane of a plate** at a single joint is resisted only weakly, by a rule with chosen constants
    (`CONVENTIONS.md`, Plates). Where parts meet at single points the answer depends on them. Measured with the constant
-   ten times smaller and ten times larger: the tower's largest movement changes by 0.2% at most; the house's by +1.2% and
-   −3.7%. Joining panels along lines (limit 3) would take most of this away too.
+   ten times smaller and ten times larger: the tower's largest movement changes by less than 0.1%; the house's by +0.8%
+   and −2.2%.
 5. **Joints are rigid.** Real fixings slip and turn. The lab knows each fixing's stiffness (`kn`, `ks` in `parts.ts`);
    turning that into joint springs is a natural next step.
 6. **Loads sit on centre lines and nodes.** A weight fixed to the side of a beam does not twist it.
@@ -243,6 +263,15 @@ In full at the top of `lab/fromLab.ts`. The points a later session must know:
   everywhere at full strength it makes a wall 8% too stiff in its plane; see `TURNING` and `SPREAD` in `plate.ts`.
 - **Joining a fixing at the middles of its pieces leaves its ends loose**, and the answer then depends on the mesh. Join it
   at its ends. The mesh check is what found this; run it after any change to how parts are joined.
+- **A seam gapes at any node that is not tied across it.** In a grid of lines, a line drawn for one joint runs right across
+  the panel and through every other seam. Each such crossing is a node of one panel with nothing opposite it. One in five
+  of the seam nodes of both buildings was like that, and it cost 4 to 7% per halving of the mesh.
+- **Joints a panel's thickness apart are one place, and that has to be a length of the building.** As a share of the mesh
+  size it made a different building of every mesh. But nodes of the mesh itself (as against joints of fixings) may be
+  closer together than that: they are matched within a fifth of the mesh size. Mixing the two up links nodes that are
+  not in the same place.
+- **A point joint is not something a fine mesh converges on.** Held at points 0.75 m apart and cut finer and finer between
+  them, the house got softer without limit (0.54, 0.71, 0.82 mm). A line has to be joined as a line.
 - Putting a carried weight on the nearest node is lopsided as soon as two nodes are equally near. Share it among the
   corners of the plate it is on.
 - The Z-section of NAFEMS LE5 has the same stress on both free edges (it maps onto itself by a half turn), not opposite
@@ -268,8 +297,9 @@ In full at the top of `lab/fromLab.ts`. The points a later session must know:
 
 In order of value:
 
-1. **Panels joined along lines** (limit 3): the one thing that still makes a whole building's answer depend on its mesh.
-2. **Joint stiffness** from the lab's fixings (limit 5).
+1. **Joint stiffness** from the lab's fixings (limit 5). With seams now joined as lines, this is the largest thing
+   between the model and a real building.
+2. What is left of limit 3: the house below 0.3 m, and parts tied through parts that are not analysed.
 3. **Stresses in the layers of a timber panel** (limit 11), and hollow planks stiffer along their cores (limit 1).
 4. More load types the later stages need: wind and other pressure, temperature, loads that are not weight.
 5. An independent plate theory on a whole building (limit 13), if a program that can take one is found.

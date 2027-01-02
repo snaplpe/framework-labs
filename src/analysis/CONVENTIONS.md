@@ -152,8 +152,8 @@ two jobs: in its own plane it is stretched and sheared like a wall; across its p
   the two programs can be compared figure for figure. It is weak: a beam that frames into a wall at one node finds little to
   resist its turning in the wall's plane, so join it to the wall at two nodes or more if it is to be held. The constants are
   a matter of choice, and a building whose parts meet at single points feels them. Measured, with the tie made ten times
-  weaker and ten times stronger: the lab's tower's largest movement changes by 0.01% and 0.2%; the house's, all panels
-  joined by links, by +1.2% and −3.7%, and how far its most-turned corner turns by a factor of four.
+  weaker and ten times stronger: the lab's tower's largest movement changes by less than 0.1%; the house's, all panels
+  joined by links, by +0.8% and −2.2%, and how far its most-turned corner turns by a factor of five.
 - **Plates that are not rectangles.** Any four-cornered shape without a dent is taken. A field of constant stretching,
   constant bending or constant shear through the thickness is reproduced exactly whatever the shapes (the patch tests P01,
   P02 and P18). The shear strains are turned into x and y with the plate's shape as it is at each point, not as it is at
@@ -295,7 +295,7 @@ OpenSees's `ASDShellQ4` bends by the same rule as this engine's plate (MITC4), h
 plane as this engine's has, and ties the turning of a corner in the plane of the plate by the same rule. **On plates that
 are rectangles or parallelograms the two are the same element**: one plate's stiffness matrix agrees entry for entry to
 sixteen figures, and every model of such plates agrees like any other model: the benchmarks to 4e-11 or better, the lab's tower
-(5,000 plates, 1,300 members) to 3e-11, the timber house with its gables left out to 6e-11.
+(5,450 plates, 1,400 members) to 2e-10, the timber house with its gables left out to 7e-11 in movement.
 
 **On plates of any other shape they are not the same element.** Three differences, each isolated on one plate's stiffness
 matrix (`tools/analysis/crosscheck/experiments/odd_shapes.sh`):
@@ -332,10 +332,10 @@ Without shear the plates would be up to 54% out.
 ### How fine a mesh
 
 `lab/meshCheck.ts` converts and solves a building at several mesh sizes and reports how far the answers move
-(`node tools/analysis/mesh-check.ts house`). Measured on the lab's two buildings: the house's largest movement is 0.542,
-0.532 and 0.509 mm at 0.75, 0.375 and 0.19 m; the tower's is 4.17, 4.43 and 4.20 mm at 0.75, 0.5 and 0.375 m. So a whole
-building's answer is good to about 5% (house) and 7% (tower) at the usual mesh, and the tower's does not settle steadily:
-where two panels are held together shifts a little with the mesh (`HANDOFF.md`, limit 3). A single panel has no such
-trouble: a wall held along its foot is exact at any mesh.
+(`node tools/analysis/mesh-check.ts house`). Measured on the lab's two buildings: the house's largest movement is 0.509,
+0.510 and 0.500 mm at 0.75, 0.375 and 0.19 m; the tower's is 4.14, 4.16 and 4.21 mm at 0.75, 0.5 and 0.375 m. So from the
+usual mesh to half of it a whole building's answer moves by about half a percent (the tests hold both buildings to
+1.5%), and the house's moves another 2.6% below 0.3 m, which has not been run down (`HANDOFF.md`, limit 3). A single
+panel is closer still: a wall held along its foot is exact at any mesh, and so are three storeys of wall.
 
 Other solvers are run only to compare numbers. None of their code is copied into this project.

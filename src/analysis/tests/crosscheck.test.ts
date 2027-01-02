@@ -77,7 +77,7 @@ test('the lab\'s timber house with its gables left as weight, every plate a rect
 test('the whole timber house, gables cut into plates: OpenSees\'s answers are within a hundredth of a percent in movement and reactions', () => {
   const d = against('opensees', 'LAB-house'), model = MODELS.find((m) => m.id === 'LAB-house')!.model;
   assert.equal(d.length, 1, 'the house was compared'); assert.ok(model.plates!.length > 800 && model.plates!.filter((p) => p.id.startsWith('gable-')).length > 100, 'gables and all');
-  // the gables' plates are not rectangles, and there the two programs are not the same element (ODD_SHAPED above): measured 2.2e-5, 2.0e-3, 8.6e-5, 3.9e-7
+  // the gables' plates are not rectangles, and there the two programs are not the same element (ODD_SHAPED above): measured 2.2e-5, 2.0e-3, 9.2e-5, 3.9e-7
   assert.ok(d[0].movement <= 1e-4 && d[0].rotation <= 8e-3 && d[0].force <= 6e-4 && d[0].moment <= 1e-5, JSON.stringify(d[0]));
 });
 

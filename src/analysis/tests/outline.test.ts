@@ -122,3 +122,34 @@ test('the same outline and joints always give the same nodes in the same order',
   const j: P[] = [[1.3, 0], [0, 2.2], [2.4, 0.7]];
   assert.deepEqual(meshOutline(TRI, 0.75, j, 0.15), meshOutline(TRI.map((p) => [...p] as P), 0.75, j.map((p) => [...p] as P), 0.15));
 });
+
+// Nodes of an earlier cutting that have since been joined to something (lab/fromLab.ts joins every node that lies on a fixing) are
+// given after the fixings' own joints, with a closer reach: each is to stay where it is
+test('a node joined afterwards keeps its place unless another place is within its own, closer, reach; it never takes a fixing\'s joint off its place', () => {
+  const place = (c: Cut, j: number) => c.at[c.on[j]].map((v) => +v.toFixed(9));
+  // 100 mm past a fixing's joint, with a reach of 50 mm: a node of its own
+  let c = meshOutline(TRI, 10, [[0.9, 0], [1, 0]], 0.15, { from: 1, w: 0.05 });
+  assert.deepEqual([place(c, 0), place(c, 1)], [[0.9, 0], [1, 0]]); sound(c, TRI);
+  // 100 mm before one: the fixing's joint stays at its place, and does not go to the node made for the other
+  c = meshOutline(TRI, 10, [[1, 0], [0.9, 0]], 0.15, { from: 1, w: 0.05 });
+  assert.deepEqual([place(c, 0), place(c, 1)], [[1, 0], [0.9, 0]]);
+  // within its reach of a place already kept, before it or after: it shares that place
+  c = meshOutline(TRI, 10, [[1, 0], [0.97, 0], [1.04, 0]], 0.15, { from: 1, w: 0.05 });
+  assert.deepEqual([place(c, 0), place(c, 1), place(c, 2)], [[1, 0], [1, 0], [1, 0]]); assert.equal(new Set(c.on).size, 1);
+  // two of them close together share the first one's place; three spread out each have their own, in order along the side
+  c = meshOutline(TRI, 10, [[1, 0], [1.03, 0]], 0.15, { from: 0, w: 0.05 });
+  assert.deepEqual([place(c, 0), place(c, 1)], [[1, 0], [1, 0]]);
+  c = meshOutline(TRI, 10, [[1.5, 0], [0.5, 0], [1, 0]], 0.15, { from: 0, w: 0.05 });
+  assert.deepEqual([place(c, 0), place(c, 1), place(c, 2)], [[1.5, 0], [0.5, 0], [1, 0]]); sound(c, TRI);
+  // its reach is never more than a fixing's joint has: the smaller of the two
+  c = meshOutline(TRI, 10, [[0.9, 0], [1, 0]], 0.05, { from: 1, w: 0.2 });
+  assert.deepEqual([place(c, 0), place(c, 1)], [[0.9, 0], [1, 0]]);
+  // and the closer reach holds at a corner and at the middle of a side too
+  c = meshOutline(TRI, 10, [[0.1, 0], [2.1, 0]], 0.15, { from: 0, w: 0.05 });
+  assert.deepEqual([place(c, 0), place(c, 1)], [[0.1, 0], [2.1, 0]]);
+  c = meshOutline(TRI, 10, [[0.1, 0], [2.1, 0]], 0.15);
+  assert.deepEqual([place(c, 0), place(c, 1)], [[0, 0], [2, 0]], 'as joints of fixings they go to the corner and the middle');
+  // the first of them is the one numbered `from`: the one before it has the wider reach
+  c = meshOutline(TRI, 10, [[0.9, 0], [1, 0], [1.1, 0]], 0.15, { from: 2, w: 0.05 });
+  assert.deepEqual([place(c, 0), place(c, 1), place(c, 2)], [[0.9, 0], [0.9, 0], [1.1, 0]]);
+});

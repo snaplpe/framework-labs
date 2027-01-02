@@ -10,7 +10,7 @@ import { CROSS } from '../crosscheck/models.ts';
 import { meshCheck } from '../lab/meshCheck.ts';
 import { movementAt, stationAt } from '../results.ts';
 import { solve } from '../solve.ts';
-import { LAB } from './labScenes.ts';
+import { LAB, labScene } from './labScenes.ts';
 
 test('the movement at any place on a plate is read between its corners: exact where the plate moves as a plane', () => {
   // P01: four odd-shaped plates stretched and sheared in their plane: u = a x + b y, v = c x + d y everywhere
@@ -65,4 +65,18 @@ test('probes can be given, and a place that is on no plate at some size is repor
   assert.ok(check.runs.every((r) => r.probes[0] > 0 && Number.isNaN(r.probes[1]))); assert.ok(check.change.every((c) => Number.isFinite(c)), 'the place that is nowhere does not spoil the rest');
   assert.throws(() => meshCheck(gableOnWallScene(), LAB, {}, [0.75]), /two mesh sizes or more/);
   assert.throws(() => meshCheck({ parts: [], links: [] }, LAB, {}, [0.75, 0.375]), /nothing here to analyse/);
+});
+
+test('the lab\'s house gives the same answers cut at 0.75 m and at half that: within 1.5%', async () => {
+  // measured 0.4%. Before every node on a fixing was joined across it, and while one place shrank with the mesh, this was 3.8%
+  const { scene, mass } = await labScene('house'), check = meshCheck(scene, LAB, { mass }, [0.75, 0.375]);
+  assert.ok(check.change[0] < 0.015, `moved by ${check.change[0]}`);
+  assert.ok(check.runs[1].plates > 2 * check.runs[0].plates, 'and it was cut finer');
+  for (const r of check.runs) assert.ok(Math.abs(r.carried - check.runs[0].carried) < 1e-6 * r.carried && r.carried > 1e5, 'the same weight on its supports each time');
+});
+test('the lab\'s tower gives the same answers cut at 0.75 m and at 0.5 m: within 1.5%', async () => {
+  // measured 0.5%; it was 6.7%
+  const { scene, mass } = await labScene('tower'), check = meshCheck(scene, LAB, { mass }, [0.75, 0.5]);
+  assert.ok(check.change[0] < 0.015, `moved by ${check.change[0]}`);
+  assert.ok(check.runs[1].plates > 1.5 * check.runs[0].plates, 'and it was cut finer');
 });

@@ -15,9 +15,9 @@ The other solvers are only **run**, as separate programs, to compare numbers. No
 Besides the benchmarks and the cross-check models, the export includes six models out of the lab, made by the converter
 (`src/analysis/crosscheck/labModels.ts`):
 
-- `LAB-tower-solid`: the glass tower (6,165 nodes, 1,281 members with stiff arms and shear deformation, 5,022 plates). Its
+- `LAB-tower-solid`: the glass tower (6,498 nodes, 1,412 members with stiff arms and shear deformation, 5,452 plates). Its
   hollow floor planks are taken as solid plates, because OpenSees cannot model a cored plate the way this engine does.
-- `LAB-house`: the timber house, walls, roof and gables, every panel cross-laminated (1,076 nodes, 895 plates, 70 stiff links).
+- `LAB-house`: the timber house, walls, roof and gables, every panel cross-laminated (1,416 nodes, 1,244 plates, 105 stiff links).
 - `LAB-house-walls`: the same with its two gables left as weight, so that every plate is a rectangle.
 - `LAB-gable-7500`, `-3750`, `-1875`: a gable on a wall panel, cut at 0.75, 0.375 and 0.1875 m.
 
@@ -73,7 +73,7 @@ python3 calculix_strips.py /tmp/layups.json ../../../src/analysis/crosscheck/ref
   for entry, to sixteen figures: in its plane, in bending, in shear, and in how the turning of a corner in the plane of the
   plate is tied (this engine uses the same rule and constants: 0.233 of the in-plane shear stiffness, a hundredth of it
   taken at the four integration points and the rest at the middle). Every model of such plates agrees to 1e-9 or better:
-  the tower to 3e-11.
+  the tower to 2e-10.
 - **Any other shape: not the same element, in three ways.** `experiments/odd_shapes.sh` works out one odd-shaped plate's
   stiffness matrix in both programs and in a scratch copy of this engine's plate with switches, part by part:
 
@@ -100,10 +100,11 @@ python3 calculix_strips.py /tmp/layups.json ../../../src/analysis/crosscheck/ref
   the thickness that section has only the plain sum of G times thickness (no 5/6), found by trial on benchmarks P13 and P14;
   it is given the one shear modulus that makes that sum this engine's figure. Boards with nothing across their grain get a
   billionth there, because its material divides by it. Done so, a five-layer floor with its grain at 25 degrees (X7) agrees
-  to thirteen figures and the timber house with its gables left out to 6e-11. What OpenSees does **not** check is the rule
+  to thirteen figures and the timber house with its gables left out to 7e-11. What OpenSees does **not** check is the rule
   for a layered plate's shear stiffness: CalculiX's solids do.
-- **A whole building with plates.** The tower: 3e-11. The timber house: 6e-11 with every plate a rectangle; with its gables
-  cut into plates, 2e-5 in movement, 4e-3 in rotation and 3e-4 in reactions, which is the odd-shaped plates above.
+- **A whole building with plates.** The tower: 3e-11 in movement, 2e-10 in reactions. The timber house: 7e-11 in movement
+  with every plate a rectangle; with its gables cut into plates, 2e-5 in movement, 2e-3 in rotation and 9e-5 in reactions,
+  which is the odd-shaped plates above.
 - **A case whose loads balance among themselves** has reactions that are only rounding. They are measured against the loads,
   not against each other.
 - **OpenSees stops dead if every direction of every node is held** (nothing to solve), taking the script with it. The script
@@ -123,7 +124,7 @@ python3 calculix_strips.py /tmp/layups.json ../../../src/analysis/crosscheck/ref
   - For cross-laminated timber it is too stiff in shear through the thickness: against CalculiX's own solid, its shell
     sags 12% too little on a 160 mm panel spanning 3.2 m and 45% too little on a 100 mm panel spanning 1 m, where this
     engine's plate is within 0.04% and 3.0%.
-  - Measured with that in mind: a gable on a wall is within 2 to 5% of this engine at three mesh sizes; the five-layer
+  - Measured with that in mind: a gable on a wall is within 2 to 5.5% of this engine at three mesh sizes; the five-layer
     floor X7 is 9 to 11% stiffer in CalculiX.
   - Not run on the lab's buildings. Their panels are held together by stiff links, and those were tried in CalculiX as
     rigid bodies of two shell nodes: a roof panel linked to a gable came out loose (it moved 10^11 mm) and the house came

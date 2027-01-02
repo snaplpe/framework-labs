@@ -363,7 +363,7 @@ test('every node of a panel that lies on a fixing is joined across it: three sto
   // Nine times what one storey shortens by: three times the weight per metre over three times the height. A node of one storey on the
   // seam, between two of the seam's joints, used to be left loose, and the weight above then came down only at the joints
   const shortening = 9 * weigh('wall_render', 2.4) / 1.2 * 2.4 / (2 * 11e9 * 0.1);
-  for (const mesh of [0.75, 0.4, 0.1]) {
+  for (const mesh of [0.75, 0.4, 0.15, 0.1]) {      // at 0.15 m one storey's lines fall 33 mm from the next one's: each gets the other's, and no node is moved
     const c = fromLab(threeStoreys(), LAB, { mesh }), k = weightCase(c), top = c.model!.nodes.filter((n) => Math.abs(n.at[1] - 7.2) < 1e-9);
     assert.ok(top.length >= 3 && links(c).length === 0, `${top.length} nodes along the top, ${links(c).length} links`);
     for (const n of top) close(k.u[n.id][1], -shortening, 1e-9, `mesh ${mesh}, top node at z = ${n.at[2]}`);
@@ -400,6 +400,34 @@ test('a node of a wall that falls on its foot between two places where the foot 
   assert.deepEqual(foot.map((n) => r9(n.at[2])).sort((a, b) => a - b), [-0.6, 0, 0.3, 0.6]);
   assert.deepEqual(heldAt, [-0.6, 0, 0.3, 0.6]);
   close(up(weightCase(c)), weigh('wall_render', 2.4) + weigh('ipe200', 3), 1e-9, 'all of the weight');
+});
+test('a wall on a slab that lies on the ground: a node of its foot between two places where it is held is held too', () => {
+  const s: LabScene = { parts: [part('floor_slab', [0, 0.1, 0]), part('wall_render', [0, 1.4, 0], UP), part('ipe200', [1.57, 1.2, 0.3])],
+    links: [link(0, -1, [0, 0, 0], [0, -1, 0], [1, 0, 0], 4, 2.7), link(1, 0, [0, 0.2, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(2, 1, [0.07, 1.2, 0.3], [-1, 0, 0])] };
+  const c = fromLab(s, LAB);
+  assert.deepEqual(c.model!.supports.map((q) => c.model!.nodes.find((n) => n.id === q.node)!.at.map(r9)).sort((a, b) => a[2] - b[2]), [[0, 0.2, -0.6], [0, 0.2, 0], [0, 0.2, 0.3], [0, 0.2, 0.6]]);
+});
+test('a floor on packers on a wall: a node of the floor over a packer, between the packer\'s two ends, is tied through it to the wall as they are', () => {
+  // the floor on two walls, lifted 22 mm on an iron disc over each; a post standing on the floor draws a line along it at z = 0
+  const s = floorOnWalls(); (s.parts[2].pos as Vec3)[1] += 0.022;
+  s.links = s.links.slice(0, 2);
+  for (const [i, x] of [0.07, 2.93].entries()) { s.parts.push(part('plate20', [x, 2.411, 0])); s.links.push(link(3 + i, i, [x, 2.4, 0], [0, -1, 0], [0, 0, 1], 0.4, 0.14), link(2, 3 + i, [x, 2.422, 0], [0, -1, 0], [0, 0, 1], 0.4, 0.14)); }
+  s.parts.push(part('post', [1.5, 3.022, 0], UP, { L: 1 })); s.links.push(link(5, 2, [1.5, 2.522, 0]));
+  const c = fromLab(s, LAB);
+  assert.equal(links(c).length, 0);
+  for (const x of [0.07, 2.93]) for (const z of [-0.2, 0, 0.2]) { const here = c.model!.nodes.filter((n) => dist(n.at, [x, 2.472, z]) < 1e-6); assert.equal(here.length, 1, `one node where wall and floor cross at z = ${z}`); assert.equal(new Set(c.model!.plates!.filter((p) => p.nodes.includes(here[0].id)).map((p) => p.id.split('.')[0])).size, 2, `wall and floor both, at z = ${z}`); }
+});
+test('a node joined across a fixing is joined where it is, even where the fixing\'s own joints were moved onto a line that most joints share', () => {
+  // Wall A (in the plane x = 0) has a post fixed up its face at z = 0.03 and wall B butting its end, their middles crossing at z = -0.07.
+  // The post has more joints, so A's line is drawn at 0.03 and B's joints are on it, each with a link to B. Cut at 0.2 m, A has nodes
+  // on that line between those joints. Each is joined to B as it stands, by a link like theirs: A gets no second line at -0.07 for it
+  const s: LabScene = { parts: [part('wall_render', [0, 1.2, 0.6], UP), part('wall_render', [0.53, 1.2, -0.07], times(about([0, 1, 0], Math.PI / 2), UP)), part('post', [0.12, 1.2, 0.03], UP, { L: 2.4 })],
+    links: [link(0, -1, [0, 0, 0.6], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(1, -1, [0.53, 0, -0.07], [0, -1, 0], [1, 0, 0], 1.2, 0.14), link(0, 1, [0, 0.6, 0], [0, 0, -1], [0, 1, 0], 1.2, 0.14),
+      link(2, 0, [0.07, 1.2, 0.03], [-1, 0, 0], [0, 1, 0], 2.4, 0.1)] };
+  const c = fromLab(s, LAB, { mesh: 0.2 }), zs = [...new Set(platesOf(c, 0).flatMap((p) => p.nodes).map((id) => r9(placeOf(c, id)[2])))].sort((a, b) => a - b);
+  assert.deepEqual(zs.filter((z) => z < 0.1), [0.03], `wall A's lines near its end: ${zs}`);
+  const joins = (y: number) => links(c).some((l) => { const ends = [placeOf(c, l.from), placeOf(c, l.to)]; return ends.some((e) => dist(e, [0, y, 0.03]) < 1e-9) && ends.some((e) => dist(e, [0, y, -0.07]) < 1e-9); });
+  for (const y of [0.3, 0.45, 0.6]) assert.ok(joins(y), `a link from A's node ${y} m up to B's node level with it`);       // 0.3 and 0.6: joints of the fixing. 0.45: a node between them
 });
 test('a bar lying slantwise across a floor is joined to it where it is fixed, not at every node of the floor round about', () => {
   // three joints along the slant draw three lines each way: nine crossings, of which only the three on the slant are under the bar
@@ -767,6 +795,8 @@ test('two things fixed at one corner of a gable are joined to each other there, 
   const s = postOnGable(); s.parts.push(part('post', [0.57, 3.5, 0], I, { L: 1 })); s.links.push(link(3, 1, [0.07, 3.5, 0], [-1, 0, 0], [0, 0, 1], 0.1, 0.1));
   const c = fromLab(s, LAB), ends = [2, 3].map((i) => c.model!.members.find((m) => m.id === c.parts[i].members[0].id)!.from);
   assert.equal(c.parts[3].role, 'frame'); assert.equal(ends[0], ends[1], 'one node for both'); assert.deepEqual(placeOf(c, ends[0]).map(r9), [0, 3.6, 0]);
+  const fine = fromLab(s, LAB, { mesh: 0.3 }), fineEnds = [2, 3].map((i) => fine.model!.members.find((m) => m.id === fine.parts[i].members[0].id)!.from);
+  assert.equal(fineEnds[0], fineEnds[1], 'and cut finer they are still one place: joints of fixings 100 mm apart are one, whatever the mesh');
   close(up(weightCase(c)), weigh('wall_render', 2.4) + weigh('gable', 0.14) + 2 * weigh('post', 1), 1e-9, 'reactions');
   // a block fixed to the face of the gable near its right-hand foot: its weight is shared among the corners of the plate it is fixed to, and acts there
   const t = gableOnWall(); t.parts.push(part('cube300', [0.22, 2.55, 1.8])); t.links.push(link(2, 1, [0.07, 2.55, 1.8], [-1, 0, 0], [0, 0, 1], 0.3, 0.3));
