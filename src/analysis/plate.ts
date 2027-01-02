@@ -21,12 +21,17 @@ const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const XI = [-1, 1, 1, -1], ETA = [-1, -1, 1, 1], GAUSS = 1 / Math.sqrt(3);
 /**
- * How strongly a corner's turning about the normal is tied to the turning of the plate round it, as a share of the shear modulus.
- * At the full shear modulus the tie makes a wall bent in its own plane 8% too stiff with one plate through its depth; at a
- * thousandth, 0.01%. The price: a beam framing into a wall finds little there to resist its turning in the wall's plane, so that
- * joint acts nearly as a pin unless the beam is joined to the wall at two places or more.
+ * The tie between a corner's turning about the normal and the turning of the plate round it (Hughes & Brezzi 1989).
+ * TURNING: how stiff the tie is, as a share of the shear modulus. SPREAD: the share of it that is felt at each point of the plate;
+ * the rest is felt only at the plate's middle. Felt everywhere, a stiff tie fights the bending of a wall in its own plane (with one
+ * plate through the depth the wall comes out 8% too stiff); felt only at the middle, it leaves a pattern of turning that nothing
+ * resists. With 1% spread the wall is 0.02% too stiff and nothing is left free.
+ *
+ * These are the values, and this is the rule, of the ASDShellQ4 element of OpenSees, so that a whole building can be held against
+ * that program to the last figure. Neither number is a law of nature. Where a member is fixed to a single corner of a plate, how
+ * far it can turn in the plane of the plate depends on them: see CONVENTIONS.md, "Turning about the normal".
  */
-const TURNING = 1e-3;
+const TURNING = 0.233, SPREAD = 0.01;
 
 /** The axes and shape of the plate with these four corners, given in order round its edge. Seen from the side its z points to, they run anticlockwise. */
 export function plateGeometry(p: Vec3[], id = ''): PlateGeom {
@@ -75,7 +80,7 @@ function shearRows(g: PlateGeom, s: ReturnType<typeof shapes>, xi: number, eta: 
 /** The 24 x 24 stiffness of the plate in its own axes, row by row. t: its thickness; tb: the thickness it bends as, where that differs. */
 export function plateStiffness(g: PlateGeom, E: number, nu: number, G: number, t: number, tb = t): Float64Array {
   const K = new Float64Array(576), Dm = law(E, nu, G, t), Db = law(E, nu, G, tb ** 3 / 12), Ds = 5 / 6 * G * t, turn = TURNING * G * t;
-  const Kuu = new Float64Array(64), Kua = new Float64Array(32), Kaa = new Float64Array(16), centre = shapes(g, 0, 0);
+  const Kuu = new Float64Array(64), Kua = new Float64Array(32), Kaa = new Float64Array(16), centre = shapes(g, 0, 0), here = Math.sqrt(SPREAD), middle = Math.sqrt(1 - SPREAD);
   const put = (i: number, j: number, v: number) => { K[i * 24 + j] += v; };
   for (const xi of [-GAUSS, GAUSS]) for (const eta of [-GAUSS, GAUSS]) {
     const s = shapes(g, xi, eta), w = s.det;
@@ -91,9 +96,9 @@ export function plateStiffness(g: PlateGeom, E: number, nu: number, G: number, t
       for (let j = 0; j < 4; j++) Kua[i * 4 + j] += (B[0][i] * DBa[0][j] + B[1][i] * DBa[1][j] + B[2][i] * DBa[2][j]) * w;
     }
     for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) Kaa[i * 4 + j] += (Ba[0][i] * DBa[0][j] + Ba[1][i] * DBa[1][j] + Ba[2][i] * DBa[2][j]) * w;
-    // ---- turning about the normal: each corner's rz against half of (dv/dx - du/dy) there
+    // ---- turning about the normal: the corners' rz against half of (dv/dx - du/dy), a little of it taken here and most at the middle
     const d = new Array<number>(24).fill(0);
-    for (let i = 0; i < 4; i++) { d[6 * i] = s.dy[i] / 2; d[6 * i + 1] = -s.dx[i] / 2; d[6 * i + 5] = s.N[i]; }
+    for (let i = 0; i < 4; i++) { d[6 * i] = here * s.dy[i] / 2 + middle * centre.dy[i] / 2; d[6 * i + 1] = -here * s.dx[i] / 2 - middle * centre.dx[i] / 2; d[6 * i + 5] = here * s.N[i] + middle * centre.N[i]; }
     for (let i = 0; i < 24; i++) if (d[i] !== 0) for (let j = 0; j < 24; j++) if (d[j] !== 0) put(i, j, turn * d[i] * d[j] * w);
     // ---- across its plane: curvatures [x, y, twist] and the two shear strains from (uz, rx, ry) at the corners
     const Bb = [new Array<number>(12).fill(0), new Array<number>(12).fill(0), new Array<number>(12).fill(0)];

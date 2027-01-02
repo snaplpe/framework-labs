@@ -8,7 +8,7 @@ import { plateForces, plateGeometry, plateLoad, plateStiffness, type PlateGeom }
 import { dissection, factorSparse, gather, put, solveSparse } from './sparse.ts';
 import { stationOf, stationPlaces } from './results.ts';
 
-export const ENGINE = 'analysis 0.3.0';
+export const ENGINE = 'analysis 0.4.0';
 export interface SolveOptions { stations?: number }       // how many evenly spaced places along each member results are kept at (11)
 
 const bad = (message: string, where: { node?: string; member?: string } = {}) => new AnalysisError('bad-model', message, where);

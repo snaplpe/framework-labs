@@ -142,6 +142,20 @@ test('a cored plate bends as its bending thickness, and stretches, shears and we
   near(Object.values(s.cases.weight.reactions).reduce((sum, r) => sum + r[2], 0), mat.density * t * b * L * 9.81, 'it weighs as a plate of its own thickness');
   assert.throws(() => solve({ ...mesh(1, 1, 1, 1, mat, t), plates: [{ ...mesh(1, 1, 1, 1, mat, t).plates[0], bendingThickness: 0 }], members: [], supports: [{ node: '0_0', fix: 'fixed' }], cases: [{ id: 'c' }] }), /bending thickness/);
 });
+test('a corner\'s turning about the normal is tied to the plate by the stated rule: 0.233 of the shear modulus, 1% of it felt at each point and the rest at the middle', () => {
+  // One square plate whose corners cannot move, only turn about its normal. Then the only thing that resists a moment about the normal
+  // is the tie itself, and what it gives can be worked out by hand (CONVENTIONS.md, "Turning about the normal").
+  const mat = { name: 'x', E: 30e9, G: 12e9, nu: 0.25 }, a = 2, t = 0.1, M = 1000, m = mesh(a, a, 1, 1, mat, t), corners = ['0_0', '1_0', '1_1', '0_1'];
+  const tie = 0.233 * mat.G * t * a * a, here = Math.sqrt(0.01), middle = Math.sqrt(0.99);
+  const s = solve({ ...m, members: [], supports: corners.map((node) => ({ node, fix: ['ux', 'uy', 'uz', 'rx', 'ry'] as const })).map((q) => ({ node: q.node, fix: [...q.fix] })), cases: [
+    { id: 'together', nodeLoads: corners.map((node) => ({ node, moment: [0, 0, M] as Vec3 })) },
+    { id: 'against', nodeLoads: corners.map((node, i) => ({ node, moment: [0, 0, i % 2 ? -M : M] as Vec3 })) }] });
+  const near = (got: number, want: number, what: string) => assert.ok(Math.abs(got - want) <= 1e-9 * Math.abs(want), `${what}: got ${got}, expected ${want}`);
+  // all four turned the same way: every point of the plate feels the same turning, at its own place and at the middle alike
+  for (const c of corners) near(s.cases.together.u[c][5], 4 * M / (tie * (here + middle) ** 2), 'turned together');
+  // turned alternately: the middle feels nothing, and only the 1% felt at each point resists (where the turning is a third of a corner's, squared: a ninth)
+  corners.forEach((c, i) => near(s.cases.against.u[c][5], (i % 2 ? -1 : 1) * 36 * M / (tie * here ** 2), 'turned against each other'));
+});
 test('plates that are not proper plates are refused in plain words', () => {
   const ok = mesh(1, 1, 1, 1, PLATE_STEEL, 0.02), fixed = [{ node: '0_0', fix: 'fixed' as const }, { node: '0_1', fix: 'fixed' as const }], cases = [{ id: 'c', nodeLoads: [{ node: '1_1', force: [0, 0, -1] as Vec3 }] }];
   const refuse = (change: (m: Model) => void, says: RegExp) => { const m: Model = { nodes: ok.nodes.map((p) => ({ ...p, at: [...p.at] as Vec3 })), members: [], plates: ok.plates.map((p) => ({ ...p })), supports: fixed, cases }; change(m);
