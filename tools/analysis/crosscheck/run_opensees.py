@@ -186,4 +186,4 @@ if __name__ == '__main__':
         except Exception as e:
             results[entry['id']] = {'skipped': f'{type(e).__name__}: {e}'[:200]}
     ops.wipe()
-    write(sys.argv[2], 'OpenSees', ops.version(), 'Members are cut where loads start, stop or sit. Plates are ASDShellQ4. Left out: loads that vary along a member, loads on truss bars, springs, releases other than hinges, timber and cored plates.', results)
+    write(sys.argv[2], 'OpenSees', ops.version(), 'Members are cut where loads start, stop or sit. Plates are ASDShellQ4, layered ones with a LayeredShell section. Left out: loads that vary along a member, loads on truss bars, springs, releases other than hinges, cored plates, plates of one material whose shear stiffness does not follow from E and Poisson\'s ratio.', results)

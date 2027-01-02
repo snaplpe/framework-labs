@@ -12,8 +12,9 @@ each layer's own directions; boards that carry nothing across their grain are gi
 370 N/mm2 (as a share of 11 000) through the thickness. A side of a four-node plate stays straight between its ends, so a side
 held at both ends is held at its middle node too: without that the shell's edge bulges between supports and a wall held along
 its foot comes out 30% too soft.
-Left out: every model with members, stiff links included (a rigid body of two shell nodes does not hold two panels together
-in CalculiX: the linked panel is left loose), springs, settlements, plates that bend as thicker than they are.
+Left out: every model with members, stiff links included, springs, settlements, plates that bend as thicker than they are.
+(Stiff links were tried as rigid bodies of two shell nodes. The linked panel came out loose, moving 10^11 mm, and a whole
+house came out up to four times too soft. Why was not run down; until it is, such models are refused and not guessed at.)
 """
 import json, math, os, subprocess, sys, tempfile
 from common import load_models, fixity, write

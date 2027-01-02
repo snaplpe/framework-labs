@@ -132,13 +132,34 @@ two jobs: in its own plane it is stretched and sheared like a wall; across its p
   one of that thickness (a plank with hollow cores) also has `bendingThickness`: the thickness of the solid plate that bends
   as it does. Left out, it is the thickness. Both stand for a plate that is as stiff one way as the other: a sheet folded
   into ribs or waves is not one, and is not to be modelled as a plate.
-- **Turning about the normal.** Each corner can turn about local z, and that turning is tied, weakly, to the turning of the
-  plate round the corner. A beam that frames into a wall at one node therefore finds almost nothing to resist its turning
-  in the wall's plane: join it to the wall at two nodes or more if it is to be held. How stiff that tie should be is a matter
-  of choice, and programs choose differently. In a whole building it moves the answers by about one part in a thousand
-  (section 10).
+- **Plates stiffer one way than the other, and plates built in layers.** A plate can be given `layers` (`laminate.ts`): from
+  one face to the other, each with its thickness, its stiffness along its own direction 1 (`E1`) and across it (`E2`, which
+  may be nought), `nu12`, its shear stiffness in its plane (`G12`) and through the thickness each way (`G13`, `G23`), and
+  whether it lies `across`. The layers have to add up to the plate's thickness and be the same above and below its middle.
+  `along` is the direction the layers call 1 (the grain of the outer layers), as a direction in the model's axes: its part in
+  the plane of the plate is what counts; left out, it is the plate's own x. The plate's stiffness then comes from its layers
+  and its material gives only its name and its weight (`density` times `thickness`).
+  - in its plane and in bending: the classical sums over the layers (A and D);
+  - in shear through the thickness: the stiffness that stores the same energy as the shear stress that beam theory puts
+    through the layers. For one uniform layer this is the familiar 5/6·G·t (83% of G·t). For cross-laminated timber, whose
+    cross layers roll, it comes to between 4% and 33% of G·t, depending on the layup and the direction. This rule is checked
+    against solid models (section 10).
+  A plate with layers cannot also have a `bendingThickness`.
+- **Turning about the normal.** Each corner can turn about local z, and that turning is tied to the turning of the plate
+  round the corner (half of dv/dx − du/dy) with a stiffness of 0.233 times the plate's in-plane shear stiffness (G·t, or A66
+  of its layers). A hundredth of the tie is spread over the plate (taken at its four integration points) and the rest is
+  taken at its middle. This is the rule of Hughes and Brezzi with the constants OpenSees's ASDShellQ4 uses, chosen so that
+  the two programs can be compared figure for figure. It is weak: a beam that frames into a wall at one node finds little to
+  resist its turning in the wall's plane, so join it to the wall at two nodes or more if it is to be held. The constants are
+  a matter of choice, and a building whose parts meet at single points feels them. Measured, with the tie made ten times
+  weaker and ten times stronger: the lab's tower's largest movement changes by 0.01% and 0.2%; the house's, all panels
+  joined by links, by +1.2% and −3.7%, and how far its most-turned corner turns by a factor of four.
+- **Plates that are not rectangles.** Any four-cornered shape without a dent is taken. A field of constant stretching,
+  constant bending or constant shear through the thickness is reproduced exactly whatever the shapes (the patch tests P01,
+  P02 and P18). The shear strains are turned into x and y with the plate's shape as it is at each point, not as it is at
+  the plate's middle: that is what makes P18 exact.
 - A plate's answer depends on how finely the floor or wall is cut into plates. The benchmarks say what a stated mesh has to
-  reach (section 10).
+  reach (section 10), and `lab/meshCheck.ts` measures it for a whole building.
 
 ## 6. Supports
 
@@ -199,7 +220,8 @@ movement of its ends), and the same as a global vector.
 
 ### Inside a plate (local axes)
 
-Given at the middle of each plate, per metre of width.
+Per metre of width. `N`, `M` and `Q` of a plate's result are at its middle. `at` holds the same at its four integration
+points, which lie 1/√3 of the way from the middle towards each corner, in the order of the corners.
 
 | Name | What it is | Positive when |
 |---|---|---|
@@ -210,6 +232,23 @@ Given at the middle of each plate, per metre of width.
 So a floor slab whose corners are ordered to face upwards (z up), sagging under its own weight, has **negative** Mx and My:
 its top is squeezed. `Mx` is the moment that goes with stress along x, which is bending about the local y axis.
 The stress at the faces is `σx = Nx/t ± 6·Mx/t²` (plus at the +z face).
+
+Away from the middle (`results.ts`):
+
+- `plateAt(plate result, xi, eta)`: N, M and Q at any place in the plate. xi and eta run from −1 to 1 across it: (−1, −1) is
+  its first corner, xi grows towards the second and eta towards the fourth. The values at the four integration points, where
+  a plate's forces are most accurate, are carried to the place by a straight-line fit. At a corner that is reading on past
+  the points, which is how the stress at the corner of a four-node plate is usually taken.
+- `stressAtNode(model, case result, node, 'top' | 'middle' | 'bottom')`: the stress at a node, as the mean of what each plate
+  that meets there has at that corner, given as a symmetric tensor in the model's axes. `top` is the face the first plate's z
+  points to. For solid plates of one material: a layered plate has a stress in each layer, and a cored one has no one face
+  stress. Where the plates at a node do not lie in one plane (a fold), the ones to take have to be named.
+- `principal(stress)`: its three principal stresses, largest first.
+- `movementAt(model, case result, place)`: how any place on a plate or along a member moves.
+
+A four-node plate has one bending moment along each of its directions (it varies only across), so the stress at the very
+end of a cantilever comes out as the stress at the middle of its first plate: low by half a plate's share of the moment.
+Averaged at a node between two plates it is right to the order of the mesh (section 10, and the NAFEMS benchmarks).
 
 ## 9. Checks made on every solve
 
@@ -225,30 +264,78 @@ A solve never returns numbers silently when something is wrong.
 - **Conditioning**: the ratio of the largest to the smallest pivot is reported. A very large ratio means the answer may have
   lost digits; it is a warning, not an error.
 
-## 10. Benchmarks
+## 10. Benchmarks and checks against other programs
 
-`benchmarks/catalog.ts` holds the problems the engine is checked against: each with where its answer comes from and the
-tolerance it has to meet. `npm run test:analysis` runs them all. A feature is not called accurate until a benchmark says so.
+The problems the engine is checked against, each with where its answer comes from and the tolerance it has to meet.
+`npm run test:analysis` runs them all. A feature is not called accurate until a benchmark says so.
+
+| Where | What | How many |
+|---|---|---|
+| `benchmarks/catalog.ts` | members: beams, frames, trusses, releases, shear deformation, stiff arms, springs, settlements | 41 |
+| `benchmarks/plates.ts` | plates: patch tests, strips, textbook floors, grained and layered plates | 18 |
+| `benchmarks/nafems.ts` | the standard NAFEMS benchmarks LE1, LE5 and LE6, each on four meshes | 3 |
+| `crosscheck/` | in other programs: those 59 benchmarks, 9 models made to compare, and 6 out of the lab (its two buildings, and a gable on a wall at three mesh sizes) | 74 models |
 
 Tolerances:
 
 - against a closed-form answer for a model the method solves exactly: relative error 1e-9
-- against another solver (Frame3DD, PyNite, OpenSees): relative error 1e-6, or the number of digits that solver prints
-- plates (`benchmarks/plates.ts`): a field of constant stress or constant curvature is met to 1e-9 whatever the shape of the
-  plates (the "patch tests"). A textbook plate is only approached as the mesh is made finer, so each of those benchmarks
-  states its mesh and what that mesh has to reach: 0.2% or better for the deflection of a square plate cut 16 by 16.
-- plates against OpenSees (its `ASDShellQ4`, which bends by the same rule and also has extra ways of deforming in its own
-  plane). Bent or loaded across, on plates that are rectangles: 1e-6, like any other model. Three cases are looser, each set
-  from what was measured with room to spare:
-  - a wall bent in its own plane: movements 2e-4 (measured 9e-5). The two programs' extra in-plane modes are not the same
-    ones. How far a corner turns in the plane of the plate is not compared;
-  - plates that are not parallelograms: movements 2e-3, rotations 4e-3. Reactions are not compared;
-  - a whole building, with members fixed to single corners of plates: movements 2e-3 (measured 1.0e-3), reactions 1e-2
-    (measured 3.6e-3). Rotations are not compared. This is the difference in how each program ties the turning of a plate in
-    its own plane. Changing this engine's tie tenfold moves its own answers for the same building by 1e-3 to 6e-3.
-  OpenSees cannot model a cored plate the way this engine does (it stiffens the shear along with the bending), so a
-  building with hollow planks is compared with the planks taken as solid. Nor can its elastic shell take a material whose
-  shear stiffness is its own (timber), so a timber building is not compared. `bendingThickness` itself is checked against
-  closed forms.
+- against another solver on the same model (Frame3DD, PyNite, OpenSees): relative error 1e-6, or the number of digits that
+  solver prints
+- plates (`benchmarks/plates.ts`): a field of constant stress, constant curvature or constant shear is met to 1e-9 whatever
+  the shape of the plates (the patch tests). A textbook plate is only approached as the mesh is made finer, so each of those
+  benchmarks states its mesh and what that mesh has to reach: 0.2% or better for the deflection of a square plate cut 16 by 16.
+- NAFEMS (`benchmarks/nafems.ts`): a stress at a point, the hardest thing to get from four-cornered plates. LE1 (elliptic
+  membrane, target 92.7 MPa): within 2% on the finest mesh, measured 0.3%. LE5 (Z-section cantilever, −108 MPa by beam
+  theory): within 4% on every mesh, measured 1.7 to 2.4%, where commercial programs' plates give 2 to 4%. LE6 (skew plate,
+  0.802 MPa): within 3% on the finest mesh, measured 0.8%.
+
+### Plates in OpenSees
+
+OpenSees's `ASDShellQ4` bends by the same rule as this engine's plate (MITC4), has extra ways of deforming in its own
+plane as this engine's has, and ties the turning of a corner in the plane of the plate by the same rule. **On plates that
+are rectangles or parallelograms the two are the same element**: one plate's stiffness matrix agrees entry for entry to
+sixteen figures, and every model of such plates agrees like any other model: the benchmarks to 4e-11 or better, the lab's tower
+(5,000 plates, 1,300 members) to 3e-11, the timber house with its gables left out to 6e-11.
+
+**On plates of any other shape they are not the same element.** Three differences, each isolated on one plate's stiffness
+matrix (`tools/analysis/crosscheck/experiments/odd_shapes.sh`):
+
+1. shear through the thickness: OpenSees turns the shear strains into x and y with the directions of the plate's natural
+   lines taken at its middle; this engine takes them at each point. With OpenSees's rule put into a scratch copy of this
+   engine's plate, the shear parts of the two matrices agree to sixteen figures. On the closed-form test of this (P18, four
+   odd-shaped plates on a constant slope) this engine is exact and OpenSees is 3.3% off.
+2. in the plane: OpenSees's extra shapes are those of the area-coordinate element AGQ6-I; this engine's are the two
+   incompatible bending shapes (QM6). With OpenSees's switched off (`-noeas`) and this engine's left out, the in-plane parts
+   agree to sixteen figures.
+3. bending: with its extra shapes on, OpenSees uses the slopes of that in-plane formulation for curvature as well; this
+   engine uses the plain ones. With `-noeas` the bending parts agree to fourteen figures.
+
+Both approach the same answer as the mesh is made finer. On a gable on a wall the two differ by 1.4e-4, 3.2e-5 and 1.5e-5 as
+it is cut at 0.75, 0.375 and 0.19 m. The tests hold models with such plates to what was measured, with room to spare
+(`ODD_SHAPED` in `tests/crosscheck.test.ts`): the whole timber house, gables and all, to 1e-4 in movement.
+
+OpenSees cannot model a cored plate the way this engine does (it stiffens the shear along with the bending), so a building
+with hollow planks is compared with the planks taken as solid; `bendingThickness` itself is checked against closed forms.
+Its layered section sums the layers for stretching and bending as this engine does (each layer goes in as three sheets that
+together have exactly its stiffness), but for shear through the thickness it has only the plain sum of G times thickness:
+there it is given this engine's own figure, so OpenSees checks how a layered plate stretches, bends, turns its grain and is
+assembled, not the rule for its shear stiffness.
+
+### Layered plates against solids (CalculiX)
+
+The rule for how a layered plate shears is checked where no plate theory is involved: CalculiX models strips of each of
+the lab's standard cross-laminated panels as solids, every layer in bricks (`tools/analysis/crosscheck/calculix_strips.py`;
+results in `crosscheck/reference/calculix_strips.json`). The engine's own strip of layered plates sags as the solid does:
+within 0.1% on a span of 30 depths, 0.4% at 20, and 3.6% at 10, where more than half the sag is shear (`tests/solidStrips.test.ts`).
+Without shear the plates would be up to 54% out.
+
+### How fine a mesh
+
+`lab/meshCheck.ts` converts and solves a building at several mesh sizes and reports how far the answers move
+(`node tools/analysis/mesh-check.ts house`). Measured on the lab's two buildings: the house's largest movement is 0.542,
+0.532 and 0.509 mm at 0.75, 0.375 and 0.19 m; the tower's is 4.17, 4.43 and 4.20 mm at 0.75, 0.5 and 0.375 m. So a whole
+building's answer is good to about 5% (house) and 7% (tower) at the usual mesh, and the tower's does not settle steadily:
+where two panels are held together shifts a little with the mesh (`HANDOFF.md`, limit 3). A single panel has no such
+trouble: a wall held along its foot is exact at any mesh.
 
 Other solvers are run only to compare numbers. None of their code is copied into this project.

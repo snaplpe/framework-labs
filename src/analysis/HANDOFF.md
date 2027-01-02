@@ -1,6 +1,7 @@
 # Analysis engine: hand-off note
 
-Written at the end of solver session 1 (1 January 2027). Read this first, then `CONVENTIONS.md`.
+Written at the end of solver session 2 (the evening of 1 January 2027; session 1 was that morning). Read this first, then
+`CONVENTIONS.md`.
 
 This folder is the **Analysis engine**: a structural solver of the kind engineers use, separate from the lab's own physics.
 It is Stage 1 of the plan "Framework Labs: plan to an engineering-grade simulator". The rules of that plan apply to every
@@ -17,26 +18,33 @@ session that works here:
 
 | File | What it does |
 |---|---|
-| `CONVENTIONS.md` | Units, axes, signs, what every result means. The contract. |
+| `CONVENTIONS.md` | Units, axes, signs, what every result means, and what each check against another program shows. The contract. |
 | `model.ts` | The data: nodes, members, plates, supports, loads; and what a solve returns. |
 | `solve.ts` | The solver: linear 3D analysis of members and plates by the direct stiffness method. |
 | `frame.ts` | One member: local axes, stiffness (with shear deformation), fixed-end forces, releases. |
 | `plate.ts` | One flat four-cornered plate: stiffness in its plane and in bending, loads, the forces inside it. |
+| `laminate.ts` | A plate built in layers, each with a grain: what the layers add up to in stretching, bending and shear. |
 | `sparse.ts` | The equation solver (sparse L·D·Lᵀ, nodes ordered by nested dissection). Names the joint that is free to move when a structure is a mechanism. |
 | `skyline.ts` | The older band solver. Kept only as an independent check in the tests. |
-| `results.ts` | Internal forces and deflections anywhere along a member. |
+| `results.ts` | Forces and deflections anywhere along a member; forces anywhere in a plate; the stress at a node and its principal values; how any place on the structure moves. |
 | `torsion.ts` | Torsion constant J of any cross-section from its outline. |
 | `lab/fromLab.ts` | **The converter**: a lab scene (parts and fixings) to an engineering model, with a plain-language report. |
 | `lab/roles.ts` | Which lab parts are frame members, which are panels, which are only weight. |
 | `lab/materials.ts` | Shear modulus and Poisson's ratio for every lab material (the lab's catalogue has E only). |
+| `lab/timber.ts` | Cross-laminated timber: which lab materials are it, and the layers a panel of a given thickness is taken to have. |
+| `lab/outline.ts` | Cuts a flat shape that is not a rectangle (a gable) into four-cornered plates. |
+| `lab/meshCheck.ts` | Converts and solves a building at several mesh sizes and says how far the answers moved. |
 | `benchmarks/catalog.ts` | 41 member problems with textbook answers. |
-| `benchmarks/plates.ts` | 12 plate problems: patch tests, plates in bending, walls in their own plane, plates with a beam. |
-| `crosscheck/` | Six more models, and the answers three other solvers give for all of them. |
+| `benchmarks/plates.ts` | 18 plate problems: patch tests, plates in bending, walls in their own plane, plates with a beam, grained and layered plates. |
+| `benchmarks/nafems.ts` | The NAFEMS standard benchmarks LE1, LE5 and LE6, each on four meshes. |
+| `crosscheck/` | Nine more models, six models out of the lab (`labModels.ts`), and the answers other programs give for all of them. |
 | `tests/` | Everything above, tested. `labScenes.ts` builds the lab's ready-made buildings without a browser. |
-| `tools/analysis/crosscheck/` (repo root) | Scripts that run the models in PyNite, OpenSees and Frame3DD. See its README. |
+| `tools/analysis/crosscheck/` (repo root) | Scripts that run the models in PyNite, OpenSees, Frame3DD and CalculiX. See its README. |
+| `tools/analysis/` | `lab-report.ts` (what the converter makes of a building) and `mesh-check.ts`. |
 
-Run the tests: `npm run test:analysis` (about 20 seconds). Type-check: `npx tsc --noEmit -p .`
+Run the tests: `npm run test:analysis` (about 30 seconds). Type-check: `npx tsc --noEmit -p .`
 See what the converter makes of a ready-made building: `node tools/analysis/lab-report.ts tower` (or `house`).
+See how far its answers move with the mesh: `node tools/analysis/mesh-check.ts house`.
 
 ## What the solver can do
 
@@ -44,64 +52,97 @@ See what the converter makes of a ready-made building: `node tools/analysis/lab-
 - Shear deformation (Timoshenko) wherever a section gives shear areas.
 - Hinges and other releases at member ends.
 - **Stiff arms** at member ends: a beam that stops at the face of a column, or sits on top of another.
-- **Plates**: flat four-cornered pieces of floor, wall or roof, stretched and sheared in their plane and bent across it
-  (thick-plate theory, so shear is always counted). A cored plate can bend as a thicker one than it stretches and weighs as.
+- **Plates**: flat four-cornered pieces of floor, wall or roof, of any shape without a dent, stretched and sheared in their
+  plane and bent across it (thick-plate theory, so shear is always counted). A cored plate can bend as a thicker one than it
+  stretches and weighs as.
+- **Layered plates** (new in session 2): a plate built of layers, each with its own grain, such as cross-laminated timber.
+  Stiffer one way than the other in stretching, bending and shear, with the grain at any angle to the plate's sides.
 - Supports: fixed, pinned, any mix of directions, springs, and supports that sink or turn by a set amount.
 - Loads: at nodes; point forces and moments along a member; spread loads over all or part of a member, uniform or varying;
   loads spread over a plate; self-weight. Several load cases in one solve.
-- Results: how every node moves, reactions, member end forces, N, V, T, M and deflection at any point along a member, and
-  the forces and moments at the middle of every plate.
+- Results: how every node moves, reactions, member end forces, N, V, T, M and deflection at any point along a member. For
+  plates (new in session 2): forces and moments at any place in a plate, the stress at a node on either face, its
+  principal stresses, and the movement of any place on the structure.
 - On every solve: a balance check (loads against reactions) and a residual. A structure that is free to move is refused
   with the name of the joint and direction, not given numbers.
-- Size: a building of 7,000 nodes and 42,000 unknowns solves in about four seconds.
+- Size: a building of 6,000 nodes and 37,000 unknowns solves in under four seconds; 18,000 nodes in eighteen.
 
 It is linear and static. No buckling, no second-order effects, no dynamics, no material limits. Those are later stages.
 
 ## What passes
 
-`npm run test:analysis`: 543 checks at hand-off, all passing.
+`npm run test:analysis`: 708 checks at hand-off, all passing.
 
 - **41 member benchmarks**, each within one part in a billion of the formula (two are within one in a million, where
   the formula leaves out something the model includes).
-- **12 plate benchmarks.** Constant stress and constant curvature are exact on plates of any shape. A built-in or simply
-  supported square plate cut 16 by 16 is within 0.1% of the textbook deflection; a wall bent in its own plane within 0.3%.
-- **Three other solvers** on every benchmark and cross-check model each can represent.
+- **18 plate benchmarks.** Constant stretching, constant bending and constant shear through the thickness are exact on
+  plates of any shape (P01, P02, P18). A square plate cut 16 by 16 is within 0.1% of the textbook deflection, and within
+  0.3% when the plates are odd shapes. A wall one plate deep bent in its own plane is within 0.02% under a couple and 0.3%
+  under an end load. Grained and layered plates (P13 to P17) match closed forms: exactly for a single plate, within 0.12%
+  for a floor on four edges cut 16 by 16.
+- **NAFEMS LE1, LE5, LE6**, the standard tests of a stress at a point: 0.3%, 1.7 to 2.4% and 0.8% from the published
+  targets on the finest meshes. LE5's target is beam theory; plates of any program land 2 to 4% over it.
+- **Other programs on the same models** (`CONVENTIONS.md` section 10 says what each does and does not show):
   - PyNite 3.4.0: 44 load cases, largest difference 6 parts in a billion.
   - Frame3DD (20140514+): 33 load cases, 9 parts in a hundred million.
-  - OpenSees 3.8.0: 63 load cases. 58 of them, plates in bending among them, agree to under one part in ten million.
-    Five are compared more loosely, for reasons given in `CONVENTIONS.md` section 10: two walls bent in their own plane
-    (movements agree to 1 part in 10,000), two meshes of odd-shaped plates (0.2%), and the glass tower.
+  - OpenSees 3.8.0: 77 load cases. Members, and plates that are rectangles or parallelograms, layered ones included:
+    one part in ten million or far better. Plates of other shapes: compared to what was measured, for the three proven
+    reasons in `CONVENTIONS.md`.
+  - CalculiX 2.21, solid models of 30 timber strips: the layered plate's bending and shear within 0.1% (span of 30
+    depths), 0.4% (20) and 3.6% (10).
 - **Torsion constant**: within 0.3% of closed-form answers for rectangles, round bar, tube, triangle and thin strip;
   within 0.4% (IPE 200), 2.3% (HEB 200) and 1.9% (SHS 100 × 5) of the makers' tables for the sections as the lab draws them.
 - **Converter**: small scenes held against closed-form answers or against the same structure built by hand (a wall on the
-  ground, two walls at a corner, a floor on two walls, a floor on two beams), then the lab's two ready-made buildings.
-- The tests were themselves tested: the code was broken on purpose in about 290 small ways and every one that changes an
-  answer is caught. Code that no breakage could be made to matter in was removed.
-- One departure from "tests first": the converter's plate code was written before its tests. The tests were then written
-  against structures built by hand, and each was shown to fail when the line it guards is broken.
+  ground, two walls at a corner, a floor on two walls, a floor on two beams, a gable on a wall, a post on a gable), then
+  the lab's two ready-made buildings. A wall held along its foot shortens by the textbook amount to nine figures at four
+  different mesh sizes.
+- The tests were themselves tested: the code was broken on purpose in about 290 small ways in session 1 and about 200 more
+  in session 2, and every breakage that changes an answer is caught. Code that no breakage could be made to matter in was
+  removed.
+- One departure from "tests first", in session 1: the converter's plate code was written before its tests. The tests were
+  then written against structures built by hand, and each was shown to fail when the line it guards is broken.
+
+### What a check against OpenSees is worth
+
+OpenSees's plate and this engine's are the same theory with the same constants (that was done on purpose, so that a whole
+building could be compared figure for figure). Agreement to eleven figures therefore shows that this engine **puts a
+building together and solves it correctly**: thousands of plates, stiff arms, links, supports, loads. It does not show that
+the plate theory suits the building. That rests on the checks that share nothing with it: the closed forms, the NAFEMS
+targets, and CalculiX's solids.
 
 ## The lab's two ready-made buildings
 
-**Glass tower** (546 parts, 592 tonnes). Converts in under a second and solves in about four.
+**The answers for both changed in session 2, and the old ones were wrong.** The mesh check (new) showed both buildings'
+answers moving 10 to 20% every time the panels were cut finer. Cause: a fixing was joined at the middles of its pieces,
+which left its two ends loose, so every panel was held a little short of its corners and the shortfall depended on the mesh.
+A fixing is now joined from end to end. At the usual mesh the tower's largest movement was 5.9 mm and is 4.2 mm; the
+house's was 0.61 mm and is 0.54 mm.
 
-- Analysed: 108 columns, 80 beams and 40 corner posts as members; 48 floor planks and 41 concrete core walls as 5,714
-  plates. 7,072 nodes, 31 supports.
+**Glass tower** (546 parts, 592 tonnes). Converts in under a second and solves in under four.
+
+- Analysed: 108 columns, 80 beams and 40 corner posts as members; 48 floor planks and 41 concrete core walls as 5,022
+  plates. 6,165 nodes, 1,281 members (521 of them stiff links between panels), 35 supports.
 - Where the weight goes: the structure weighs 493 t and carries another 28 t (glazing, fittings). 68 t reaches the ground
   through the ground slabs and what stands only on them. 3.6 t of loose furniture is left out and listed. Every kilogram
-  is accounted for, and the supports carry what the report says they carry.
-- Under its own weight nothing moves more than 6 mm. The floors come down up to 5 mm and the roof leans 3 mm in 37 m
-  (with the floors and core left out, as at the first push of this session, the top leaned 21 mm: that was the model's
-  limit and is gone).
-- OpenSees on the same model, with the hollow planks taken as solid plates (see `withSolidPlates`): movements agree to
-  0.1% and reactions to 0.4% of the largest, at 308 nodes spread through the building (`tests/crosscheck.test.ts`, model
-  `LAB-tower-solid`). The difference is how each program ties the turning of a plate in its own plane, which decides how
-  far a corner post fixed to the edge of a floor swings. It is not a solver error in either, and it is the honest size of
-  the uncertainty in this kind of model.
+  is accounted for, and the supports carry what the report says they carry (520.8 t).
+- Under its own weight nothing moves more than 4.2 mm (a point at the top, 36.6 m up: 4.0 mm sideways and 1.1 mm down).
+- OpenSees on the same model, with the hollow planks taken as solid plates (see `withSolidPlates`): movements, rotations
+  and reactions agree to 3 parts in a hundred billion at 309 nodes spread through the building (model `LAB-tower-solid`).
+  In session 1 the two differed by 0.1%, put down to "how each program ties the turning of a plate in its own plane".
+  That was the cause, now proven and removed: this engine uses the same tie.
+- With the mesh: 4.17, 4.43 and 4.20 mm at 0.75, 0.5 and 0.375 m. It does not settle steadily: see limit 3.
 
-**Modern house** (145 parts, 44 tonnes). All panels, no beams or columns. At the first push it could not be converted
-at all. Now its 22 walls and 6 roof panels are analysed as 850 plates; it stands, and the most any point moves under its
-own weight is half a millimetre. Its two gables are left as weight (see limit 2). It is timber, and no other solver here
-can take a timber plate, so the house has no cross-check yet.
+**Modern house** (145 parts, 44 tonnes). All panels, no beams or columns.
+
+- Analysed: all 30 of its panels (22 walls, 6 roof panels and, new in session 2, its 2 gables) as 895 plates of
+  cross-laminated timber in layers. 1,076 nodes, 70 stiff links, 63 supports.
+- 12.3 t of structure carrying 2.9 t of tiles, windows and fittings; 28 t goes to the ground through the slab, plinths
+  and porch. The supports carry 15.2 t.
+- Under its own weight nothing moves more than 0.54 mm (a point 4 m up, straight down).
+- OpenSees on the same model: 6 parts in a hundred billion with the gables left as weight, so that every plate is a
+  rectangle (`LAB-house-walls`). With the gables cut into plates (`LAB-house`): 2 parts in 100,000 in movement, 4 in 1,000
+  in rotation, 3 in 10,000 in reactions, which is the two programs' proven difference on plates that are not rectangles.
+- With the mesh: 0.542, 0.532 and 0.509 mm at 0.75, 0.375 and 0.19 m.
 
 ## How the converter reads a lab scene
 
@@ -110,36 +151,55 @@ In full at the top of `lab/fromLab.ts`. The points a later session must know:
 - A bar-shaped structural part becomes members along its centre line, with the lab's own section (A, I, shear areas) and a
   torsion constant worked out from the section's outline. Sections whose axes are not principal (angles, Z) are turned.
 - A floor, wall or roof panel becomes a grid of plates on its middle surface, as thick as its material spread over its
-  width, bending as its section does. Not every panel: folded sheets (corrugated, decking, piling) and gables stay as weight.
+  width, bending as its section does. A flat panel that is not a rectangle (a gable) is cut into four-cornered plates from
+  its middle to the middle of each side (`lab/outline.ts`). Not every panel: folded sheets (corrugated, decking, piling)
+  and flat shapes with a dent or a hole stay as weight.
+- **Cross-laminated timber** (the lab's `clt` materials) is taken in layers (`lab/timber.ts`): the makers' usual layup for
+  the nearest standard thickness (100 mm as 30-40-30, 120 as 40-40-40, 140 as 40-20-20-20-40, 160 as 40-20-40-20-40, 200 as
+  five 40s), scaled to the panel's own thickness, outer boards along the panel's length (upright in a gable). Boards carry
+  nothing across their grain; in the plane of the panel they have 0.7 of their shear stiffness; rolling shear is E/220
+  (50 N/mm² for the lab's timber). These are the assumptions of the makers' own design guides, and the report states them.
+  Every other panel is as stiff one way as the other.
 - Parts fixed together are joined **rigidly**. Fixing strength and stiffness are not looked at.
-  - A fixing that touches a panel is joined at several points: the middle of each piece of it no longer or wider than the
-    mesh size (0.75 m unless `mesh` is given). A fixing between two bars is joined at its middle.
+  - **A fixing that touches a panel is joined from end to end.** Along its length, and across its width: if it is no longer
+    than a fifth of the mesh size it is joined at its middle; otherwise at its two ends and at each cut between its pieces,
+    the pieces being equal and no longer than the mesh size (0.75 m unless `mesh` is given). A fixing between two bars is
+    joined at its middle.
   - A bar is joined at the point of its own centre line nearest the fixing, on a stiff arm.
   - Two panels at an angle are joined on the line where their middle surfaces cross. So a wall is carried up to the middle
     of the floor it holds, and a floor is cut back to the middle of the wall it sits on. Each keeps its weight.
-  - Panels that do not meet in one place (face to face, either side of a beam) are joined by a stiff link: a short member
-    that gives 1 m per 10¹² N and 1 radian per 10¹⁰ N m however short it is.
+  - Panels that do not meet in one place (face to face, either side of a beam, a roof panel on a gable's slope) are joined
+    by a stiff link: a short member that gives 1 m per 10¹² N and 1 radian per 10¹⁰ N m however short it is.
   - A panel's grid has a line through every joint. Joints within a fifth of the mesh size of each other share a line, put
     where most of them are. Joints of one panel that land on the same crossing of its grid become one joint.
 - Anything fixed to the ground, or standing on a part that lies on the ground, is supported there (fixed by default). A
   panel lying on the ground no more than 0.6 m tall is a foundation, not a wall.
 - Everything else is weight. Weight goes down to whatever a part rests on (or hangs from), shared by bearing size; a bar
-  lying over several supports shares as a continuous beam does. On a panel it is put on the nearest nodes.
+  lying over several supports shares as a continuous beam does. On a panel it is taken at the middles of mesh-sized pieces
+  of the fixing, and each of those is shared among the four corners of the plate it falls on, so that it acts exactly where
+  it is.
 - A part of the structure standing on something that is not analysed is tied straight through it to the structure on the
   far side, if that is right behind.
+- A mesh size has to be a length above nought; anything else is refused.
 - The converter returns a report: counts, where every kilogram went, and notes in plain words. Show those notes to the
   user whenever results are shown.
 
 ## Known limits, each a candidate for later work
 
-1. **Every panel is as stiff one way as the other.** Right for a solid slab. Too stiff across the cores of a hollow
-   plank and across the grain of a timber panel. Orthotropic plates are the fix.
-2. **Gables and folded sheets are weight only.** A gable is a triangle, and a corrugated or decking sheet is nothing like
-   a flat plate across its folds. A roof that bears on a gable is not held by it in the model.
-3. **Panels are joined at points, not along lines.** Between two joints of a fixing the two panels can move apart by a
-   hair. Where two panels' grids happen to have nodes at the same place away from a joint, they are not joined there.
-4. **Turning in the plane of a plate** at a single joint is resisted only weakly (`CONVENTIONS.md`, Plates). A post fixed
-   to the edge of a floor by one joint swings by an amount that depends on that choice.
+1. **Only cross-laminated timber is stiffer one way than the other.** A hollow plank is still as stiff across its cores as
+   along them (too stiff across), and plywood and boards have no grain.
+2. **Folded sheets, and flat shapes with a dent or a hole, are weight only.** A corrugated or decking sheet is nothing like
+   a flat plate across its folds.
+3. **The answers still move with the mesh, by about 5% for the house and 7% for the tower.** Panels are joined at points
+   along each fixing, and joints closer than a fifth of the mesh size are made one, so where exactly two panels are held
+   together shifts a little with the mesh. The house settles steadily (2%, then 4.5%, over two halvings). The tower does
+   not: 4.17, 4.43, 4.20 mm at 0.75, 0.5 and 0.375 m. Quote the tower's movement as 4.2 mm give or take 0.3, not to three
+   figures. Joining panels along lines instead of at points would remove this. (A single panel has no such trouble: a wall
+   held along its foot is exact at any mesh, and a gable on a wall moves 0.3 to 0.6% per halving.)
+4. **Turning in the plane of a plate** at a single joint is resisted only weakly, by a rule with chosen constants
+   (`CONVENTIONS.md`, Plates). Where parts meet at single points the answer depends on them. Measured with the constant
+   ten times smaller and ten times larger: the tower's largest movement changes by 0.2% at most; the house's by +1.2% and
+   −3.7%. Joining panels along lines (limit 3) would take most of this away too.
 5. **Joints are rigid.** Real fixings slip and turn. The lab knows each fixing's stiffness (`kn`, `ks` in `parts.ts`);
    turning that into joint springs is a natural next step.
 6. **Loads sit on centre lines and nodes.** A weight fixed to the side of a beam does not twist it.
@@ -147,20 +207,46 @@ In full at the top of `lab/fromLab.ts`. The points a later session must know:
    is turned to the principal axes by a simple rule.
 8. **Weight sharing for a lump on several supports is by bearing size**, not by where its centre of gravity is.
 9. **Linear only.** A 36 m column line is reported as it is, with no warning about buckling.
-10. **The mesh is coarse** (0.75 m). Deflections of a floor are a few percent off at that size; the stresses inside a plate
-    more. Nothing yet reports how much an answer changes when the mesh is halved.
+10. **Timber panels are an assumed layup.** The lab says a panel is cross-laminated timber and how thick; the layers are
+    the usual ones for the nearest standard thickness. A maker's panel may differ, and whether its boards are glued edge to
+    edge is not known.
+11. **Stresses are for solid plates of one material.** `stressAtNode` refuses layered and cored plates: a layered plate has
+    a stress in each layer, and that is not worked out yet. The stress at the very end of a cantilever of plates is low by
+    half a plate's share of the moment.
+12. **Plates that are not rectangles or parallelograms** differ from OpenSees's by the three proven differences in
+    `CONVENTIONS.md`. Both approach the same answer as the mesh is made finer. On the one closed-form test of the matter
+    (P18) this engine is exact.
+13. **Checks not made.** Neither building has been run in a program of a different plate theory. Frame3DD has no plates.
+    CalculiX's shells were tried on the house and came out up to four times too soft, with the panels' stiff links put in
+    as rigid bodies; a small test showed a linked panel left loose. The cause was not run down (see the cross-check README).
 
 ## Things learnt that are easy to lose
 
 - Frame3DD prints six decimals and keeps only the last load line given for a node. Its answer for a point load inside a
   member with shear deformation differs from the other three solvers by up to 1%; with the member cut at the load all four
   agree (model X4c).
-- OpenSees's Timoshenko element ignores joint offsets without saying so. OpenSees stops if no joint is free to move.
+- OpenSees's Timoshenko element ignores joint offsets without saying so. OpenSees stops dead, taking the script with it,
+  if every direction of every node is held.
 - OpenSees has several four-node shells. `ShellMITC4` is a fifth too stiff when a wall one plate deep is bent in its plane;
   `ASDShellQ4` is not, and is the one to compare with. Its section can make a plate bend as a thicker one, but it stiffens
   the shear by the same factor, which this engine does not: compare cored plates as solid ones.
-- A plate's corner needs some stiffness against turning in the plate's own plane or the equations cannot be solved. Too
-  much (the full shear modulus) makes a wall 8% too stiff in its plane; this engine uses a thousandth of it.
+- OpenSees's `LayeredShell` takes each layer as one sheet at its middle (so put each layer in as three sheets), and for
+  shear through the thickness has only the plain sum of G times thickness, with no 5/6.
+- **A difference from another program is not explained until it has been made to vanish.** Session 1 put the tower's 0.1%
+  down to one cause by argument; session 2 found the tie rule was indeed the cause only by adopting OpenSees's rule and
+  seeing eleven figures. The first account of the odd-shaped plates named one difference; comparing one plate's matrix part
+  by part found three.
+- **When another program disagrees, suspect the model given to it first.** CalculiX's shell was 30% out on a wall held along
+  its foot, and was nearly written down as a fault in CalculiX. It was the input: the nodes in the middle of the held sides
+  had been left free.
+- A plate's corner needs some stiffness against turning in the plate's own plane or the equations cannot be solved. Felt
+  everywhere at full strength it makes a wall 8% too stiff in its plane; see `TURNING` and `SPREAD` in `plate.ts`.
+- **Joining a fixing at the middles of its pieces leaves its ends loose**, and the answer then depends on the mesh. Join it
+  at its ends. The mesh check is what found this; run it after any change to how parts are joined.
+- Putting a carried weight on the nearest node is lopsided as soon as two nodes are equally near. Share it among the
+  corners of the plate it is on.
+- The Z-section of NAFEMS LE5 has the same stress on both free edges (it maps onto itself by a half turn), not opposite
+  ones. The published target caught a wrong expectation in the test before any code was judged by it.
 - A stiff link made as "a block of steel as wide as it is long" gets softer the shorter it is. The links here are given a
   stiffness that does not depend on their length (see `LINK`, `TURN` in `fromLab.ts`).
 - Joining two panels where their middle planes cross goes wrong when they are nearly parallel or not touching: the crossing
@@ -174,22 +260,29 @@ In full at the top of `lab/fromLab.ts`. The points a later session must know:
 - The torsion grid measures how much of each cell the section covers along two lines per row. One line is not enough for
   sloping sides (it was tried, and the triangle stopped converging).
 - Node's own TypeScript support runs these files directly. Imports need the `.ts` ending, and only plain type syntax is
-  allowed (no enums, no parameter properties).
+  allowed (no enums, no parameter properties). `tsconfig.json` takes in `tools/`, so a file there that is not a module must
+  not end in `.ts`.
+- A mutation run that can loop for ever needs a time limit on each test run, or it leaves processes behind.
 
 ## What comes next (rest of Stage 1)
 
 In order of value:
 
-1. **Orthotropic plates** (limit 1), then gables as plates (limit 2). With those the house is modelled as built.
-2. **A mesh check**: solve at the mesh size and at half of it, and report how much the answers moved.
-3. **Joint stiffness** from the lab's fixings (limit 5).
-4. **A second opinion on plates in a whole building.** OpenSees is done for the tower. CalculiX (true shell or solid
-   elements) would be an independent check that does not share this engine's plate theory; Frame3DD has no plates.
-5. More load types the later stages need: temperature, pressure, loads that are not weight.
+1. **Panels joined along lines** (limit 3): the one thing that still makes a whole building's answer depend on its mesh.
+2. **Joint stiffness** from the lab's fixings (limit 5).
+3. **Stresses in the layers of a timber panel** (limit 11), and hollow planks stiffer along their cores (limit 1).
+4. More load types the later stages need: wind and other pressure, temperature, loads that are not weight.
+5. An independent plate theory on a whole building (limit 13), if a program that can take one is found.
 
-The gate for Stage 1 in the plan: at least 40 benchmarks each within a written tolerance (met: 53, plus cross-checks), and
-agreement with Frame3DD and CalculiX on the two ready-made buildings. That second half is **not met**. What exists instead:
-OpenSees on the tower, to 0.1% and 0.4%; nothing yet on the house. Frame3DD cannot model either building now that they
-have plates.
+The gate for Stage 1 in the plan has two halves.
+
+- "At least 40 benchmark problems pass automatically, each within a tolerance written down beside it": **met**, with 62
+  (41 member, 18 plate, 3 NAFEMS).
+- "The results agree with Frame3DD and CalculiX on the lab's two ready-made buildings": **not met as written, and it cannot
+  be with these two programs.** Frame3DD has no plates, and the attempt to put the house to CalculiX's shells failed for a
+  reason not yet run down (limit 13). What exists instead: OpenSees on
+  both buildings, to eleven figures on the tower and on the house's rectangular plates and to 2 parts in 100,000 on the
+  whole house; and CalculiX's solid elements confirming the one rule OpenSees cannot check. Whether that is accepted in
+  place of the gate as written is the owner's decision.
 
 Stage 2 (showing these results inside the lab) has not been started. Nothing in the lab calls this engine.
