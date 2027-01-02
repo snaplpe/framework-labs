@@ -68,7 +68,7 @@ test('the lab\'s glass tower, converted with its floors and core, gives the same
 test('the lab\'s timber house with its gables left as weight, every plate a rectangle of cross-laminated timber, gives the same answers in OpenSees: one part in a million', () => {
   const d = against('opensees', 'LAB-house-walls'), model = MODELS.find((m) => m.id === 'LAB-house-walls')!.model, theirs = reference('opensees').models['LAB-house-walls'].cases!.weight;
   assert.equal(d.length, 1, 'the house was compared');
-  assert.equal(model.plates!.length, 663); assert.ok(model.plates!.every((p) => p.layers && p.layers.length >= 3 && p.along), 'every plate is layered timber with a grain');
+  assert.equal(model.plates!.length, 849); assert.ok(model.plates!.every((p) => p.layers && p.layers.length >= 3 && p.along), 'every plate is layered timber with a grain');
   assert.ok(Object.keys(theirs.u).length >= 250 && Object.keys(theirs.reactions).length === model.supports.length, 'movements at 250 nodes or more, and every support');
   // one in a million, not a billion: OpenSees's material cannot have nothing across the grain, so there it has a billionth of the stiffness along it (run_opensees.py)
   for (const what of ['movement', 'rotation', 'force', 'moment'] as const) assert.ok(d[0][what] <= 1e-6, `${what} differs by ${d[0][what].toExponential(2)}`);
@@ -77,7 +77,7 @@ test('the lab\'s timber house with its gables left as weight, every plate a rect
 test('the whole timber house, gables cut into plates: OpenSees\'s answers are within a hundredth of a percent in movement and reactions', () => {
   const d = against('opensees', 'LAB-house'), model = MODELS.find((m) => m.id === 'LAB-house')!.model;
   assert.equal(d.length, 1, 'the house was compared'); assert.ok(model.plates!.length > 800 && model.plates!.filter((p) => p.id.startsWith('gable-')).length > 100, 'gables and all');
-  // the gables' plates are not rectangles, and there the two programs are not the same element (ODD_SHAPED above): measured 2.3e-5, 3.6e-3, 2.7e-4, 3.4e-7
+  // the gables' plates are not rectangles, and there the two programs are not the same element (ODD_SHAPED above): measured 2.2e-5, 2.0e-3, 8.6e-5, 3.9e-7
   assert.ok(d[0].movement <= 1e-4 && d[0].rotation <= 8e-3 && d[0].force <= 6e-4 && d[0].moment <= 1e-5, JSON.stringify(d[0]));
 });
 
@@ -93,7 +93,7 @@ test('a gable on a wall: the finer it is cut, the closer this engine and OpenSee
   for (const c of [0, 1]) {         // under its own weight, and pushed at the top
     const [coarse, fine, finer] = at.map((d) => d[c].movement);
     assert.ok(coarse > fine && fine > finer, `${at[0][c].case}: ${coarse}, ${fine}, ${finer}`);
-    // measured: under its own weight 1.4e-4, 2.2e-5, 3.1e-6; pushed at the top 7.5e-5, 3.2e-5, 1.5e-5
+    // measured: under its own weight 1.4e-4, 2.2e-5, 3.0e-6; pushed at the top 7.5e-5, 3.2e-5, 1.5e-5
     assert.ok(finer < coarse / 4 && finer < 2e-5, `two halvings of the mesh bring them four times closer or more: ${coarse} to ${finer}`);
   }
   const plates = (id: string) => MODELS.find((m) => m.id === id)!.model.plates!.length;

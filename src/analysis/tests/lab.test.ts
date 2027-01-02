@@ -352,6 +352,61 @@ test('a fixing is joined from end to end: a wall held along its foot shortens un
     for (let q = 1; q < foot.length; q++) assert.ok(foot[q] - foot[q - 1] <= mesh + 1e-9, 'and no further apart than the mesh size between');
   }
 });
+// Three wall panels stood one on another, each fixed to the one below by fixings that end at different places at each seam: so the
+// lines of one storey's grid cross a seam between the joints of the storey it meets there. No two joints are closer than 200 mm
+const threeStoreys = (): LabScene => {
+  const seam = (a: number, b: number, y: number, ends: number[]) => ends.slice(1).map((to, q) => link(a, b, [0, y, (ends[q] + to) / 2], [0, -1, 0], [0, 0, 1], to - ends[q], 0.14));
+  return { parts: [part('wall_render', [0, 1.2, 0], UP), part('wall_render', [0, 3.6, 0], UP), part('wall_render', [0, 6, 0], UP)],
+    links: [...seam(0, -1, 0, [-0.6, -0.2, 0.2, 0.6]), ...seam(1, 0, 2.4, [-0.6, -0.2, 0.2, 0.6]), ...seam(2, 1, 4.8, [-0.6, -0.4, 0, 0.4, 0.6])] };
+};
+test('every node of a panel that lies on a fixing is joined across it: three storeys of wall shorten as one column of that height, whatever the mesh size', () => {
+  // Nine times what one storey shortens by: three times the weight per metre over three times the height. A node of one storey on the
+  // seam, between two of the seam's joints, used to be left loose, and the weight above then came down only at the joints
+  const shortening = 9 * weigh('wall_render', 2.4) / 1.2 * 2.4 / (2 * 11e9 * 0.1);
+  for (const mesh of [0.75, 0.4, 0.1]) {
+    const c = fromLab(threeStoreys(), LAB, { mesh }), k = weightCase(c), top = c.model!.nodes.filter((n) => Math.abs(n.at[1] - 7.2) < 1e-9);
+    assert.ok(top.length >= 3 && links(c).length === 0, `${top.length} nodes along the top, ${links(c).length} links`);
+    for (const n of top) close(k.u[n.id][1], -shortening, 1e-9, `mesh ${mesh}, top node at z = ${n.at[2]}`);
+    for (const y of [2.4, 4.8]) {      // at a seam the two storeys share every node: none belongs to the plates of one storey only
+      const on = c.model!.nodes.filter((n) => Math.abs(n.at[1] - y) < 1e-9), storeys = (id: string) => [0, 1, 2].filter((i) => platesOf(c, i).some((q) => q.nodes.includes(id)));
+      assert.ok(on.length >= 4, `${on.length} nodes on the seam at ${y}`);
+      for (const n of on) assert.equal(storeys(n.id).length, 2, `mesh ${mesh}: the node at z = ${n.at[2]} on the seam at ${y} is in storeys ${storeys(n.id)}`);
+    }
+  }
+});
+test('a fixing 100 mm wide is one line of joints however fine the mesh: the floor has one line of nodes over each beam', () => {
+  for (const mesh of [0.75, 0.4, 0.2]) {
+    const c = fromLab(floorOnBeams(), LAB, { mesh }), xs = [...new Set(c.model!.plates!.flatMap((p) => p.nodes).map((id) => r9(placeOf(c, id)[0])))].sort((a, b) => a - b);
+    for (const x of [0.25, 2.75]) assert.deepEqual(xs.filter((v) => Math.abs(v - x) < 0.1), [x], `mesh ${mesh}: lines of the floor near the beam at ${x}`);
+  }
+});
+const piecesOf = (c: Converted, i: number) => c.parts[i].members.length;
+test('a node of a floor that falls on a beam under it, between two joints of that fixing, is joined to the beam too', () => {
+  // a post standing on the floor at z = 0.3 draws a line across the floor there, which crosses both beams between their joints at 0 and 0.6
+  const s = floorOnBeams(); s.parts.push(part('post', [1.5, 1.7, 0.3], UP, { L: 1 })); s.links.push(link(3, 2, [1.5, 1.2, 0.3]));
+  const c = fromLab(s, LAB), k = weightCase(c);
+  for (const [i, x] of [0.25, 2.75].entries()) {
+    assert.equal(piecesOf(c, i), 5, `beam ${i + 1} is in ${piecesOf(c, i)} pieces`);       // cut at its joints with the floor at z = 0.6, 0.3, 0 and -0.6
+    const floorNode = c.model!.nodes.filter((n) => dist(n.at, [x, 1.15, 0.3]) < 1e-9);
+    assert.equal(floorNode.length, 1);
+    assert.ok(c.model!.members.some((m) => c.parts[i].members.some((q) => q.id === m.id) && (m.from === floorNode[0].id || m.to === floorNode[0].id)), 'a piece of the beam starts at the floor\'s node there');
+  }
+  close(up(k), 2 * weigh('ipe200', 3) + weigh('clt', 3) + weigh('post', 1), 1e-9, 'all of the weight');
+});
+test('a node of a wall that falls on its foot between two places where the foot is held is held too', () => {
+  // a beam fixed to the face of the wall at z = 0.3, a metre up, draws a line down the wall to its foot between the joints at 0 and 0.6
+  const s = wallOnGround(); s.parts.push(part('ipe200', [1.57, 1, 0.3])); s.links.push(link(1, 0, [0.07, 1, 0.3], [-1, 0, 0]));
+  const c = fromLab(s, LAB), foot = c.model!.nodes.filter((n) => Math.abs(n.at[1]) < 1e-9), heldAt = c.model!.supports.map((q) => r9(c.model!.nodes.find((n) => n.id === q.node)!.at[2])).sort((a, b) => a - b);
+  assert.deepEqual(foot.map((n) => r9(n.at[2])).sort((a, b) => a - b), [-0.6, 0, 0.3, 0.6]);
+  assert.deepEqual(heldAt, [-0.6, 0, 0.3, 0.6]);
+  close(up(weightCase(c)), weigh('wall_render', 2.4) + weigh('ipe200', 3), 1e-9, 'all of the weight');
+});
+test('a bar lying slantwise across a floor is joined to it where it is fixed, not at every node of the floor round about', () => {
+  // three joints along the slant draw three lines each way: nine crossings, of which only the three on the slant are under the bar
+  const s = floorOnBeams(), t: Vec3 = [Math.SQRT1_2, 0, Math.SQRT1_2]; s.parts.push(part('shs', [1.5, 1.25, 0], about([0, 1, 0], -Math.PI / 4), { L: 1.2 })); s.links.push(link(3, 2, [1.5, 1.2, 0], [0, -1, 0], t, 1, 0.05));
+  const c = fromLab(s, LAB);
+  assert.equal(piecesOf(c, 3), 4, `the bar is in ${piecesOf(c, 3)} pieces`);       // its two ends and three joints
+});
 test('two bars fixed together along a length are joined at the middle of it, however long: bars have no width for the joint to be spread over', () => {
   // a short beam lying along the top of the beam, fixed to it over 1.2 m
   const s = beamScene(); s.parts.push(part('ipe200', [0, 1.2, 0], I, { L: 1.2 })); s.links.push(link(1, 0, [0, 1.1, 0], [0, -1, 0], [1, 0, 0], 1.2, 0.1));
@@ -359,14 +414,15 @@ test('two bars fixed together along a length are joined at the middle of it, how
   assert.deepEqual(c.parts[0].members.map((m) => [m.from, m.to].map(r9)), [[0, 1.5], [1.5, 3]]); assert.deepEqual(c.parts[1].members.map((m) => [m.from, m.to].map(r9)), [[0, 0.6], [0.6, 1.2]]);
   close(up(weightCase(c)), w * 3 + w * 1.2, 1e-9, 'weight');
 });
-test('a fixing shorter than a fifth of the mesh size is joined at its middle only; a longer one at its ends and at each cut between its mesh-sized pieces', () => {
+test('a fixing no longer than 150 mm is joined at its middle only; a longer one at its ends and at each cut between its mesh-sized pieces', () => {
   const held = (len: number, mesh?: number) => { const c = fromLab({ parts: wallOnGround().parts, links: [link(0, -1, [0, 0, 0.1], [0, -1, 0], [0, 0, 1], len, 0.14)] }, LAB, mesh ? { mesh } : {}); return c.model!.supports.map((q) => r9(c.model!.nodes.find((n) => n.id === q.node)!.at[2])).sort((a, b) => a - b); };
   assert.deepEqual(held(0.14), [0.1], '140 mm: its middle');
   assert.deepEqual(held(0.15), [0.1], 'just a fifth of 0.75 m: still its middle');
   assert.deepEqual(held(0.3), [-0.05, 0.25], '300 mm: its two ends'); assert.deepEqual(held(0.4), [-0.1, 0.3], '400 mm: its two ends');
   assert.deepEqual(held(0.8), [-0.3, 0.1, 0.5], '800 mm is two pieces: its ends and the cut between');
   assert.deepEqual(held(0.8, 0.25), [-0.3, -0.1, 0.1, 0.3, 0.5], 'in four pieces at a mesh size of 0.25 m');
-  assert.deepEqual(held(0.14, 0.25), [0.03, 0.17], 'and at that mesh size 140 mm is longer than a fifth: its ends');
+  assert.deepEqual(held(0.14, 0.25), [0.1], 'and at that mesh size 140 mm is still joined at its middle: what counts as one place does not shrink with the mesh');
+  assert.deepEqual(held(0.25, 1.5), [0.1], 'on a mesh of 1.5 m one place is a fifth of that: 250 mm is joined at its middle'); assert.deepEqual(held(0.25), [-0.025, 0.225], 'as it is not at 0.75 m');
 });
 test('the same wall turned a third of the way round and stood somewhere else moves the same, turned with it', () => {
   const turn = 2 * Math.PI / 3, co = Math.cos(turn), si = Math.sin(turn), put = (p: Vec3): Vec3 => [3 + co * p[0] + si * p[2], p[1], -2 - si * p[0] + co * p[2]];
@@ -483,20 +539,28 @@ test('a fixing far from where two panels\' middles cross joins each at its own p
 const postsOnWall = (gap: number): LabScene => { const s = wallOnGround();
   for (const z of [-gap / 2, gap / 2]) { s.parts.push(part('shs', [0.32, 1.2, z], I, { L: 0.5 })); s.links.push(link(s.parts.length - 1, 0, [0.07, 1.2, z], [-1, 0, 0], [0, 0, 1], 0.1, 0.1)); }
   return s; };
-test('joints on a panel closer together than a fifth of the mesh size are one joint; further apart they are two', () => {
+test('joints on a panel closer together than 150 mm are one joint, however fine the mesh; further apart they are two', () => {
   const ends = (c: Converted) => [1, 2].map((i) => c.model!.members.find((m) => m.id === c.parts[i].members[0].id)!), near = fromLab(postsOnWall(0.1), LAB), far = fromLab(postsOnWall(0.4), LAB), at = (c: Converted, id: string) => c.model!.nodes.find((n) => n.id === id)!.at;
   assert.equal(ends(near)[0].from, ends(near)[1].from, '100 mm apart: both posts are on the one node');
   assert.deepEqual(at(near, ends(near)[0].from).map(r9), [0, 1.2, -0.05]);
   assert.deepEqual(ends(near).map((m) => m.offset!.from!.map(r9)), [[0.07, 0, 0], [0.07, 0, 0.1]], 'each on its own arm from it');
   assert.notEqual(ends(far)[0].from, ends(far)[1].from, '400 mm apart: two nodes');
   close(up(weightCase(near)), weigh('wall_render', 2.4) + 2 * weigh('shs', 0.5), 1e-9, 'weight');
+  // the 150 mm is a length of the building, not of the mesh: cut finer, the two posts are still on one node and the wall has no more joints
+  const fine = fromLab(postsOnWall(0.1), LAB, { mesh: 0.3 });
+  assert.equal(ends(fine)[0].from, ends(fine)[1].from, 'at a mesh size of 0.3 m, 100 mm apart is still one node');
+  assert.deepEqual(at(fine, ends(fine)[0].from).map(r9), [0, 1.2, -0.05]);
+  // only a mesh coarser than 0.75 m widens it, to a fifth of the mesh size, so that no plate comes out a sliver
+  const wide = fromLab(postsOnWall(0.25), LAB, { mesh: 1.5 }), usual = fromLab(postsOnWall(0.25), LAB);
+  assert.equal(ends(wide)[0].from, ends(wide)[1].from, 'at a mesh size of 1.5 m, 250 mm apart is one node'); assert.notEqual(ends(usual)[0].from, ends(usual)[1].from, 'at 0.75 m it is two');
 });
 test('the mesh size can be set: no plate is longer than it along a side, and fixings are joined no further apart', () => {
   const sides = (c: Converted) => { const at = new Map(c.model!.nodes.map((n) => [n.id, n.at])); return c.model!.plates!.flatMap((p) => p.nodes.map((n, q) => dist(at.get(n)!, at.get(p.nodes[(q + 1) % 4])!))); };
   const coarse = fromLab(wallOnGround(), LAB), fine = fromLab(wallOnGround(), LAB, { mesh: 0.4 });
   assert.ok(Math.max(...sides(coarse)) <= 0.75 + 1e-9 && Math.max(...sides(coarse)) > 0.4); assert.ok(Math.max(...sides(fine)) <= 0.4 + 1e-9);
   assert.equal(fine.model!.plates!.length, 18, 'six up by three along'); assert.equal(fine.model!.supports.length, 4, 'both ends of its foot and the two cuts between its three lengths');
-  assert.ok(fine.report.notes.some((n) => /no more than 0.4 m apart/.test(n)) && coarse.report.notes.some((n) => /from end to end, at points no more than 0.75 m apart.*closer together than 0.15 m/.test(n)));
+  assert.ok(fine.report.notes.some((n) => /no more than 0.4 m apart.*closer together than 0.15 m/.test(n)) && coarse.report.notes.some((n) => /from end to end, at points no more than 0.75 m apart.*closer together than 0.15 m/.test(n)));
+  assert.ok(fromLab(wallOnGround(), LAB, { mesh: 1.5 }).report.notes.some((n) => /closer together than 0.3 m/.test(n)));
 });
 
 /** The loads put on nodes for carried weight: what they add up to, and where that acts (about `p`, along X and along Z). */
@@ -635,6 +699,13 @@ test('a gable standing on a wall is cut into plates from its middle to the middl
   // and its overhanging ends droop: lower than its middle
   assert.ok(moved(c.model!, k, [0, 2.4, 2.4])[1] < top[1] && moved(c.model!, k, [0, 2.4, -2.4])[1] < top[1]);
 });
+test('every node of a gable along its foot is joined to the wall under it, however fine the mesh: none is left loose between two joints', () => {
+  for (const mesh of [0.75, 0.3, 0.2, 0.1]) {
+    const c = fromLab(gableOnWall(), LAB, { mesh }), on = c.model!.nodes.filter((n) => Math.abs(n.at[1] - 2.4) < 1e-9 && Math.abs(n.at[2]) < 0.6 + 1e-9), parts = (id: string) => [0, 1].filter((i) => platesOf(c, i).some((q) => q.nodes.includes(id)));      // the gable is wider than the wall: only where the wall is under it
+    assert.ok(on.length >= 3 && links(c).length === 0, `mesh ${mesh}: ${on.length} nodes on the seam, ${links(c).length} links`);
+    for (const n of on) assert.equal(parts(n.id).length, 2, `mesh ${mesh}: the node at z = ${n.at[2]} on the seam is in parts ${parts(n.id)}`);
+  }
+});
 test('a timber gable is cross-laminated like the walls, its outer boards upright; a glass one is glass', () => {
   const c = fromLab(gableOnWall(), LAB), first = platesOf(c, 1)[0];
   assert.deepEqual(first.layers!.map((l) => Math.round(l.thickness * 1e6) / 1e3), [40, 20, 20, 20, 40]); assert.deepEqual(first.along!.map(r9), [0, 1, 0]);
@@ -667,8 +738,11 @@ test('a roof panel lying on a gable\'s slope is joined to it along the slope: th
   s.links.push(link(2, 1, mid, [0, -nrm[1], -nrm[2]], [0, -Math.sin(slope), Math.cos(slope)], 1.2, 0.14));
   const c = fromLab(s, LAB), k = weightCase(c);
   assert.equal(c.parts[2].role, 'plate'); assert.equal(c.report.plates, 3);
-  const made = links(c); assert.equal(made.length, 3, 'the fixing is 1.2 m long: joined at its two ends and half way');
-  const gableIds = new Set(platesOf(c, 1).flatMap((p) => p.nodes)), roofIds = new Set(platesOf(c, 2).flatMap((p) => p.nodes));
+  const made = links(c), gableIds = new Set(platesOf(c, 1).flatMap((p) => p.nodes)), roofIds = new Set(platesOf(c, 2).flatMap((p) => p.nodes));
+  // the fixing is 1.2 m long: joined at its two ends and half way, and at every other node the gable has on that length of its slope
+  const under = [...gableIds].map((id) => placeOf(c, id)).filter((q) => Math.abs(q[0]) < 1e-9 && Math.abs(q[2] - 2 * (3.6 - q[1])) < 1e-9 && dist(q, mid) <= 0.6 + 1e-9);
+  assert.ok(made.length >= 3 && made.length === under.length, `${made.length} links for ${under.length} nodes of the gable under the fixing`);
+  for (const q of [-0.6, 0, 0.6]) assert.ok(under.some((at) => dist(at, [0, mid[1] - Math.sin(slope) * q, mid[2] + Math.cos(slope) * q]) < 1e-9), `a node of the gable ${q} m along the fixing`);
   for (const l of made) { const a = placeOf(c, l.from), b = placeOf(c, l.to), [lo, hi] = gableIds.has(l.from) ? [a, b] : [b, a];
     assert.ok((gableIds.has(l.from) && roofIds.has(l.to)) || (gableIds.has(l.to) && roofIds.has(l.from)), 'one end on each');
     close(dist(a, b), 0.08, 1e-9, 'half the roof panel\'s thickness'); assert.ok(Math.abs(lo[2] - 2 * (3.6 - lo[1])) < 1e-9 && Math.abs(lo[0]) < 1e-9, `the gable's end is on its sloping edge: ${lo}`);

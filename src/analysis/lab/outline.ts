@@ -40,8 +40,10 @@ export function isConvex(outline: readonly P[]): boolean {
  * `joined`: places where the panel is joined to something. One within `w` of a side is put on that side, at the nearest place on it:
  * at a corner or the middle of the side if that is within `w` along the side, otherwise at a node made for it (shared with any joint
  * within `w` further along). Any other goes to the nearest node there is.
+ * `tight`: the joints from number `from` on are held to the smaller of `w` and this closer distance. They are nodes of an earlier
+ * cutting that have since been joined to something: each is to stay where it is unless it is that close to another place.
  */
-export function meshOutline(outline: readonly P[], hmax: number, joined: readonly P[], w: number): Cut {
+export function meshOutline(outline: readonly P[], hmax: number, joined: readonly P[], w: number, tight: { from: number; w: number } = { from: Infinity, w }): Cut {
   if (!isConvex(outline)) throw new RangeError('the outline has a dent, or does not run anticlockwise');
   if (!(hmax > 0)) throw new RangeError('the mesh size has to be above nought');
   const n = outline.length, corner = (i: number) => outline[((i % n) + n) % n], mid = (i: number) => between(corner(i), corner(i + 1), 0.5);
@@ -52,8 +54,10 @@ export function meshOutline(outline: readonly P[], hmax: number, joined: readonl
   // ---- where each joint goes: a corner, the middle of a side, a place along half a side, or nowhere in particular (-1)
   // half sides are numbered 2i (corner i to the middle of side i) and 2i + 1 (that middle to corner i + 1)
   const fixed = new Array<number>(joined.length).fill(-1), along: { half: number; s: number; joint: number }[] = [];
+  const reach = (j: number) => (j < tight.from ? w : Math.min(w, tight.w));
   joined.forEach((p, j) => {
     let best = -1, near = Infinity, where = 0;
+    const w = reach(j);
     for (let i = 0; i < n; i++) {
       const a = corner(i), b = corner(i + 1), L = dist(a, b), s = Math.min(L, Math.max(0, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L)), d = dist(p, between(a, b, s / L));
       if (d < near - 1e-12) { near = d; best = i; where = s; }
@@ -63,13 +67,21 @@ export function meshOutline(outline: readonly P[], hmax: number, joined: readonl
     if (where <= w) fixed[j] = best; else if (where >= L - w) fixed[j] = (best + 1) % n; else if (Math.abs(where - L / 2) <= w) fixed[j] = n + best;
     else along.push(where < L / 2 ? { half: 2 * best, s: where, joint: j } : { half: 2 * best + 1, s: where - L / 2, joint: j });
   });
-  // on each half side: the places kept, in order, and which kept place each joint shares
+  // on each half side: the places kept, in order, and the place each joint is at. First the joints of fixings, each sharing the place
+  // before it if that is within w. Then the tight ones, each at a place already kept if one is within its own reach, either side:
+  // a node joined afterwards never takes a fixing's joint off its place
   const kept: number[][] = [], share = new Map<number, [number, number]>();
   for (let h = 0; h < 2 * n; h++) {
     kept.push([]);
-    for (const e of along.filter((x) => x.half === h).sort((a, b) => a.s - b.s || a.joint - b.joint)) {
+    const mine = along.filter((x) => x.half === h).sort((a, b) => a.s - b.s || a.joint - b.joint);
+    for (const e of mine.filter((x) => x.joint < tight.from)) {
       if (!kept[h].length || e.s - kept[h][kept[h].length - 1] > w) kept[h].push(e.s);
-      share.set(e.joint, [h, kept[h].length - 1]);
+      share.set(e.joint, [h, kept[h][kept[h].length - 1]]);
+    }
+    for (const e of mine.filter((x) => x.joint >= tight.from)) {
+      const there = kept[h].find((q) => Math.abs(q - e.s) <= reach(e.joint));
+      if (there === undefined) { kept[h].push(e.s); kept[h].sort((a, b) => a - b); }
+      share.set(e.joint, [h, there ?? e.s]);
     }
   }
   const halfLength = (h: number) => dist(corner(h >> 1), corner((h >> 1) + 1)) / 2;
@@ -96,7 +108,7 @@ export function meshOutline(outline: readonly P[], hmax: number, joined: readonl
     const half: number[][] = [], spoke: number[][] = [];
     for (let h = 0; h < 2 * n; h++) {
       const i = h >> 1, from = h % 2 ? n + i : i, to = h % 2 ? (i + 1) % n : n + i, places = cutHalf(h, m), len = halfLength(h), row = [from];
-      for (let k = 1; k < m; k++) { row.push(add(between(at[from], at[to], places[k] / len))); const which = kept[h].indexOf(places[k]); if (which >= 0) nodeOfKept.set(`${h} ${which}`, row[k]); }
+      for (let k = 1; k < m; k++) { row.push(add(between(at[from], at[to], places[k] / len))); if (kept[h].includes(places[k])) nodeOfKept.set(`${h} ${places[k]}`, row[k]); }
       half.push([...row, to]);
     }
     for (let i = 0; i < n; i++) { const row = [n + i]; for (let k = 1; k < m; k++) row.push(add(between(at[n + i], centre, k / m))); spoke.push([...row, middle]); }

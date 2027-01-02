@@ -52,6 +52,13 @@ export interface Converted {
 }
 
 const LINK = 1e12, TURN = 1e10;      // how stiff a link between two panels is: N/m, and N m/rad
+/**
+ * Two joints of a panel closer together than this are one place, and a fixing no longer than this is joined at its middle: metres.
+ * It is a length of the building, about as much as a panel is thick, below which plates cannot tell two places apart. It does not
+ * shrink with the mesh: if it did, the same building cut finer would be joined differently, and would be a different building.
+ * Only a mesh coarser than five times this widens it (to a fifth of the mesh size), so that no plate comes out a sliver.
+ */
+const ONE_PLACE = 0.15;
 const sub = (a: ArrayLike<number>, b: ArrayLike<number>): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const neg = (a: Vec3): Vec3 => [-a[0], -a[1], -a[2]];
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -94,6 +101,7 @@ function sectionOf(cat: LabCatalogue, base: LabSection, sy: number, sz: number):
 
 export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {}): Converted {
   const g = options.g ?? 9.81, bases = options.bases ?? 'fixed', hmax = options.mesh ?? 0.75, DOWN: Vec3 = [0, -1, 0], notes: string[] = [];
+  const near = Math.max(ONE_PLACE, hmax / 5);      // joints closer together than this are one
   if (!(hmax > 0 && Number.isFinite(hmax))) throw new RangeError('the mesh size has to be a length above nought');
 
   // ---- what each part is
@@ -142,6 +150,7 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   // ---- the structure: which bars and panels are in it, and where they are joined
   interface Point { part: number; at: Vec3; s: number; u: number; v: number }      // on a bar: s along it. On a panel: u, v across it
   let pts: Point[] = [], of: number[] = [], held = new Set<number>(), byPart = new Map<number, number[]>();
+  let onLink: [number, number][][] = [], now = -1;      // for each fixing, the points of panels it is joined at, each with its panel; and the fixing being joined now
   const top = (k: number): number => { while (of[k] !== k) { of[k] = of[of[k]]; k = of[k]; } return k; };
   const join = (a: number, b: number) => { const ra = top(a), rb = top(b); if (ra !== rb) of[Math.max(ra, rb)] = Math.min(ra, rb); };      // the lowest point of a group speaks for it
   const isFrame = (i: number) => i >= 0 && info[i].role === 'frame', isPlate = (i: number) => i >= 0 && info[i].role === 'plate', inStructure = (i: number) => isFrame(i) || isPlate(i);
@@ -173,6 +182,8 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   };
   /** The point of part x (a bar or a panel) for a fixing at `s` to part y (-1: the ground, or something that lies on it). */
   const pointOf = (x: number, s: Vec3, y: number): number => (isPlate(x) ? pointOnSlab(x, meet(x, y, s)) : pointOnBar(x, s));
+  /** Notes that point k of part x is one of the places the fixing being joined now is joined at. */
+  const mark = (x: number, k: number): number => { if (isPlate(x)) (onLink[now] ??= []).push([x, k]); return k; };
   /** A fixing cut into equal pieces no longer or wider than the mesh size: the middle of each. This is where weight that comes through the fixing is put. */
   const stations = (l: LabLink): Vec3[] => {
     const t = unit(l.t), across = cross(unit(l.n), t), n = Math.max(1, Math.ceil(l.len / hmax - 1e-9)), m = Math.max(1, Math.ceil(l.wide / hmax - 1e-9)), at: Vec3[] = [];
@@ -181,12 +192,13 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   };
   /**
    * Where two parts are joined along one way of a fixing (its length, or its width), measured from its middle: at its two ends and at
-   * each cut between its mesh-sized pieces, so that it is joined from end to end. One shorter than a fifth of the mesh size, within
-   * which joints are made one anyway, is joined at its middle.
+   * each cut between its mesh-sized pieces, so that it is joined from end to end. One no longer than `near`, within which joints are
+   * made one anyway, is joined at its middle. The pieces are never shorter than twice `near`, however fine the mesh: two joints of one
+   * fixing must not come out as one place. Nodes that a finer mesh puts between them are joined as well, further on.
    */
   const cuts = (extent: number): number[] => {
-    if (extent <= hmax / 5 + 1e-9) return [0];
-    const n = Math.max(1, Math.ceil(extent / hmax - 1e-9));
+    if (extent <= near + 1e-9) return [0];
+    const n = Math.max(1, Math.min(Math.ceil(extent / hmax - 1e-9), Math.floor(extent / (2 * near) + 1e-9)));
     return Array.from({ length: n + 1 }, (_, k) => extent * (k / n - 0.5));
   };
   /** The places over a fixing where the two parts are joined: its middle if it joins two bars, otherwise from end to end of it both ways (see cuts). */
@@ -201,30 +213,38 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
    * there. Otherwise m is tied to whatever part of the structure q is fixed to on its other side, right behind that spot.
    */
   const through = (m: number, q: number, p: Vec3, towards: Vec3, seen: Set<number>, depth: number): void => {
-    if (info[q].grounded) { held.add(pointOf(m, p, -1)); return; }
+    if (info[q].grounded) { held.add(mark(m, pointOf(m, p, -1))); return; }
     for (const e of info[q].links) {
       const s = e.other;
       if (s < 0 || s === m || seen.has(s) || dot(e.n, towards) > -0.5) continue;      // only what is on the far side of q from m
       const t = unit(e.link.t), across = cross(e.n, t), d = sub(p, e.link.at), h = dot(d, e.n), reach = (info[m].slab ? info[m].thick : info[m].size) / 2;
       if (Math.abs(dot(d, t)) > e.link.len / 2 + reach || Math.abs(dot(d, across)) > e.link.wide / 2 + reach || Math.abs(h) > 1.5 * info[q].thick + 0.01) continue;
       const behind: Vec3 = [p[0] - e.n[0] * h, p[1] - e.n[1] * h, p[2] - e.n[2] * h];
-      if (inStructure(s)) join(pointOf(m, p, s), pointOf(s, behind, m));
+      if (inStructure(s)) join(mark(m, pointOf(m, p, s)), pointOf(s, behind, m));
       else if (depth < 3) through(m, s, behind, neg(e.n), new Set([...seen, s]), depth + 1);
     }
   };
+  /**
+   * Joins part x, at `s`, to what fixing `li` fixes it to: part y, which lies the way `n` points from x (-1: the ground). If y is not
+   * analysed, x is held or tied through it. `own`: s is a node of panel x's own grid, and x is joined right there.
+   */
+  const fixAt = (li: number, x: number, y: number, s: Vec3, n: Vec3, own = false): void => {
+    now = li;
+    const mine = (to: number) => mark(x, own ? pointOnSlab(x, s) : pointOf(x, s, to));
+    if (y < 0) held.add(mine(-1));
+    else if (inStructure(y)) join(mine(y), mark(y, pointOf(y, s, x)));
+    else through(x, y, s, neg(n), new Set([y]), 0);
+  };
   for (;;) {
-    pts = []; of = []; held = new Set(); byPart = new Map();
+    pts = []; of = []; held = new Set(); byPart = new Map(); onLink = [];
     info.forEach((f, i) => {
       if (f.role === 'frame') { byPart.set(i, []); pts.push({ part: i, s: 0, at: f.bar!.a, u: 0, v: 0 }, { part: i, s: f.bar!.L, at: along(f.bar!.a, f.bar!.x, f.bar!.L), u: 0, v: 0 }); of.push(pts.length - 2, pts.length - 1); byPart.get(i)!.push(pts.length - 2, pts.length - 1); }
       else if (f.role === 'plate') byPart.set(i, []);
     });
-    for (const l of scene.links) {
-      const sa = inStructure(l.a), sb = inStructure(l.b);
-      if (l.b < 0) { if (sa) for (const s of seam(l)) held.add(pointOf(l.a, s, -1)); }
-      else if (sa && sb) for (const s of seam(l)) join(pointOf(l.a, s, l.b), pointOf(l.b, s, l.a));
-      else if (sa) for (const s of seam(l)) through(l.a, l.b, s, neg(unit(l.n)), new Set([l.b]), 0);
-      else if (sb) for (const s of seam(l)) through(l.b, l.a, s, unit(l.n), new Set([l.a]), 0);
-    }
+    scene.links.forEach((l, li) => {
+      if (inStructure(l.a)) for (const s of seam(l)) fixAt(li, l.a, l.b, s, unit(l.n));
+      else if (inStructure(l.b)) for (const s of seam(l)) fixAt(li, l.b, l.a, s, neg(unit(l.n)));
+    });
     // a part is in the structure only if it is joined, through other parts of it, to somewhere the structure is held
     const group = new Map<number, number>(), g0 = (k: number): number => { let r = k; while (group.get(r) !== r) r = group.get(r)!; return r; };
     for (let k = 0; k < pts.length; k++) group.set(top(k), top(k));
@@ -235,9 +255,9 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
     if (!dropped) break;
   }
 
-  // ---- each panel's grid: a line through every place it is joined. Lines closer together than a fifth of the mesh size are made one,
+  // ---- each panel's grid: a line through every place it is joined. Lines closer together than `near` are made one,
   // and joints of one panel that land on the same crossing of its grid are one joint.
-  interface Grid { U: number[]; V: number[]; node: number[]; cut?: Cut }       // cut: for a panel that is not a rectangle, its nodes and plates (there are no lines then)
+  interface Grid { U: number[]; V: number[]; w: number; node: number[]; cut?: Cut }       // w: how close two joints are made one. cut: for a panel that is not a rectangle, its nodes and plates (there are no lines then)
   /**
    * The lines of a grid one way, and which of them a joint at `v` is on. Joints within `w` of each other share a line, drawn where most of
    * them are, and no two lines are closer than half of `w`. An edge of the panel is a line too, unless a line through a joint runs within
@@ -267,22 +287,85 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
     }
     return { lines, on: (v) => { let k = kept.length - 1; while (v < kept[k].from) k--; return lines.indexOf(at[k]); } };
   };
-  const grids = new Map<number, Grid>(), cellOf = new Int32Array(pts.length).fill(-1);
+  const grids = new Map<number, Grid>(), cellOf: number[] = [], lineAt: [number, number][] = [], fixings = pts.length;      // fixings: the points from here on are nodes joined further on, not joints of the fixings themselves       // for each point of a panel: the crossing of its grid it is on, and the two lines that cross there
+  /** Cuts a panel that is not a rectangle from its middle to the middle of each side, with a node on a side wherever it is joined there (outline.ts). */
+  const cutUp = (i: number): void => {
+    const mine = byPart.get(i)!, O = info[i].slab!.outline!, shortest = Math.min(...O.map((a, k) => Math.hypot(O[(k + 1) % O.length][0] - a[0], O[(k + 1) % O.length][1] - a[1])));
+    const cut = meshOutline(O, hmax, mine.map((k): P => [pts[k].u, pts[k].v]), Math.min(near, shortest / 4), { from: mine.filter((k) => k < fixings).length, w: hmax / 5 }), first = new Map<number, number>();
+    mine.forEach((k, q) => { const cell = cut.on[q], before = first.get(cell); cellOf[k] = cell; if (before === undefined) first.set(cell, k); else join(k, before); });
+    grids.set(i, { U: [], V: [], w: 0, node: new Array<number>(cut.at.length).fill(-1), cut });
+  };
+  /** Puts each point of a rectangular panel on the crossing of its two lines. Points of one panel on the same crossing are one joint. */
+  const settle = (i: number): void => {
+    const G = grids.get(i)!, iu = new Map(G.U.map((v, q) => [v, q])), iv = new Map(G.V.map((v, q) => [v, q])), first = new Map<number, number>();
+    for (const k of byPart.get(i)!) { const cell = iu.get(lineAt[k][0])! * G.V.length + iv.get(lineAt[k][1])!, before = first.get(cell); cellOf[k] = cell; if (before === undefined) first.set(cell, k); else join(k, before); }
+    G.node = new Array<number>(G.U.length * G.V.length).fill(-1);
+  };
   for (const [i, mine] of byPart) {
     if (!isPlate(i)) continue;
-    if (info[i].slab!.outline) {
-      // not a rectangle: cut from its middle to the middle of each side, with a node on a side wherever it is joined there (outline.ts)
-      const O = info[i].slab!.outline!, shortest = Math.min(...O.map((a, k) => Math.hypot(O[(k + 1) % O.length][0] - a[0], O[(k + 1) % O.length][1] - a[1])));
-      const cut = meshOutline(O, hmax, mine.map((k): P => [pts[k].u, pts[k].v]), Math.min(hmax / 5, shortest / 4)), first = new Map<number, number>();
-      mine.forEach((k, q) => { const cell = cut.on[q], before = first.get(cell); cellOf[k] = cell; if (before === undefined) first.set(cell, k); else join(k, before); });
-      grids.set(i, { U: [], V: [], node: new Array<number>(cut.at.length).fill(-1), cut });
-      continue;
-    }
-    const S = info[i].slab!, w = Math.min(hmax / 5, (S.u[1] - S.u[0]) / 4, (S.v[1] - S.v[0]) / 4), gu = linesOf(S.u, mine.map((k) => pts[k].u), w), gv = linesOf(S.v, mine.map((k) => pts[k].v), w), first = new Map<number, number>();
-    for (const k of mine) { const cell = gu.on(pts[k].u) * gv.lines.length + gv.on(pts[k].v), before = first.get(cell); cellOf[k] = cell; if (before === undefined) first.set(cell, k); else join(k, before); }
-    grids.set(i, { U: gu.lines, V: gv.lines, node: new Array<number>(gu.lines.length * gv.lines.length).fill(-1) });
+    if (info[i].slab!.outline) { cutUp(i); continue; }
+    const S = info[i].slab!, w = Math.min(near, (S.u[1] - S.u[0]) / 4, (S.v[1] - S.v[0]) / 4), gu = linesOf(S.u, mine.map((k) => pts[k].u), w), gv = linesOf(S.v, mine.map((k) => pts[k].v), w);
+    for (const k of mine) lineAt[k] = [gu.lines[gu.on(pts[k].u)], gv.lines[gv.on(pts[k].v)]];
+    grids.set(i, { U: gu.lines, V: gv.lines, w, node: [] });
+    settle(i);
   }
   const gridAt = (i: number, cell: number): Vec3 => { const S = info[i].slab!, G = grids.get(i)!, [u, v] = G.cut ? G.cut.at[cell] : [G.U[Math.floor(cell / G.V.length)], G.V[cell % G.V.length]]; return [S.o[0] + S.eu[0] * u + S.ev[0] * v, S.o[1] + S.eu[1] * u + S.ev[1] * v, S.o[2] + S.eu[2] * u + S.ev[2] * v]; };
+
+  // ---- a fixing joins two parts all along it. So far it is joined at its own joints; but a line of a panel's grid that was drawn through
+  // some other joint can cross it between two of those, and the node there would be left loose: the seam would gape at it. Every node
+  // of a panel that lies on a fixing is joined across it, as the fixing's own joints are: to the other part, which for a panel gives that
+  // one a line through the place too (or uses a line it has within the distance at which joints are made one), and so on until nothing
+  // is left loose. Lines are only ever added, never moved, and none is added within a fifth of the mesh size of another: so this ends.
+  // (A fifth of the mesh size, not `near`: these are nodes of the mesh, which may be closer together than two joints can be.)
+  // Only for a fixing that runs along the lines of the panel (the corners of the block of crossings its joints span are joints of it): a
+  // bar lying slantwise across a floor is joined where it is fixed and nowhere else. A panel that is not a rectangle has no lines: there
+  // it is the nodes on the straight line between the fixing's two outermost joints, if all its joints are on that line (a fixing along
+  // one of the panel's sides). Joined, such a node becomes a place the panel has to have a node, and the panel is cut again.
+  /** The line of `lines` that a node joined at v goes on: the nearest, if that is within w or v lies outside them all; otherwise one of its own, drawn through it. */
+  const lineFor = (lines: number[], v: number, w: number): number => {
+    const near = lines.reduce((best, q) => (Math.abs(q - v) < Math.abs(best - v) ? q : best));
+    if (Math.abs(near - v) <= w || v < lines[0] || v > lines[lines.length - 1]) return near;
+    lines.splice(lines.findIndex((q) => q > v), 0, v);
+    return v;
+  };
+  const tied = new Set<string>();
+  for (let from = pts.length, more = true; more; from = pts.length) {
+    more = false;
+    scene.links.forEach((l, li) => {
+      const n = unit(l.n);
+      for (const [x, y, towards] of [[l.a, l.b, n], [l.b, l.a, neg(n)]] as [number, number, Vec3][]) {
+        if (!isPlate(x)) continue;
+        const G = grids.get(x)!, nv = G.V.length, here = (onLink[li] ?? []).filter(([i, k]) => i === x && k < from).map(([, k]) => cellOf[k]);
+        if (!here.length) continue;
+        const at = new Set(here), loose: number[] = [];
+        if (G.cut) {
+          const P = G.cut.at, far = (a: number, b: number) => Math.hypot(P[a][0] - P[b][0], P[a][1] - P[b][1]);
+          let a = here[0], b = here[0];
+          for (const p of at) for (const q of at) if (far(p, q) > far(a, b)) { a = p; b = q; }
+          /** How far node c is along the line from a to b (0 at a, 1 at b), if it is on that line. */
+          const alongIt = (c: number): number => { const L = far(a, b), s = ((P[c][0] - P[a][0]) * (P[b][0] - P[a][0]) + (P[c][1] - P[a][1]) * (P[b][1] - P[a][1])) / (L * L); return Math.hypot(P[c][0] - P[a][0] - s * (P[b][0] - P[a][0]), P[c][1] - P[a][1] - s * (P[b][1] - P[a][1])) < 1e-7 ? s : NaN; };
+          if (a !== b && [...at].every((c) => !Number.isNaN(alongIt(c)))) P.forEach((_, c) => { const s = alongIt(c); if (s > 0 && s < 1) loose.push(c); });
+        } else {
+          const us = here.map((c) => Math.floor(c / nv)), vs = here.map((c) => c % nv), u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+          if ([u0 * nv + v0, u0 * nv + v1, u1 * nv + v0, u1 * nv + v1].every((c) => at.has(c))) for (let a = u0; a <= u1; a++) for (let b = v0; b <= v1; b++) loose.push(a * nv + b);
+        }
+        for (const c of loose) {
+          const [u, v] = G.cut ? G.cut.at[c] : [G.U[Math.floor(c / nv)], G.V[c % nv]], key = `${li} ${x} ${u} ${v}`;
+          if (at.has(c) || tied.has(key)) continue;
+          tied.add(key); more = true;
+          fixAt(li, x, y, gridAt(x, c), towards, true);
+        }
+      }
+    });
+    const touched = new Set<number>();
+    for (let k = from; k < pts.length; k++) {
+      const i = pts[k].part, G = grids.get(i);
+      if (!G) continue;
+      touched.add(i);
+      if (!G.cut) lineAt[k] = [lineFor(G.U, pts[k].u, Math.min(G.w, hmax / 5)), lineFor(G.V, pts[k].v, Math.min(G.w, hmax / 5))];
+    }
+    for (const i of touched) (grids.get(i)!.cut ? cutUp : settle)(i);
+  }
 
   // ---- nodes: one where the panels of a joint meet, with the bars of the joint on stiff arms from it
   const nodes: NodeDef[] = [], members: MemberDef[] = [], plates: PlateDef[] = [], supports: SupportDef[] = [], nodeLoads: NodeLoad[] = [], lineLoads: LineLoad[] = [], pointLoads: PointLoad[] = [];
@@ -522,7 +605,7 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   const kg = (N: number) => `${Math.round(N / g).toLocaleString('en')} kg`, s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`, analysed = report.frame + report.plates;
   if (analysed) notes.unshift(`${[report.frame ? `${s(report.frame, 'part', 'parts')} as frame members (beams, columns, posts)` : '', report.plates ? `${s(report.plates, 'floor, wall or roof panel', 'floor, wall and roof panels')} as ${plates.length} plates` : ''].filter(Boolean).join(' and ')} ${analysed === 1 ? 'is' : 'are'} analysed, weighing ${kg(weight.structure)}. Where the lab has two of them fixed together they are joined rigidly, and fixings are taken to be strong enough: this analysis does not check them.`);
   else notes.push('There is nothing here to analyse: no beams, columns, floors or walls that are held up.');
-  if (report.plates) notes.push(`Panels are joined to each other and to members along each fixing from end to end, at points no more than ${hmax} m apart, and each panel's middle surface is cut back or carried on to where it meets its neighbour's. Joints of one panel closer together than ${+(hmax / 5).toFixed(3)} m are made one.`);
+  if (report.plates) notes.push(`Panels are joined to each other and to members along each fixing from end to end, at points no more than ${hmax} m apart and at every node of a panel that falls on the fixing, and each panel's middle surface is cut back or carried on to where it meets its neighbour's. Joints of one panel closer together than ${+near.toFixed(3)} m are made one.`);
   if (laminated) notes.push(`${s(laminated, 'panel is', 'panels are')} cross-laminated timber, taken as layers of boards: the layup the makers use for the nearest standard thickness (${LAYUPS.map(([t, mm]) => `${t * 1000} mm as ${mm.join('-')}`).join(', ')}), outer boards along its length. The boards are taken to carry nothing across their grain, to have 0.7 of their shear stiffness in the plane of the panel (they are not glued edge to edge), and a rolling shear stiffness of E/220. These are the makers' usual design figures, not a test of these panels.`);
   if (report.plates > laminated) notes.push(`Every ${laminated ? 'other ' : ''}panel is taken to be as stiff one way as the other. That is right for a solid slab; it is too stiff across the cores of a hollow plank, and takes no account of the grain of a sheet of plywood or board.`);
   if (ties) notes.push(`${s(ties, 'joint links', 'joints link')} panels that do not meet in one place (fixed face to face, either side of a beam, or through a part between them): each is a short stiff link.`);
