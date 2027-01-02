@@ -1,17 +1,19 @@
-"""Runs models made only of plates and stiff links in CalculiX (http://www.calculix.de) and writes the movements it gives.
+"""Runs models made only of plates in CalculiX's shells (http://www.calculix.de) and writes the movements it gives.
 python3 run_calculix.py models.json out.json [model id ...]
 
-NOT one of the references the tests hold the engine to, and this says why. CalculiX has no plate of its own: its eight-node shell
-(S8R) is blown up into one twenty-node solid through the thickness. On a wall panel held along its foot, which has textbook
-answers that this engine gives at any mesh size, that shell is 30%, 15% and 7% out as its mesh is halved and halved again
-(experiments/calculix_shell_wall.sh). At the mesh sizes of a building it cannot referee anything. It is kept because it runs, and
-because a later version of CalculiX, or a finer mesh, may make it worth another look. What CalculiX is used for is its solids:
-calculix_strips.py.
+NOT one of the references the tests hold the engine to: a second look, with known limits (see README.md, "CalculiX").
+CalculiX has no plate of its own. Its eight-node shell (S8R) is blown up into one twenty-node solid through the thickness, with
+the layers inside it. For cross-laminated timber that shell is too stiff in shear through the thickness: against CalculiX's own
+solid model of the same strip it sags 12 to 45% too little where this engine's layered plate is within 3%. What CalculiX is
+used as a referee for is its solids: calculix_strips.py.
 
 How a model is put to it: each four-node plate gets a node half way along each side; layers go in as a composite section with
 each layer's own directions; boards that carry nothing across their grain are given a millionth of their stiffness there and
-370 N/mm2 (as a share of 11 000) through the thickness; a stiff link between two nodes is a rigid body holding both.
-Left out: members other than stiff links, springs, settlements, plates that bend as thicker than they are.
+370 N/mm2 (as a share of 11 000) through the thickness. A side of a four-node plate stays straight between its ends, so a side
+held at both ends is held at its middle node too: without that the shell's edge bulges between supports and a wall held along
+its foot comes out 30% too soft.
+Left out: every model with members, stiff links included (a rigid body of two shell nodes does not hold two panels together
+in CalculiX: the linked panel is left loose), springs, settlements, plates that bend as thicker than they are.
 """
 import json, math, os, subprocess, sys, tempfile
 from common import load_models, fixity, write
@@ -23,7 +25,7 @@ def unit(a): L = math.sqrt(sum(v * v for v in a)); return [v / L for v in a]
 
 def run_case(entry, case, tmp):
     model = entry['model']
-    if any(not m['id'].startswith('link-') for m in model['members']): raise NotImplementedError('members other than stiff links')
+    if model['members']: raise NotImplementedError('members, stiff links between panels included')
     tag = {p['id']: i + 1 for i, p in enumerate(model['nodes'])}; at = {p['id']: p['at'] for p in model['nodes']}
     out = ['*NODE'] + ['%d, %.12g, %.12g, %.12g' % (tag[p['id']], *p['at']) for p in model['nodes']]
     nxt = len(tag) + 1; mids = {}; elements = []; sections = {}; materials = {}; orients = {}
@@ -69,44 +71,16 @@ def run_case(entry, case, tmp):
     for key, name in sections.items():
         if key[0] == 'composite': out += ['*SHELL SECTION, COMPOSITE, ELSET=%s' % name] + list(key[1])
         else: out += ['*SHELL SECTION, ELSET=%s, MATERIAL=%s' % (name, key[1]), '%.12g' % key[2]]
-    # stiff links: the nodes they join, in groups, each a rigid body. A group that is held is held by its own reference nodes
-    top = {}
-    def find(x):
-        while top.setdefault(x, x) != x: top[x] = top[top[x]]; x = top[x]
-        return x
-    for m in model['members']: top[find(m['from'])] = find(m['to'])
-    groups = {}
-    for x in list(top): groups.setdefault(find(x), []).append(x)
-    eff = {}                                   # node -> the six directions it is held in, itself or through the rigid body it is part of
+    eff = {}                                   # node -> the six directions it is held in
     for node, (h, spring, settle) in fixity(model).items():
         if any(spring) or any(settle): raise NotImplementedError('springs and settlements')
         eff[node] = list(h)
     held = []
-    def rigid(tags, where, flags):
-        nonlocal nxt
-        ref, rot = nxt, nxt + 1; nxt += 2
-        out.extend(['*NODE', '%d, %.12g, %.12g, %.12g' % (ref, *where), '%d, %.12g, %.12g, %.12g' % (rot, *where)])
-        out.extend(['*NSET, NSET=G%d' % ref, ', '.join(str(v) for v in tags), '*RIGID BODY, NSET=G%d, REF NODE=%d, ROT NODE=%d' % (ref, ref, rot)])
-        held.extend(['%d, %d, %d' % (ref, k + 1, k + 1) for k in range(3) if flags[k]] + ['%d, %d, %d' % (rot, k - 2, k - 2) for k in range(3, 6) if flags[k]])
-    grouped = set()
-    for members in groups.values():
-        flags = [any(eff.get(x, [False] * 6)[k] for x in members) for k in range(6)]
-        rigid([tag[x] for x in members], at[members[0]], flags)
-        for x in members:
-            grouped.add(x)
-            if any(flags): eff[x] = flags
-    for node, h in eff.items():
-        if node not in grouped: held += ['%d, %d, %d' % (tag[node], k + 1, k + 1) for k in range(6) if h[k]]
+    for node, h in eff.items(): held += ['%d, %d, %d' % (tag[node], k + 1, k + 1) for k in range(6) if h[k]]
     # A side of a four-node plate stays straight between its two ends. The eight-node shell has a node in the middle of each side,
-    # which is free to bulge unless it is told otherwise. So: a side held at both ends is held in the middle too, in whatever way
-    # both ends are; and two sides whose ends are linked to each other, pair for pair, have their middles linked as well.
-    pairs = {}
+    # which is free to bulge unless it is told otherwise: a side held at both ends is held in the middle too, in whatever way both ends are
     for (a, b), m in mids.items():
-        both = [a in eff and b in eff and eff[a][k] and eff[b][k] for k in range(6)]
-        if any(both): held += ['%d, %d, %d' % (m, k + 1, k + 1) for k in range(6) if both[k]]
-        if not all(both) and a in grouped and b in grouped and find(a) != find(b): pairs.setdefault(tuple(sorted((find(a), find(b)))), []).append((m, [(x + y) / 2 for x, y in zip(at[a], at[b])]))
-    for same in pairs.values():
-        if len(same) > 1: rigid([m for m, _ in same], same[0][1], [False] * 6)
+        if a in eff and b in eff: held += ['%d, %d, %d' % (m, k + 1, k + 1) for k in range(6) if eff[a][k] and eff[b][k]]
     out += ['*BOUNDARY'] + held
     corners = sorted(tag.values())
     out += ['*NSET, NSET=CORNERS'] + [', '.join(map(str, corners[q:q + 12])) for q in range(0, len(corners), 12)]
@@ -143,4 +117,4 @@ if __name__ == '__main__':
                 except Exception as e: left.append('%s: %s: %s' % (c['id'], type(e).__name__, str(e)[:300]))
         results[entry['id']] = {'cases': cases, 'left': left} if cases else {'skipped': '; '.join(left)}
         print(entry['id'], 'done' if cases else results[entry['id']]['skipped'][:300], flush=True)
-    write(sys.argv[2], 'CalculiX', version, 'Eight-node shells blown up into solids, layers inside. Only movements of the plates\' corner nodes are kept. Left out: members other than stiff links, springs, settlements, cored plates.', results)
+    write(sys.argv[2], 'CalculiX', version, 'Eight-node shells blown up into solids, layers inside. Only movements of the plates\' corner nodes are kept. Left out: models with members or stiff links, springs, settlements, cored plates. Not a reference: see the script.', results)

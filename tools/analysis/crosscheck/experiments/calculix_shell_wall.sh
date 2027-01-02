@@ -1,11 +1,12 @@
 #!/bin/sh
-# Why CalculiX's shells are not used as a referee for whole buildings: the experiment that showed it.
+# What it takes for CalculiX's shells to agree with a textbook: the experiment that showed it.
 # Not a test: run by hand.   sh tools/analysis/crosscheck/experiments/calculix_shell_wall.sh     (needs ccx and python3)
 #
 # A wall panel held along its foot has textbook answers: 1.06717 mm at its top under a sideways pull of its own weight
 # (qL^4/8D + qL^2/2S) and 0.001207 mm of shortening under its own weight (rho g L^2/2E). This engine gives both at every mesh
-# size. CalculiX's eight-node shell, blown up into a solid, is 30%, 15% and 7% over on the first and 15%, 7% and 4% over on the
-# second as its mesh is halved and halved again: an error that goes with the size of its elements. See ../README.md.
+# size. CalculiX's eight-node shell gives them too (0.05% and 0.00% off), but only once the node in the middle of each held
+# side is held as well: run_calculix.py does that. Left free, as they were at first, its answers were 30%, 15% and 7% out as
+# the mesh was halved and halved again: the held edge bulged between the supports.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../../.." && pwd); tmp=$(mktemp -d)
 sed "s#ROOT#$root#g; s#OUT#$tmp#g" "$here/calculix_shell_wall.template" > "$tmp/wall.ts"
