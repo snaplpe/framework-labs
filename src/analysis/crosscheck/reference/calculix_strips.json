@@ -1,0 +1,217 @@
+{
+ "tool": "CalculiX",
+ "version": "This is Version 2.21",
+ "notes": "Solid strips, every layer in four rows of twenty-node bricks (C3D20R), 48 along the span, resting on both ends under their own weight (470 kg/m3). sag: the mean over the depth at mid-span, m. load: N/m2. across: the panel turned so that its outer boards lie across the span. Boards: a millionth of their stiffness across the grain in the plane, 370 N/mm2 through the thickness.",
+ "strips": [
+  {
+   "thickness": 0.1,
+   "across": false,
+   "span": 1.0,
+   "load": 461.07,
+   "sag": 1.525645619047619e-05
+  },
+  {
+   "thickness": 0.1,
+   "across": false,
+   "span": 2.0,
+   "load": 461.07,
+   "sag": 0.00014639830634920637
+  },
+  {
+   "thickness": 0.1,
+   "across": false,
+   "span": 3.0,
+   "load": 461.07,
+   "sag": 0.0006448585174603174
+  },
+  {
+   "thickness": 0.1,
+   "across": true,
+   "span": 1.0,
+   "load": 461.07,
+   "sag": 0.00010484946666666667
+  },
+  {
+   "thickness": 0.1,
+   "across": true,
+   "span": 2.0,
+   "load": 461.07,
+   "sag": 0.0016473564444444443
+  },
+  {
+   "thickness": 0.1,
+   "across": true,
+   "span": 3.0,
+   "load": 461.07,
+   "sag": 0.008311448015873016
+  },
+  {
+   "thickness": 0.12,
+   "across": false,
+   "span": 1.2,
+   "load": 553.284,
+   "sag": 2.0321144126984128e-05
+  },
+  {
+   "thickness": 0.12,
+   "across": false,
+   "span": 2.4,
+   "load": 553.284,
+   "sag": 0.00020100571746031745
+  },
+  {
+   "thickness": 0.12,
+   "across": false,
+   "span": 3.5999999999999996,
+   "load": 553.284,
+   "sag": 0.0008939118793650794
+  },
+  {
+   "thickness": 0.12,
+   "across": true,
+   "span": 1.2,
+   "load": 553.284,
+   "sag": 0.00025898045555555554
+  },
+  {
+   "thickness": 0.12,
+   "across": true,
+   "span": 2.4,
+   "load": 553.284,
+   "sag": 0.0040914553492063495
+  },
+  {
+   "thickness": 0.12,
+   "across": true,
+   "span": 3.5999999999999996,
+   "load": 553.284,
+   "sag": 0.020664104603174603
+  },
+  {
+   "thickness": 0.14,
+   "across": false,
+   "span": 1.4000000000000001,
+   "load": 645.498,
+   "sag": 2.589610757281553e-05
+  },
+  {
+   "thickness": 0.14,
+   "across": false,
+   "span": 2.8000000000000003,
+   "load": 645.498,
+   "sag": 0.00027151236699029125
+  },
+  {
+   "thickness": 0.14,
+   "across": false,
+   "span": 4.2,
+   "load": 645.498,
+   "sag": 0.001236452446601942
+  },
+  {
+   "thickness": 0.14,
+   "across": true,
+   "span": 1.4000000000000001,
+   "load": 645.498,
+   "sag": 0.0002046839281553398
+  },
+  {
+   "thickness": 0.14,
+   "across": true,
+   "span": 2.8000000000000003,
+   "load": 645.498,
+   "sag": 0.002852130514563107
+  },
+  {
+   "thickness": 0.14,
+   "across": true,
+   "span": 4.2,
+   "load": 645.498,
+   "sag": 0.014038238737864079
+  },
+  {
+   "thickness": 0.16,
+   "across": false,
+   "span": 1.6,
+   "load": 737.712,
+   "sag": 3.190217504854369e-05
+  },
+  {
+   "thickness": 0.16,
+   "across": false,
+   "span": 3.2,
+   "load": 737.712,
+   "sag": 0.0003544712815533981
+  },
+  {
+   "thickness": 0.16,
+   "across": false,
+   "span": 4.8,
+   "load": 737.712,
+   "sag": 0.0016450942427184466
+  },
+  {
+   "thickness": 0.16,
+   "across": true,
+   "span": 1.6,
+   "load": 737.712,
+   "sag": 0.0002030243932038835
+  },
+  {
+   "thickness": 0.16,
+   "across": true,
+   "span": 3.2,
+   "load": 737.712,
+   "sag": 0.0026528827378640776
+  },
+  {
+   "thickness": 0.16,
+   "across": true,
+   "span": 4.8,
+   "load": 737.712,
+   "sag": 0.012867561650485436
+  },
+  {
+   "thickness": 0.2,
+   "across": false,
+   "span": 2.0,
+   "load": 922.14,
+   "sag": 6.145523563106796e-05
+  },
+  {
+   "thickness": 0.2,
+   "across": false,
+   "span": 4.0,
+   "load": 922.14,
+   "sag": 0.0006443417417475729
+  },
+  {
+   "thickness": 0.2,
+   "across": false,
+   "span": 6.0,
+   "load": 922.14,
+   "sag": 0.002938907912621359
+  },
+  {
+   "thickness": 0.2,
+   "across": true,
+   "span": 2.0,
+   "load": 922.14,
+   "sag": 0.00017685913203883494
+  },
+  {
+   "thickness": 0.2,
+   "across": true,
+   "span": 4.0,
+   "load": 922.14,
+   "sag": 0.002222500427184466
+  },
+  {
+   "thickness": 0.2,
+   "across": true,
+   "span": 6.0,
+   "load": 922.14,
+   "sag": 0.010669799611650486
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+// (A template, not a module: calculix_shell_wall.sh fills in ROOT and OUT and runs the result.)
+// A wall panel 2.4 m tall, 1.2 m wide and 140 mm thick of a material that is the same every way, held along the whole of its foot,
+// under a sideways pull on its own weight and under its own weight: as an ordinary plate and as a plate of one layer, at three mesh sizes.
+import { writeFileSync } from 'node:fs';
+import { mesh } from 'ROOT/src/analysis/benchmarks/plates.ts';
+import { solve } from 'ROOT/src/analysis/solve.ts';
+import type { Model } from 'ROOT/src/analysis/model.ts';
+const out: any[] = [], mine: any = {};
+for (const [id, n1, n2, layered] of [['plain-8', 8, 4, false], ['plain-16', 16, 8, false], ['plain-32', 32, 16, false], ['one-layer-8', 8, 4, true], ['one-layer-16', 16, 8, true], ['one-layer-32', 32, 16, true]] as const) {
+  const E = 11e9, nu = 0, G = E / 2, { nodes, plates } = mesh(2.4, 1.2, n1, n2, { name: 'same every way', E, G, nu, density: 470 }, 0.14, [0, 0, 0], [0, 1, 0], [0, 0, 1]);
+  // the same plate given as one layer that is the same every way: what the layered route makes of an ordinary material
+  const one = [{ thickness: 0.14, E1: E, E2: E, nu12: 0, G12: G, G13: G, G23: G }];
+  if (layered) for (const p of plates) { p.layers = one; p.along = [0, 1, 0]; }
+  const model: Model = { nodes, members: [], plates, supports: nodes.filter((p) => p.at[1] === 0).map((p) => ({ node: p.id, fix: 'fixed' as const })), cases: [{ id: 'sideways', gravity: [9.81, 0, 0] }, { id: 'weight', gravity: [0, -9.81, 0] }] };
+  const s = solve(model);
+  out.push({ id, title: id, inactive: s.inactive, model: { ...model, plates: plates.map((p) => (layered ? { ...p, grain: p.along, shear: [5 / 6 * G * 0.14, 5 / 6 * G * 0.14] } : p)) } });
+  mine[id] = Object.fromEntries(Object.entries(s.cases).map(([c, k]) => [c, k.u]));
+}
+writeFileSync('OUT/wall.json', JSON.stringify(out)); writeFileSync('OUT/engine.json', JSON.stringify(mine));
