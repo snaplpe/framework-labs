@@ -64,6 +64,18 @@ const PATCH = { '1_1': [0.17, -0.12] as [number, number], '1_0': [0.1, 0] as [nu
       check('middle node, turn about Y', ry(at('1_1')[0], at('1_1')[1]), u('1_1', 4)),
       ...plates.flatMap((p) => [0, 1, 2].map((q) => check(`plate ${p.id}: M${['x', 'y', 'xy'][q]}`, 0, (s) => s.cases[C].plates[p.id].M[q] - inAxes(M, s.cases[C].plates[p.id].axes)[q], EXACT, Math.hypot(...M)))),
       ...plates.map((p) => check(`plate ${p.id}: no shear`, 0, (s) => Math.hypot(...s.cases[C].plates[p.id].Q), EXACT, Math.hypot(...M) / 2)),
+    ] });
+  // shear through the thickness: w = gx x + gy y with no corner turning. The edge nodes are held to that; the middle node is kept from turning
+  // and left free to rise or fall. It has to sit on the same slope, and every plate report the same shear. This holds only if the shear
+  // strains are turned into x and y with the plate's shape as it is at each point: taking that shape at the plate's middle, as some
+  // programs do, passes on rectangles and fails here.
+  const gx = 2e-4, gy = -1.2e-4, Q: [number, number] = [5 / 6 * m.G * t * gx, 5 / 6 * m.G * t * gy];
+  add({ id: 'P18', title: 'The same patch sheared through its thickness, its corners kept from turning', source: 'constant shear strain: every plate has Q = (5/6)·G·t·γ, and the middle node, free to move up and down, stays on the slope',
+    model: model(nodes, plates, each(2, 2, (i, j) => { const [x, y] = at(`${i}_${j}`); return i === 1 && j === 1 ? { node: '1_1', fix: ['ux', 'uy', 'rx', 'ry', 'rz'] } : { node: `${i}_${j}`, fix: 'fixed', settle: { uz: gx * x + gy * y } }; }), {}),
+    checks: [
+      check('middle node, deflection', gx * at('1_1')[0] + gy * at('1_1')[1], u('1_1', 2)),
+      ...plates.flatMap((p) => [0, 1].map((q) => check(`plate ${p.id}: Q${['x', 'y'][q]}`, 0, (s) => { const ax = s.cases[C].plates[p.id].axes; return s.cases[C].plates[p.id].Q[q] - (Q[0] * ax[q][0] + Q[1] * ax[q][1]); }, EXACT, Math.hypot(...Q)))),
+      ...plates.map((p) => check(`plate ${p.id}: no moment`, 0, (s) => Math.hypot(...s.cases[C].plates[p.id].M), EXACT, Math.hypot(...Q))),
     ] }); }
 
 // ---- a strip of plates is a beam

@@ -20,6 +20,7 @@ import type { LineLoad, Material, MemberDef, Model, NodeDef, NodeLoad, PlateDef,
 import { solve } from '../solve.ts';
 import { torsionConstant } from '../torsion.ts';
 import { poisson, shearModulus } from './materials.ts';
+import { isConvex, meshOutline, tidyOutline, type Cut, type P } from './outline.ts';
 import { CROSS_LAMINATED, LAYUPS, crossLaminated } from './timber.ts';
 import { roleOf, type LabCatalogue, type LabSection } from './roles.ts';
 
@@ -67,7 +68,8 @@ interface Info {
   bar?: { a: Vec3; x: Vec3; y: Vec3; L: number; A: number; base: LabSection; scale: [number, number]; material: string; soft: number };      // bar-shaped parts: start, axis, the section's own "up", length, area
   // A panel that can be cut into plates: its middle, the two directions it spreads in and the one it is thin in, how far it reaches each
   // way from its middle, and its thickness: for stretching and weight (its area over its width), and for bending (from its second moment).
-  slab?: { o: Vec3; eu: Vec3; ev: Vec3; en: Vec3; u: [number, number]; v: [number, number]; t: number; tb: number };
+  // outline: for a flat panel that is not a rectangle (a gable), its corners in (u, v), anticlockwise. u and v are then the box around it.
+  slab?: { o: Vec3; eu: Vec3; ev: Vec3; en: Vec3; u: [number, number]; v: [number, number]; t: number; tb: number; outline?: P[] };
 }
 
 const made = new WeakMap<LabSection, Map<string, { section: Section; turn: number }>>();
@@ -92,6 +94,7 @@ function sectionOf(cat: LabCatalogue, base: LabSection, sy: number, sz: number):
 
 export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {}): Converted {
   const g = options.g ?? 9.81, bases = options.bases ?? 'fixed', hmax = options.mesh ?? 0.75, DOWN: Vec3 = [0, -1, 0], notes: string[] = [];
+  if (!(hmax > 0 && Number.isFinite(hmax))) throw new RangeError('the mesh size has to be a length above nought');
 
   // ---- what each part is
   const info: Info[] = scene.parts.map((p, i): Info => {
@@ -104,9 +107,16 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
       // A panel can be cut into plates if it is a flat sheet lying along its own length: wide and long compared with its depth, and solid or
       // cored. A folded sheet (corrugated, decking, piling) bends many times more stiffly along its folds than a flat plate of its metal,
       // and hardly at all across them: no one thickness stands for it.
-      if (role === 'panel' && wide[across] >= 1.5 * wide[thin] && L >= 1.5 * wide[thin]) {
+      if (role !== 'panel') return f;
+      if (wide[across] >= 1.5 * wide[thin] && L >= 1.5 * wide[thin]) {
         const z = cross(x, y), c = sec.box[across], h = sec.box[2 + across], t = sec.A / wide[across], tb = Math.cbrt(12 * (thin === 0 ? sec.Izz : sec.Iyy) / wide[across]);
         if (tb <= 2 * t) f.slab = { o: [p.pos[0], p.pos[1], p.pos[2]], eu: x, ev: across === 0 ? y : z, en: thin === 0 ? y : z, u: [-L / 2, L / 2], v: [c - h, c + h], t, tb };
+      }
+      // A panel can also be a flat shape lying across its own length: its "length" is its thickness and its section is its shape (a
+      // gable: a triangle 140 mm "long"). That can be cut into plates if the shape has no dent and no hole (outline.ts).
+      else if (1.5 * L <= Math.min(...wide)) {
+        const outline = tidyOutline(sec.outer ?? []);
+        if (!sec.holes?.length && isConvex(outline)) f.slab = { o: [p.pos[0], p.pos[1], p.pos[2]], eu: y, ev: cross(x, y), en: x, u: [sec.box[0] - sec.box[2], sec.box[0] + sec.box[2]], v: [sec.box[1] - sec.box[3], sec.box[1] + sec.box[3]], t: L, tb: L, outline };
       }
       return f;
     }
@@ -212,7 +222,7 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
 
   // ---- each panel's grid: a line through every place it is joined. Lines closer together than a fifth of the mesh size are made one,
   // and joints of one panel that land on the same crossing of its grid are one joint.
-  interface Grid { U: number[]; V: number[]; node: number[] }
+  interface Grid { U: number[]; V: number[]; node: number[]; cut?: Cut }       // cut: for a panel that is not a rectangle, its nodes and plates (there are no lines then)
   /**
    * The lines of a grid one way, and which of them a joint at `v` is on. Joints within `w` of each other share a line, drawn where most of
    * them are, and no two lines are closer than half of `w`. An edge of the panel is a line too, unless a line through a joint runs within
@@ -245,11 +255,19 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   const grids = new Map<number, Grid>(), cellOf = new Int32Array(pts.length).fill(-1);
   for (const [i, mine] of byPart) {
     if (!isPlate(i)) continue;
+    if (info[i].slab!.outline) {
+      // not a rectangle: cut from its middle to the middle of each side, with a node on a side wherever it is joined there (outline.ts)
+      const O = info[i].slab!.outline!, shortest = Math.min(...O.map((a, k) => Math.hypot(O[(k + 1) % O.length][0] - a[0], O[(k + 1) % O.length][1] - a[1])));
+      const cut = meshOutline(O, hmax, mine.map((k): P => [pts[k].u, pts[k].v]), Math.min(hmax / 5, shortest / 4)), first = new Map<number, number>();
+      mine.forEach((k, q) => { const cell = cut.on[q], before = first.get(cell); cellOf[k] = cell; if (before === undefined) first.set(cell, k); else join(k, before); });
+      grids.set(i, { U: [], V: [], node: new Array<number>(cut.at.length).fill(-1), cut });
+      continue;
+    }
     const S = info[i].slab!, w = Math.min(hmax / 5, (S.u[1] - S.u[0]) / 4, (S.v[1] - S.v[0]) / 4), gu = linesOf(S.u, mine.map((k) => pts[k].u), w), gv = linesOf(S.v, mine.map((k) => pts[k].v), w), first = new Map<number, number>();
     for (const k of mine) { const cell = gu.on(pts[k].u) * gv.lines.length + gv.on(pts[k].v), before = first.get(cell); cellOf[k] = cell; if (before === undefined) first.set(cell, k); else join(k, before); }
     grids.set(i, { U: gu.lines, V: gv.lines, node: new Array<number>(gu.lines.length * gv.lines.length).fill(-1) });
   }
-  const gridAt = (i: number, cell: number): Vec3 => { const S = info[i].slab!, G = grids.get(i)!, u = G.U[Math.floor(cell / G.V.length)], v = G.V[cell % G.V.length]; return [S.o[0] + S.eu[0] * u + S.ev[0] * v, S.o[1] + S.eu[1] * u + S.ev[1] * v, S.o[2] + S.eu[2] * u + S.ev[2] * v]; };
+  const gridAt = (i: number, cell: number): Vec3 => { const S = info[i].slab!, G = grids.get(i)!, [u, v] = G.cut ? G.cut.at[cell] : [G.U[Math.floor(cell / G.V.length)], G.V[cell % G.V.length]]; return [S.o[0] + S.eu[0] * u + S.ev[0] * v, S.o[1] + S.eu[1] * u + S.ev[1] * v, S.o[2] + S.eu[2] * u + S.ev[2] * v]; };
 
   // ---- nodes: one where the panels of a joint meet, with the bars of the joint on stiff arms from it
   const nodes: NodeDef[] = [], members: MemberDef[] = [], plates: PlateDef[] = [], supports: SupportDef[] = [], nodeLoads: NodeLoad[] = [], lineLoads: LineLoad[] = [], pointLoads: PointLoad[] = [];
@@ -315,18 +333,22 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   }
 
   // ---- plates: each panel cut along the lines of its grid
-  let laminated = 0;
+  let laminated = 0, shaped = 0;
   for (const [i, G] of grids) {
     const f = info[i], S = f.slab!, nu = G.U.length, nv = G.V.length, { material } = materialOf(f.bar!.material, f.bar!.soft);
+    const area = S.outline ? S.outline.reduce((t, a, k) => t + (a[0] * S.outline![(k + 1) % S.outline!.length][1] - S.outline![(k + 1) % S.outline!.length][0] * a[1]) / 2, 0) : (G.U[nu - 1] - G.U[0]) * (G.V[nv - 1] - G.V[0]);
     // together the plates weigh what the lab says the panel weighs (its middle surface is a little larger than the panel where it was carried on to a joint)
-    const plateMaterial: Material = { ...material, nu: poisson(f.bar!.material), density: f.mass / (S.t * (G.U[nu - 1] - G.U[0]) * (G.V[nv - 1] - G.V[0])) };
+    const plateMaterial: Material = { ...material, nu: poisson(f.bar!.material), density: f.mass / (S.t * area) };
     // what the plates bend and stretch as: cross-laminated timber as its layers, outer boards along the panel's length (timber.ts);
     // a cored panel as thicker in bending than in stretching; anything else as its material, the same every way
     const cored = Math.abs(S.tb - S.t) > 1e-9 * S.t, timber = !cored && CROSS_LAMINATED.has(f.bar!.material);
     const built: Partial<PlateDef> = timber ? { layers: crossLaminated(S.t, material.E, material.G), along: S.eu } : cored ? { bendingThickness: S.tb } : {};
     if (timber) laminated++;
     ownWeight += f.mass * g;
-    for (let cell = 0; cell < nu * nv; cell++) if (G.node[cell] < 0) G.node[cell] = newNode(gridAt(i, cell));
+    for (let cell = 0; cell < G.node.length; cell++) if (G.node[cell] < 0) G.node[cell] = newNode(gridAt(i, cell));
+    if (G.cut) { shaped++;
+      G.cut.quads.forEach((q, k) => { const id = `${scene.parts[i].kind}-${i + 1}.${k + 1}`; plates.push({ id, nodes: q.map((cell) => nodes[G.node[cell]].id) as PlateDef['nodes'], material: plateMaterial, thickness: S.t, ...built }); out[i].plates.push(id); });
+      continue; }
     for (let a = 0; a + 1 < nu; a++) for (let b = 0; b + 1 < nv; b++) {
       const id = `${scene.parts[i].kind}-${i + 1}.${a + 1}.${b + 1}`, corner = (p: number, q: number) => nodes[G.node[p * nv + q]].id;
       plates.push({ id, nodes: [corner(a, b), corner(a + 1, b), corner(a + 1, b + 1), corner(a, b + 1)], material: plateMaterial, thickness: S.t, ...built });
@@ -382,7 +404,8 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
     weight.carried += W;
     if (isPlate(r)) {
       const S = info[r].slab!, G = grids.get(r)!, at = stations(l), nearest = (lines: number[], v: number) => lines.reduce((best, x, k) => (Math.abs(x - v) < Math.abs(lines[best] - v) ? k : best), 0);
-      for (const p of at) { const d = sub(p, S.o); nodeLoads.push({ node: nodes[G.node[nearest(G.U, dot(d, S.eu)) * G.V.length + nearest(G.V, dot(d, S.ev))]].id, force: [0, -W / at.length, 0] }); }
+      const nearestOf = (cut: Cut, u: number, v: number) => cut.at.reduce((best, q, k) => (Math.hypot(q[0] - u, q[1] - v) < Math.hypot(cut.at[best][0] - u, cut.at[best][1] - v) ? k : best), 0);
+      for (const p of at) { const d = sub(p, S.o), u = dot(d, S.eu), v = dot(d, S.ev); nodeLoads.push({ node: nodes[G.node[G.cut ? nearestOf(G.cut, u, v) : nearest(G.U, u) * G.V.length + nearest(G.V, v)]].id, force: [0, -W / at.length, 0] }); }
       return;
     }
     const b = info[r].bar!, [lo, hi] = spanOf(b, l);
@@ -463,7 +486,8 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   if (laminated) notes.push(`${s(laminated, 'panel is', 'panels are')} cross-laminated timber, taken as layers of boards: the layup the makers use for the nearest standard thickness (${LAYUPS.map(([t, mm]) => `${t * 1000} mm as ${mm.join('-')}`).join(', ')}), outer boards along its length. The boards are taken to carry nothing across their grain, to have 0.7 of their shear stiffness in the plane of the panel (they are not glued edge to edge), and a rolling shear stiffness of E/220. These are the makers' usual design figures, not a test of these panels.`);
   if (report.plates > laminated) notes.push(`Every ${laminated ? 'other ' : ''}panel is taken to be as stiff one way as the other. That is right for a solid slab; it is too stiff across the cores of a hollow plank, and takes no account of the grain of a sheet of plywood or board.`);
   if (ties) notes.push(`${s(ties, 'joint links', 'joints link')} panels that do not meet in one place (fixed face to face, either side of a beam, or through a part between them): each is a short stiff link.`);
-  if (report.panels) notes.push(`${s(report.panels, 'panel is', 'panels are')} not analysed: a folded sheet (corrugated, decking, piling) or a gable, which one flat four-cornered plate cannot stand for yet, or a panel held up by nothing that is analysed. ${report.panels === 1 ? 'It counts' : 'They count'} as weight on whatever holds ${report.panels === 1 ? 'it' : 'them'} up.`);
+  if (shaped) notes.push(`${s(shaped, 'panel is a flat shape that is not a rectangle (a gable)', 'panels are flat shapes that are not rectangles (gables)')}: ${shaped === 1 ? 'it is' : 'each is'} cut into four-cornered plates from its middle to the middle of each side, and joined on its sides where it is fixed there. What lies on a side with its own middle further out (a roof panel on a gable's slope) is joined to it by a short stiff link.`);
+  if (report.panels) notes.push(`${s(report.panels, 'panel is', 'panels are')} not analysed: a folded sheet (corrugated, decking, piling), which no flat plate can stand for, a flat shape with a dent or a hole in its outline, or a panel held up by nothing that is analysed. ${report.panels === 1 ? 'It counts' : 'They count'} as weight on whatever holds ${report.panels === 1 ? 'it' : 'them'} up.`);
   if (report.foundations) notes.push(`${s(report.foundations, 'part lies', 'parts lie')} on the ground and ${report.foundations === 1 ? 'acts as a foundation' : 'act as foundations'}: what stands on ${report.foundations === 1 ? 'it' : 'them'} is held there${bases === 'fixed' ? ', unable to turn' : ', free to turn'}.`);
   if (report.carried) notes.push(`${s(report.carried, 'other part counts', 'other parts count')} as weight only (cladding, fittings, loads).`);
   if (report.notHeld) notes.push(`${s(report.notHeld, 'bar-shaped part is', 'bar-shaped parts are')} held up only by parts that are not analysed, so the structure cannot include ${report.notHeld === 1 ? 'it' : 'them'}: ${report.notHeld === 1 ? 'it counts' : 'they count'} as weight.`);

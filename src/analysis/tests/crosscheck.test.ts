@@ -6,38 +6,41 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BENCHMARKS } from '../benchmarks/catalog.ts';
 import { PLATE_BENCHMARKS } from '../benchmarks/plates.ts';
-import { CROSS, withSolidPlates } from '../crosscheck/models.ts';
+import { CROSS } from '../crosscheck/models.ts';
+import { labModels } from '../crosscheck/labModels.ts';
+import { solve } from '../solve.ts';
 import { differences, type Difference, type Reference } from '../crosscheck/compare.ts';
-import { fromLab } from '../lab/fromLab.ts';
-import { LAB, labScene } from './labScenes.ts';
 
-const tower = await labScene('tower'), house = await labScene('house');
-/** Every benchmark, every cross-check model, and the lab's two ready-made buildings as the converter makes them (the tower's hollow floor planks taken as solid: see withSolidPlates). */
-const MODELS = [...BENCHMARKS.map((b) => ({ id: b.id, model: b.model })), ...PLATE_BENCHMARKS.map((b) => ({ id: b.id, model: b.model })), ...CROSS, { id: 'LAB-tower-solid', model: withSolidPlates(fromLab(tower.scene, LAB, { mass: tower.mass }).model!) },
-  { id: 'LAB-house', model: fromLab(house.scene, LAB, { mass: house.mass }).model! }];
+/** Every benchmark, every cross-check model, and the models that come out of the lab: its two ready-made buildings and a gable on a wall (crosscheck/labModels.ts). */
+const MODELS = [...BENCHMARKS.map((b) => ({ id: b.id, model: b.model })), ...PLATE_BENCHMARKS.map((b) => ({ id: b.id, model: b.model })), ...CROSS, ...await labModels()];
 const reference = (name: string): Reference => JSON.parse(readFileSync(new URL(`../crosscheck/reference/${name}.json`, import.meta.url), 'utf8'));
 const worked = new Map<string, Difference[]>();
 /** This engine against one of the others on one model: worked out once, however many tests ask. */
 const against = (name: string, id: string): Difference[] => { const key = `${name} ${id}`; if (!worked.has(key)) worked.set(key, differences(id, MODELS.find((m) => m.id === id)!.model, reference(name))); return worked.get(key)!; };
 
-// Plates, which only OpenSees has among the three. Its ASDShellQ4 bends by the same rule as this engine's plate (MITC4), has the
-// same extra ways of deforming in its own plane, and ties the turning of a corner in the plane of the plate by the same rule. On
-// plates that are rectangles or parallelograms the two programs therefore agree like any other model, a whole building included.
-// One thing is compared more loosely (CONVENTIONS.md section 10):
-//   * ODD_SHAPED: on plates that are not parallelograms the two programs' extra in-plane shapes are not the same ones. Both approach
-//     the same answer as the mesh is made finer; at the benchmark's mesh their movements are within 0.2% of each other. Reactions are
-//     not compared there.
-const ODD_SHAPED: Record<string, number> = { P11: 2e-3, P12: 2e-3 };
+// Plates, which only OpenSees has among the three. Its ASDShellQ4 bends by the same rule as this engine's plate (MITC4), has extra
+// ways of deforming in its own plane as this engine's has, and ties the turning of a corner in the plane of the plate by the same rule.
+// On plates that are rectangles or parallelograms the two programs are the same element, entry for entry of its stiffness, and agree
+// like any other model, a whole building included. On plates of any other shape they differ in three ways, each found and measured
+// (tools/analysis/crosscheck/README.md): OpenSees takes the directions for the shear through the thickness at the middle of the
+// plate and this engine at each point; their extra in-plane shapes are not the same ones; and OpenSees bends with the slopes of
+// its in-plane formulation where this engine uses the plain ones. Both approach the same answer as the mesh is made finer.
+//   * ODD_SHAPED: what the two are held to on models with such plates: [movement, rotation]. Reactions are not compared there.
+//     Measured, movement: P11 4e-5, P12 1.3e-3; the house with its gables 1.7e-5; a gable on a wall 6.0e-4, 7.6e-5 and 1.8e-5 as it is
+//     cut finer. Rotation: the house 1.7e-3; the gable 1.7e-2, 1.1e-2 and 7.4e-3 (the turning of its corners in its own plane, which
+//     nothing but the tie sets: the slowest thing to settle).
+//     P18 is the shear rule on its own, with a closed-form answer to referee: see the test below.
+const ODD_SHAPED: Record<string, [number, number]> = { P11: [2e-3, 4e-3], P12: [2e-3, 4e-3], P18: [2e-2, 2e-2], 'LAB-house': [1e-4, 5e-3], 'LAB-gable-7500': [2e-3, 5e-2], 'LAB-gable-3750': [3e-4, 5e-2], 'LAB-gable-1875': [1e-4, 5e-2] };
 
 // tolerance: one part in a million, as CONVENTIONS.md section 10 has it. `least`: how many load cases that solver has to have been compared on.
-for (const [name, least] of [['pynite', 40], ['opensees', 67], ['frame3dd', 30]] as const) {
+for (const [name, least] of [['pynite', 44], ['opensees', 77], ['frame3dd', 33]] as const) {
   test(`agrees with ${name} to one part in a million`, () => {
     const tool = reference(name).tool;
     let compared = 0;
     for (const { id } of MODELS) for (const d of against(name, id)) {
       compared++;
       const within = (what: 'movement' | 'rotation' | 'force' | 'moment', tol: number) => assert.ok(d[what] <= tol, `${id}, load case ${d.case}: ${what} differs from ${tool} by ${d[what].toExponential(2)} of the largest (allowed ${tol})`);
-      if (id in ODD_SHAPED) { within('movement', ODD_SHAPED[id]); within('rotation', 2 * ODD_SHAPED[id]); }
+      if (id in ODD_SHAPED) { within('movement', ODD_SHAPED[id][0]); within('rotation', ODD_SHAPED[id][1]); }
       else for (const what of ['movement', 'rotation', 'force', 'moment'] as const) within(what, 1e-6);
     }
     assert.ok(compared >= least, `${compared} load cases compared with ${tool}`);
@@ -62,13 +65,38 @@ test('the lab\'s glass tower, converted with its floors and core, gives the same
   for (const what of ['movement', 'rotation', 'force', 'moment'] as const) assert.ok(d[0][what] <= 1e-9, `${what} differs by ${d[0][what].toExponential(2)}`);
 });
 
-test('the lab\'s timber house, its walls and roof converted as cross-laminated panels, gives the same answers in OpenSees: one part in a million', () => {
-  const d = against('opensees', 'LAB-house'), model = MODELS.find((m) => m.id === 'LAB-house')!.model, theirs = reference('opensees').models['LAB-house'].cases!.weight;
+test('the lab\'s timber house with its gables left as weight, every plate a rectangle of cross-laminated timber, gives the same answers in OpenSees: one part in a million', () => {
+  const d = against('opensees', 'LAB-house-walls'), model = MODELS.find((m) => m.id === 'LAB-house-walls')!.model, theirs = reference('opensees').models['LAB-house-walls'].cases!.weight;
   assert.equal(d.length, 1, 'the house was compared');
-  assert.ok(model.plates!.length > 500 && model.plates!.every((p) => p.layers && p.layers.length >= 3 && p.along), 'every plate is layered timber with a grain');
+  assert.equal(model.plates!.length, 850); assert.ok(model.plates!.every((p) => p.layers && p.layers.length >= 3 && p.along), 'every plate is layered timber with a grain');
   assert.ok(Object.keys(theirs.u).length >= 250 && Object.keys(theirs.reactions).length === model.supports.length, 'movements at 250 nodes or more, and every support');
   // one in a million, not a billion: OpenSees's material cannot have nothing across the grain, so there it has a billionth of the stiffness along it (run_opensees.py)
   for (const what of ['movement', 'rotation', 'force', 'moment'] as const) assert.ok(d[0][what] <= 1e-6, `${what} differs by ${d[0][what].toExponential(2)}`);
+});
+
+test('the whole timber house, gables cut into plates: OpenSees\'s answers are within a hundredth of a percent in movement and reactions', () => {
+  const d = against('opensees', 'LAB-house'), model = MODELS.find((m) => m.id === 'LAB-house')!.model;
+  assert.equal(d.length, 1, 'the house was compared'); assert.ok(model.plates!.length > 1000 && model.plates!.some((p) => p.id.startsWith('gable-')), 'gables and all');
+  // the gables' plates are not rectangles, and there the two programs are not the same element (ODD_SHAPED above): measured 1.7e-5, 1.7e-3, 1.0e-4, 3.9e-7
+  assert.ok(d[0].movement <= 1e-4 && d[0].rotation <= 5e-3 && d[0].force <= 5e-4 && d[0].moment <= 1e-5, JSON.stringify(d[0]));
+});
+
+test('where the two programs\' shear rules part, the closed-form answer is this engine\'s: four odd-shaped plates on a constant slope', () => {
+  // P18: the middle node of the patch, free to move up and down, has to sit on the slope the edge nodes are held to
+  const b = PLATE_BENCHMARKS.find((x) => x.id === 'P18')!, slope = b.checks[0].expected, ours = b.checks[0].get(solve(b.model)), theirs = reference('opensees').models.P18.cases!.load.u['1_1'][2];
+  assert.ok(Math.abs(ours / slope - 1) < 1e-12, `this engine: ${ours} against ${slope}`);
+  assert.ok(Math.abs(theirs / slope - 1) > 0.02 && Math.abs(theirs / slope - 1) < 0.05, `OpenSees: ${theirs} against ${slope}, which is ${((theirs / slope - 1) * 100).toFixed(2)}% off`);
+});
+
+test('a gable on a wall: the finer it is cut, the closer this engine and OpenSees come to each other', () => {
+  const at = ['LAB-gable-7500', 'LAB-gable-3750', 'LAB-gable-1875'].map((id) => against('opensees', id));
+  for (const c of [0, 1]) {         // under its own weight, and pushed at the top
+    const [coarse, fine, finer] = at.map((d) => d[c].movement);
+    assert.ok(coarse > fine && fine > finer, `${at[0][c].case}: ${coarse}, ${fine}, ${finer}`);
+    assert.ok(finer < coarse / 20, `two halvings of the mesh bring them twenty times closer or more: ${coarse} to ${finer}`);
+  }
+  const plates = (id: string) => MODELS.find((m) => m.id === id)!.model.plates!.length;
+  assert.ok(plates('LAB-gable-3750') > 3 * plates('LAB-gable-7500') && plates('LAB-gable-1875') > 2.5 * plates('LAB-gable-3750'));
 });
 
 test('a wall bent in its own plane: this engine\'s plate and OpenSees\'s agree to one part in a billion, turning of the corners included', () => {

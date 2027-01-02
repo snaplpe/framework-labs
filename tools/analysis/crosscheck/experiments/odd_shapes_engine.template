@@ -1,0 +1,9 @@
+// (A template, not a module: odd_shapes.sh fills in PLATE and OUT and runs the result.)
+// One odd-shaped and one trapezium-shaped plate: the stiffness of each at two thicknesses, from the scratch copy of the element
+// that odd_shapes.sh makes (PLATE and OUT are filled in by it).
+import { writeFileSync } from 'node:fs';
+import { plateGeometry, plateStiffness, solidMake } from 'PLATE';
+const shapes: Record<string, number[][]> = { odd: [[0, 0, 0], [1.0, 0, 0], [1.3, 0.9, 0], [0.2, 0.7, 0]], trap: [[0, 0, 0], [1.0, 0, 0], [0.8, 0.7, 0], [0.2, 0.7, 0]] };
+const out: Record<string, unknown> = {};
+for (const [name, at] of Object.entries(shapes)) { const g = plateGeometry(at as never, name); out[name] = { at, K1: Array.from(plateStiffness(g, solidMake(200e9, 0.3, 200e9 / 2.6, 0.05))), K2: Array.from(plateStiffness(g, solidMake(200e9, 0.3, 200e9 / 2.6, 0.1))) }; }
+writeFileSync('OUT', JSON.stringify(out));

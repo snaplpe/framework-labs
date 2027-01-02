@@ -543,16 +543,122 @@ test('every finish of cross-laminated timber is taken as its layers; a cross-lam
   assert.ok(cored.report.notes.some((n) => /as stiff one way as the other/.test(n)));
 });
 
-test('a folded sheet and a gable stay as weight: one flat plate cannot stand for them', () => {
+test('a folded sheet stays as weight: no flat plate can stand for it', () => {
   const s = floorOnBeams(); s.parts[2] = part('corrugated', [1.5, 1.11, 0]);
   const c = fromLab(s, LAB);
   assert.equal(c.parts[2].role, 'panel'); assert.equal(c.report.panels, 1); assert.equal(c.report.plates, 0); assert.equal(c.model!.plates!.length, 0);
   close(c.report.weight.carried, weigh('corrugated', 3), 1e-12, 'its weight is on the beams');
   assert.ok(c.report.notes.some((n) => /1 panel is not analysed: a folded sheet/.test(n)), c.report.notes.join(' | '));
-  const g2 = fromLab({ parts: [part('wall_render', [0, 1.2, 0], UP), part('gable', [0, 3, 0], about([0, 1, 0], Math.PI / 2))], links: [link(0, -1, [0, 0, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(1, 0, [0, 2.4, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14)] }, LAB);
-  assert.equal(g2.parts[1].role, 'panel'); assert.equal(g2.parts[0].role, 'plate');
-  close(g2.report.weight.carried, weigh('gable', 0.14), 1e-12, 'the gable weighs on the wall'); close(up(weightCase(g2)), weigh('wall_render', 2.4) + weigh('gable', 0.14), 1e-9, 'and reaches the ground through it');
 });
+
+// ---- gables: flat panels that are not rectangles
+/** A wall standing on the ground with a gable on it, in the wall's plane: the gable's foot, 4.8 m, overhangs the 1.2 m wall both ways. */
+const gableOnWall = (kind = 'gable', more: Record<string, unknown> = {}): LabScene => ({ parts: [part('wall_render', [0, 1.2, 0], UP), part(kind, [0, 2.8, 0], I, more)],
+  links: [link(0, -1, [0, 0, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(1, 0, [0, 2.4, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14)] });
+const platesOf = (c: Converted, i: number) => c.parts[i].plates.map((id) => c.model!.plates!.find((p) => p.id === id)!);
+const placeOf = (c: Converted, id: string) => c.model!.nodes.find((n) => n.id === id)!.at;
+/** The area of a plate, from its corners (it lies in a plane square to X here, or wherever: half the cross product of its diagonals). */
+const areaOfPlate = (c: Converted, p: PlateDef) => { const [a, b, d, e] = p.nodes.map((id) => placeOf(c, id)), u = [d[0] - a[0], d[1] - a[1], d[2] - a[2]], v = [e[0] - b[0], e[1] - b[1], e[2] - b[2]];
+  return Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; };
+test('a gable standing on a wall is cut into plates from its middle to the middles of its sides, and meets the wall at the wall\'s own nodes', () => {
+  const c = fromLab(gableOnWall(), LAB), k = weightCase(c), gable = platesOf(c, 1), wall = platesOf(c, 0);
+  assert.equal(c.parts[0].role, 'plate'); assert.equal(c.parts[1].role, 'plate'); assert.equal(c.report.plates, 2); assert.equal(c.report.panels, 0); assert.equal(c.report.timber, 2);
+  // three pieces, one at each corner, each cut m by m
+  const m = Math.sqrt(gable.length / 3); assert.ok(Number.isInteger(m) && m >= 4, `${gable.length} plates`);
+  // every node of it is in its plane and inside its outline: foot at 2.4 m from z = -2.4 to 2.4, top at 3.6 m
+  const ids = [...new Set(gable.flatMap((p) => p.nodes))];
+  for (const id of ids) { const [x, y, z] = placeOf(c, id); assert.ok(Math.abs(x) < 1e-12 && y >= 2.4 - 1e-9 && Math.abs(z) <= 2 * (3.6 - y) + 1e-9, `node at ${[x, y, z]}`); }
+  for (const corner of [[0, 2.4, -2.4], [0, 2.4, 2.4], [0, 3.6, 0]]) assert.ok(ids.some((id) => dist(placeOf(c, id), corner) < 1e-9), `a node at its corner ${corner}`);
+  close(gable.reduce((t, p) => t + areaOfPlate(c, p), 0), 4.8 * 1.2 / 2, 1e-12, 'the plates cover the triangle');
+  for (const p of gable) assert.ok(dist(placeOf(c, p.nodes[0]), placeOf(c, p.nodes[1])) <= 0.75 + 1e-9, 'no plate longer than the mesh size');
+  // it weighs what the lab says, spread over its plates
+  close(gable.reduce((t, p) => t + p.material.density! * p.thickness * areaOfPlate(c, p) * g, 0), weigh('gable', 0.14), 1e-12, 'weight of its plates');
+  assert.ok(gable.every((p) => Math.abs(p.thickness - 0.14) < 1e-12 && p.bendingThickness === undefined));
+  // where the wall is fixed under it (the middles of the two halves of that fixing) the two share a node: no links
+  const wallIds = new Set(wall.flatMap((p) => p.nodes));
+  for (const z of [-0.3, 0.3]) { const id = ids.find((q) => dist(placeOf(c, q), [0, 2.4, z]) < 1e-9); assert.ok(id && wallIds.has(id), `the wall's node at z = ${z} is the gable's too`); }
+  assert.equal(links(c).length, 0); assert.equal(ids.filter((id) => wallIds.has(id)).length, 2);
+  // the ground carries both, through the wall
+  close(up(k), weigh('wall_render', 2.4) + weigh('gable', 0.14), 1e-9, 'the ground carries the wall and the gable'); close(c.report.weight.structure, weigh('wall_render', 2.4) + weigh('gable', 0.14), 1e-12, 'both are structure'); assert.equal(c.report.weight.carried, 0);
+  // its top comes straight down: the wall is under its middle
+  const top = moved(c.model!, k, [0, 3.6, 0]); assert.ok(top[1] < 0 && Math.abs(top[2]) < 1e-6 * Math.abs(top[1]) && Math.abs(top[0]) < 1e-6 * Math.abs(top[1]), `the top moves ${top.slice(0, 3)}`);
+  // and its overhanging ends droop: lower than its middle
+  assert.ok(moved(c.model!, k, [0, 2.4, 2.4])[1] < top[1] && moved(c.model!, k, [0, 2.4, -2.4])[1] < top[1]);
+});
+test('a timber gable is cross-laminated like the walls, its outer boards upright; a glass one is glass', () => {
+  const c = fromLab(gableOnWall(), LAB), first = platesOf(c, 1)[0];
+  assert.deepEqual(first.layers!.map((l) => Math.round(l.thickness * 1e6) / 1e3), [40, 20, 20, 20, 40]); assert.deepEqual(first.along!.map(r9), [0, 1, 0]);
+  assert.ok(platesOf(c, 1).every((p) => p.layers && p.along));
+  for (const kind of ['gable_clad', 'gable_brick']) assert.equal(fromLab(gableOnWall(kind), LAB).report.timber, 2, kind);
+  const glass = fromLab(gableOnWall('gable_glass'), LAB), pane = platesOf(glass, 1)[0];
+  assert.equal(glass.parts[1].role, 'plate'); assert.equal(pane.layers, undefined); assert.equal(pane.along, undefined); close(pane.thickness, 0.006, 1e-12, 'a 6 mm pane'); assert.equal(pane.material.nu, poisson('glass')); assert.equal(glass.report.timber, 1);
+});
+test('the same wall and gable turned a third of the way round and stood somewhere else move the same, turned with them', () => {
+  const turn = 2 * Math.PI / 3, co = Math.cos(turn), si = Math.sin(turn), put = (p: Vec3): Vec3 => [3 + co * p[0] + si * p[2], p[1], -2 - si * p[0] + co * p[2]], about_y = about([0, 1, 0], turn);
+  const flat = fromLab(gableOnWall(), LAB), there = fromLab({ parts: [part('wall_render', put([0, 1.2, 0]), times(about_y, UP)), part('gable', put([0, 2.8, 0]), about_y)],
+    links: [link(0, -1, put([0, 0, 0]), [0, -1, 0], [si, 0, co], 1.2, 0.14), link(1, 0, put([0, 2.4, 0]), [0, -1, 0], [si, 0, co], 1.2, 0.14)] }, LAB);
+  assert.equal(there.parts[1].plates.length, flat.parts[1].plates.length);
+  const ka = weightCase(flat), kb = weightCase(there);
+  for (const p of [[0, 3.6, 0], [0, 2.4, 2.4], [0, 2.4, -2.4], [0, 2.4, 0.3]] as Vec3[]) { const a = moved(flat.model!, ka, p), b = moved(there.model!, kb, put(p));
+    close(b[1], a[1], 1e-8, `down at ${p}`); assert.ok(Math.abs(si * b[0] + co * b[2] - a[2]) <= 1e-8 * Math.abs(a[1]), `along the wall at ${p}`); assert.ok(Math.abs(co * b[0] - si * b[2] - a[0]) <= 1e-8 * Math.abs(a[1]), `out of its plane at ${p}`); }
+  assert.deepEqual(platesOf(there, 1)[0].along!.map(r9), [0, 1, 0]);
+});
+test('a gable made wider and taller is cut to its new outline', () => {
+  const c = fromLab(gableOnWall('gable', { scale: [1.5, 1.25] }), LAB), gable = platesOf(c, 1), ids = [...new Set(gable.flatMap((p) => p.nodes))];
+  // 1.8 m high and 6 m wide about the same middle: its foot 0.6 m below where it was, so it no longer sits on the wall's top but the fixing is still there
+  close(gable.reduce((t, p) => t + areaOfPlate(c, p), 0), 6 * 1.8 / 2, 1e-12, 'area');
+  for (const corner of [[0, 2.8 - 0.6, -3], [0, 2.8 - 0.6, 3], [0, 2.8 + 1.2, 0]]) assert.ok(ids.some((id) => dist(placeOf(c, id), corner) < 1e-9), `a corner at ${corner}`);
+  close(up(weightCase(c)), weigh('wall_render', 2.4) + 1.5 * 1.25 * weigh('gable', 0.14), 1e-9, 'and weighs in proportion');
+});
+test('a roof panel lying on a gable\'s slope is joined to it along the slope: the gable\'s nodes on its edge, the roof\'s on its own middle, a short link between', () => {
+  // the slope from (y 2.4, z 2.4) up to (3.6, 0) is at 26.6 degrees; a roof panel 160 mm thick lies on it, running along X, its underside on the gable's sloping edge
+  const slope = Math.atan2(1.2, 2.4), nrm: Vec3 = [0, Math.cos(slope), Math.sin(slope)], mid: Vec3 = [0, 3, 1.2], on = (d: number): Vec3 => [mid[0], mid[1] + nrm[1] * d, mid[2] + nrm[2] * d];
+  const s = gableOnWall(); s.parts.push(part('roof_panel', [1.5, ...on(0.08).slice(1)] as Vec3, about([1, 0, 0], slope), { L: 3.4 }));
+  s.links.push(link(2, 1, mid, [0, -nrm[1], -nrm[2]], [0, -Math.sin(slope), Math.cos(slope)], 1.2, 0.14));
+  const c = fromLab(s, LAB), k = weightCase(c);
+  assert.equal(c.parts[2].role, 'plate'); assert.equal(c.report.plates, 3);
+  const made = links(c); assert.equal(made.length, 2, 'the fixing is 1.2 m long: joined at the middles of its two halves');
+  const gableIds = new Set(platesOf(c, 1).flatMap((p) => p.nodes)), roofIds = new Set(platesOf(c, 2).flatMap((p) => p.nodes));
+  for (const l of made) { const a = placeOf(c, l.from), b = placeOf(c, l.to), [lo, hi] = gableIds.has(l.from) ? [a, b] : [b, a];
+    assert.ok((gableIds.has(l.from) && roofIds.has(l.to)) || (gableIds.has(l.to) && roofIds.has(l.from)), 'one end on each');
+    close(dist(a, b), 0.08, 1e-9, 'half the roof panel\'s thickness'); assert.ok(Math.abs(lo[2] - 2 * (3.6 - lo[1])) < 1e-9 && Math.abs(lo[0]) < 1e-9, `the gable's end is on its sloping edge: ${lo}`);
+    assert.ok(Math.abs((hi[1] - lo[1]) * nrm[2] - (hi[2] - lo[2]) * nrm[1]) < 1e-9, 'the link is square to the slope'); }
+  close(up(k), weigh('wall_render', 2.4) + weigh('gable', 0.14) + weigh('roof_panel', 3.4), 1e-9, 'the ground carries all three');
+});
+test('only panels are cut into plates: a tiled roof panel stood on end on the ground is something lying on the ground, however tall', () => {
+  // tiles on a timber panel, 3 m long: the lab has it as cladding, not structure. Stood up it is as tall and flat as a wall panel
+  const c = fromLab({ parts: [part('roof_tiles', [0, 1.5, 0], UP), part('post', [0, 3.5, 0], UP, { L: 1 })], links: [link(0, -1, [0, 0, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.16), link(1, 0, [0, 3, 0], [0, -1, 0], [0, 0, 1], 0.1, 0.1)] }, LAB);
+  assert.equal(c.parts[0].role, 'foundation'); assert.equal(c.report.plates, 0); assert.equal(c.report.foundations, 1);
+  assert.equal(c.parts[1].role, 'frame', 'and what stands on it is held there');
+});
+test('a gable that is not the same both ways is cut the right way round', () => {
+  // its top above its left-hand end (z = -2.4) instead of its middle
+  const c = fromLab(gableOnWall(), { ...LAB, MEMBERS: { ...LAB.MEMBERS, gable: { ...LAB.MEMBERS.gable, section: { ...LAB.MEMBERS.gable.section, outer: [[0.8, -2.4], [-0.4, 2.4], [-0.4, -2.4]] } } } } as typeof LAB);
+  const ids = [...new Set(platesOf(c, 1).flatMap((p) => p.nodes))], top = ids.map((id) => placeOf(c, id)).reduce((a, b) => (b[1] > a[1] ? b : a));
+  assert.deepEqual(top.map(r9), [0, 3.6, -2.4]);
+  for (const id of ids) { const [, y, z] = placeOf(c, id); assert.ok(z >= -2.4 - 1e-9 && z <= 2.4 - 4 * (y - 2.4) + 1e-9, `node at y ${y}, z ${z} is inside`); }
+});
+test('two things fixed at one corner of a gable are joined to each other there, and a weight on it goes to the node nearest the weight', () => {
+  // a post standing on its top, and a second post fixed to its face 100 mm below the top: both at the top node
+  const s = postOnGable(); s.parts.push(part('post', [0.57, 3.5, 0], I, { L: 1 })); s.links.push(link(3, 1, [0.07, 3.5, 0], [-1, 0, 0], [0, 0, 1], 0.1, 0.1));
+  const c = fromLab(s, LAB), ends = [2, 3].map((i) => c.model!.members.find((m) => m.id === c.parts[i].members[0].id)!.from);
+  assert.equal(c.parts[3].role, 'frame'); assert.equal(ends[0], ends[1], 'one node for both'); assert.deepEqual(placeOf(c, ends[0]).map(r9), [0, 3.6, 0]);
+  close(up(weightCase(c)), weigh('wall_render', 2.4) + weigh('gable', 0.14) + 2 * weigh('post', 1), 1e-9, 'reactions');
+  // a block fixed to the face of the gable near its right-hand foot: its weight goes on the gable's node there, not at the far corner
+  const t = gableOnWall(); t.parts.push(part('cube300', [0.22, 2.55, 2.1])); t.links.push(link(2, 1, [0.07, 2.55, 2.1], [-1, 0, 0], [0, 0, 1], 0.3, 0.3));
+  const d = fromLab(t, LAB), loads = d.model!.cases[0].nodeLoads!, near = platesOf(d, 1).flatMap((p) => p.nodes).map((id) => ({ id, far: dist(placeOf(d, id), [0, 2.55, 2.1]) })).reduce((a, b) => (b.far < a.far ? b : a));
+  assert.equal(loads.length, 1); assert.equal(loads[0].node, near.id); assert.ok(near.far < 0.4, `${near.far} m away`); assert.deepEqual(loads[0].force!.map(r9), [0, r9(-2400 * 0.027 * g), 0]);
+});
+test('a panel whose outline has a dent or a hole in it stays as weight, and the report says so', () => {
+  const shaped = (change: object) => fromLab(gableOnWall(), { ...LAB, MEMBERS: { ...LAB.MEMBERS, gable: { ...LAB.MEMBERS.gable, section: { ...LAB.MEMBERS.gable.section, ...change } } } } as typeof LAB);
+  const dented = shaped({ outer: [[0.8, 0], [0, 0.4], [-0.4, 2.4], [-0.4, -2.4]] });        // its right-hand slope pushed in: it should pass z = 1.6 at that height
+  const holed = shaped({ holes: [[[0, -0.3], [0, 0.3], [0.3, 0]]] });
+  for (const c of [dented, holed]) { assert.equal(c.parts[1].role, 'panel'); assert.equal(c.report.panels, 1); assert.equal(c.report.plates, 1);
+    close(c.report.weight.carried, weigh('gable', 0.14), 1e-12, 'its weight is on the wall');
+    assert.ok(c.report.notes.some((n) => /1 panel is not analysed/.test(n) && /dent or a hole/.test(n)), c.report.notes.join(' | ')); }
+  assert.ok(fromLab(gableOnWall(), LAB).report.notes.some((n) => /1 panel is a flat shape that is not a rectangle/.test(n) && /middle of each side/.test(n)));
+});
+
 test('a panel held up only by a fitting is not analysed: it is weight, and still reaches the frame', () => {
   // a block fixed to the side of the beam, and a timber panel lying on the block
   const s = beamScene(); s.parts.push(part('cube300', [0, 1, 0.2]), part('clt', [0, 1.2, 0.2])); s.links.push(link(1, 0, [0, 1, 0.05], [0, 0, -1], [1, 0, 0], 0.3, 0.2), link(2, 1, [0, 1.15, 0.2], [0, -1, 0], [1, 0, 0], 0.3, 0.3));
@@ -654,10 +760,18 @@ test('a wall standing on a block is tied through it to a beam only if the block 
   assert.equal(over.parts[2].role, 'plate'); assert.equal(aside.parts[2].role, 'panel', 'half the thickness of the wall is the reach, not half its width');
   close(aside.report.weight.carried, 2400 * 0.027 * g + weigh('wall_render', 2.4), 1e-12, 'then it is weight on the block, which is weight on the beam');
 });
-test('a post standing on top of a gable is not tied through it to the wall far below: the gable is weight, and so is the post', () => {
-  const s: LabScene = { parts: [part('wall_render', [0, 1.2, 0], UP), part('gable', [0, 2.8, 0]), part('post', [0, 4.1, 0], UP, { L: 1 })],
-    links: [link(0, -1, [0, 0, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(1, 0, [0, 2.4, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(2, 1, [0, 3.6, 0], [0, -1, 0], [0, 0, 1], 0.1, 0.1)] };
-  const c = fromLab(s, LAB);
+const postOnGable = (): LabScene => ({ parts: [part('wall_render', [0, 1.2, 0], UP), part('gable', [0, 2.8, 0]), part('post', [0, 4.1, 0], UP, { L: 1 })],
+  links: [link(0, -1, [0, 0, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(1, 0, [0, 2.4, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.14), link(2, 1, [0, 3.6, 0], [0, -1, 0], [0, 0, 1], 0.1, 0.1)] });
+test('a post standing on top of a gable is held by it: it starts at the node at the gable\'s top, and the ground carries all three', () => {
+  const c = fromLab(postOnGable(), LAB), k = weightCase(c);
+  assert.equal(c.parts[2].role, 'frame'); assert.equal(c.parts[1].role, 'plate'); assert.equal(c.report.weight.carried, 0);
+  const post = c.model!.members.find((m) => m.id === c.parts[2].members[0].id)!, foot = c.model!.nodes.find((n) => n.id === post.from)!;
+  assert.deepEqual(foot.at.map(r9), [0, 3.6, 0]); assert.ok(c.parts[1].plates.some((id) => c.model!.plates!.find((p) => p.id === id)!.nodes.includes(foot.id)), 'that node is a corner of the gable\'s plates');
+  close(up(k), weigh('wall_render', 2.4) + weigh('gable', 0.14) + weigh('post', 1), 1e-9, 'reactions');
+});
+test('a post standing on top of a panel that is not analysed is not tied through it to the wall far below: both are weight', () => {
+  // the gable with a dent in its outline, which cannot be cut into plates
+  const c = fromLab(postOnGable(), { ...LAB, MEMBERS: { ...LAB.MEMBERS, gable: { ...LAB.MEMBERS.gable, section: { ...LAB.MEMBERS.gable.section, outer: [[0.8, 0], [0, 0.4], [-0.4, 2.4], [-0.4, -2.4]] } } } } as typeof LAB);
   assert.equal(c.parts[2].role, 'not-held'); assert.equal(c.parts[1].role, 'panel');
   close(c.report.weight.carried, weigh('gable', 0.14) + weigh('post', 1), 1e-12, 'both weigh on the wall');
 });
@@ -778,11 +892,11 @@ test('the glass tower: its steel frame, floors and concrete core convert, stand,
   assert.ok(lean < 0.01, `largest sideways movement ${lean} m`);
   assert.ok(r.notes.some((n) => /89 floor, wall and roof panels as \d+ plates/.test(n)), r.notes[0]);
 });
-test('the modern house, all panels: its walls and roof convert and stand, and only its two gables are left as weight', async () => {
+test('the modern house, all panels: its walls, roof and gables convert and stand, all of them as cross-laminated timber', async () => {
   const { scene, mass } = await labScene('house'), c = fromLab(scene, LAB, { mass }), r = c.report;
   assert.ok(c.model, r.notes.join(' | '));
-  assert.deepEqual(kindsBy(c, scene, 'plate'), { wall_render: 19, wall_clad: 3, roof_panel: 6 });
-  assert.deepEqual(kindsBy(c, scene, 'panel'), { gable: 2 }); assert.equal(r.frame, 0);
+  assert.deepEqual(kindsBy(c, scene, 'plate'), { wall_render: 19, wall_clad: 3, roof_panel: 6, gable: 2 });
+  assert.deepEqual(kindsBy(c, scene, 'panel'), {}); assert.equal(r.frame, 0); assert.equal(r.panels, 0); assert.equal(r.plates, 30); assert.equal(r.timber, 30);
   const total = mass.reduce((s, m) => s + m, 0) * g;
   close(r.weight.structure + r.weight.carried + r.weight.toGround + r.weight.leftOut, total, 1e-9, 'every kilogram is accounted for');
   const k = solve(c.model).cases.weight;
@@ -790,5 +904,11 @@ test('the modern house, all panels: its walls and roof convert and stand, and on
   close(up(k), r.weight.structure + r.weight.carried, 1e-9, 'the supports carry the structure and what is on it');
   const most = Math.max(...Object.values(k.u).map((u) => Math.hypot(u[0], u[1], u[2])));
   assert.ok(most > 1e-5 && most < 0.005, `largest movement ${most} m`);
-  assert.ok(r.notes.some((n) => /gable/.test(n)), r.notes.join(' | '));
+  assert.ok(r.notes.some((n) => /2 panels are flat shapes that are not rectangles \(gables\)/.test(n)), r.notes.join(' | '));
+  assert.ok(!r.notes.some((n) => /panels? (is|are) not analysed/.test(n)), 'no panel is left out');
+});
+
+test('a mesh size that is not above nought is refused, not tried', () => {
+  for (const mesh of [0, -0.5, NaN, Infinity]) assert.throws(() => fromLab(wallOnGround(), LAB, { mesh }), /mesh size has to be a length above nought/, `mesh ${mesh}`);
+  assert.doesNotThrow(() => fromLab(wallOnGround(), LAB, { mesh: 0.3 }));
 });
