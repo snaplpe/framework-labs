@@ -335,7 +335,7 @@ Without shear the plates would be up to 54% out.
 (`node tools/analysis/mesh-check.ts house`). Measured on the lab's two buildings: the house's largest movement is 0.509,
 0.510 and 0.500 mm at 0.75, 0.375 and 0.19 m; the tower's is 4.14, 4.16 and 4.21 mm at 0.75, 0.5 and 0.375 m. So from the
 usual mesh to half of it a whole building's answer moves by about half a percent (the tests hold both buildings to
-1.5%), and the house's moves another 2.6% below 0.3 m, which has not been run down (`HANDOFF.md`, limit 3). A single
-panel is closer still: a wall held along its foot is exact at any mesh, and so are three storeys of wall.
+1.5%), and the house's moves another 2.6% in one step at 0.3 m, whose cause is known and not yet removed (`HANDOFF.md`,
+limit 3). A single panel is closer still: a wall held along its foot is exact at any mesh, and so are three storeys of wall.
 
 Other solvers are run only to compare numbers. None of their code is copied into this project.

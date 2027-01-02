@@ -151,7 +151,7 @@ At the usual mesh the tower's largest movement was 5.9 mm and is 4.1 mm; the hou
 - OpenSees on the same model: movements to 7 parts in a hundred billion, and everything to 5 parts in a billion, with the
   gables left as weight, so that every plate is a rectangle (`LAB-house-walls`). With the gables cut into plates (`LAB-house`): 2 parts in 100,000 in movement, 2 in 1,000
   in rotation, 1 in 10,000 in reactions, which is the two programs' proven difference on plates that are not rectangles.
-- With the mesh: 0.509, 0.510 and 0.500 mm at 0.75, 0.375 and 0.19 m (0.3%, then 2.6%: limit 3). Before these three fixes,
+- With the mesh: 0.509, 0.510 and 0.500 mm at 0.75, 0.375 and 0.19 m (0.3%, then 2.6% in one step at 0.3 m: limit 3). Before these three fixes,
   three mesh sizes gave 0.614, 0.559 and 0.522 mm.
 
 ## How the converter reads a lab scene
@@ -209,7 +209,15 @@ In full at the top of `lab/fromLab.ts`. The points a later session must know:
    a flat plate across its folds.
 3. **What is left of the mesh's effect.** From the usual 0.75 m to half that, the house's answers move 0.3% and the
    tower's 0.5 to 1.1%; a gable on a wall 0.3 to 0.6% per halving. Three things are not closed:
-   - Below about 0.3 m the house's answers move another 2.6% (0.510 to 0.500 mm at 0.19 m). Not run down.
+   - At a mesh of 0.3 m the house's answers step by 2.6% (0.510 to 0.500 mm), and then stay put: 0.25, 0.21 and 0.19 m
+     are all within 0.5% of that. Cause, found by experiment: a long fixing's own joints are kept at least 300 mm apart,
+     and on a mesh of 0.3 m or finer they are exactly that; every other joint of the panel is then within 150 mm of one of
+     them and is moved onto its line. (It is not the distance at which nodes joined later are matched: with 20 mm in
+     place of a fifth of the mesh size the step is the same.) Tried, and not adopted at the end of a session: joining a
+     fixing at its two ends only and letting the mesh's own nodes between them be tied. The house then gives 0.499 to
+     0.505 mm at five mesh sizes with no step, and the tower 4.03 to 4.09 mm at three. But six converter tests and the
+     gable-on-wall mesh check fail with it as they stand, and it moves the tower's answer by 3%. Start there next time.
+     That 3% is also the honest size of what the rules for placing joints leave open in a whole building.
    - A part tied *through* a part that is not analysed (a floor on packers, a wall on decking) is tied at whichever of
      its nodes fall within reach of what is behind, and how many do depends on the mesh. Neither building leans on this,
      but the house with its gables left as weight (used only for the OpenSees comparison) does: its answers move 10%
@@ -299,7 +307,8 @@ In order of value:
 
 1. **Joint stiffness** from the lab's fixings (limit 5). With seams now joined as lines, this is the largest thing
    between the model and a real building.
-2. What is left of limit 3: the house below 0.3 m, and parts tied through parts that are not analysed.
+2. What is left of limit 3: joining a fixing at its ends only (tried, promising, not finished), and parts tied through
+   parts that are not analysed.
 3. **Stresses in the layers of a timber panel** (limit 11), and hollow planks stiffer along their cores (limit 1).
 4. More load types the later stages need: wind and other pressure, temperature, loads that are not weight.
 5. An independent plate theory on a whole building (limit 13), if a program that can take one is found.
