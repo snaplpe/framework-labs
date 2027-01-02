@@ -11,9 +11,10 @@ import { differences, type Difference, type Reference } from '../crosscheck/comp
 import { fromLab } from '../lab/fromLab.ts';
 import { LAB, labScene } from './labScenes.ts';
 
-const tower = await labScene('tower');
-/** Every benchmark, every cross-check model, and the lab's ready-made tower as the converter makes it (its hollow floor planks taken as solid: see withSolidPlates). */
-const MODELS = [...BENCHMARKS.map((b) => ({ id: b.id, model: b.model })), ...PLATE_BENCHMARKS.map((b) => ({ id: b.id, model: b.model })), ...CROSS, { id: 'LAB-tower-solid', model: withSolidPlates(fromLab(tower.scene, LAB, { mass: tower.mass }).model!) }];
+const tower = await labScene('tower'), house = await labScene('house');
+/** Every benchmark, every cross-check model, and the lab's two ready-made buildings as the converter makes them (the tower's hollow floor planks taken as solid: see withSolidPlates). */
+const MODELS = [...BENCHMARKS.map((b) => ({ id: b.id, model: b.model })), ...PLATE_BENCHMARKS.map((b) => ({ id: b.id, model: b.model })), ...CROSS, { id: 'LAB-tower-solid', model: withSolidPlates(fromLab(tower.scene, LAB, { mass: tower.mass }).model!) },
+  { id: 'LAB-house', model: fromLab(house.scene, LAB, { mass: house.mass }).model! }];
 const reference = (name: string): Reference => JSON.parse(readFileSync(new URL(`../crosscheck/reference/${name}.json`, import.meta.url), 'utf8'));
 const worked = new Map<string, Difference[]>();
 /** This engine against one of the others on one model: worked out once, however many tests ask. */
@@ -54,11 +55,20 @@ test('the cross-check models cover trusses, hinges, shear deformation, turned se
 });
 
 test('the lab\'s glass tower, converted with its floors and core, gives the same answers in OpenSees: one part in a billion', () => {
-  const d = against('opensees', 'LAB-tower-solid'), model = MODELS[MODELS.length - 1].model, kept = Object.keys(reference('opensees').models['LAB-tower-solid'].cases!.weight.u).length;
+  const d = against('opensees', 'LAB-tower-solid'), model = MODELS.find((m) => m.id === 'LAB-tower-solid')!.model, kept = Object.keys(reference('opensees').models['LAB-tower-solid'].cases!.weight.u).length;
   assert.equal(d.length, 1, 'the tower was compared');
   assert.ok(model.plates!.length > 3000 && model.members.length > 500, 'plates and members both');
   assert.ok(kept >= 250 && kept <= model.nodes.length, `${kept} nodes compared`);
   for (const what of ['movement', 'rotation', 'force', 'moment'] as const) assert.ok(d[0][what] <= 1e-9, `${what} differs by ${d[0][what].toExponential(2)}`);
+});
+
+test('the lab\'s timber house, its walls and roof converted as cross-laminated panels, gives the same answers in OpenSees: one part in a million', () => {
+  const d = against('opensees', 'LAB-house'), model = MODELS.find((m) => m.id === 'LAB-house')!.model, theirs = reference('opensees').models['LAB-house'].cases!.weight;
+  assert.equal(d.length, 1, 'the house was compared');
+  assert.ok(model.plates!.length > 500 && model.plates!.every((p) => p.layers && p.layers.length >= 3 && p.along), 'every plate is layered timber with a grain');
+  assert.ok(Object.keys(theirs.u).length >= 250 && Object.keys(theirs.reactions).length === model.supports.length, 'movements at 250 nodes or more, and every support');
+  // one in a million, not a billion: OpenSees's material cannot have nothing across the grain, so there it has a billionth of the stiffness along it (run_opensees.py)
+  for (const what of ['movement', 'rotation', 'force', 'moment'] as const) assert.ok(d[0][what] <= 1e-6, `${what} differs by ${d[0][what].toExponential(2)}`);
 });
 
 test('a wall bent in its own plane: this engine\'s plate and OpenSees\'s agree to one part in a billion, turning of the corners included', () => {

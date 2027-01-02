@@ -14,8 +14,11 @@ import { LAB, labScene } from '../../../src/analysis/tests/labScenes.ts';
 const plus = (p, o) => (o ? [p[0] + o[0], p[1] + o[1], p[2] + o[2]] : p);      // a member with a stiff arm starts where the arm ends
 // the lab's ready-made tower, as the converter makes it, with its hollow floor planks taken as solid (see withSolidPlates)
 const tower = await labScene('tower'), converted = withSolidPlates(fromLab(tower.scene, LAB, { mass: tower.mass }).model);
+// the lab's ready-made timber house, as the converter makes it: walls and roof as cross-laminated panels
+const home = await labScene('house'), timberHouse = fromLab(home.scene, LAB, { mass: home.mass }).model;
 const out = [...BENCHMARKS.map((b) => ({ id: b.id, title: b.title, model: b.model })), ...PLATE_BENCHMARKS.map((b) => ({ id: b.id, title: b.title, model: b.model })), ...CROSS,
-  { id: 'LAB-tower-solid', title: 'The lab\'s glass tower: steel frame, floors and concrete core, under its own weight and what it carries', model: converted }].map(({ id, title, model }) => {
+  { id: 'LAB-tower-solid', title: 'The lab\'s glass tower: steel frame, floors and concrete core, under its own weight and what it carries', model: converted },
+  { id: 'LAB-house', title: 'The lab\'s timber house: walls and roof of cross-laminated panels, under its own weight and what it carries', model: timberHouse }].map(({ id, title, model }) => {
   const at = new Map(model.nodes.map((p) => [p.id, p.at]));
   // `inactive`: the directions nothing is stiff in (the rotations of a joint where only truss bars meet, say). Most solvers need those held by hand.
   // a plate with layers: the direction its layers call 1 (its grain, or left out the plate's own x), and its stiffness in shear through

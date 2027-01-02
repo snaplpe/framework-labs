@@ -38,9 +38,11 @@ def layered_section(sec_tag, pl, fibre):
     """
     t = pl['thickness']; S1, S2 = pl['shear']; parts = []
     for l in pl['layers']:
-        if not l['E2'] > 0: raise NotImplementedError('a layer with no stiffness at all across its grain')
+        # OpenSees's material divides by the stiffness across the grain, so it cannot be nought: boards that carry nothing
+        # across their grain are given a billionth of their stiffness along it there
+        E2 = l['E2'] if l['E2'] > 0 else 1e-9 * l['E1']
         nu = l.get('nu12') or 0.0
-        Ex, Ey, nxy = (l['E2'], l['E1'], nu * l['E2'] / l['E1']) if l.get('across') else (l['E1'], l['E2'], nu)
+        Ex, Ey, nxy = (E2, l['E1'], nu * E2 / l['E1']) if l.get('across') else (l['E1'], E2, nu)
         for f in (9 / 8, 3 / 4, 9 / 8):
             key = (f * Ex, f * Ey, nxy, f * l['G12'], f * S2 / t, f * S1 / t)      # the last two: Gyz and Gzx
             if key not in fibre:

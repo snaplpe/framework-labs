@@ -8,6 +8,7 @@ import { poisson, shearModulus } from '../lab/materials.ts';
 import { solve } from '../solve.ts';
 import { stationAt } from '../results.ts';
 import type { CaseResult, Material, MemberDef, Model, NodeDef, PlateDef, SupportDef, Vec3 } from '../model.ts';
+import type { Layer } from '../laminate.ts';
 import { SECTIONS } from '../../components/lab/engine/parts.ts';
 import { LAB, labScene } from './labScenes.ts';
 
@@ -291,9 +292,15 @@ const times = (a: Quat, b: Quat): Quat => ({ w: a.w * b.w - a.x * b.x - a.y * b.
 const dist = (a: ArrayLike<number>, b: ArrayLike<number>) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const r9 = (v: number) => +v.toFixed(9) || 0;                  // rounded to the nanometre, and never minus nought
 /** What a flat panel of this kind should be as plates: as thick as its material spread over its width, bending as its section does, and of a density that gives `area` of it the weight of the whole panel. */
-function asPlate(kind: string, length: number, area: number): { material: Material; t: number; tb: number | undefined } {
+// The lab's cross-laminated panels, as their makers lay them up (mm, from one face to the other: along, across, along ...), written
+// out here by hand. Boards of 11 GPa along the grain: nothing across it, G = E/16, 0.7 of that in the plane of the panel (the
+// boards are not glued edge to edge), and rolling shear of 50 MPa.
+const LAID_UP: Record<string, number[]> = { clt: [30, 40, 30], wall_render: [40, 20, 20, 20, 40], wall_clad: [40, 20, 20, 20, 40], wall_brick: [40, 20, 20, 20, 40], roof_panel: [40, 20, 40, 20, 40] };
+const boards = (mm: number[], E = 11e9, scale = 1): Layer[] => mm.map((h, k) => ({ thickness: h * scale / 1000, E1: E, E2: 0, nu12: 0, G12: 0.7 * E / 16, G13: E / 16, G23: E / 220, across: k % 2 === 1 }));
+function asPlate(kind: string, length: number, area: number): { material: Material; t: number; tb: number | undefined; layers?: Layer[] } {
   const M = KINDS[kind], m = STUFF[M.material], sec = M.section, wide = 2 * sec.box[3], t = sec.A / wide, tb = Math.cbrt(12 * sec.Izz / wide);
-  return { material: { name: m.name, E: m.E, G: shearModulus(M.material, m.E).G, nu: poisson(M.material), density: m.density * sec.A * length / (t * area) }, t, tb: Math.abs(tb - t) > 1e-9 * t ? tb : undefined };
+  return { material: { name: m.name, E: m.E, G: shearModulus(M.material, m.E).G, nu: poisson(M.material), density: m.density * sec.A * length / (t * area) }, t, tb: Math.abs(tb - t) > 1e-9 * t ? tb : undefined,
+    ...(LAID_UP[kind] ? { layers: boards(LAID_UP[kind]) } : {}) };
 }
 /** A model put together by hand, to hold the converter's against. Panels are cut along the lines given, and share a node only at the places named with joinAt. */
 function byHand() {
@@ -306,7 +313,8 @@ function byHand() {
     hold: (p: Vec3, owner: string) => { supports.push({ node: node(p, owner), fix: 'fixed' }); },
     panel: (name: string, o: Vec3, eu: Vec3, ev: Vec3, U: number[], V: number[], as: ReturnType<typeof asPlate>) => {
       const P = (a: number, b: number): Vec3 => [o[0] + eu[0] * U[a] + ev[0] * V[b], o[1] + eu[1] * U[a] + ev[1] * V[b], o[2] + eu[2] * U[a] + ev[2] * V[b]];
-      for (let a = 0; a + 1 < U.length; a++) for (let b = 0; b + 1 < V.length; b++) plates.push({ id: `${name}.${a}.${b}`, nodes: [node(P(a, b), name), node(P(a + 1, b), name), node(P(a + 1, b + 1), name), node(P(a, b + 1), name)], material: as.material, thickness: as.t, ...(as.tb ? { bendingThickness: as.tb } : {}) });
+      for (let a = 0; a + 1 < U.length; a++) for (let b = 0; b + 1 < V.length; b++) plates.push({ id: `${name}.${a}.${b}`, nodes: [node(P(a, b), name), node(P(a + 1, b), name), node(P(a + 1, b + 1), name), node(P(a, b + 1), name)], material: as.material, thickness: as.t, ...(as.tb ? { bendingThickness: as.tb } : {}),
+        ...(as.layers ? { layers: as.layers, along: eu } : {}) });       // a timber panel's outer boards run along its length
     } };
 }
 /** How the one node at `p` moves and turns. */
@@ -472,6 +480,67 @@ test('something lying over a wide patch of a floor is spread over the nodes unde
   close(loads.reduce((t, l) => t - l.force![1], 0), W, 1e-12, 'all of it');
   for (const l of loads) close(-l.force![1], W / 8, 1e-12, 'in equal shares');
   assert.ok(Math.abs(loads.reduce((t, l) => t + l.force![1] * (at.get(l.node)![0] - 1.5), 0)) < 1e-9 * W && Math.abs(loads.reduce((t, l) => t + l.force![1] * at.get(l.node)![2], 0)) < 1e-9 * W, 'centred where it lies');
+});
+
+// ---- timber panels
+const layup = (c: Converted, i: number) => { const p = c.model!.plates!.find((q) => q.id === c.parts[i].plates[0])!; return { mm: (p.layers ?? []).map((l) => Math.round(l.thickness * 1e6) / 1e3), across: (p.layers ?? []).map((l) => !!l.across), p }; };
+test('each cross-laminated panel is laid up as the makers lay up a panel of its thickness, outer boards along its length', () => {
+  const at: Vec3[] = [[0, 0, 0], [5, 0, 0], [9, 0, 0]];
+  const c = fromLab({ parts: ['wall_render', 'wall_clad', 'wall_brick'].map((kind, i) => part(kind, [at[i][0], 1.2, 0], UP)), links: at.map((p, i) => link(i, -1, p, [0, -1, 0], [0, 0, 1], 1.2, 0.14)) }, LAB);
+  assert.ok(c.model, c.report.notes.join(' | '));
+  for (const i of [0, 1, 2]) { assert.deepEqual(layup(c, i).mm, [40, 20, 20, 20, 40]); assert.deepEqual(layup(c, i).across, [false, true, false, true, false]); }
+  assert.deepEqual(layup(c, 0).p.along!.map(r9), [0, 1, 0], 'a wall panel stood up has its outer boards upright');
+  assert.ok(c.model.plates!.every((p) => p.layers && p.along), 'every plate of every panel');
+  const board = layup(c, 0).p.layers![0];
+  assert.deepEqual([board.E1, board.E2, board.nu12], [11e9, 0, 0]);
+  close(board.G12, 0.7 * 11e9 / 16, 1e-12, 'shear in the plane of the panel'); close(board.G13, 11e9 / 16, 1e-12, 'shear through the thickness, along the grain'); close(board.G23, 50e6, 1e-12, 'rolling shear');
+  assert.equal(c.report.timber, 3);
+});
+const floorOf = (more: Record<string, unknown>, kind = 'clt') => fromLab({ ...floorOnBeams(), parts: floorOnBeams().parts.map((p) => (p.kind === 'clt' ? { ...p, kind, ...more } : p)) }, LAB);
+test('a panel of another thickness takes the layup of the nearest standard panel, scaled to its own', () => {
+  const made = (thick: number) => { const c = floorOf({ scale: [thick / 0.1, 1] }); assert.ok(c.model, c.report.notes.join(' | ')); return layup(c, c.parts.findIndex((p) => p.role === 'plate')).mm; };
+  assert.deepEqual(made(0.1), [30, 40, 30]); assert.deepEqual(made(0.12), [40, 40, 40]); assert.deepEqual(made(0.14), [40, 20, 20, 20, 40]);
+  assert.deepEqual(made(0.16), [40, 20, 40, 20, 40]); assert.deepEqual(made(0.2), [40, 40, 40, 40, 40]);
+  assert.deepEqual(made(0.07), [21, 28, 21], 'thinner than any: the thinnest layup, scaled');
+  assert.deepEqual(made(0.25), [50, 50, 50, 50, 50], 'thicker than any: the thickest, scaled');
+  assert.deepEqual(made(0.126), [42, 42, 42], 'nearer 120 than 140'); assert.deepEqual(made(0.134), [134 * 2 / 7, 134 / 7, 134 / 7, 134 / 7, 134 * 2 / 7].map((v) => Math.round(v * 1e3) / 1e3), 'nearer 140');
+  assert.deepEqual(made(0.11), [33, 44, 33], 'half way between two: the thinner one\'s');
+});
+test('the roof panel, 160 mm, is five layers; a panel that is not cross-laminated has none', async () => {
+  const roof = floorOf({}, 'roof_panel'); assert.ok(roof.model, roof.report.notes.join(' | '));
+  assert.deepEqual(layup(roof, roof.parts.findIndex((p) => p.role === 'plate')).mm, [40, 20, 40, 20, 40]);
+  const tower = await labScene('tower'), c = fromLab(tower.scene, LAB, { mass: tower.mass }); assert.ok(c.model!.plates!.length > 0 && c.model!.plates!.every((p) => !p.layers && !p.along), 'concrete planks and walls have no layers');
+  assert.equal(c.report.timber, 0); assert.ok(c.report.notes.some((n) => /as stiff one way as the other/.test(n)) && !c.report.notes.some((n) => /cross-laminated/.test(n)));
+});
+test('a timber wall that heat has left half as stiff moves twice as far under its own weight, its layers softened with it', () => {
+  const wall = (e: number) => { const sc = wallOnGround(); return fromLab({ ...sc, parts: [{ ...sc.parts[0], k: { s: 1, e } }] }, LAB); };
+  const cold = wall(1), hot = wall(0.5), a = weightCase(cold), b = weightCase(hot);
+  for (const p of [[0, 2.4, 0.6], [0, 2.4, -0.6], [0, 1.2, 0.3]] as Vec3[]) { const u = moved(cold.model!, a, p), v = moved(hot.model!, b, p);
+    assert.ok(Math.abs(u[1]) > 0); for (let d = 0; d < 6; d++) assert.ok(Math.abs(v[d] - 2 * u[d]) <= 1e-9 * Math.abs(u[1]), `at ${p}, direction ${d}: ${v[d]} against twice ${u[d]}`); }
+  const boards = layup(hot, 0).p.layers!;
+  assert.deepEqual(boards.map((l) => l.E1), [5.5e9, 5.5e9, 5.5e9, 5.5e9, 5.5e9]); close(boards[1].G23, 25e6, 1e-12, 'rolling shear, softened'); close(boards[0].G12, 0.7 * 5.5e9 / 16, 1e-12, 'shear in the plane, softened');
+});
+test('the report says how timber panels were taken, and says "as stiff one way as the other" only of the panels that were', () => {
+  const timber = fromLab(wallOnGround(), LAB).report;
+  assert.equal(timber.timber, 1);
+  const note = timber.notes.find((n) => /cross-laminated/.test(n))!;
+  assert.ok(note, timber.notes.join(' | '));
+  for (const words of [/1 panel is cross-laminated timber/, /outer boards along its length/, /nothing across their grain/, /0\.7/, /rolling/, /makers/]) assert.ok(words.test(note), `${words}: ${note}`);
+  assert.ok(!timber.notes.some((n) => /as stiff one way as the other/.test(n)), 'nothing else here is a panel');
+  // a timber wall and a concrete wall side by side: the note about panels that are the same every way is about the other one
+  const sc = wallOnGround(), both = fromLab({ parts: [...sc.parts, part('core_wall', [4, 1.5, 0], UP)], links: [...sc.links, link(1, -1, [4, 0, 0], [0, -1, 0], [0, 0, 1], 1.2, 0.2)] }, LAB).report;
+  assert.equal(both.plates, 2); assert.equal(both.timber, 1);
+  assert.ok(both.notes.some((n) => /1 panel is cross-laminated timber/.test(n)) && both.notes.some((n) => /Every other panel is taken to be as stiff one way as the other/.test(n)), both.notes.join(' | '));
+});
+test('every finish of cross-laminated timber is taken as its layers; a cross-laminated panel with hollows in it is not', () => {
+  const made = (change: (kind: typeof LAB.MEMBERS.clt) => unknown) => fromLab(floorOnBeams(), { ...LAB, MEMBERS: { ...LAB.MEMBERS, clt: { ...LAB.MEMBERS.clt, ...(change(LAB.MEMBERS.clt) as object) } } } as typeof LAB);
+  const floor = (c: Converted) => layup(c, c.parts.findIndex((p) => p.role === 'plate'));
+  for (const material of ['clt', 'clt_render', 'clt_clad', 'clt_brick', 'clt_tiles']) { const c = made(() => ({ material })); assert.deepEqual(floor(c).mm, [30, 40, 30], material); assert.equal(c.report.timber, 1, material); }
+  const plain = made(() => ({ material: 'timber' })); assert.deepEqual(floor(plain).mm, []); assert.equal(plain.report.timber, 0);
+  // the same panel with a section that bends as a panel 1.5 times as thick (ribbed or cored): no layup stands for that, so it goes the old way
+  const cored = made((k) => ({ section: { ...k.section, Izz: k.section.Izz * 1.5 ** 3 } })), p = floor(cored).p;
+  assert.equal(p.layers, undefined); assert.equal(p.along, undefined); close(p.bendingThickness!, 0.15, 1e-9, 'bends as 150 mm'); assert.equal(cored.report.timber, 0);
+  assert.ok(cored.report.notes.some((n) => /as stiff one way as the other/.test(n)));
 });
 
 test('a folded sheet and a gable stay as weight: one flat plate cannot stand for them', () => {

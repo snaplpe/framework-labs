@@ -20,6 +20,7 @@ import type { LineLoad, Material, MemberDef, Model, NodeDef, NodeLoad, PlateDef,
 import { solve } from '../solve.ts';
 import { torsionConstant } from '../torsion.ts';
 import { poisson, shearModulus } from './materials.ts';
+import { CROSS_LAMINATED, LAYUPS, crossLaminated } from './timber.ts';
 import { roleOf, type LabCatalogue, type LabSection } from './roles.ts';
 
 export interface LabPart { kind: string; pos: number[]; quat: { x: number; y: number; z: number; w: number }; L?: number; scale?: number[]; k?: { s: number; e: number }; broken?: boolean; piece?: unknown }
@@ -37,6 +38,7 @@ export interface Report {
   // How many parts of each. frame: bars analysed as members. plates: panels analysed as plates. panels: panels that cannot be analysed (an
   // odd shape, or held by nothing that is). loose: left out, fixed to nothing or only to other things that nothing holds.
   frame: number; plates: number; panels: number; carried: number; foundations: number; notHeld: number; loose: number; broken: number;
+  timber: number;                   // how many of the panels analysed as plates are cross-laminated timber, taken as their layers (timber.ts)
   // N. structure: the members' and plates' own weight. carried: put on them by what they carry. toGround: reaches the ground without passing through the structure.
   weight: { structure: number; carried: number; toGround: number; leftOut: number };
   notes: string[];                  // what was assumed and what was left out, in plain words
@@ -58,13 +60,6 @@ const unit = (v: ArrayLike<number>): Vec3 => { const l = Math.hypot(v[0], v[1], 
 const turned = (q: LabPart['quat'], v: Vec3): Vec3 => { const tx = 2 * (q.y * v[2] - q.z * v[1]), ty = 2 * (q.z * v[0] - q.x * v[2]), tz = 2 * (q.x * v[1] - q.y * v[0]);
   return [v[0] + q.w * tx + q.y * tz - q.z * ty, v[1] + q.w * ty + q.z * tx - q.x * tz, v[2] + q.w * tz + q.x * ty - q.y * tx]; };
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-
-interface Info {
-  role: PartRole; mass: number; links: { link: LabLink; other: number; n: Vec3 }[]; grounded: boolean;
-  thick: number; size: number;      // the smallest and the largest way across it
-  bar?: { a: Vec3; x: Vec3; y: Vec3; L: number; A: number; base: LabSection; scale: [number, number]; material: string; soft: number };      // bar-shaped parts: start, axis, the section's own "up", length, area
-}
-
 
 interface Info {
   role: PartRole; mass: number; links: { link: LabLink; other: number; n: Vec3 }[]; grounded: boolean;
@@ -320,15 +315,21 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   }
 
   // ---- plates: each panel cut along the lines of its grid
+  let laminated = 0;
   for (const [i, G] of grids) {
     const f = info[i], S = f.slab!, nu = G.U.length, nv = G.V.length, { material } = materialOf(f.bar!.material, f.bar!.soft);
     // together the plates weigh what the lab says the panel weighs (its middle surface is a little larger than the panel where it was carried on to a joint)
     const plateMaterial: Material = { ...material, nu: poisson(f.bar!.material), density: f.mass / (S.t * (G.U[nu - 1] - G.U[0]) * (G.V[nv - 1] - G.V[0])) };
+    // what the plates bend and stretch as: cross-laminated timber as its layers, outer boards along the panel's length (timber.ts);
+    // a cored panel as thicker in bending than in stretching; anything else as its material, the same every way
+    const cored = Math.abs(S.tb - S.t) > 1e-9 * S.t, timber = !cored && CROSS_LAMINATED.has(f.bar!.material);
+    const built: Partial<PlateDef> = timber ? { layers: crossLaminated(S.t, material.E, material.G), along: S.eu } : cored ? { bendingThickness: S.tb } : {};
+    if (timber) laminated++;
     ownWeight += f.mass * g;
     for (let cell = 0; cell < nu * nv; cell++) if (G.node[cell] < 0) G.node[cell] = newNode(gridAt(i, cell));
     for (let a = 0; a + 1 < nu; a++) for (let b = 0; b + 1 < nv; b++) {
       const id = `${scene.parts[i].kind}-${i + 1}.${a + 1}.${b + 1}`, corner = (p: number, q: number) => nodes[G.node[p * nv + q]].id;
-      plates.push({ id, nodes: [corner(a, b), corner(a + 1, b), corner(a + 1, b + 1), corner(a, b + 1)], material: plateMaterial, thickness: S.t, ...(Math.abs(S.tb - S.t) > 1e-9 * S.t ? { bendingThickness: S.tb } : {}) });
+      plates.push({ id, nodes: [corner(a, b), corner(a + 1, b), corner(a + 1, b + 1), corner(a, b + 1)], material: plateMaterial, thickness: S.t, ...built });
       out[i].plates.push(id);
     }
   }
@@ -454,12 +455,13 @@ export function fromLab(scene: LabScene, cat: LabCatalogue, options: Options = {
   cut.forEach((f) => { f.role = 'loose'; });
 
   // ---- the report
-  const report: Report = { frame: count('frame'), plates: count('plate'), panels: count('panel'), carried: count('carried'), foundations: count('foundation'), notHeld: count('not-held'), loose: loose.length + cut.length, broken: count('broken'), weight, notes };
+  const report: Report = { frame: count('frame'), plates: count('plate'), panels: count('panel'), carried: count('carried'), foundations: count('foundation'), notHeld: count('not-held'), loose: loose.length + cut.length, broken: count('broken'), timber: laminated, weight, notes };
   const kg = (N: number) => `${Math.round(N / g).toLocaleString('en')} kg`, s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`, analysed = report.frame + report.plates;
   if (analysed) notes.unshift(`${[report.frame ? `${s(report.frame, 'part', 'parts')} as frame members (beams, columns, posts)` : '', report.plates ? `${s(report.plates, 'floor, wall or roof panel', 'floor, wall and roof panels')} as ${plates.length} plates` : ''].filter(Boolean).join(' and ')} ${analysed === 1 ? 'is' : 'are'} analysed, weighing ${kg(weight.structure)}. Where the lab has two of them fixed together they are joined rigidly, and fixings are taken to be strong enough: this analysis does not check them.`);
   else notes.push('There is nothing here to analyse: no beams, columns, floors or walls that are held up.');
   if (report.plates) notes.push(`Panels are joined to each other and to members at points over each fixing, no more than ${hmax} m apart, and each panel's middle surface is cut back or carried on to where it meets its neighbour's. Joints of one panel closer together than ${+(hmax / 5).toFixed(3)} m are made one.`);
-  if (report.plates) notes.push('Every panel is taken to be as stiff one way as the other. That is right for a solid slab, and too stiff across the cores of a hollow plank or the grain of a timber panel.');
+  if (laminated) notes.push(`${s(laminated, 'panel is', 'panels are')} cross-laminated timber, taken as layers of boards: the layup the makers use for the nearest standard thickness (${LAYUPS.map(([t, mm]) => `${t * 1000} mm as ${mm.join('-')}`).join(', ')}), outer boards along its length. The boards are taken to carry nothing across their grain, to have 0.7 of their shear stiffness in the plane of the panel (they are not glued edge to edge), and a rolling shear stiffness of E/220. These are the makers' usual design figures, not a test of these panels.`);
+  if (report.plates > laminated) notes.push(`Every ${laminated ? 'other ' : ''}panel is taken to be as stiff one way as the other. That is right for a solid slab; it is too stiff across the cores of a hollow plank, and takes no account of the grain of a sheet of plywood or board.`);
   if (ties) notes.push(`${s(ties, 'joint links', 'joints link')} panels that do not meet in one place (fixed face to face, either side of a beam, or through a part between them): each is a short stiff link.`);
   if (report.panels) notes.push(`${s(report.panels, 'panel is', 'panels are')} not analysed: a folded sheet (corrugated, decking, piling) or a gable, which one flat four-cornered plate cannot stand for yet, or a panel held up by nothing that is analysed. ${report.panels === 1 ? 'It counts' : 'They count'} as weight on whatever holds ${report.panels === 1 ? 'it' : 'them'} up.`);
   if (report.foundations) notes.push(`${s(report.foundations, 'part lies', 'parts lie')} on the ground and ${report.foundations === 1 ? 'acts as a foundation' : 'act as foundations'}: what stands on ${report.foundations === 1 ? 'it' : 'them'} is held there${bases === 'fixed' ? ', unable to turn' : ', free to turn'}.`);
