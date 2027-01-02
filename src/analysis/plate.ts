@@ -106,6 +106,17 @@ function shearRows(g: PlateGeom, s: ReturnType<typeof shapes>, xi: number, eta: 
   return [a.map((v, k) => (s.yb * v - s.ya * b[k]) / s.det), a.map((v, k) => (-s.xb * v + s.xa * b[k]) / s.det)];
 }
 
+/**
+ * In the plane of the plate, at one point: the strains [along x, along y, shear] that the corners' (ux, uy) give (B, three rows of
+ * eight), and those that the four amounts of the two extra bending shapes give (Ba, three rows of four).
+ */
+function inPlaneRows(centre: ReturnType<typeof shapes>, s: ReturnType<typeof shapes>, xi: number, eta: number): { B: number[][]; Ba: number[][] } {
+  const B = [new Array<number>(8).fill(0), new Array<number>(8).fill(0), new Array<number>(8).fill(0)];
+  for (let i = 0; i < 4; i++) { B[0][2 * i] = s.dx[i]; B[1][2 * i + 1] = s.dy[i]; B[2][2 * i] = s.dy[i]; B[2][2 * i + 1] = s.dx[i]; }
+  const px = [centre.yb * -2 * xi / s.det, -centre.ya * -2 * eta / s.det], py = [-centre.xb * -2 * xi / s.det, centre.xa * -2 * eta / s.det];        // the extra shapes 1 - ξ² and 1 - η², sloped with the plate's middle shape so that a constant stress still passes
+  return { B, Ba: [[px[0], px[1], 0, 0], [0, 0, py[0], py[1]], [py[0], py[1], px[0], px[1]]] };
+}
+
 /** The 24 x 24 stiffness of the plate in its own axes, row by row. */
 export function plateStiffness(g: PlateGeom, make: PlateMake): Float64Array {
   const K = new Float64Array(576), { Dm, Db, Ds, turn } = make;
@@ -114,10 +125,7 @@ export function plateStiffness(g: PlateGeom, make: PlateMake): Float64Array {
   for (const xi of [-GAUSS, GAUSS]) for (const eta of [-GAUSS, GAUSS]) {
     const s = shapes(g, xi, eta), w = s.det;
     // ---- in its plane: strains [along x, along y, shear] from (ux, uy) at the corners, and from the two extra bending shapes
-    const B = [new Array<number>(8).fill(0), new Array<number>(8).fill(0), new Array<number>(8).fill(0)];
-    for (let i = 0; i < 4; i++) { B[0][2 * i] = s.dx[i]; B[1][2 * i + 1] = s.dy[i]; B[2][2 * i] = s.dy[i]; B[2][2 * i + 1] = s.dx[i]; }
-    const px = [centre.yb * -2 * xi / s.det, -centre.ya * -2 * eta / s.det], py = [-centre.xb * -2 * xi / s.det, centre.xa * -2 * eta / s.det];        // the extra shapes 1 - ξ² and 1 - η², sloped with the plate's middle shape so that a constant stress still passes
-    const Ba = [[px[0], px[1], 0, 0], [0, 0, py[0], py[1]], [py[0], py[1], px[0], px[1]]];
+    const { B, Ba } = inPlaneRows(centre, s, xi, eta);
     const DB = [0, 1, 2].map((r) => B[0].map((_, c) => Dm[r * 3] * B[0][c] + Dm[r * 3 + 1] * B[1][c] + Dm[r * 3 + 2] * B[2][c]));
     const DBa = [0, 1, 2].map((r) => [0, 1, 2, 3].map((c) => Dm[r * 3] * Ba[0][c] + Dm[r * 3 + 1] * Ba[1][c] + Dm[r * 3 + 2] * Ba[2][c]));
     for (let i = 0; i < 8; i++) {
@@ -167,16 +175,37 @@ export function plateLoad(g: PlateGeom, q: Vec3): Float64Array {
   return f;
 }
 
-/** What is inside the plate at its middle, for corner movements d (twenty-four, in the plate's axes): forces in its plane, moments, and shear forces, each per unit width. */
-export function plateForces(g: PlateGeom, make: PlateMake, d: ArrayLike<number>): { N: Vec3; M: Vec3; Q: [number, number] } {
-  const s = shapes(g, 0, 0), { Dm, Db, Ds } = make, e = [0, 0, 0], k = [0, 0, 0], [gx, gy] = shearRows(g, s, 0, 0);
-  let qx = 0, qy = 0;
-  for (let i = 0; i < 4; i++) {
-    const u = d[6 * i], v = d[6 * i + 1], rx = d[6 * i + 3], ry = d[6 * i + 4];
-    e[0] += s.dx[i] * u; e[1] += s.dy[i] * v; e[2] += s.dy[i] * u + s.dx[i] * v;
-    k[0] += s.dx[i] * ry; k[1] -= s.dy[i] * rx; k[2] += s.dy[i] * ry - s.dx[i] * rx;
-    for (let c = 0; c < 3; c++) { qx += gx[3 * i + c] * d[6 * i + 2 + c]; qy += gy[3 * i + c] * d[6 * i + 2 + c]; }
-  }
+/** Forces in the plane of a plate, moments, and shear forces across it, each per unit width, in the plate's axes. */
+export interface PlateForces { N: Vec3; M: Vec3; Q: [number, number] }
+
+/**
+ * What is inside the plate for corner movements d (twenty-four, in the plate's axes): at its middle, and (`at`) at its four
+ * integration points, which lie 1/√3 of the way from the middle towards each corner and are given in the order of the corners.
+ */
+export function plateForces(g: PlateGeom, make: PlateMake, d: ArrayLike<number>): PlateForces & { at: PlateForces[] } {
+  const { Dm, Db, Ds } = make, centre = shapes(g, 0, 0);
   const times = (D: number[], v: number[]): Vec3 => [D[0] * v[0] + D[1] * v[1] + D[2] * v[2], D[3] * v[0] + D[4] * v[1] + D[5] * v[2], D[6] * v[0] + D[7] * v[1] + D[8] * v[2]];
-  return { N: times(Dm, e), M: times(Db, k), Q: [Ds[0] * qx + Ds[1] * qy, Ds[1] * qx + Ds[2] * qy] };
+  // how much of each extra in-plane shape there is: they belong to this plate alone, so its own equations give them (a = -Kaa⁻¹·Kuaᵀ·u)
+  const Kau = new Float64Array(32), Kaa = new Float64Array(16), u = Array.from({ length: 8 }, (_, k) => d[6 * (k >> 1) + (k & 1)]);
+  for (const q of [0, 1, 2, 3]) {
+    const xi = XI[q] * GAUSS, eta = ETA[q] * GAUSS, s = shapes(g, xi, eta), { B, Ba } = inPlaneRows(centre, s, xi, eta);
+    const DBa = [0, 1, 2].map((r) => [0, 1, 2, 3].map((c) => Dm[r * 3] * Ba[0][c] + Dm[r * 3 + 1] * Ba[1][c] + Dm[r * 3 + 2] * Ba[2][c]));
+    for (let a = 0; a < 4; a++) {
+      for (let j = 0; j < 8; j++) Kau[a * 8 + j] += (DBa[0][a] * B[0][j] + DBa[1][a] * B[1][j] + DBa[2][a] * B[2][j]) * s.det;
+      for (let b = 0; b < 4; b++) Kaa[a * 4 + b] += (Ba[0][a] * DBa[0][b] + Ba[1][a] * DBa[1][b] + Ba[2][a] * DBa[2][b]) * s.det;
+    }
+  }
+  const inv = invert4(Kaa), rhs = [0, 1, 2, 3].map((a) => u.reduce((t, v, j) => t + Kau[a * 8 + j] * v, 0)), extra = [0, 1, 2, 3].map((a) => -rhs.reduce((t, v, b) => t + inv[a * 4 + b] * v, 0));
+  const here = (xi: number, eta: number): PlateForces => {
+    const s = shapes(g, xi, eta), { Ba } = inPlaneRows(centre, s, xi, eta), e = [0, 1, 2].map((r) => Ba[r].reduce((t, v, a) => t + v * extra[a], 0)), k = [0, 0, 0], [gx, gy] = shearRows(g, s, xi, eta);
+    let qx = 0, qy = 0;
+    for (let i = 0; i < 4; i++) {
+      const ux = d[6 * i], uy = d[6 * i + 1], rx = d[6 * i + 3], ry = d[6 * i + 4];
+      e[0] += s.dx[i] * ux; e[1] += s.dy[i] * uy; e[2] += s.dy[i] * ux + s.dx[i] * uy;
+      k[0] += s.dx[i] * ry; k[1] -= s.dy[i] * rx; k[2] += s.dy[i] * ry - s.dx[i] * rx;
+      for (let c = 0; c < 3; c++) { qx += gx[3 * i + c] * d[6 * i + 2 + c]; qy += gy[3 * i + c] * d[6 * i + 2 + c]; }
+    }
+    return { N: times(Dm, e), M: times(Db, k), Q: [Ds[0] * qx + Ds[1] * qy, Ds[1] * qx + Ds[2] * qy] };
+  };
+  return { ...here(0, 0), at: [0, 1, 2, 3].map((q) => here(XI[q] * GAUSS, ETA[q] * GAUSS)) };
 }

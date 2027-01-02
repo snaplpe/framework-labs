@@ -3,7 +3,7 @@
 // balancing the part of the member before the cut, the movement from adding up its curvature from the `from` end.
 // Signs are in CONVENTIONS.md section 8.
 
-import type { CaseResult, LocalLoad, MemberResult, Station, Vec3 } from './model.ts';
+import { AnalysisError, type CaseResult, type LocalLoad, type MemberResult, type Model, type PlateResult, type Station, type Vec3 } from './model.ts';
 import { pointwise } from './frame.ts';
 
 const GAUSS = [[-Math.sqrt(0.6), 5 / 9], [0, 8 / 9], [Math.sqrt(0.6), 5 / 9]];
@@ -61,4 +61,60 @@ export function stationPlaces(L: number, loads: LocalLoad[], count: number): num
   for (const q of loads) { if (q.type === 'point') at.push(q.a); else at.push(q.a, q.b); }
   at.sort((a, b) => a - b);
   return at.filter((v, i) => i === 0 || v - at[i - 1] > 1e-12 * L);
+}
+
+// ---- plates
+
+const CORNER_XI = [-1, 1, 1, -1], CORNER_ETA = [-1, -1, 1, 1], ROOT3 = Math.sqrt(3);
+
+/**
+ * The forces in a plate at a place in it. xi and eta run from -1 to 1 across the plate: (-1, -1) is its first corner, xi grows
+ * towards its second and eta towards its fourth. The values worked out at its four integration points, where they are most
+ * accurate, are carried to the place by fitting a straight-line surface through them (at a corner that is reading on past
+ * the points, as stress at the corner of a four-node plate usually is).
+ */
+export function plateAt(p: PlateResult, xi: number, eta: number): { N: Vec3; M: Vec3; Q: [number, number] } {
+  const w = CORNER_XI.map((x, q) => (1 + ROOT3 * x * xi) * (1 + ROOT3 * CORNER_ETA[q] * eta) / 4);
+  const mix = <T extends number[]>(key: 'N' | 'M' | 'Q'): T => p.at[0][key].map((_, k) => p.at.reduce((t, a, q) => t + w[q] * a[key][k], 0)) as T;
+  return { N: mix<Vec3>('N'), M: mix<Vec3>('M'), Q: mix<[number, number]>('Q') };
+}
+
+/**
+ * The stress at a node, on one face of the plates that meet there or at their middle: the mean of what each plate has at
+ * that corner, as a symmetric three-by-three tensor in the model's axes (Pa). For solid plates of one material. "top" is the
+ * face the first plate's own z points to. Where the plates at the node do not lie in one plane (a fold), name the ones to take.
+ */
+export function stressAtNode(model: Model, k: CaseResult, node: string, face: 'top' | 'middle' | 'bottom' = 'middle', only?: string[]): number[][] {
+  const bad = (message: string) => new AnalysisError('bad-model', message, { node });
+  const all = model.plates ?? [];
+  const these = only ? only.map((id) => { const p = all.find((q) => q.id === id); if (!p) throw bad(`there is no plate ${id}`); if (!p.nodes.includes(node)) throw bad(`plate ${id} does not have node ${node} as a corner`); return p; }) : all.filter((p) => p.nodes.includes(node));
+  if (!these.length) throw bad(`there is no plate at node ${node}`);
+  const out = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], up = k.plates[these[0].id].axes[2];
+  for (const p of these) {
+    if (p.layers) throw bad(`plate ${p.id} is built in layers: each layer has a stress of its own, which this does not give`);
+    if (p.bendingThickness !== undefined) throw bad(`plate ${p.id} bends as a thicker one than it is (it has hollows): it has no one stress on its face`);
+    const r = k.plates[p.id], n = r.axes[2], same = n[0] * up[0] + n[1] * up[1] + n[2] * up[2];
+    if (Math.abs(Math.abs(same) - 1) > 1e-9) throw bad(`the plates that meet at node ${node} do not lie in one plane: name the ones to take`);
+    const c = p.nodes.indexOf(node), f = plateAt(r, CORNER_XI[c], CORNER_ETA[c]), t = p.thickness, z = face === 'middle' ? 0 : (face === 'top' ? 1 : -1) * Math.sign(same) * t / 2;
+    const local = [0, 1, 2].map((q) => f.N[q] / t + 12 * f.M[q] * z / t ** 3), [ex, ey] = r.axes;       // [σx, σy, τxy] in the plate's own axes
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) out[i][j] += (local[0] * ex[i] * ex[j] + local[1] * ey[i] * ey[j] + local[2] * (ex[i] * ey[j] + ey[i] * ex[j])) / these.length;
+  }
+  return out;
+}
+
+/** The three principal stresses of a symmetric stress tensor, largest first (for a plate's face one of them is nought). */
+export function principal(stress: number[][]): [number, number, number] {
+  const a = stress.map((row) => [...row]);
+  // turn the axes, a pair at a time, until no shear is left (Jacobi)
+  for (let sweep = 0; sweep < 50; sweep++) {
+    const off = Math.abs(a[0][1]) + Math.abs(a[0][2]) + Math.abs(a[1][2]), size = Math.abs(a[0][0]) + Math.abs(a[1][1]) + Math.abs(a[2][2]) + off;
+    if (off <= 1e-15 * size) break;
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      if (a[p][q] === 0) continue;
+      const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let r = 0; r < 3; r++) { const x = a[r][p], y = a[r][q]; a[r][p] = c * x - s * y; a[r][q] = s * x + c * y; }
+      for (let r = 0; r < 3; r++) { const x = a[p][r], y = a[q][r]; a[p][r] = c * x - s * y; a[q][r] = s * x + c * y; }
+    }
+  }
+  return [a[0][0], a[1][1], a[2][2]].sort((x, y) => y - x) as [number, number, number];
 }

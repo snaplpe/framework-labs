@@ -120,6 +120,9 @@ export interface PlateResult {
   N: Vec3;                              // forces in its plane: along x, along y, shear. N/m
   M: Vec3;                              // moments: bending along x, bending along y, twist. N.m/m
   Q: [number, number];                  // shear forces across its plane, on the faces square to x and to y. N/m
+  // N, M and Q above are at its middle. The same at its four integration points, 1/√3 of the way from the middle towards each corner,
+  // in the order of its corners: results.ts (plateAt) carries these to any other point of the plate.
+  at: { N: Vec3; M: Vec3; Q: [number, number] }[];
 }
 
 export interface CaseResult {
