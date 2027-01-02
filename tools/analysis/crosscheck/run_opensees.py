@@ -9,8 +9,9 @@ truss bars, springs, and releases other than a hinge (rz or ry).
 Stiff arms are OpenSees's joint offsets. Its Timoshenko element (used where shear deformation is counted) ignores those, so
 such a member gets a node of its own at the end of each arm, tied rigidly to the joint.
 
-Plates are OpenSees's ASDShellQ4 with an elastic section. Left out: plates of a material whose shear stiffness does not follow
-from E and Poisson's ratio (timber), and cored plates. For a model with thousands of nodes the answers at about three hundred
+Plates are OpenSees's ASDShellQ4 with an elastic section, or for a plate built in layers its LayeredShell section (see
+layered_section below for what that does and does not check). Left out: plates of one material whose shear stiffness does
+not follow from E and Poisson's ratio, and cored plates. For a model with thousands of nodes the answers at about three hundred
 of them, evenly spread, are kept.
 """
 import sys, importlib.metadata
@@ -21,6 +22,34 @@ from common import DOFS, load_models, fixity, member_loads, plate_loads, self_we
 # Plates: OpenSees's ASDShellQ4. Like this engine's plate it bends by the MITC4 rule and has extra ways of deforming in its own plane,
 # so a wall bent in its plane comes out right (the plainer ShellMITC4 is a fifth too stiff there).
 SHELL = 'ASDShellQ4'
+
+
+def layered_section(sec_tag, pl, fibre):
+    """A plate built in layers, as OpenSees's LayeredShell section.
+
+    That section takes each layer as a single sheet at its middle, which loses the layer's own stiffness in bending. Here each
+    layer goes in as three sheets of a third of its thickness, the outer two 9/8 as stiff and the middle one 3/4 as stiff:
+    together they stretch and bend exactly as the one layer does (2/3 x 9/8 + 1/3 x 3/4 = 1 and 2/3 x 9/8 x (1/3)^2 = 1/12).
+    For shear through the thickness the section knows only the plain sum of the layers' G x thickness (no 5/6, and not how a
+    layered plate shears); so every sheet is given the one shear modulus that makes that sum this engine's own figure. OpenSees
+    therefore checks how a layered plate stretches, bends and is assembled and solved, not the rule for its shear stiffness.
+    (Found by trial on P13 and P14, the same floor with its grain turned a quarter turn: with 5/6 in, or with the two shears the
+    other way round, the two programs differ by 1.4% and 6.3%; as written they agree to the last figures.)
+    """
+    t = pl['thickness']; S1, S2 = pl['shear']; parts = []
+    for l in pl['layers']:
+        if not l['E2'] > 0: raise NotImplementedError('a layer with no stiffness at all across its grain')
+        nu = l.get('nu12') or 0.0
+        Ex, Ey, nxy = (l['E2'], l['E1'], nu * l['E2'] / l['E1']) if l.get('across') else (l['E1'], l['E2'], nu)
+        for f in (9 / 8, 3 / 4, 9 / 8):
+            key = (f * Ex, f * Ey, nxy, f * l['G12'], f * S2 / t, f * S1 / t)      # the last two: Gyz and Gzx
+            if key not in fibre:
+                n = 900000 + 2 * len(fibre)
+                ops.nDMaterial('ElasticOrthotropic', n, key[0], key[1], key[0], nxy, 0.0, 0.0, key[3], key[4], key[5])
+                ops.nDMaterial('PlateFiber', n + 1, n)
+                fibre[key] = n + 1
+            parts += [fibre[key], l['thickness'] / 3]
+    ops.section('LayeredShell', sec_tag, len(parts) // 2, *parts)
 
 
 def run_case(entry, case):
@@ -96,13 +125,21 @@ def run_case(entry, case):
             if q[0] == 'point':
                 j = min(range(len(cuts)), key=lambda k: abs(cuts[k] - q[1]))
                 at_node.append((ids[j], glob(q[2]), glob(q[3])))
+    fibre = {}                                                 # the materials of layered plates, made once each
     for i, pl in enumerate(model.get('plates') or []):        # plates: an OpenSees four-node shell (see SHELL above)
+        if pl.get('layers'):
+            layered_section(5000 + i, pl, fibre)
+            ops.element(SHELL, next_el, *[tag[n] for n in pl['nodes']], 5000 + i, '-local', *pl['grain']); next_el += 1
+            continue
         mat = pl['material']; nu = mat['nu'] if mat.get('nu') is not None else mat['E'] / (2 * mat['G']) - 1
         if abs(mat['E'] / (2 * (1 + nu)) - mat['G']) > 1e-6 * mat['G']: raise NotImplementedError('a plate material whose shear stiffness is its own (timber)')
         # OpenSees can make a plate bend as a thicker one, but it stiffens the plate in shear by the same factor; this engine leaves the shear as it is
         if pl.get('bendingThickness'): raise NotImplementedError('a cored plate, which bends as a thicker one')
         ops.section('ElasticMembranePlateSection', 5000 + i, mat['E'], nu, pl['thickness'], 0.0)
         ops.element(SHELL, next_el, *[tag[n] for n in pl['nodes']], 5000 + i); next_el += 1
+    # OpenSees stops dead, taking this script with it, when every direction of every node is held and there is nothing to solve
+    # (nodes made above, where a member is cut at a load, are free: they count)
+    if sum(sum(1 for h in held if h) for held, _, _ in fix.values()) == 6 * (next_node - 1): raise NotImplementedError('every node held in every direction: nothing for OpenSees to solve')
     ops.timeSeries('Linear', 1)
     ops.pattern('Plain', 1, 1)
     for node, f in plate_loads(model, case).items():

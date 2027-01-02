@@ -8,9 +8,12 @@
 //     (Hughes & Brezzi 1989), so a beam framing into a wall has something to turn against.
 //   * across its plane it bends and twists like a floor. Thick-plate (Mindlin) theory with the shear strains taken from the
 //     middles of the sides (MITC4, Bathe & Dvorkin 1985), which stays accurate however thin the plate is.
+// A plate is of one ordinary material, or of layers with a grain (laminate.ts): either way the element is given its stiffnesses
+// in its own axes (PlateMake) and works the same.
 //
 // A vector of twenty-four is ux, uy, uz, rx, ry, rz at the first corner, then the same at the second, third and fourth.
 
+import type { Laminate } from './laminate.ts';
 import { AnalysisError, type Vec3 } from './model.ts';
 
 /** A plate's own axes (x along its first side, z square to it), its corners in those axes, and its area. */
@@ -64,6 +67,32 @@ function shapes(g: PlateGeom, xi: number, eta: number) {
 /** What the plate resists with, per unit width: [stretch along x, along y, shear] to force, or with t³/12 in place of t, curvature to moment. */
 const law = (E: number, nu: number, G: number, t: number): number[] => { const e = E * t / (1 - nu * nu); return [e, nu * e, 0, nu * e, e, 0, 0, 0, G * t]; };
 
+/**
+ * What a plate is made of, as the element uses it, in the plate's own axes: the three-by-three stiffness in its plane (Dm) and in
+ * bending (Db), row by row; its stiffness in shear through the thickness (Ds: xx, xy, yy); and how stiff the tie on turning about
+ * the normal is.
+ */
+export interface PlateMake { Dm: number[]; Db: number[]; Ds: [number, number, number]; turn: number }
+
+/** A plate of one ordinary material, t thick; tb: the thickness it bends as, where that differs. */
+export function solidMake(E: number, nu: number, G: number, t: number, tb = t): PlateMake {
+  return { Dm: law(E, nu, G, t), Db: law(E, nu, G, tb ** 3 / 12), Ds: [5 / 6 * G * t, 0, 5 / 6 * G * t], turn: TURNING * G * t };
+}
+
+/** A plate of layers whose direction 1 lies along `along` (a direction in the model's axes; left out: the plate's own x). */
+export function layeredMake(g: PlateGeom, lam: Laminate, along?: Vec3, id = ''): PlateMake {
+  const ax = along ? dot(along, g.axes[0]) : 1, ay = along ? dot(along, g.axes[1]) : 0, len = Math.hypot(ax, ay);
+  if (along && !(len > 1e-9 * Math.hypot(along[0], along[1], along[2]))) throw new AnalysisError('bad-model', `${id ? `plate ${id}` : 'a plate'}: its grain (along) has to be a direction, and not one square to the plate`, { member: id });
+  // strains in the plate's axes [xx, yy, xy] as the layers see them [11, 22, 12], the grain at the angle whose cosine and sine are c and s
+  const c = ax / len, s = ay / len, T = [c * c, s * s, c * s, s * s, c * c, -c * s, -2 * c * s, 2 * c * s, c * c - s * s];
+  const turned = (Q: number[]): number[] => {
+    const own = [Q[0], Q[1], 0, Q[1], Q[2], 0, 0, 0, Q[3]], out = new Array<number>(9).fill(0);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) out[i * 3 + j] += T[a * 3 + i] * own[a * 3 + b] * T[b * 3 + j];
+    return out;
+  };
+  return { Dm: turned(lam.A), Db: turned(lam.D), Ds: [lam.S[0] * c * c + lam.S[1] * s * s, (lam.S[0] - lam.S[1]) * s * c, lam.S[0] * s * s + lam.S[1] * c * c], turn: TURNING * lam.A[3] };
+}
+
 /** The shear strains of the plate, taken from the middles of its four sides: for each of the two, its twelve coefficients on (uz, rx, ry) at each corner. */
 function shearRows(g: PlateGeom, s: ReturnType<typeof shapes>, xi: number, eta: number): [number[], number[]] {
   const side = (from: number, to: number): number[] => {        // the shear strain along the side from one corner to the other, at its middle
@@ -77,9 +106,9 @@ function shearRows(g: PlateGeom, s: ReturnType<typeof shapes>, xi: number, eta: 
   return [a.map((v, k) => (s.yb * v - s.ya * b[k]) / s.det), a.map((v, k) => (-s.xb * v + s.xa * b[k]) / s.det)];
 }
 
-/** The 24 x 24 stiffness of the plate in its own axes, row by row. t: its thickness; tb: the thickness it bends as, where that differs. */
-export function plateStiffness(g: PlateGeom, E: number, nu: number, G: number, t: number, tb = t): Float64Array {
-  const K = new Float64Array(576), Dm = law(E, nu, G, t), Db = law(E, nu, G, tb ** 3 / 12), Ds = 5 / 6 * G * t, turn = TURNING * G * t;
+/** The 24 x 24 stiffness of the plate in its own axes, row by row. */
+export function plateStiffness(g: PlateGeom, make: PlateMake): Float64Array {
+  const K = new Float64Array(576), { Dm, Db, Ds, turn } = make;
   const Kuu = new Float64Array(64), Kua = new Float64Array(32), Kaa = new Float64Array(16), centre = shapes(g, 0, 0), here = Math.sqrt(SPREAD), middle = Math.sqrt(1 - SPREAD);
   const put = (i: number, j: number, v: number) => { K[i * 24 + j] += v; };
   for (const xi of [-GAUSS, GAUSS]) for (const eta of [-GAUSS, GAUSS]) {
@@ -105,7 +134,7 @@ export function plateStiffness(g: PlateGeom, E: number, nu: number, G: number, t
     for (let i = 0; i < 4; i++) { Bb[0][3 * i + 2] = s.dx[i]; Bb[1][3 * i + 1] = -s.dy[i]; Bb[2][3 * i + 1] = -s.dx[i]; Bb[2][3 * i + 2] = s.dy[i]; }
     const [gx, gy] = shearRows(g, s, xi, eta), at = (k: number) => 6 * ((k / 3) | 0) + 2 + (k % 3);
     for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) {
-      let v = Ds * (gx[i] * gx[j] + gy[i] * gy[j]);
+      let v = Ds[0] * gx[i] * gx[j] + Ds[1] * (gx[i] * gy[j] + gy[i] * gx[j]) + Ds[2] * gy[i] * gy[j];
       for (let r = 0; r < 3; r++) v += Bb[r][i] * (Db[r * 3] * Bb[0][j] + Db[r * 3 + 1] * Bb[1][j] + Db[r * 3 + 2] * Bb[2][j]);
       put(at(i), at(j), v * w);
     }
@@ -139,8 +168,8 @@ export function plateLoad(g: PlateGeom, q: Vec3): Float64Array {
 }
 
 /** What is inside the plate at its middle, for corner movements d (twenty-four, in the plate's axes): forces in its plane, moments, and shear forces, each per unit width. */
-export function plateForces(g: PlateGeom, E: number, nu: number, G: number, t: number, d: ArrayLike<number>, tb = t): { N: Vec3; M: Vec3; Q: [number, number] } {
-  const s = shapes(g, 0, 0), Dm = law(E, nu, G, t), Db = law(E, nu, G, tb ** 3 / 12), e = [0, 0, 0], k = [0, 0, 0], [gx, gy] = shearRows(g, s, 0, 0);
+export function plateForces(g: PlateGeom, make: PlateMake, d: ArrayLike<number>): { N: Vec3; M: Vec3; Q: [number, number] } {
+  const s = shapes(g, 0, 0), { Dm, Db, Ds } = make, e = [0, 0, 0], k = [0, 0, 0], [gx, gy] = shearRows(g, s, 0, 0);
   let qx = 0, qy = 0;
   for (let i = 0; i < 4; i++) {
     const u = d[6 * i], v = d[6 * i + 1], rx = d[6 * i + 3], ry = d[6 * i + 4];
@@ -149,5 +178,5 @@ export function plateForces(g: PlateGeom, E: number, nu: number, G: number, t: n
     for (let c = 0; c < 3; c++) { qx += gx[3 * i + c] * d[6 * i + 2 + c]; qy += gy[3 * i + c] * d[6 * i + 2 + c]; }
   }
   const times = (D: number[], v: number[]): Vec3 => [D[0] * v[0] + D[1] * v[1] + D[2] * v[2], D[3] * v[0] + D[4] * v[1] + D[5] * v[2], D[6] * v[0] + D[7] * v[1] + D[8] * v[2]];
-  return { N: times(Dm, e), M: times(Db, k), Q: [5 / 6 * G * t * qx, 5 / 6 * G * t * qy] };
+  return { N: times(Dm, e), M: times(Db, k), Q: [Ds[0] * qx + Ds[1] * qy, Ds[1] * qx + Ds[2] * qy] };
 }

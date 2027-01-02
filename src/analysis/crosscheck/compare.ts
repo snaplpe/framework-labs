@@ -15,6 +15,7 @@ export interface Difference { model: string; case: string; movement: number; rot
  * For each load case: the largest difference in node movements, node rotations, reaction forces and reaction moments.
  * Each is given as a share of the largest value of its kind in that case, where a movement and a rotation, and a force and a
  * moment, are put on one scale through the size of the structure (so that two ways of rounding nought do not count as a difference).
+ * A reaction is also measured against the largest single load of the case, for the cases whose loads balance among themselves.
  */
 export function differences(id: string, model: Model, ref: Reference): Difference[] {
   const theirs = ref.models[id]?.cases;
@@ -30,7 +31,11 @@ export function differences(id: string, model: Model, ref: Reference): Differenc
       for (const node of Object.keys(b)) for (let k = from; k < from + 3; k++) { diff = Math.max(diff, Math.abs((a[node]?.[k] ?? 0) - b[node][k])); size = Math.max(size, Math.abs(b[node][k]), Math.abs(a[node]?.[k] ?? 0)); }
       return [Math.max(0, diff - res), size];            // a difference smaller than what the other solver prints to is no difference
     };
-    const [dU, sU] = gap(o.u, t.u, 0, step[0]), [dR, sR] = gap(o.u, t.u, 3, step[1]), [dF, sF] = gap(o.reactions, t.reactions, 0, step[2]), [dM, sM] = gap(o.reactions, t.reactions, 3, step[3]);
+    const [dU, sU] = gap(o.u, t.u, 0, step[0]), [dR, sR] = gap(o.u, t.u, 3, step[1]), [dF, rF] = gap(o.reactions, t.reactions, 0, step[2]), [dM, rM] = gap(o.reactions, t.reactions, 3, step[3]);
+    // Where the loads of a case balance among themselves (a patch pulled from both ends) the supports carry nothing and the reactions are
+    // rounding: they are measured against the largest load put on a node or a member of that case, not against each other.
+    const put = model.cases.find((k) => k.id === c), loads = [...(put?.nodeLoads ?? []), ...(put?.pointLoads ?? [])], most = (v?: number[]) => Math.max(0, ...(v ?? []).map(Math.abs));
+    const sF = Math.max(rF, ...loads.map((l) => most(l.force))), sM = Math.max(rM, ...loads.map((l) => most(l.moment)));
     const share = (d: number, s: number) => (s > 0 ? d / s : 0);
     return { model: id, case: c, movement: share(dU, Math.max(sU, sR * span)), rotation: share(dR, Math.max(sR, sU / span)), force: share(dF, Math.max(sF, sM / span)), moment: share(dM, Math.max(sM, sF * span)) };
   });

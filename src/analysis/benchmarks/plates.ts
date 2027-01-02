@@ -154,3 +154,76 @@ const PATCH = { '1_1': [0.17, -0.12] as [number, number], '1_0': [0.1, 0] as [nu
       check('moment in the plates, per metre of width', -Mp / b, (s) => s.cases[C].plates['2_0'].M[0]),
       check('moment in the beam', Mb, (s) => Math.abs(s.cases[C].members.rib2.stations[5].My)),
     ] }); }
+
+// ---- plates that are stiffer one way than the other (one layer with a grain), and plates built in layers
+
+/**
+ * The deflection at (x, y) of a rectangle a by b resting on its four edges under an even load q, when it is stiffer along a than
+ * along b and shears through its thickness: the double sine series for a thick plate (Reddy, Theory and Analysis of Elastic Plates
+ * and Shells, simply supported, first-order shear theory). D: [D11, D12, D22, D66], direction 1 along a. S: [S1, S2].
+ * With S very large it is the classical series of Timoshenko & Woinowsky-Krieger for a thin plate.
+ */
+export function restingPlate(a: number, b: number, q: number, D: number[], S: number[], x = a / 2, y = b / 2, terms = 199): number {
+  let w = 0;
+  for (let m = 1; m <= terms; m += 2) for (let n = 1; n <= terms; n += 2) {
+    const al = m * Math.PI / a, be = n * Math.PI / b, Q = 16 * q / (Math.PI * Math.PI * m * n);
+    const k11 = S[0] * al * al + S[1] * be * be, k12 = S[0] * al, k13 = S[1] * be, k22 = D[0] * al * al + D[3] * be * be + S[0], k23 = (D[1] + D[3]) * al * be, k33 = D[3] * al * al + D[2] * be * be + S[1];
+    const det = k11 * (k22 * k33 - k23 * k23) - k12 * (k12 * k33 - k23 * k13) + k13 * (k12 * k23 - k22 * k13);
+    w += Q * (k22 * k33 - k23 * k23) / det * Math.sin(al * x) * Math.sin(be * y);
+  }
+  return w;
+}
+
+/** A sheet 100 mm thick with a grain: stiff along it, soft across, and softer still in shear through its thickness. */
+export const GRAINED = { thickness: 0.1, E1: 11e9, E2: 0.8e9, nu12: 0.3, G12: 0.6e9, G13: 0.12e9, G23: 0.5e9 };
+const SHEET: Material = { name: 'grained sheet', E: 11e9, G: 0.6e9, nu: 0.3, density: 500 };      // for a plate with layers the material gives its name and weight only
+{ const g = GRAINED, t = g.thickness, f = 1 - g.nu12 * g.nu12 * g.E2 / g.E1, I = t ** 3 / 12;
+  const Dg = [g.E1 * I / f, g.nu12 * g.E2 * I / f, g.E2 * I / f, g.G12 * I], Sg = [5 / 6 * g.G13 * t, 5 / 6 * g.G23 * t], Ag = [g.E1 * t / f, g.nu12 * g.E2 * t / f, g.E2 * t / f, g.G12 * t];
+  const a = 3, b = 2.4, q = 2e3, n = 16;
+  // the floor lies in the X-Z plane facing up. Node i_j is i steps along Z and j along X, so the plates' own x runs along Z
+  for (const [id, alongX] of [['P13', true], ['P14', false]] as const) {
+    const lz = alongX ? b : a, lx = alongX ? a : b, { nodes, plates } = mesh(lz, lx, n, n, SHEET, t, [0, 0, 0], [0, 0, 1], [1, 0, 0]);
+    for (const p of plates) { p.layers = [g]; p.along = alongX ? [1, 0, 0] : [0, 0, 1]; }
+    const resting = each(n, n, (i, j) => [{ node: `${i}_${j}`, fix: ['ux', 'uz', 'ry'] } as SupportDef, ...(i === 0 || i === n ? [{ node: `${i}_${j}`, fix: ['uy', 'rz'] } as SupportDef] : []), ...(j === 0 || j === n ? [{ node: `${i}_${j}`, fix: ['uy', 'rx'] } as SupportDef] : [])]);
+    add({ id, title: alongX ? 'A floor of grained sheet resting on its four edges, 3 m along the grain by 2.4 m, even load: the grain square to the plates\' own x' : 'The same floor turned a quarter turn, grain and all: the grain along the plates\' own x',
+      source: 'the double sine series for a thick plate stiffer one way than the other (Reddy). A twelfth of the sag is shear. Required of 16 by 16 plates: within 0.5%',
+      model: model(nodes, plates, resting, { areaLoads: plates.map((p) => ({ plate: p.id, q: [0, -q, 0] })) }),
+      checks: [
+        check('deflection at the middle', -restingPlate(a, b, q, Dg, Sg), u(`${n / 2}_${n / 2}`, 1), 5e-3),
+        check('all of the load on the supports', q * a * b, (s) => Object.values(s.cases[C].reactions).reduce((r, v) => r + v[1], 0), 1e-9),
+      ] });
+  }
+
+  // the grain at 30° to the plates: what a stretch, a bend and a shear across the grain bring with them (Jones, Mechanics of Composite Materials, an off-axis layer)
+  const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6), grain: Vec3 = [c, s, 0];
+  const turned = (Q: number[]) => ({ xx: Q[0] * c ** 4 + 2 * (Q[1] + 2 * Q[3]) * s * s * c * c + Q[2] * s ** 4, xy: (Q[0] + Q[2] - 4 * Q[3]) * s * s * c * c + Q[1] * (s ** 4 + c ** 4), xs: (Q[0] - Q[1] - 2 * Q[3]) * s * c ** 3 + (Q[1] - Q[2] + 2 * Q[3]) * s ** 3 * c });
+  { // pulled along X: it stretches, narrows and shears. The four odd-shaped plates of the patch, loaded along their two ends
+    const { nodes, plates } = mesh(2, 2, 2, 2, SHEET, t, [0, 0, 0], [1, 0, 0], [0, 1, 0], PATCH);
+    for (const p of plates) { p.layers = [g]; p.along = grain; }
+    const N = 1e5, delta = Ag[0] * Ag[2] - Ag[1] * Ag[1], S11 = Ag[2] / delta, S22 = Ag[0] / delta, S12 = -Ag[1] / delta, S66 = 1 / Ag[3];
+    const ex = (S11 * c ** 4 + (2 * S12 + S66) * s * s * c * c + S22 * s ** 4) * N, ey = (S12 * (s ** 4 + c ** 4) + (S11 + S22 - S66) * s * s * c * c) * N, gxy = ((2 * S11 - 2 * S12 - S66) * s * c ** 3 - (2 * S22 - 2 * S12 - S66) * s ** 3 * c) * N;
+    const at = (id: string) => nodes.find((p) => p.id === id)!.at, pull = (id: string, length: number, sign: number) => ({ node: id, force: [sign * N * length, 0, 0] as Vec3 });
+    add({ id: 'P15', title: 'Grained sheet pulled at 30° to its grain: it stretches, narrows and shears', source: 'constant stress in an off-axis layer: strains from its compliance turned through 30° (Jones). Exact on any plates',
+      model: model(nodes, plates, [...each(2, 2, (i, j) => ({ node: `${i}_${j}`, fix: ['uz', 'rx', 'ry'] })), { node: '0_0', fix: ['ux', 'uy'] }, { node: '2_0', fix: ['uy'] }],
+        { nodeLoads: [pull('0_0', 0.46, -1), pull('0_1', 1, -1), pull('0_2', 0.54, -1), pull('2_0', 0.5, 1), pull('2_1', 1, 1), pull('2_2', 0.5, 1)] }),
+      checks: [
+        check('far corner, along X', 2 * ex + 2 * gxy, u('2_2', 0)), check('far corner, along Y', 2 * ey, u('2_2', 1)),
+        check('middle node, along X', ex * at('1_1')[0] + gxy * at('1_1')[1], u('1_1', 0)), check('middle node, along Y', ey * at('1_1')[1], u('1_1', 1)),
+        check('middle node turns with the sheet', -gxy / 2, u('1_1', 5)),
+        ...plates.flatMap((p) => [0, 1, 2].map((k) => check(`plate ${p.id}: N${['x', 'y', 'xy'][k]}`, 0, (r) => r.cases[C].plates[p.id].N[k] - inAxes([N, 0, 0], r.cases[C].plates[p.id].axes)[k], EXACT, N))),
+      ] }); }
+  { // one plate held to a given shape: bent along X only, then sheared through its thickness along X only
+    const { nodes, plates } = mesh(1.2, 0.8, 1, 1, SHEET, t); plates[0].layers = [g]; plates[0].along = grain;
+    const A = 2e-3, gamma = 1e-4, Db = turned(Dg), xy = (id: string) => nodes.find((p) => p.id === id)!.at;
+    const held = (shape: (x: number) => { uz: number; ry: number }): SupportDef[] => nodes.map((p) => ({ node: p.id, fix: 'fixed', settle: { ...shape(xy(p.id)[0]), rx: 0 } }));
+    add({ id: 'P16', title: 'One plate of grained sheet, grain at 30°, bent to a curve along X only: the moments that takes, twisting included', source: 'M = -D·(w,xx) with D turned through 30° (Jones): bending along X, the bending across that comes with it, and the twist',
+      model: model(nodes, plates, held((x) => ({ uz: A * x * x / 2, ry: -A * x })), {}),
+      checks: [check('Mx', -Db.xx * A, (r) => r.cases[C].plates['0_0'].M[0]), check('My', -Db.xy * A, (r) => r.cases[C].plates['0_0'].M[1]), check('Mxy', -Db.xs * A, (r) => r.cases[C].plates['0_0'].M[2]),
+        check('the moment the supports put in along the far edge', Db.xx * A * 0.8, (r) => Math.abs(r.cases[C].reactions['1_0'][4] + r.cases[C].reactions['1_1'][4]))] });
+    // P17: slopes of different size along X and along Y, so that each shear draws on both (with one slope only, half of that goes untested)
+    const gy = -0.6e-4, Sxx = Sg[0] * c * c + Sg[1] * s * s, Sxy = (Sg[0] - Sg[1]) * s * c, Syy = Sg[0] * s * s + Sg[1] * c * c;
+    add({ id: 'P17', title: 'The same plate sheared through its thickness, along X and along Y by different amounts', source: 'Q = S·γ with S turned through 30°: Qx = (S1 cos² + S2 sin²)γx + (S1 - S2) sin cos γy, and Qy likewise',
+      model: model(nodes, plates, nodes.map((p): SupportDef => ({ node: p.id, fix: 'fixed', settle: { uz: gamma * p.at[0] + gy * p.at[1] } })), {}),
+      checks: [check('Qx', Sxx * gamma + Sxy * gy, (r) => r.cases[C].plates['0_0'].Q[0]), check('Qy', Sxy * gamma + Syy * gy, (r) => r.cases[C].plates['0_0'].Q[1]),
+        check('the force the supports put in along the far edge', (Sxx * gamma + Sxy * gy) * 0.8, (r) => Math.abs(r.cases[C].reactions['1_0'][2] + r.cases[C].reactions['1_1'][2]))] }); }
+}

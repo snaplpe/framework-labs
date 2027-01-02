@@ -1,6 +1,8 @@
 // The Analysis engine's data: what a structure is described with, and what a solve gives back.
 // Units, axes and signs are in CONVENTIONS.md. Nothing in this file runs.
 
+import type { Layer } from './laminate.ts';
+
 export type Vec3 = [number, number, number];
 export type Six = [number, number, number, number, number, number];
 
@@ -46,6 +48,10 @@ export interface PlateDef {
   material: Material;
   thickness: number;                    // m
   bendingThickness?: number;            // m: the thickness to bend as, where that is not the thickness it stretches and weighs as (a plank with hollow cores)
+  // A plate stiffer one way than the other, or built in layers (laminate.ts): its layers from the top down, which have to add up to its
+  // thickness. Its stiffness then comes from them; its material still gives its name and its weight.
+  layers?: Layer[];
+  along?: Vec3;                         // with layers: the direction the layers call 1 (the grain of the outer layers), in the model's axes. Its part in the plane of the plate is what counts. Left out: the plate's own x
 }
 
 export interface SupportDef {

@@ -29,7 +29,7 @@ const against = (name: string, id: string): Difference[] => { const key = `${nam
 const ODD_SHAPED: Record<string, number> = { P11: 2e-3, P12: 2e-3 };
 
 // tolerance: one part in a million, as CONVENTIONS.md section 10 has it. `least`: how many load cases that solver has to have been compared on.
-for (const [name, least] of [['pynite', 40], ['opensees', 62], ['frame3dd', 30]] as const) {
+for (const [name, least] of [['pynite', 40], ['opensees', 67], ['frame3dd', 30]] as const) {
   test(`agrees with ${name} to one part in a million`, () => {
     const tool = reference(name).tool;
     let compared = 0;
@@ -63,4 +63,19 @@ test('the lab\'s glass tower, converted with its floors and core, gives the same
 
 test('a wall bent in its own plane: this engine\'s plate and OpenSees\'s agree to one part in a billion, turning of the corners included', () => {
   for (const id of ['P05', 'P06']) { const d = against('opensees', id)[0]; for (const what of ['movement', 'rotation', 'force', 'moment'] as const) assert.ok(d[what] <= 1e-9, `${id}: ${what} differs by ${d[what].toExponential(2)}`); }
+});
+
+test('loads that balance among themselves: reactions that are only rounding are no difference, and a real one still shows', () => {
+  // a bar pulled with 1 kN from both ends, held just enough not to drift: the supports have nothing to carry
+  const bar = BENCHMARKS[0].model.members[0], model = { nodes: [{ id: 'a', at: [0, 0, 0] as [number, number, number] }, { id: 'b', at: [2, 0, 0] as [number, number, number] }],
+    members: [{ id: 'ab', from: 'a', to: 'b', material: bar.material, section: bar.section }], supports: [{ node: 'a', fix: 'fixed' as const }],
+    cases: [{ id: 'pull', nodeLoads: [{ node: 'a', force: [-1e3, 0, 0] as [number, number, number] }, { node: 'b', force: [1e3, 0, 0] as [number, number, number] }] }] };
+  const own = differences('m', model, { tool: 't', version: '', notes: '', models: { m: { cases: { pull: { u: { a: [0, 0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0, 0] }, reactions: { a: [0, 0, 0, 0, 0, 0] } } } } } })[0];
+  assert.ok(own.movement > 0.5, 'the movements, which this made-up reference has as nought, do differ');
+  const other = (rx: number, mz: number): Reference => ({ tool: 't', version: '', notes: '', models: { m: { cases: { pull: { u: {}, reactions: { a: [rx, 0, 0, 0, 0, mz] } } } } } });
+  const rounding = differences('m', model, other(3e-10, -2e-10))[0];
+  assert.ok(rounding.force < 1e-9 && rounding.moment < 1e-9, `rounding counted as a difference: ${rounding.force}, ${rounding.moment}`);
+  const real = differences('m', model, other(2, 0))[0], turned = differences('m', model, other(0, 5))[0];
+  assert.ok(Math.abs(real.force - 2e-3) < 1e-9, `a reaction 2 N out on loads of 1 kN is 0.2%: got ${real.force}`);
+  assert.ok(Math.abs(turned.moment - 5 / (1e3 * 2)) < 1e-9, `a moment 5 N m out on 1 kN over 2 m: got ${turned.moment}`);
 });

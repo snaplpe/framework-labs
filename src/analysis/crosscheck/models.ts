@@ -3,6 +3,8 @@
 
 import type { LoadCase, Material, MemberDef, Model, NodeDef, Section, SupportDef } from '../model.ts';
 import { I200, JOIST, STEEL, TIMBER, TUBE } from '../benchmarks/catalog.ts';
+import { mesh } from '../benchmarks/plates.ts';
+import type { Layer } from '../laminate.ts';
 
 /** A rolled steel I-section of about 300 mm. */
 const I300: Section = { name: 'I 300', A: 53.8e-4, Iz: 8356e-8, Iy: 604e-8, J: 20.1e-8 };
@@ -95,6 +97,19 @@ export const CROSS: CrossModel[] = [];
     cases: [{ id: 'nodes', nodeLoads: [{ node: 'B', force: [12e3, -20e3, 4e3] }, { node: 'F', force: [-3e3, -15e3, 6e3], moment: [500, -300, 800] }, { node: 'G', force: [0, -9e3, -5e3] }] },
       { id: 'spread', gravity: [0, -9.81, 0], lineLoads: [{ member: 'BD', w1: [0, -14e3, 0] }, { member: 'DF', w1: [0, -6e3, 1e3], axes: 'local' }, { member: 'FG', a: 0.8, b: 3.1, w1: [0, -3e3, 0] }],
         pointLoads: [{ member: 'GB', a: 1.3, force: [2e3, -7e3, 0] }, { member: 'BD', a: 2.0, force: [0, -4e3, 1e3], moment: [0, 600, 0] }] }] } }); }
+
+
+// X7: a floor of cross-laid timber, five layers, with its grain at 25 degrees to its edges, so that every term of its stiffness is in
+// play: bending along and across the grain, twist, the two coupling them that only a turned grain brings, and shear through the
+// thickness that differs both ways. One edge sits on a wall, one far corner on a post.
+{ const board = (mm: number, across = false): Layer => ({ thickness: mm / 1000, E1: 11e9, E2: 11e9 / 30, nu12: 0, G12: 483e6, G13: 690e6, G23: 50e6, across });
+  const layers = [board(40), board(20, true), board(40), board(20, true), board(40)], turn = 25 * Math.PI / 180;
+  const { nodes, plates } = mesh(3, 2.4, 6, 5, { name: 'cross-laid timber', E: 11e9, G: 690e6, density: 470 }, 0.16, [0, 3, 0], [1, 0, 0], [0, 0, 1]);
+  for (const p of plates) { p.layers = layers; p.along = [Math.cos(turn), 0, Math.sin(turn)]; }
+  CROSS.push({ id: 'X7', title: 'Floor of cross-laid timber, five layers, its grain at 25 degrees to its edges', model: { nodes, members: [], plates,
+    supports: [...[0, 1, 2, 3, 4, 5].map((j): SupportDef => ({ node: `0_${j}`, fix: 'pinned' })), { node: '6_5', fix: ['uy'] }],
+    cases: [{ id: 'weight', gravity: [0, -9.81, 0] },
+      { id: 'loads', nodeLoads: [{ node: '4_2', force: [0, -5e3, 0] }, { node: '6_0', force: [3e3, -1e3, 2e3] }, { node: '3_5', force: [0, 0, -4e3], moment: [150, 0, -200] }] }] } }); }
 
 /**
  * The same model with every cored plate taken as solid: as thick in bending as it is in stretching. The other solvers have no

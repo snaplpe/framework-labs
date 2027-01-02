@@ -4,7 +4,8 @@
 
 import { AnalysisError, DOFS, type CaseResult, type Dof, type LoadCase, type LocalLoad, type MemberResult, type Model, type PlateResult, type Six, type Solution, type Vec3 } from './model.ts';
 import { fixedEndForces, localAxes, localStiffness, release, type Axes, type Released, type Stiff } from './frame.ts';
-import { plateForces, plateGeometry, plateLoad, plateStiffness, type PlateGeom } from './plate.ts';
+import { laminate } from './laminate.ts';
+import { layeredMake, plateForces, plateGeometry, plateLoad, plateStiffness, solidMake, type PlateGeom, type PlateMake } from './plate.ts';
 import { dissection, factorSparse, gather, put, solveSparse } from './sparse.ts';
 import { stationOf, stationPlaces } from './results.ts';
 
@@ -16,7 +17,7 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 const vec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(finite);
 const dofIndex = (d: Dof, what: string): number => { const i = DOFS.indexOf(d); if (i < 0) throw bad(`${what}: "${d}" is not one of ${DOFS.join(', ')}`); return i; };
 
-interface Slab { id: string; at: number[]; geom: PlateGeom; R: number[]; E: number; nu: number; G: number; t: number; tb: number; kg: Float64Array; wt: number }
+interface Slab { id: string; at: number[]; geom: PlateGeom; R: number[]; make: PlateMake; kg: Float64Array; wt: number }
 /** Anything with a stiffness between some nodes: a member (two nodes) or a plate (four). k is square, six directions per node, global axes. */
 interface Piece { at: number[]; k: Float64Array }
 interface Bar { id: string; a: number; b: number; A: Vec3; arms: [Vec3, Vec3] | null; ax: Axes; R: number[]; stiff: Stiff; k0: Float64Array; rel: Released; kg: Float64Array; wt: number }
@@ -116,12 +117,22 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
     if (p.bendingThickness !== undefined && !(finite(p.bendingThickness) && p.bendingThickness > 0)) throw bad(`plate ${p.id}: its bending thickness has to be above nought, or left out`, where);
     const tb = p.bendingThickness ?? p.thickness;
     const M = p.material;
-    if (!M || !(finite(M.E) && M.E > 0) || !(finite(M.G) && M.G > 0)) throw bad(`plate ${p.id}: its material needs E and G above nought`, where);
+    if (!M) throw bad(`plate ${p.id} has no material`, where);
+    if (!(finite(M.E) && M.E > 0) || !(finite(M.G) && M.G > 0)) throw bad(`plate ${p.id}: its material needs E and G above nought`, where);
+    // a plate with layers takes its stiffness from them, so what its material's E and G would imply for Poisson's ratio is not asked
     const nu = M.nu ?? M.E / (2 * M.G) - 1;
-    if (!(finite(nu) && nu >= 0 && nu < 0.5)) throw bad(`plate ${p.id}: its material needs a Poisson's ratio (nu) between 0 and 0.5` + (M.nu === undefined ? `; the one its E and G imply is ${nu.toFixed(2)}, so give one` : ''), where);
+    if (!p.layers && !(finite(nu) && nu >= 0 && nu < 0.5)) throw bad(`plate ${p.id}: its material needs a Poisson's ratio (nu) between 0 and 0.5` + (M.nu === undefined ? `; the one its E and G imply is ${nu.toFixed(2)}, so give one` : ''), where);
     if (M.density !== undefined && !(finite(M.density) && M.density >= 0)) throw bad(`plate ${p.id}: its density is not a proper number`, where);
     const geom = plateGeometry(at.map(P), p.id), R = [...geom.axes[0], ...geom.axes[1], ...geom.axes[2]];
-    return { id: p.id, at, geom, R, E: M.E, nu, G: M.G, t: p.thickness, tb, kg: toGlobal(plateStiffness(geom, M.E, nu, M.G, p.thickness, tb), R), wt: (M.density ?? -1) * p.thickness };
+    if (p.along !== undefined && !p.layers) throw bad(`plate ${p.id}: a grain (along) means something only for a plate with layers`, where);
+    let make: PlateMake;
+    if (p.layers) {
+      if (p.bendingThickness !== undefined) throw bad(`plate ${p.id}: give it layers or a bending thickness, not both`, where);
+      let lam; try { lam = laminate(p.layers); } catch (e) { throw e instanceof AnalysisError ? bad(`plate ${p.id}: ${e.message}`, where) : e; }
+      if (Math.abs(lam.thickness - p.thickness) > 1e-9 * p.thickness) throw bad(`plate ${p.id}: its layers add up to ${+lam.thickness.toPrecision(9)} m, not its thickness of ${p.thickness} m`, where);
+      make = layeredMake(geom, lam, p.along, p.id);
+    } else make = solidMake(M.E, nu, M.G, p.thickness, tb);
+    return { id: p.id, at, geom, R, make, kg: toGlobal(plateStiffness(geom, make), R), wt: (M.density ?? -1) * p.thickness };
   });
   const pieces: Piece[] = [...bars.map((b) => ({ at: [b.a, b.b], k: b.kg })), ...slabs.map((p) => ({ at: p.at, k: p.kg }))];
   const dofOf = (piece: Piece, e: number) => 6 * piece.at[(e / 6) | 0] + (e % 6);
@@ -299,7 +310,7 @@ export function solve(model: Model, options: SolveOptions = {}): Solution {
         for (let j = 0; j < 24; j++) { v += p.kg[e * 24 + j] * dg[j]; size += Math.abs(p.kg[e * 24 + j] * dg[j]); }
         given[6 * p.at[(e / 6) | 0] + (e % 6)] += v; summed[6 * p.at[(e / 6) | 0] + (e % 6)] += size;
       }
-      plates[p.id] = { axes: p.geom.axes, area: p.geom.area, ...plateForces(p.geom, p.E, p.nu, p.G, p.t, turn(p.R, dg), p.tb) };
+      plates[p.id] = { axes: p.geom.axes, area: p.geom.area, ...plateForces(p.geom, p.make, turn(p.R, dg)) };
       if (f) for (let k = 0; k < 4; k++) sum(P(p.at[k]), f, 6 * k, applied, false);
     });
     for (let i = 0; i < N; i++) sum(P(i), c.node, 6 * i, applied, true);
